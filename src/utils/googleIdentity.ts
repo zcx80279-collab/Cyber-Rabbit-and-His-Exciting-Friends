@@ -94,6 +94,9 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: unknown) {
     console.error('Sign in error:', error);
+    if ((error as {code?: string})?.code === 'auth/unauthorized-domain') {
+      throw new Error(`현재 앱 주소(${window.location.hostname})가 Firebase의 Google 로그인 허용 목록에 없어요. Firebase 프로젝트의 인증 설정에서 허용 주소를 등록해야 해요.`);
+    }
     throw error;
   } finally {
     isSigningIn = false;

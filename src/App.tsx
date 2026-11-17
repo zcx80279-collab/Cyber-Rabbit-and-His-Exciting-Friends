@@ -3,7 +3,7 @@ import {clearRetiredBrowserStorage, withoutRetiredFeatures, isRetiredFolder} fro
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {GeminiApiSettings} from './components/GeminiApiSettings';
-import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, ensureDirectoryPermission, readDirectoryBackup} from './utils/backupDirectory';
+import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, canPickBackupDirectory, ensureDirectoryPermission, readDirectoryBackup} from './utils/backupDirectory';
 import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey, shareOrDownloadBlob} from './utils/backup';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {getStoredCharacters, saveStoredCharacters, hydrateCharacterStorage, persistCharacterRecords} from './utils/characterArchiveStorage';
@@ -93,7 +93,7 @@ import {
 } from './data/loreData';
 import { saveAppState, loadAppState, ZoneImages, FolderType, BookmarkLink, MediaDashboardState } from './utils/idbStorage';
 import {
-  writeToFileHandleSilently,
+  writeToFileHandle,
   generateDatedBackupFileName,
 } from './utils/fileSync';
 import { useImageGallery } from './context/ImageGalleryContext';
@@ -1669,7 +1669,7 @@ export default function App() {
     let savedToDirectory = false;
     setSettingsNotice('저장 준비 중…');
     try {
-      const directory = mode === 'export' ? null : backupDirectoryHandle;
+      let directory = mode === 'export' ? null : backupDirectoryHandle;
       if (mode === 'link') {
         const selected = await pickBackupDirectory();
         setBackupDirectoryHandle(selected);
@@ -1677,24 +1677,29 @@ export default function App() {
         showBackupToast(`저장 폴더 지정: ${selected.name}`);
         return;
       }
+      if (mode === 'save' && !directory && canPickBackupDirectory()) {
+        directory = await pickBackupDirectory();
+        setBackupDirectoryHandle(directory);
+      }
       const canWrite = directory ? await ensureDirectoryPermission(directory, 'readwrite') : false;
+      if (directory && !canWrite) throw new Error('저장 폴더에 쓸 권한이 없어요. 폴더를 다시 지정해 주세요.');
       const payload = buildFullStatePayload();
+      if (directory) payload.linkedFileName = directory.name;
       await persistCharacterRecords(payload.characterRecords);
       const imageAssets = await exportImageAssets();
       const blob = createBackupBlob({...payload, imageAssets});
       if (directory && canWrite) {
-        try {
-          const handle = await directory.getFileHandle(BACKUP_FILE_NAME, {create: true});
-          fileDelivered = await writeToFileHandleSilently(handle, blob);
-          savedToDirectory = fileDelivered;
-          if (fileDelivered) setSettingsNotice(`수동 저장 완료: ${directory.name}/${BACKUP_FILE_NAME}`);
-        } catch (error) { console.warn('Directory write failed; offering download:', error); }
+        const handle = await directory.getFileHandle(BACKUP_FILE_NAME, {create: true});
+        await writeToFileHandle(handle, blob);
+        fileDelivered = true;
+        savedToDirectory = true;
+        setSettingsNotice(`수동 저장 완료: ${directory.name}/${BACKUP_FILE_NAME}`);
       }
       if (!fileDelivered) {
         const filename = generateDatedBackupFileName();
         downloadBlob(blob, filename);
         fileDelivered = true;
-        setSettingsNotice(directory ? '지정 폴더에 쓰지 못해 백업 파일 다운로드로 전환했어요.' : `백업 다운로드 요청: ${filename}`);
+        setSettingsNotice(`백업 다운로드 요청: ${filename}`);
       }
       await saveAppState(payload);
       playCyberBlip(880, 0.08);

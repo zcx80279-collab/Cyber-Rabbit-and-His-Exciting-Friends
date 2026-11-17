@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {RefreshCw, RotateCcw} from 'lucide-react';
+import {backupFileInfo} from '../utils/desktopBackup';
 
 type Backup = {handle: FileSystemFileHandle; modified: number; size: number};
 
@@ -33,7 +34,7 @@ export function BackupList({directoryHandle, onRestore}: {
       for await (const entry of handle.values()) {
         if (entry.kind !== 'file' || !/^siriana_.*\.json$/i.test(entry.name)) continue;
         const fileHandle = entry as FileSystemFileHandle;
-        const file = await fileHandle.getFile();
+        const file = await backupFileInfo(fileHandle);
         rows.push({handle: fileHandle, modified: file.lastModified, size: file.size});
       }
       if (current === generation.current) setFiles(rows.sort((a, b) => b.modified - a.modified));

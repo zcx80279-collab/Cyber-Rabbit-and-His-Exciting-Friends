@@ -1,13 +1,14 @@
 const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
+const {createBackupService, registerBackupIPC} = require('./backup.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { randomBytes } = require('node:crypto');
 const { authDomain } = require('../firebase-applet-config.json');
 
-const PORT = 47831;
+const PORT = process.argv.some(arg => arg.startsWith('--smoke-test=')) ? 47832 : 47831;
 const ORIGIN = `http://localhost:${PORT}`;
 const smokeArg = process.argv.find(arg => arg.startsWith('--smoke-test='));
 const smokeDir = smokeArg ? path.resolve(smokeArg.slice('--smoke-test='.length)) : null;
@@ -18,6 +19,7 @@ let mainWindow;
 let server;
 let quitting = false;
 let desktopUpdater;
+let smokeDownloads = 0;
 
 function isLocal(url) {
   try { return new URL(url).origin === ORIGIN; } catch { return false; }
@@ -99,6 +101,28 @@ async function smokeTest() {
     const saveControlsRestored = !!document.querySelector('.cyber-settings-window')
       && document.body.innerText.includes('즉시 저장') && document.body.innerText.includes('EXPORT')
       && document.body.innerText.includes('RESTORE_DATA');
+    let nativeFolderSaved = false;
+    let nativeDirectoryPreviouslyConnected = false;
+    let nativeSaveError = null;
+    try {
+      nativeDirectoryPreviouslyConnected = !!(await window.cyberRabbitBackup.current());
+      if (!nativeDirectoryPreviouslyConnected) {
+        [...document.querySelectorAll('.cyber-settings-window button')].find(button => button.textContent.trim() === '저장 폴더 지정')?.click();
+        for (let i = 0; i < 100 && !(await window.cyberRabbitBackup.current()); i++) await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      const save = [...document.querySelectorAll('.cyber-settings-window button')].find(button => button.textContent.trim() === '즉시 저장');
+      for (let i = 0; i < 50 && save?.disabled; i++) await new Promise(resolve => setTimeout(resolve, 100));
+      save?.click();
+      for (let i = 0; i < 150; i++) {
+        const status = document.querySelector('.cyber-settings-notice')?.textContent || '';
+        if (status.includes('수동 저장 완료') || status.includes('저장 실패')) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      const directory = await window.cyberRabbitBackup.current();
+      const file = await window.cyberRabbitBackup.read(directory.id, 'siriana_main.json');
+      const data = JSON.parse(file.content);
+      nativeFolderSaved = Array.isArray(data.folders) && 'imageAssets' in data && 'zoneImages' in data;
+    } catch (error) { nativeSaveError = error.message; }
     const previous = localStorage.getItem('magic-rabbit-desktop-smoke');
     localStorage.setItem('magic-rabbit-desktop-smoke', 'persisted');
     const previousSettings = await fetch('/api/gemini/settings').then(r => r.json());
@@ -121,6 +145,7 @@ async function smokeTest() {
     return {title:document.title, rootChildren:document.getElementById('root').childElementCount,
       text:document.body.innerText.slice(0,3000), assetStatus:asset.status, apiStatus:review.status,
       apiResponse:await review.json(), previous, idbPrevious, bootVideo, saveControlsRestored,
+      nativeFolderSaved, nativeDirectoryPreviouslyConnected, nativeSaveError,
       settingsPreviouslyConfigured:previousSettings.configured, settingsSaveStatus:settingsSave.status,
       filePicker:typeof showSaveFilePicker,
       directoryPicker:typeof showDirectoryPicker, nodeAccess:typeof window.require,
@@ -130,6 +155,7 @@ async function smokeTest() {
   report.unauthorizedStatus = blocked.status;
   report.updaterMenu = !!Menu.getApplicationMenu().items.find(item => item.label === '업데이트');
   report.credentialEncryptionAvailable = safeStorage.isEncryptionAvailable();
+  report.downloadRequests = smokeDownloads;
   await session.defaultSession.cookies.flushStore();
   session.defaultSession.flushStorageData();
   fs.mkdirSync(smokeDir, { recursive: true });
@@ -139,7 +165,7 @@ async function smokeTest() {
   const ok = report.rootChildren > 0 && report.assetStatus === 200 && report.apiStatus === 400
     && report.unauthorizedStatus === 403 && report.nodeAccess === 'undefined' && report.isolated
     && report.settingsSaveStatus === 200 && (!report.bootVideo || !report.bootVideo.error)
-    && report.saveControlsRestored && report.updaterMenu;
+    && report.saveControlsRestored && report.updaterMenu && report.nativeFolderSaved && report.downloadRequests === 0;
   app.exit(ok ? 0 : 1);
 }
 
@@ -149,6 +175,7 @@ async function start() {
   process.env.CYBERRABBIT_PRIVATE_DIR = path.join(app.getPath('userData'), 'private');
   const token = randomBytes(32).toString('hex');
   const ses = session.defaultSession;
+  if (smokeDir) ses.on('will-download', event => { smokeDownloads++; event.preventDefault(); });
   ses.webRequest.onBeforeSendHeaders({ urls: [`http://localhost:${PORT}/*`, `ws://localhost:${PORT}/*`] }, (details, callback) => {
     details.requestHeaders['X-Magic-Rabbit-Desktop'] = token;
     callback({ requestHeaders: details.requestHeaders });
@@ -164,10 +191,16 @@ async function start() {
     title: '사이버토끼OS', width: 1440, height: 960, minWidth: 800, minHeight: 600,
     backgroundColor: '#050208', show: false, autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       ...(smokeDir ? { offscreen: true, backgroundThrottling: false } : {}) },
   });
   installWindowRules(mainWindow);
+  const backupService = createBackupService({userData: app.getPath('userData'), chooseDirectory: async () => {
+    if (smokeDir) { const selected = path.join(smokeDir, 'selected-backups'); fs.mkdirSync(selected, {recursive: true}); return selected; }
+    const result = await dialog.showOpenDialog(mainWindow, {title: '백업 저장 폴더 선택', properties: ['openDirectory', 'createDirectory']});
+    return result.canceled ? null : result.filePaths[0] || null;
+  }});
+  registerBackupIPC({ipcMain, getWindow: () => mainWindow, origin: ORIGIN, service: backupService});
   desktopUpdater = createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow: () => mainWindow});
   makeMenu();
   mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.maximize(); mainWindow.show(); } });

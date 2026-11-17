@@ -110,21 +110,20 @@ export const writeToFileHandleSilently = async (
   content: Blob | string
 ): Promise<boolean> => {
   try {
-    if (!await ensureFileWritePermission(handle)) return false;
-    const writable = await (handle as any).createWritable();
-    try {
-      await writable.write(content);
-      await writable.close();
-    } catch (error) {
-      await writable.abort().catch(() => {});
-      throw error;
-    }
+    await writeToFileHandle(handle, content);
     return true;
   } catch (err) {
     console.error('Failed silent write to FileHandle:', err);
     return false;
   }
 };
+
+export async function writeToFileHandle(handle: FileSystemFileHandle, content: Blob | string): Promise<void> {
+  if (!await ensureFileWritePermission(handle)) throw new Error('저장 폴더에 쓸 권한이 없어요. 폴더를 다시 지정해 주세요.');
+  const writable = await (handle as any).createWritable();
+  try { await writable.write(content); await writable.close(); }
+  catch (error) { await writable.abort().catch(() => {}); throw error; }
+}
 
 /**
  * Generates a formatted date string for manual backup exports: siriana_backup_YYYYMMDD_HHMM.json
