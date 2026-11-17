@@ -1,4 +1,5 @@
 import {BUILD_ID} from './buildInfo';
+import './mobile/runtime';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ImageGalleryProvider } from './context/ImageGalleryContext.tsx';
