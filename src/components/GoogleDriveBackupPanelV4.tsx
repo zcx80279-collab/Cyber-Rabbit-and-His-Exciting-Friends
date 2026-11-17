@@ -13,6 +13,7 @@ import type { User } from 'firebase/auth';
 import {
   initAuth,
   googleSignIn,
+  cancelGoogleSignIn,
   getAccessToken,
   getCurrentGoogleUser,
   logout,
@@ -282,6 +283,7 @@ export function GoogleDriveBackupPanel({
   const [user, setUser] = useState<User | null>(() => getCurrentGoogleUser());
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [waitingForBrowser, setWaitingForBrowser] = useState(false);
   const [files, setFiles] = useState<DriveBackupFileItem[]>([]);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
@@ -341,6 +343,10 @@ export function GoogleDriveBackupPanel({
   const handleLogin = async () => {
     if (busy || disabled) return;
     setBusy(true);
+    if (window.cyberRabbitGoogle) {
+      setWaitingForBrowser(true);
+      report('기본 브라우저에서 Google 로그인을 진행해 주세요.');
+    }
     try {
       const result = await googleSignIn();
       if (result) {
@@ -354,6 +360,7 @@ export function GoogleDriveBackupPanel({
       const msg = err instanceof Error ? err.message : String(err);
       report(`Google 로그인 실패: ${msg}`);
     } finally {
+      setWaitingForBrowser(false);
       setBusy(false);
     }
   };
@@ -531,6 +538,11 @@ export function GoogleDriveBackupPanel({
               </span>
             </div>
           </button>
+          {waitingForBrowser && (
+            <button type="button" className="cyber-settings-secondary" onClick={() => void cancelGoogleSignIn()}>
+              로그인 취소
+            </button>
+          )}
         </div>
       ) : (
         <>

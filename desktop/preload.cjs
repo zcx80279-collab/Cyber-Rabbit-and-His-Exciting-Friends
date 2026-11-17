@@ -12,3 +12,11 @@ contextBridge.exposeInMainWorld('cyberRabbitBackup', Object.freeze({
   read: (id, name) => call('read', id, name),
   write: (id, name, content) => call('write', id, name, content),
 }));
+contextBridge.exposeInMainWorld('cyberRabbitGoogle', Object.freeze({
+  signIn: async () => {
+    const result = await ipcRenderer.invoke('magicrabbit-google-sign-in');
+    if (!result.ok) throw new Error(result.error);
+    return result.value;
+  },
+  cancel: () => ipcRenderer.invoke('magicrabbit-google-cancel'),
+}));

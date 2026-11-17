@@ -2,12 +2,24 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
+  signInWithCredential,
   GoogleAuthProvider,
   onAuthStateChanged,
   type Auth,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+
+declare global {
+  interface Window {
+    cyberRabbitGoogle?: {
+      signIn(): Promise<{idToken: string | null; accessToken: string}>;
+      cancel(): Promise<boolean>;
+    };
+  }
+}
+
+export const cancelGoogleSignIn = () => window.cyberRabbitGoogle?.cancel();
 
 export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -84,8 +96,11 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
   }
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, getGoogleProvider());
-    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const browserCredential = window.cyberRabbitGoogle ? await window.cyberRabbitGoogle.signIn() : null;
+    const result = browserCredential
+      ? await signInWithCredential(auth, GoogleAuthProvider.credential(browserCredential.idToken, browserCredential.accessToken))
+      : await signInWithPopup(auth, getGoogleProvider());
+    const credential = browserCredential || GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Google 인증에서 액세스 토큰을 가져오지 못했습니다.');
     }
@@ -93,7 +108,7 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: unknown) {
-    console.error('Sign in error:', error);
+    console.error('Google sign-in failed:', (error as {code?: string})?.code || 'unknown');
     if ((error as {code?: string})?.code === 'auth/unauthorized-domain') {
       throw new Error(`현재 앱 주소(${window.location.hostname})가 Firebase의 Google 로그인 허용 목록에 없어요. Firebase 프로젝트의 인증 설정에서 허용 주소를 등록해야 해요.`);
     }

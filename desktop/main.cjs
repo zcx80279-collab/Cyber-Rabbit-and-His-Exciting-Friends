@@ -2,11 +2,11 @@ const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, 
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const {createBackupService, registerBackupIPC} = require('./backup.cjs');
+const {createGoogleAuthService, registerGoogleAuthIPC} = require('./google-auth.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { randomBytes } = require('node:crypto');
-const { authDomain } = require('../firebase-applet-config.json');
 
 const PORT = process.argv.some(arg => arg.startsWith('--smoke-test=')) ? 47832 : 47831;
 const ORIGIN = `http://localhost:${PORT}`;
@@ -19,6 +19,7 @@ let mainWindow;
 let server;
 let quitting = false;
 let desktopUpdater;
+let googleAuth;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -40,16 +41,6 @@ function installWindowRules(win) {
   });
   win.webContents.on('will-attach-webview', event => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
-    // Firebase's existing popup handshake must stay in the same session.
-    try {
-      const target = new URL(url);
-      if (target.protocol === 'https:' && target.hostname === authDomain && target.pathname.startsWith('/__/auth/')) {
-        return { action: 'allow', overrideBrowserWindowOptions: {
-          width: 520, height: 720, autoHideMenuBar: true,
-          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
-        } };
-      }
-    } catch {}
     openExternal(url);
     return { action: 'deny' };
   });
@@ -149,6 +140,7 @@ async function smokeTest() {
       settingsPreviouslyConfigured:previousSettings.configured, settingsSaveStatus:settingsSave.status,
       filePicker:typeof showSaveFilePicker,
       directoryPicker:typeof showDirectoryPicker, nodeAccess:typeof window.require,
+      systemBrowserAuth:typeof window.cyberRabbitGoogle?.signIn === 'function' && typeof window.cyberRabbitGoogle?.cancel === 'function',
       isolated:!('process' in window), origin:location.origin};
   })()`);
   const blocked = await fetch(`${ORIGIN}/api/gemini/key/status`);
@@ -165,7 +157,7 @@ async function smokeTest() {
   const ok = report.rootChildren > 0 && report.assetStatus === 200 && report.apiStatus === 400
     && report.unauthorizedStatus === 403 && report.nodeAccess === 'undefined' && report.isolated
     && report.settingsSaveStatus === 200 && (!report.bootVideo || !report.bootVideo.error)
-    && report.saveControlsRestored && report.updaterMenu && report.nativeFolderSaved && report.downloadRequests === 0;
+    && report.saveControlsRestored && report.updaterMenu && report.nativeFolderSaved && report.downloadRequests === 0 && report.systemBrowserAuth;
   app.exit(ok ? 0 : 1);
 }
 
@@ -201,6 +193,10 @@ async function start() {
     return result.canceled ? null : result.filePaths[0] || null;
   }});
   registerBackupIPC({ipcMain, getWindow: () => mainWindow, origin: ORIGIN, service: backupService});
+  googleAuth = createGoogleAuthService({openExternal: url => shell.openExternal(url), assetDirectory: path.join(__dirname, 'google-auth')});
+  registerGoogleAuthIPC({ipcMain, getWindow: () => mainWindow, origin: ORIGIN, service: googleAuth});
+  mainWindow.on('closed', () => googleAuth.cancel());
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) googleAuth.cancel(); });
   desktopUpdater = createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow: () => mainWindow});
   makeMenu();
   mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.maximize(); mainWindow.show(); } });
@@ -219,7 +215,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; googleAuth?.cancel(); server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });
