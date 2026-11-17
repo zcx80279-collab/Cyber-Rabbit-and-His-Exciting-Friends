@@ -1,4 +1,5 @@
 name: Android APK release
+# Builds the signed mobile app from the current main branch.
 
 on:
   push:
