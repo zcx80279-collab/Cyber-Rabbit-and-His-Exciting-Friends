@@ -58,18 +58,12 @@ import {
   Folder,
 } from 'lucide-react';
 import {
-  CarrotSliderThumb,
-  NeonCarrotControlIcon,
-  NeonSproutControlIcon,
-} from './components/CyberFrameArt';
-import {
   NeonBunnyHudCenter,
   NeonMiniBunnyCorner,
   NeonEcgWaveform,
   NeonSakuraFlower,
 } from './components/CyberDashboardHud';
 import { FolderLinkCollectionView } from './components/FolderLinkCollectionView';
-import { FolderEmptySlateView } from './components/FolderEmptySlateView';
 import { FolderPhotoAlbumView } from './components/FolderPhotoAlbumView';
 import { FolderMediaDashboardView } from './components/FolderMediaDashboardView';
 import { FolderWindowModal } from './components/FolderWindowModal';
