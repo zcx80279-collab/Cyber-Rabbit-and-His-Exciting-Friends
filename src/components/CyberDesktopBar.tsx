@@ -1,12 +1,14 @@
 import React, { memo, useEffect, useState } from 'react';
 import { useWindowManager } from '../context/WindowManagerContext';
-import { OSIcon, OSIconKind } from './OSIconV4';
+import { getFolderIconKind, OSIcon, OSIconKind } from './OSIconV4';
+import type { FolderType } from '../utils/idbStorage';
 import { NeonSakuraFlower } from './CyberDashboardHud';
 
 export interface StartMenuEntry { id: string; label: string; description?: string; icon: OSIconKind; onOpen: () => void; }
 interface CyberDesktopBarProps {
   menuOpen: boolean; onMenuOpenChange: (open: boolean) => void;
   menuRef: React.RefObject<HTMLDivElement | null>; entries: StartMenuEntry[];
+  folders?: Array<{ id: string; name: string; type: FolderType }>;
   onPlaySound?: (frequency?:number, duration?:number) => void;
 }
 const DesktopClock = memo(function DesktopClock() {
@@ -18,17 +20,33 @@ const DesktopClock = memo(function DesktopClock() {
   return <time className="desktop-tray-clock" dateTime={date.toISOString()}>{date.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})}</time>;
 });
 function ChromeOutline({bar=false}: {bar?:boolean}) {
-  return <svg className="desktop-chrome-outline" viewBox={bar?'0 0 1400 54':'0 0 340 420'} preserveAspectRatio="none" fill="none" aria-hidden="true">
-    <path d={bar?'M19 2H1381L1398 19V36L1381 52H19L2 36V19Z':'M20 2H308L338 31V389L309 418H24L2 394V23Z'} stroke="#eab2f5" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>
-    <path d={bar?'M22 7H1378L1393 21V33L1378 47H22L7 33V21Z':'M23 8H305L332 34V386L306 412H27L8 391V26Z'} stroke="#ab6ec4" strokeWidth=".8" vectorEffect="non-scaling-stroke"/>
-    <path d={bar?'M31 3H155M1200 51H1366':'M25 3H143M337 84V161M2 254V334M210 418H303'} stroke="#ffcaff" strokeWidth="3" vectorEffect="non-scaling-stroke"/>
+  if (bar) {
+    return <div className="desktop-taskbar-chrome" aria-hidden="true"><i className="desktop-taskbar-accent-top"/><i className="desktop-taskbar-accent-bottom"/></div>;
+  }
+  return <svg className="desktop-chrome-outline" viewBox="0 0 340 420" preserveAspectRatio="none" fill="none" aria-hidden="true">
+    <path d="M20 2H308L338 31V389L309 418H24L2 394V23Z" stroke="#eab2f5" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>
+    <path d="M23 8H305L332 34V386L306 412H27L8 391V26Z" stroke="#ab6ec4" strokeWidth=".8" vectorEffect="non-scaling-stroke"/>
+    <path d="M25 3H143M337 84V161M2 254V334M210 418H303" stroke="#ffcaff" strokeWidth="3" vectorEffect="non-scaling-stroke"/>
   </svg>;
 }
-export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenuOpenChange,menuRef,entries,onPlaySound}) => {
-  const {windows,isWindowFocused,toggleWindow}=useWindowManager();
-  const tabs: Array<{id:string;name:string;icon:OSIconKind}> = [];
-  if(windows.main_os.isOpen)tabs.push({id:'main_os',name:'사이버토끼OS',icon:'main'});
-  if(windows.settings.isOpen)tabs.push({id:'settings',name:'환경설정',icon:'settings'});
+export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenuOpenChange,menuRef,entries,folders,onPlaySound}) => {
+  const {windows,openWindows,isWindowFocused,toggleWindow}=useWindowManager();
+  const resolveTabMeta = (id: string): {id:string;name:string;icon:OSIconKind} => {
+    if (id === 'main_os') return {id, name: '사이버토끼OS', icon: 'main'};
+    if (id === 'settings') return {id, name: '환경설정', icon: 'settings'};
+    if (id === 'convenience') return {id, name: '편의성', icon: 'convenience'};
+    if (id === 'creative_ai') return {id, name: '창작 AI', icon: 'creative_ai'};
+    if (id === 'image_viewer') return {id, name: '사진첩', icon: 'gallery'};
+    if (id === 'lore_archive') return {id, name: '자캐 설정집', icon: 'lorebook'};
+    const matched = folders?.find(f => f.id === id);
+    if (matched) return {id, name: matched.name, icon: getFolderIconKind(matched)};
+    return {id, name: windows[id]?.title || id, icon: 'subboard'};
+  };
+  const openIds = Array.from(new Set([
+    ...openWindows.filter(id => windows[id]?.isOpen),
+    ...Object.keys(windows).filter(id => windows[id]?.isOpen),
+  ]));
+  const tabs = openIds.map(resolveTabMeta);
   return <>
     {menuOpen&&<div ref={menuRef} className="cyber-start-menu" role="navigation" aria-label="시작 메뉴">
       <ChromeOutline/>

@@ -24,10 +24,10 @@
 .cai-brand > svg { width: 41px; height: 44px; color: #edbaff; filter: drop-shadow(0 0 4px #b955e9); }
 .cai-brand strong { display: block; font-size: 18px; line-height: 1.25; letter-spacing: .09em; }
 .cai-brand small { display: block; color: #ddbaef; font-size: 10px; letter-spacing: .19em; }
-.cai-window-controls { display: flex; align-items: center; gap: 8px; position: relative; z-index: 48; }
-.cai-window-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; background: transparent; color: #e6b3f7; border: 1px solid transparent; width: 36px; height: 36px; border-radius: 5px; }
-.cai-window-controls button:hover, .cai-window-controls button[aria-pressed=true] { background: #68378366; border-color: #b983d4; }
-.cai-window-controls button:last-child:hover { background: #98335880; }
+.cai-window-controls { display: flex; align-items: center; gap: 5px; position: relative; z-index: 48; }
+.cai-window-controls button:not(.cyber-window-control) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; background: transparent; color: #e6b3f7; border: 1px solid transparent; width: 36px; height: 36px; border-radius: 5px; }
+.cai-window-controls button:not(.cyber-window-control):hover, .cai-window-controls button:not(.cyber-window-control)[aria-pressed=true] { background: #68378366; border-color: #b983d4; }
+.cai-window-controls button:not(.cyber-window-control):last-child:hover { background: #98335880; }
 .cai-frame { position: relative; border: 1px solid #c88ae8; border-radius: 16px 4px 16px 4px; background-color: #150d23; box-shadow: inset 0 0 16px #7f379332, 0 0 5px #be74ee66; }
 .cai-frame::before, .cai-section::before { content: ''; position: absolute; left: 17px; top: -2px; width: 60px; height: 3px; transform: skewX(-38deg); background: #d995f9; box-shadow: 0 0 7px #da80ff; pointer-events: none; }
 .cai-frame::after { content: ''; position: absolute; bottom: -2px; right: 22px; width: 80px; height: 3px; transform: skewX(-40deg); background: #cb8ae9; box-shadow: 0 0 7px #ae52e8; pointer-events: none; }
@@ -146,7 +146,7 @@
 .cai-entity h3 { font-size: 21px; }
 .cai-entity h4 { color: #e0aaf9; margin-top: 18px; margin-bottom: 7px; }
 .cai-entity .cai-actions { margin-top: 22px; }
-.cai-art { position: relative; overflow: hidden; pointer-events: none; user-select: none; flex-shrink: 0; mask-image: linear-gradient(transparent,#000 12% 90%,transparent); }
+.cai-art { position: relative; overflow: hidden; pointer-events: none; user-select: none; flex-shrink: 0; mask-image: linear-gradient(transparent,#000 12% 90%,transparent); mix-blend-mode: screen; }
 .cai-art img { position: absolute; height: auto; max-width: none; }
 .cai-art-rabbit {
   position: relative;
@@ -401,4 +401,3 @@
 @media (prefers-reduced-motion: reduce) { .cai-spin { animation: none; } .cai-button { transition: none; } }
 /* Keep feedback local to this window; the OS has a separate click animation. */
 .creative-ai-window button:active { animation: none; }
-.cai-art { mix-blend-mode: screen; }

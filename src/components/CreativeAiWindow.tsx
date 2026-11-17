@@ -3,6 +3,7 @@ import { BookOpen, Check, Copy, Dice5, Download, FileText, FolderOpen, Orbit, Re
 import { useWindowManager, createDefaultFolderWindowState } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
+import { CyberWindowControls } from './CyberWindowFrame';
 import { GEMINI_MODELS, geminiRequest } from '../utils/geminiClient';
 import { collectArchiveSources, approveEntity, AiEntity } from '../utils/archiveAiData';
 import { STORY_REVIEW_OPTIONS, SETTING_REVIEW_OPTIONS, normalizeCreativeReview, isSettingIssue, CreativeReviewResult } from '../utils/creativeAiReview';
@@ -85,7 +86,7 @@ function ReviewItems({ items }: { items: CreativeReviewResult['items'] }) {
 
 export function CreativeAiWindow() {
   const windowRef = useRef<HTMLDivElement | null>(null);
-  const { windows, closeWindow, minimizeWindow, toggleMaximizeWindow, togglePinWindow, bringToFront } = useWindowManager();
+  const { windows, closeWindow, bringToFront } = useWindowManager();
   const windowState = windows[CREATIVE_AI_WINDOW_ID] || createDefaultFolderWindowState(CREATIVE_AI_WINDOW_ID, '창작 AI');
   const { isDragging, titleBarProps, windowStyle } = useDraggableWindow(CREATIVE_AI_WINDOW_ID, windowRef);
   const { resizeHandles, isResizing } = useResizableWindow(CREATIVE_AI_WINDOW_ID, windowRef, { width: 360, height: 480 });
@@ -402,13 +403,22 @@ export function CreativeAiWindow() {
   const entityText = creation.entity ? [creation.entity.name, creation.entity.description, creation.entity.role, creation.entity.personality, creation.entity.rules, creation.entity.conflictNotes].filter(Boolean).join('\n\n') : '';
   const primary = (label: string, Icon = Sparkles) => <button type="button" className="cai-button cai-primary" disabled={!!busy} onClick={request}><Icon size={23}/>{label}</button>;
   return <div ref={windowRef} data-window-id={CREATIVE_AI_WINDOW_ID} className={`creative-ai-window ${windowState.isMinimized ? 'cai-minimized' : ''} ${isDragging || isResizing ? 'cai-moving' : ''}`} onPointerDown={() => bringToFront(CREATIVE_AI_WINDOW_ID)}
-    style={{ ...windowStyle, width: windowState.isMaximized ? undefined : windowState.size.width, height: windowState.isMaximized ? undefined : windowState.size.height, maxWidth: 'calc(100vw - 12px)', maxHeight: 'calc(100dvh - 60px)' }}>
+    style={{
+      ...windowStyle,
+      ...(windowState.isMaximized
+        ? { left: 6, top: 6, right: 6, bottom: 'calc(56px + env(safe-area-inset-bottom, 0px))', width: 'auto', height: 'auto', maxWidth: 'none', maxHeight: 'none' }
+        : { width: windowState.size.width, height: windowState.size.height, maxWidth: 'calc(100vw - 12px)', maxHeight: 'calc(100dvh - 60px)' }),
+    }}>
     <div className="cai-shell">
       <header {...titleBarProps} className={`cai-titlebar ${titleBarProps.className || ''}`}>
         <div className="cai-brand"><BunnyMark/><div><strong>CYBER RABBIT OS</strong><small>CREATIVE AI SYSTEM</small></div></div>
-        <div className="cai-window-controls" data-no-drag="true" onPointerDown={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()}>
-          <button type="button" aria-label="창작 AI 닫기" title="창 닫기" disabled={!!busy} onClick={() => dirty ? setDialog('close') : closeWindow(CREATIVE_AI_WINDOW_ID)}><X size={25}/></button>
-        </div>
+        <CyberWindowControls
+          windowId={CREATIVE_AI_WINDOW_ID}
+          windowLabel="창작 AI"
+          closeDisabled={!!busy}
+          onClose={() => dirty ? setDialog('close') : closeWindow(CREATIVE_AI_WINDOW_ID)}
+          className="cai-window-controls"
+        />
       </header>
       <div className="cai-hero cai-frame">
         <Wand2 className="cai-wand"/>

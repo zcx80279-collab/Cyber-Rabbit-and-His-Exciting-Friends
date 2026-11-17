@@ -1,12 +1,11 @@
 import {WindowContentBoundary} from './WindowContentBoundary';
 import {logActivity} from './DesktopTools';
-import { CYBER_FRAMES, getFolderFrame, cyberFrameStyle, CyberFrameMark, CyberFrameOrnaments, CyberFrameFooter } from './CyberWindowFrame';
+import { CYBER_FRAMES, getFolderFrame, cyberFrameStyle, CyberFrameMark, CyberFrameOrnaments, CyberFrameFooter, CyberWindowControls } from './CyberWindowFrame';
 import React, { useRef, useState, useEffect } from 'react';
 import {
   FileText,
   Pencil,
   Settings,
-  X,
 } from 'lucide-react';
 import {
   useWindowManager,
@@ -183,10 +182,24 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
       }}
       style={{
         ...windowStyle,
-        width: windowState.isMaximized ? undefined : `${windowState.size.width}px`,
-        height: windowState.isMaximized ? undefined : `${windowState.size.height}px`,
-        maxWidth: 'calc(100vw - 12px)',
-        maxHeight: 'calc(100dvh - 60px)',
+        ...(windowState.isMaximized
+          ? {
+              position: 'fixed',
+              left: 6,
+              top: 6,
+              right: 6,
+              bottom: 'calc(56px + env(safe-area-inset-bottom, 0px))',
+              width: 'auto',
+              height: 'auto',
+              maxWidth: 'none',
+              maxHeight: 'none',
+            }
+          : {
+              width: `${windowState.size.width}px`,
+              height: `${windowState.size.height}px`,
+              maxWidth: 'calc(100vw - 12px)',
+              maxHeight: 'calc(100dvh - 60px)',
+            }),
         resize: 'none',
         overflow: 'visible',
       }}
@@ -196,13 +209,9 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
         windowState.isMinimized
           ? 'opacity-0 scale-95 pointer-events-none hidden'
           : 'opacity-100 scale-100'
-      } inset-2 sm:inset-4 bottom-16`}
+      } ${windowState.isMaximized ? '' : 'inset-2 sm:inset-4 bottom-16'}`}
     >
-      <div
-        className={`relative w-full h-full flex flex-col ${
-          windowState.isMaximized ? 'h-[calc(100dvh-5.5rem)]' : 'h-full'
-        }`}
-      >
+      <div className="relative w-full h-full flex flex-col">
         <div
           style={cyberFrameStyle(frameKind)}
           data-focused={isFocused}
@@ -239,24 +248,17 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div
-                    className="cyber-window-controls relative z-[48] flex items-center gap-1.5 shrink-0"
-                    data-no-drag="true"
-                    onPointerDown={e => e.stopPropagation()}
-                    onMouseDown={e => e.stopPropagation()}
-                    onTouchStart={e => e.stopPropagation()}
-                    onDoubleClick={e => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={e => { e.stopPropagation(); if (frameKind === 'profile' || frameKind === 'archive') window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'profile' })); closeWindow(windowId); }}
-                      title="닫기 (✕)"
-                      aria-label={`${folder.name} 창 닫기`}
-                      className="cyber-window-control cyber-window-close"
-                    >
-                      <X size={17} />
-                    </button>
-                  </div>
+                  <CyberWindowControls
+                    windowId={windowId}
+                    windowLabel={folder.name}
+                    onPlaySound={onPlaySound}
+                    onClose={() => {
+                      if (frameKind === 'profile' || frameKind === 'archive') {
+                        window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'profile' }));
+                      }
+                      closeWindow(windowId);
+                    }}
+                  />
                 </>
               ) : (
                 <>
@@ -275,11 +277,17 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="cyber-window-controls relative z-[48] flex items-center gap-1.5 shrink-0" data-no-drag="true"
-                    onPointerDown={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
-                    <button type="button" onClick={e => { e.stopPropagation(); if (frameKind === 'profile' || frameKind === 'archive') window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'profile' })); closeWindow(windowId); }}
-                      title="닫기 (✕)" aria-label={`${folder.name} 창 닫기`} className="cyber-window-control cyber-window-close"><X size={17} /></button>
-                  </div>
+                  <CyberWindowControls
+                    windowId={windowId}
+                    windowLabel={folder.name}
+                    onPlaySound={onPlaySound}
+                    onClose={() => {
+                      if (frameKind === 'profile' || frameKind === 'archive') {
+                        window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'profile' }));
+                      }
+                      closeWindow(windowId);
+                    }}
+                  />
                 </>
               )}
             </div>

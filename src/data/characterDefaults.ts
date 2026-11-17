@@ -8,7 +8,6 @@ export type LoreSubTab =
   | 'UNCLASSIFIED';
 
 export const DEFAULT_SIRIANA_PROFILE = {
-// ... existing constants ... (I'll keep the full content for consistency in replacement)
   name: 'SIRIANA (시리아나)',
   status: '활성',
   classRole: 'RUNNER / TECHWEAR',

@@ -22,6 +22,7 @@ import { useResizableWindow } from '../hooks/useResizableWindow';
 import { useImageGallery, GalleryFilterType } from '../context/ImageGalleryContext';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
+import { CyberWindowControls } from './CyberWindowFrame';
 import { PhotoCategory, PHOTO_CATEGORY_LABELS } from '../utils/aiImageClassifier';
 
 interface MechanicalImageViewerModalProps {
@@ -70,11 +71,6 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
 
   const {
     windows,
-    closeWindow,
-    minimizeWindow,
-    toggleMaximizeWindow,
-    togglePinWindow,
-    toggleAspectRatioLock,
     bringToFront,
     isWindowFocused,
   } = useWindowManager();
@@ -108,12 +104,26 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
   );
 
   // 통합 윈도우 스타일 (드래그 + 리사이즈 + 크기 적용)
-  const windowStyle = {
+  const windowStyle: React.CSSProperties = {
     ...dragWindowStyle,
-    width: windowState.isMaximized ? undefined : windowState.size.width,
-    height: windowState.isMaximized ? undefined : windowState.size.height,
-    maxWidth: 'calc(100vw - 12px)',
-    maxHeight: 'calc(100dvh - 60px)',
+    ...(windowState.isMaximized
+      ? {
+          position: 'fixed',
+          left: 6,
+          top: 6,
+          right: 6,
+          bottom: 'calc(56px + env(safe-area-inset-bottom, 0px))',
+          width: 'auto',
+          height: 'auto',
+          maxWidth: 'none',
+          maxHeight: 'none',
+        }
+      : {
+          width: windowState.size.width,
+          height: windowState.size.height,
+          maxWidth: 'calc(100vw - 12px)',
+          maxHeight: 'calc(100dvh - 60px)',
+        }),
   };
 
   // 카테고리별 개수 집계
@@ -221,14 +231,14 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
           : 'opacity-0 scale-95 pointer-events-none hidden'
       } ${
         windowState.isMaximized
-          ? 'inset-2 sm:inset-4 bottom-14'
+          ? ''
           : !dragWindowStyle.left && !dragWindowStyle.top
           ? 'top-4 sm:top-6 left-1.5 right-1.5 sm:left-3 sm:right-3 md:left-3 md:right-3 lg:left-4 lg:right-4 w-full max-w-[calc(100vw-12px)] sm:max-w-7xl mx-auto'
           : 'max-w-[calc(100vw-12px)]'
       }`}
     >
       {/* 윈도우 리사이즈 핸들 (Aspect Ratio Lock 지원) */}
-      {!windowState.isPinned && (
+      {!windowState.isPinned && !windowState.isMaximized && (
         <div {...resizeHandleProps} />
       )}
       {/* Hidden inputs for folder and file selection */}
@@ -253,7 +263,7 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
       <div
         id="imageViewerModalContainer"
         className={`relative w-full h-full flex flex-col transition-all duration-200 ${
-          windowState.isMaximized ? 'h-[calc(100dvh-5.5rem)]' : 'max-h-[calc(100dvh-64px)]'
+          windowState.isMaximized ? 'h-full' : 'max-h-[calc(100dvh-64px)]'
         }`}
       >
         {/* 외부 네온 테두리 & 메카닉 베벨 레이어 */}
@@ -331,24 +341,8 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
                 </div>
               </div>
 
-              {/* 우측: 창 닫기 버튼 */}
-              <div className="flex items-center space-x-1.5 shrink-0" data-no-drag="true">
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeWindow('image_viewer');
-                    playBlip(280, 0.1);
-                  }}
-                  title="닫기 (✕)"
-                  aria-label="사진첩 창 닫기"
-                  className="w-7 h-6 bg-red-950/60 hover:bg-red-700/80 border border-red-500/50 rounded flex items-center justify-center text-red-300 hover:text-white transition-colors cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              {/* 우측: 창 제어 버튼 3종 세트 (최소화 / 최대화·복원 / 닫기) */}
+              <CyberWindowControls windowId="image_viewer" windowLabel="사진첩" onPlaySound={playBlip} />
             </div>
 
             {/* [2] 서브 컨트롤바: 상단 탭 필터 ([전체] | [캐릭터] | [배경] | [스크린샷] | [일러스트] | [미분류]) + [AI 자동 스캔] + 로더 */}

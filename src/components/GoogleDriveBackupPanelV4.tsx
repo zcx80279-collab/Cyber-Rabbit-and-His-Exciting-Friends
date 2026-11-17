@@ -349,13 +349,15 @@ export function GoogleDriveBackupPanel({
     }
     try {
       const result = await googleSignIn();
-      if (result) {
-        setUser(result.user);
-        setToken(result.accessToken);
-        setNeedsAuth(false);
-        report(`Google Drive 연동 완료 (${result.user.email || result.user.displayName || '계정 연결됨'})`);
-        await refreshDriveFiles(result.accessToken);
+      if (!result) {
+        report('Google 로그인 창이 닫혀 연동을 취소했습니다.');
+        return;
       }
+      setUser(result.user);
+      setToken(result.accessToken);
+      setNeedsAuth(false);
+      report(`Google Drive 연동 완료 (${result.user.email || result.user.displayName || '계정 연결됨'})`);
+      await refreshDriveFiles(result.accessToken);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       report(`Google 로그인 실패: ${msg}`);

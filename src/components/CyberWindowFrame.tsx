@@ -1,4 +1,6 @@
 import React, { memo, useState, useEffect, useRef } from 'react';
+import { Minus, Square, X } from 'lucide-react';
+import { useWindowManager } from '../context/WindowManagerContext';
 import { OSIcon, OSIconKind } from './OSIconV4';
 import type { FolderType } from '../utils/idbStorage';
 
@@ -135,3 +137,85 @@ export const CyberFrameFooter = memo(function CyberFrameFooter({ kind }: { kind:
     </div>
   );
 });
+
+interface CyberWindowControlsProps {
+  windowId: string;
+  windowLabel: string;
+  onClose?: () => void;
+  onPlaySound?: (freq: number, duration?: number) => void;
+  closeDisabled?: boolean;
+  className?: string;
+}
+
+export const CyberWindowControls: React.FC<CyberWindowControlsProps> = ({
+  windowId,
+  windowLabel,
+  onClose,
+  onPlaySound,
+  closeDisabled = false,
+  className = '',
+}) => {
+  const { windows, minimizeWindow, toggleMaximizeWindow, closeWindow } = useWindowManager();
+  const isMaximized = Boolean(windows[windowId]?.isMaximized);
+
+  return (
+    <div
+      className={`cyber-window-controls cyber-window-controls-group ${className}`.trim()}
+      data-no-drag="true"
+      onPointerDown={e => e.stopPropagation()}
+      onMouseDown={e => e.stopPropagation()}
+      onTouchStart={e => e.stopPropagation()}
+      onDoubleClick={e => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={e => {
+          e.stopPropagation();
+          minimizeWindow(windowId);
+          onPlaySound?.(360, 0.06);
+        }}
+        title="최소화 (—)"
+        aria-label={`${windowLabel} 창 최소화`}
+        className="cyber-window-control cyber-window-minimize"
+      >
+        <Minus size={15} strokeWidth={2.3} />
+      </button>
+      <button
+        type="button"
+        onClick={e => {
+          e.stopPropagation();
+          toggleMaximizeWindow(windowId);
+          onPlaySound?.(isMaximized ? 440 : 640, 0.07);
+        }}
+        title={isMaximized ? '원래 크기로 복원' : '최대화 (□)'}
+        aria-label={isMaximized ? `${windowLabel} 원래 크기로 복원` : `${windowLabel} 창 최대화`}
+        aria-pressed={isMaximized}
+        className="cyber-window-control cyber-window-maximize"
+      >
+        {isMaximized ? (
+          <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="4.5" width="7.5" height="7.5" rx="1" />
+            <path d="M4.5 4.5V2.5C4.5 2.22 4.72 2 5 2H11.5C11.78 2 12 2.22 12 2.5V9C12 9.28 11.78 9.5 11.5 9.5H9.5" />
+          </svg>
+        ) : (
+          <Square size={13} strokeWidth={2.2} />
+        )}
+      </button>
+      <button
+        type="button"
+        disabled={closeDisabled}
+        onClick={e => {
+          e.stopPropagation();
+          if (onClose) onClose();
+          else closeWindow(windowId);
+          onPlaySound?.(280, 0.08);
+        }}
+        title="닫기 (✕)"
+        aria-label={`${windowLabel} 창 닫기`}
+        className="cyber-window-control cyber-window-close"
+      >
+        <X size={16} strokeWidth={2.2} />
+      </button>
+    </div>
+  );
+};
