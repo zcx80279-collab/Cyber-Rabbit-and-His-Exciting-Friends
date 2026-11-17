@@ -1,14 +1,17 @@
 import {build} from 'esbuild';
 import sharp from 'sharp';
-import {mkdir, cp, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assets = path.join(root, 'android/app/src/main/assets/google-auth');
 await mkdir(assets, {recursive: true});
 await build({entryPoints: [path.join(root, 'src/desktopGoogleAuth.ts')], outfile: path.join(assets, 'client.js'),
-  bundle: true, platform: 'browser', format: 'iife', target: 'chrome100', minify: true});
-for (const name of ['index.html', 'style.css']) await cp(path.join(root, 'desktop/google-auth', name), path.join(assets, name));
+  bundle: true, platform: 'browser', format: 'iife', target: 'chrome100', minify: true,
+  plugins: [{name: 'mobile-login-wording', setup(builder) {
+    builder.onLoad({filter: /desktopGoogleAuth\.ts$/}, async args => ({contents: (await readFile(args.path, 'utf8')).replaceAll('PC앱', '앱'), loader: 'ts'}));
+  }}]});
+for (const name of ['index.html', 'style.css']) await writeFile(path.join(assets, name), (await readFile(path.join(root, 'desktop/google-auth', name), 'utf8')).replaceAll('PC앱', '앱'));
 // Use the app's existing rabbit artwork for native launcher and splash assets.
 const res = path.join(root, 'android/app/src/main/res');
 const logo = path.join(root, 'public/os-icons/main.webp');

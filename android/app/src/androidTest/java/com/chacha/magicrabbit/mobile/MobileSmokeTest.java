@@ -55,7 +55,7 @@ public class MobileSmokeTest {
                 plugin.get().writeBackup(folder, "siriana_main.json", "{\"version\":1}");
                 plugin.get().writeBackup(folder, "siriana_main.json", "{\"version\":2}");
                 assertEquals("{\"version\":2}", new String(java.nio.file.Files.readAllBytes(new File(directory.get(), "siriana_main.json").toPath()), StandardCharsets.UTF_8));
-                try { plugin.get().writeBackup(folder, "siriana_main.json", "not JSON"); fail("Invalid backup accepted"); } catch (org.json.JSONException expected) {}
+                try { plugin.get().writeBackup(folder, "siriana_main.json", "not JSON"); fail("Invalid backup accepted"); } catch (Exception expected) {}
                 try { plugin.get().writeBackup(folder, "../other.json", "{}"); fail("Unsafe name accepted"); } catch (IOException expected) {}
                 assertEquals(1, directory.get().list().length);
             } finally { for (File file : directory.get().listFiles()) file.delete(); directory.get().delete(); }

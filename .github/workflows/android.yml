@@ -46,9 +46,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: '8.14.3'
+          cache-read-only: false
       - run: npm ci --no-audit --no-fund
       - run: npm test && npm run lint
       - run: npm run android:prepare
+      - name: Compile Android app and tests
+        run: gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

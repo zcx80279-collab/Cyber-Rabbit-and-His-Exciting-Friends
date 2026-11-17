@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
 public class RabbitNativePlugin extends Plugin {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private GoogleBrowserLogin login;
-    private boolean pickingFolder, exporting;
+    private volatile boolean pickingFolder, exporting;
     private SharedPreferences preferences() { return getContext().getSharedPreferences("rabbit-backup", 0); }
     private void trusted(PluginCall call, Runnable task) {
         getActivity().runOnUiThread(() -> {
@@ -113,7 +113,7 @@ public class RabbitNativePlugin extends Plugin {
             DocumentFile folder = DocumentFile.fromTreeUri(getContext(), uri);
             if (folder == null || !folder.canWrite()) throw new IOException();
             String oldUri = preferences().getString("uri", "");
-            preferences().edit().putString("uri", uri.toString()).putString("id", UUID.randomUUID().toString()).commit();
+            if (!preferences().edit().putString("uri", uri.toString()).putString("id", UUID.randomUUID().toString()).commit()) throw new IOException();
             if (!oldUri.isEmpty() && !oldUri.equals(uri.toString())) {
                 try { getContext().getContentResolver().releasePersistableUriPermission(Uri.parse(oldUri), Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception ignored) {}
             }
@@ -123,7 +123,12 @@ public class RabbitNativePlugin extends Plugin {
     // Stage a complete new file before moving the previous backup. Roll it back if replacement fails.
     void writeBackup(DocumentFile folder, String name, String content) throws Exception {
         if (!managed(name) || content.length() > 256 * 1024 * 1024) throw new IOException("올바른 앱 백업 파일을 선택해 주세요.");
-        new JSONObject(content);
+        try (android.util.JsonReader reader = new android.util.JsonReader(new StringReader(content))) {
+            reader.beginObject();
+            while (reader.hasNext()) { reader.nextName(); reader.skipValue(); }
+            reader.endObject();
+            if (reader.peek() != android.util.JsonToken.END_DOCUMENT) throw new IOException("올바른 JSON 백업이 아닙니다.");
+        }
         DocumentFile previous = folder.findFile(name);
         if (previous != null && !previous.isFile()) throw new IOException("같은 이름의 폴더가 있습니다.");
         DocumentFile temporary = folder.createFile("application/json", "siriana_pending_" + UUID.randomUUID() + ".tmp");
@@ -156,19 +161,40 @@ public class RabbitNativePlugin extends Plugin {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(call.getString("mime", "application/json")).putExtra(Intent.EXTRA_TITLE, name);
         exporting = true;
-        try { startActivityForResult(call, intent, "exportSelected"); }
-        catch (Exception error) { exporting = false; call.reject("파일 저장 창을 열지 못했습니다."); }
+        io.execute(() -> {
+            File temporary = null;
+            try {
+                temporary = File.createTempFile("rabbit-export-", ".tmp", getContext().getCacheDir());
+                try (OutputStream output = new FileOutputStream(temporary)) { output.write(Base64.decode(call.getString("content", ""), Base64.DEFAULT)); }
+                // Activity result state must not contain a large base64 backup Bundle.
+                call.getData().remove("content"); call.getData().put("exportId", temporary.getName());
+                getActivity().runOnUiThread(() -> {
+                    try { startActivityForResult(call, intent, "exportSelected"); }
+                    catch (Exception error) { exporting = false; exportCache(call).delete(); call.reject("파일 저장 창을 열지 못했습니다."); }
+                });
+            } catch (Exception error) {
+                exporting = false; if (temporary != null) temporary.delete(); call.reject("내보낼 파일을 준비하지 못했습니다.");
+            }
+        });
     }); }
+    private File exportCache(PluginCall call) {
+        String id = call.getString("exportId", "");
+        if (!id.matches("rabbit-export-[0-9-]+\\.tmp")) throw new IllegalArgumentException("Invalid export capability");
+        return new File(getContext().getCacheDir(), id);
+    }
     @ActivityCallback private void exportSelected(PluginCall call, ActivityResult result) {
         exporting = false;
         if (call == null) return;
-        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) { call.resolve(); return; }
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) { exportCache(call).delete(); call.resolve(); return; }
         Uri target = result.getData().getData();
         io.execute(() -> {
-            try (OutputStream output = getContext().getContentResolver().openOutputStream(target, "wt")) {
+            File temporary = exportCache(call);
+            try (InputStream input = new FileInputStream(temporary); OutputStream output = getContext().getContentResolver().openOutputStream(target, "wt")) {
                 if (output == null) throw new IOException();
-                output.write(Base64.decode(call.getString("content", ""), Base64.DEFAULT)); output.flush(); call.resolve();
+                byte[] buffer = new byte[65536]; int count; while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.flush(); call.resolve();
             } catch (Exception error) { call.reject("파일 내보내기에 실패했습니다."); }
+            finally { temporary.delete(); }
         });
     }
     @PluginMethod public void googleSignIn(PluginCall call) { trusted(call, () -> {
