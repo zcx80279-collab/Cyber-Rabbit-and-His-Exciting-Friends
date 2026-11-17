@@ -92,3 +92,5 @@ jobs:
           fi
           gh release upload "$tag" release-android/* --clobber
           gh release edit "$tag" --draft=false --latest=false
+
+          # run
