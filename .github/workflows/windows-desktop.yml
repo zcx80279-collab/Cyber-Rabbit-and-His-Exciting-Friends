@@ -8,6 +8,7 @@ on:
       - 'server/**'
       - 'public/**'
       - 'desktop/**'
+      - 'tests/**'
       - 'server.ts'
       - 'package.json'
       - 'package-lock.json'

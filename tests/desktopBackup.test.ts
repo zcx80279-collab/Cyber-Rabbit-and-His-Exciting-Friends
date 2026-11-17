@@ -86,7 +86,7 @@ test('failed atomic replacement keeps the previous backup and cleans only its ow
     let fail = true;
     const service = createBackupService({...f, chooseDirectory: async () => f.folder, fsImpl: {...fs,
       rename: async (from: string, to: string) => {
-        if (to === filename && fail) throw Object.assign(new Error('simulated disk failure'), {code: 'EIO'});
+        if (path.basename(to) === 'siriana_main.json' && fail) throw Object.assign(new Error('simulated disk failure'), {code: 'EIO'});
         return fs.rename(from, to);
       },
     }});
