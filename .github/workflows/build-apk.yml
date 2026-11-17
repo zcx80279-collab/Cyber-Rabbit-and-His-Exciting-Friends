@@ -27,9 +27,10 @@ jobs:
 
     - name: Install dependencies and sync Capacitor
       run: |
-        npm install
-        npx cap sync android
-
+          npm install
+          npm run build
+          npx cap sync android
+    
     - name: Build Debug APK
       working-directory: android
       run: |
