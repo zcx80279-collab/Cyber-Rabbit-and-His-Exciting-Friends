@@ -1,0 +1,75 @@
+name: Android APK release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'mobile/**'
+      - 'android/**'
+      - 'desktop/google-auth/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'capacitor.config.ts'
+      - 'firebase-applet-config.json'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-private-release
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ANDROID_VERSION_CODE: ${{ github.run_number }}
+      ANDROID_VERSION_NAME: 1.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.14.3'
+          cache-read-only: false
+      - name: Install reconciled web and Android dependencies
+        run: npm install --no-audit --no-fund
+      - run: npm test && npm run lint
+      - run: npm run android:prepare
+      - name: Compile Android app and tests
+        run: gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Load private Android signing identity
+        run: node mobile/ci-signing.mjs
+      - name: Build signed APK
+        run: |
+          gradle -p android :app:assembleRelease --stacktrace
+          mkdir -p release-android
+          cp android/app/build/outputs/apk/release/app-release.apk "release-android/CyberRabbitOS-Android-$ANDROID_VERSION_NAME.apk"
+          sha256sum "release-android/CyberRabbitOS-Android-$ANDROID_VERSION_NAME.apk" > release-android/SHA256SUMS.txt
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose "release-android/CyberRabbitOS-Android-$ANDROID_VERSION_NAME.apk"
+      - name: Publish APK
+        run: |
+          tag="android-v$ANDROID_VERSION_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Cyber Rabbit OS Android $ANDROID_VERSION_NAME" --notes "Android APK. Google Drive mobile sign-in and Cyber Rabbit launcher icon included." --draft
+          fi
+          gh release upload "$tag" release-android/* --clobber
+          gh release edit "$tag" --draft=false --latest=false

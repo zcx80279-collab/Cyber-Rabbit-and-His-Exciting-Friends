@@ -53,6 +53,10 @@ captures/
 .idea/navEditor.xml
 
 # Keystore files
+*.p12
+*.jks
+*.keystore
+signing.json
 # Uncomment the following lines if you do not want to check your keystore files in.
 #*.jks
 #*.keystore
@@ -94,6 +98,8 @@ capacitor-cordova-android-plugins
 
 # Copied web assets
 app/src/main/assets/public
+app/src/main/assets/google-auth
+app/src/main/res/**/*.png
 
 # Generated Config files
 app/src/main/assets/capacitor.config.json
