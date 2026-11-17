@@ -71,8 +71,15 @@ public class MobileSmokeTest {
             socket.setSoTimeout(10000); byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             String headers = method + " " + target.getPath() + " HTTP/1.1\r\nHost: localhost:" + target.getPort() + "\r\nOrigin: " + origin + "\r\nContent-Type: application/json\r\nContent-Length: " + bytes.length + "\r\n\r\n";
             socket.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII)); socket.getOutputStream().write(bytes); socket.getOutputStream().flush();
-            ByteArrayOutputStream response = new ByteArrayOutputStream(); byte[] buffer = new byte[8192]; int n;
-            while ((n = socket.getInputStream().read(buffer)) != -1) response.write(buffer, 0, n);
+            // A HTTP response finishes at Content-Length, independently of TCP teardown.
+            ByteArrayOutputStream response = new ByteArrayOutputStream(); InputStream input = socket.getInputStream();
+            StringBuilder header = new StringBuilder(); int b;
+            while ((b = input.read()) != -1) { response.write(b); header.append((char)b); if (header.toString().endsWith("\r\n\r\n")) break; }
+            int length = 0;
+            for (String line : header.toString().split("\r\n")) if (line.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) length = Integer.parseInt(line.substring(line.indexOf(':') + 1).trim());
+            byte[] buffer = new byte[8192]; int n;
+            while (length > 0 && (n = input.read(buffer, 0, Math.min(buffer.length, length))) != -1) { response.write(buffer, 0, n); length -= n; }
+            assertEquals("Truncated login helper response", 0, length);
             return response.toString("UTF-8");
         }
     }

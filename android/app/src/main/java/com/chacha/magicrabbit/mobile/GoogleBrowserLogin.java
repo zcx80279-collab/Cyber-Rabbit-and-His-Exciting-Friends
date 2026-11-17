@@ -80,13 +80,15 @@ final class GoogleBrowserLogin {
             reply(socket, 200, file.endsWith(".js") ? "text/javascript; charset=utf-8" : file.endsWith(".css") ? "text/css; charset=utf-8" : "text/html; charset=utf-8", bytes.toByteArray()); return;
         }
         if (!request[0].equals("POST") || !Arrays.asList("complete", "cancel", "fail").contains(name)) { text(socket, 404, "Not found"); return; }
-        if (!Objects.equals(origin, headers.get("origin")) || !"application/json".equals(headers.get("content-type"))) { text(socket, 403, "Forbidden"); return; }
         int size;
         try { size = Integer.parseInt(headers.getOrDefault("content-length", "-1")); } catch (NumberFormatException error) { text(socket, 400, "Invalid size"); return; }
         if (size < 0 || size > 65536) { text(socket, 413, "Too large"); return; }
         byte[] body = new byte[size]; int read = 0, count;
         while (read < size && (count = input.read(body, read, size - read)) != -1) read += count;
         if (read != size) return;
+        // Drain the bounded HTTP body before rejecting it so close() does not reset
+        // the connection and discard an otherwise valid 403 response.
+        if (!Objects.equals(origin, headers.get("origin")) || !"application/json".equals(headers.get("content-type"))) { text(socket, 403, "Forbidden"); return; }
         JSONObject data = new JSONObject(new String(body, StandardCharsets.UTF_8));
         if (name.equals("cancel")) { text(socket, 200, "Canceled"); cancel(); return; }
         if (name.equals("fail")) {
