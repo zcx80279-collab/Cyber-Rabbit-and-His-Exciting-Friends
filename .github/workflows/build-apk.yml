@@ -1,5 +1,4 @@
-name: Android APK release
-# Builds the signed mobile app from the current main branch.
+name: Build Android APK
 
 on:
   push:
@@ -17,7 +16,7 @@ on:
       - 'vite.config.ts'
       - 'capacitor.config.ts'
       - 'firebase-applet-config.json'
-      - '.github/workflows/android.yml'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
 permissions:
