@@ -50,7 +50,8 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   const {windows} = useWindowManager();
   const contentRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<string>('backup');
-  const [localNotice, setLocalNotice] = useState('');
+  const [localNotice, setLocalNotice] = useState(props.settingsNotice || '');
+  useEffect(() => { setLocalNotice(props.settingsNotice || ''); }, [props.settingsNotice]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -104,7 +105,7 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
       <div className="cyber-settings-body">
         <aside className="cyber-settings-navigation"><span>SYSTEM CONTROL</span><nav aria-label="환경설정 메뉴">{SECTIONS.map(({id, label, icon: Icon}) => <button key={id} type="button" aria-current={selected === id ? 'location' : undefined} onClick={() => jump(id)}><Icon size={16}/><span>{label}</span></button>)}</nav><small>CYBER RABBIT OS<br/>SETTINGS</small></aside>
         <div ref={contentRef} className="cyber-settings-content cyber-themed-content">
-          {(props.settingsNotice || localNotice) && <p className="cyber-settings-notice" role="status">{props.settingsNotice || localNotice}</p>}
+          {localNotice && <p className="cyber-settings-notice" role="status">{localNotice}</p>}
 
           <section data-settings-section="backup" data-active={selected === 'backup'} className="cyber-settings-card">
             <header><Save size={18}/><h3>저장 · 백업</h3><small>DATA MANAGEMENT</small></header>
