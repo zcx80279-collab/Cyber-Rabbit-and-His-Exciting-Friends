@@ -1,5 +1,9 @@
 name: Build Android APK
 
+git add .
+git commit -m "fix: set android working directory for gradle"
+git push origin main --force
+
 on:
   push:
     branches: [ main, master ]
