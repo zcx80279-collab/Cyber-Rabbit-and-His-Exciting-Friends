@@ -9,3 +9,7 @@ coverage/
 
 # Private API encryption key
 .local/
+desktop-app/
+release/
+desktop/icon.ico
+.desktop-smoke/

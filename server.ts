@@ -4,7 +4,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer } from 'http';
+import { createServer, type IncomingMessage } from 'http';
 import { WebSocketServer } from 'ws';
 import { GoogleGenAI, Type, Modality, LiveServerMessage } from '@google/genai';
 
@@ -116,9 +116,20 @@ function buildSystemInstruction(reviewType: string, categoryLabel: string): stri
   ].join('\n');
 }
 
-async function startServer() {
+export async function startServer(options: { port?: number; host?: string; distPath?: string; desktopToken?: string } = {}) {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = options.port ?? (Number(process.env.PORT) || 3000);
+
+  // Desktop requests carry a per-launch secret injected by the app's network session.
+  if (options.desktopToken) {
+    app.use((req, res, next) => {
+      if (req.headers['x-magic-rabbit-desktop'] !== options.desktopToken) {
+        res.status(403).json({ error: 'Desktop session required.' });
+        return;
+      }
+      next();
+    });
+  }
 
   app.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
@@ -325,7 +336,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(__dirname, 'dist');
+    const distPath = options.distPath || path.join(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -335,7 +346,11 @@ async function startServer() {
   const httpServer = createServer(app);
 
   // --- WebSocket Server for Live API ---
-  const wss = new WebSocketServer({ server: httpServer, path: '/api/gemini/live' });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/api/gemini/live',
+    verifyClient: ({ req }: { req: IncomingMessage }) => !options.desktopToken || req.headers['x-magic-rabbit-desktop'] === options.desktopToken,
+  });
 
   wss.on('connection', async (clientWs) => {
     const apiKey = process.env.GEMINI_API_KEY || '';
@@ -415,11 +430,18 @@ async function startServer() {
     }
   });
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`CyberRabbitOS server running on http://localhost:${PORT}`);
+  return new Promise<ReturnType<typeof createServer>>((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(PORT, options.host || '0.0.0.0', () => {
+      httpServer.off('error', reject);
+      resolve(httpServer);
+    });
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-});
+if (process.env.CYBERRABBIT_DESKTOP !== '1') {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exitCode = 1;
+  });
+}

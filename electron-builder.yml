@@ -1,0 +1,45 @@
+appId: com.chacha.magicrabbit
+productName: Cyber Rabbit OS
+copyright: Copyright © Magic Rabbit
+directories:
+  app: desktop-app
+  output: release
+  buildResources: desktop
+files:
+  - desktop/**/*
+  - desktop-build/**/*
+  - dist/**/*
+  - package.json
+  - firebase-applet-config.json
+asar: true
+npmRebuild: false
+publish:
+  provider: github
+  owner: zcx80279-collab
+  repo: Magic-Rabbit
+  private: true
+  releaseType: release
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  icon: desktop/icon.ico
+  signAndEditExecutable: true
+  signExecutable: false
+  verifyUpdateCodeSignature: false
+  artifactName: CyberRabbitOS-${version}-${arch}.${ext}
+nsis:
+  artifactName: CyberRabbitOS-Setup-${version}.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 사이버토끼OS
+  uninstallDisplayName: Cyber Rabbit OS
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  installerLanguages: [ko_KR, en_US]

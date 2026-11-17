@@ -1,0 +1,17 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.join(__dirname, '..');
+const run = Number(process.env.GITHUB_RUN_NUMBER);
+if (!Number.isSafeInteger(run) || run < 1) throw new Error('A GitHub Actions run number is required.');
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) throw new Error('A stable numeric source version is required.');
+const [major, minor, patch] = pkg.version.split('.').map(Number);
+const version = `${major}.${minor}.${patch + run}`;
+pkg.version = version;
+fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
+const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+lock.version = version;
+lock.packages[''].version = version;
+fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
+fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+console.log(`Building Cyber Rabbit OS ${version}`);
