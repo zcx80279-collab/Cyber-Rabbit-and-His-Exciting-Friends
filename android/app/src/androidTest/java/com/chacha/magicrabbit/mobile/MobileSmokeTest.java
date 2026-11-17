@@ -31,7 +31,7 @@ public class MobileSmokeTest {
     @Test public void appLoadsAndKeepsDataAfterActivityRestart() throws Exception {
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
             ready(activity);
-            evaluate(activity, "localStorage.setItem('android-smoke','persisted'); window.__androidProbe=null; (async()=>{const folder=await window.cyberRabbitBackup.current(); const settings=await fetch('/api/gemini/settings').then(r=>r.json()); window.__androidProbe=JSON.stringify({folder,configured:settings.configured});})().catch(e=>window.__androidProbe=JSON.stringify({error:String(e)}));");
+            evaluate(activity, "localStorage.setItem('android-smoke','persisted'); window.__androidProbe=null; (async()=>{await new Promise((resolve,reject)=>{const r=indexedDB.open('android-smoke',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onerror=reject;r.onsuccess=()=>{const db=r.result,tx=db.transaction('data','readwrite');tx.objectStore('data').put('persisted','value');tx.oncomplete=()=>{db.close();resolve(null)};tx.onerror=reject;};});const folder=await window.cyberRabbitBackup.current(); const settings=await fetch('/api/gemini/settings').then(r=>r.json()); window.__androidProbe=JSON.stringify({folder,configured:settings.configured});})().catch(e=>window.__androidProbe=JSON.stringify({error:String(e)}));");
             String probe = null;
             for (int i = 0; i < 100; i++) { String raw = evaluate(activity, "window.__androidProbe"); if (!"null".equals(raw)) { probe = (String)new JSONTokener(raw).nextValue(); break; } Thread.sleep(100); }
             assertNotNull("Native folder bridge or device API transport did not resolve", probe);
@@ -41,6 +41,10 @@ public class MobileSmokeTest {
             ready(activity);
             assertEquals("\"persisted\"", evaluate(activity, "localStorage.getItem('android-smoke')"));
             assertEquals("\"https://localhost\"", evaluate(activity, "location.origin"));
+            evaluate(activity, "window.__idbProbe=null;const r=indexedDB.open('android-smoke',1);r.onsuccess=()=>{const db=r.result,tx=db.transaction('data'),q=tx.objectStore('data').get('value');q.onsuccess=()=>{window.__idbProbe=q.result;db.close();};};");
+            String persisted = null;
+            for (int i = 0; i < 100; i++) { persisted = evaluate(activity, "window.__idbProbe"); if ("\"persisted\"".equals(persisted)) break; Thread.sleep(100); }
+            assertEquals("IndexedDB did not survive activity restart", "\"persisted\"", persisted);
         }
     }
     @Test public void backupReplacementProtectsExistingContentAndRejectsOtherNames() throws Exception {

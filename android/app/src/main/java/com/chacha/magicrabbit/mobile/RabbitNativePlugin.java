@@ -139,7 +139,11 @@ public class RabbitNativePlugin extends Plugin {
             if (descriptor == null) throw new IOException();
             try (FileOutputStream output = new ParcelFileDescriptor.AutoCloseOutputStream(descriptor)) {
                     output.write(content.getBytes(StandardCharsets.UTF_8)); output.flush();
-                    try { output.getFD().sync(); } catch (IOException unsupportedProvider) { /* cloud providers may use a pipe */ }
+                    try { android.system.Os.fsync(output.getFD()); }
+                    catch (android.system.ErrnoException error) {
+                        if (error.errno != android.system.OsConstants.EINVAL && error.errno != android.system.OsConstants.ESPIPE)
+                            throw new IOException("백업 파일 기록을 마치지 못했습니다.", error);
+                    }
             }
             if (previous != null) {
                 if (!previous.renameTo("siriana_previous_" + UUID.randomUUID() + ".tmp")) throw new IOException("기존 백업을 보호하기 위해 저장을 중단했습니다. 다른 폴더를 선택해 주세요.");
