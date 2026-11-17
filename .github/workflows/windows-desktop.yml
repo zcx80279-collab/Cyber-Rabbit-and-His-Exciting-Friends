@@ -39,7 +39,9 @@ jobs:
         with:
           node-version: '26.13.0'
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      # Studio can regenerate a web-only lockfile; reconcile it with the desktop manifest.
+      - name: Install web and desktop dependencies
+        run: npm install --no-audit --no-fund
       - run: npm test
       - run: npm run lint
       - name: Set unique app version
