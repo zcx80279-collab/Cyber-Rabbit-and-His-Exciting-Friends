@@ -1,18 +1,16 @@
-import {BUILD_LABEL} from './buildInfo';
 import {StartupScreen} from './components/StartupScreen';
 import {clearRetiredBrowserStorage, withoutRetiredFeatures, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {GeminiApiSettings} from './components/GeminiApiSettings';
-import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, ensureDirectoryPermission} from './utils/backupDirectory';
-import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey} from './utils/backup';
+import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, ensureDirectoryPermission, readDirectoryBackup} from './utils/backupDirectory';
+import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey, shareOrDownloadBlob} from './utils/backup';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {getStoredCharacters, saveStoredCharacters, hydrateCharacterStorage, persistCharacterRecords} from './utils/characterArchiveStorage';
-import {DesktopIcon, DropDirectorySettings} from './components/DesktopTools';
-import { StorageCleanerControl } from './components/StorageCleanerControl';
+import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
 import { CyberFrameMark } from './components/CyberWindowFrame';
-import { OSIcon, getFolderIconKind, type OSIconKind } from './components/OSIconV4';
+import { OSIcon, getFolderIconKind } from './components/OSIconV4';
 import { CyberDesktopBar, StartMenuEntry } from './components/CyberDesktopBar';
 import { RabbitCheckbox } from './components/RabbitCheckbox';
 import { NeonParticleEngine } from './components/NeonParticleEngine';
@@ -31,8 +29,6 @@ import {
   Search,
   SkipBack,
   SkipForward,
-  Minus,
-  Square,
   Copy,
   Minimize2,
   X,
@@ -51,7 +47,6 @@ import {
   Upload,
   Camera,
   FolderPlus,
-  Pin,
   Image as ImageIcon,
   GripHorizontal,
   Play,
@@ -59,7 +54,6 @@ import {
   Link2,
   Layers,
   Bookmark,
-  Maximize,
   LayoutGrid,
   Folder,
 } from 'lucide-react';
@@ -472,7 +466,6 @@ export default function App() {
     closeViewer,
     toggleViewer,
     isViewerOpen,
-    selectedImage: selectedGalleryImage,
     galleryImages,
     replaceAllImages,
     loadFromDataTransfer,
@@ -763,7 +756,7 @@ export default function App() {
     }},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
     {id:'convenience', label:'편의성', description:'프로그램 바로가기 · 달력 · 파일 관리', icon:'convenience', onOpen:()=>openWindow('convenience')},
-    {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · AI · 단축키 설정', icon:'settings', onOpen:()=>openWindow('settings')},
+    {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 백업 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
 
   // 전역 드래그 앤 드롭 상태 (화면 어디든 폴더/이미지 드롭 시 공용 로더 인식)
@@ -1066,7 +1059,7 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  const [autoSaveEnabled] = useState<boolean>(() => {
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
     return localStorage.getItem('omnis_autosave') !== 'false';
   });
   useEffect(() => {
@@ -1715,7 +1708,39 @@ export default function App() {
       setBackupBusy(false);
     }
   };
+  const handlePickSaveFile = () => runBackup('link');
   const handleDirectSave = () => runBackup('save');
+  const handleManualExport = () => runBackup('export');
+  const handleShareBackup = async () => {
+    if (backupBusyRef.current) return;
+    if (!isHydrated) { showBackupToast('기존 데이터를 불러오는 중이에요. 잠시 후 공유해 주세요.'); return; }
+    backupBusyRef.current = true;
+    setBackupBusy(true);
+    setSettingsNotice('백업 파일 준비 중…');
+    try {
+      const payload = buildFullStatePayload();
+      await persistCharacterRecords(payload.characterRecords);
+      const imageAssets = await exportImageAssets();
+      const blob = createBackupBlob({ ...payload, imageAssets });
+      const filename = generateDatedBackupFileName();
+      const res = await shareOrDownloadBlob(blob, filename);
+      await saveAppState(payload);
+      playCyberBlip(880, 0.08);
+      const msg = res.method === 'share' ? '백업 파일 공유 완료' : '백업 다운로드 완료';
+      setSettingsNotice(msg);
+      showBackupToast(msg);
+    } catch (err: any) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSettingsNotice('공유 실패: ' + msg);
+      showBackupToast('공유 실패: ' + msg);
+    } finally {
+      backupBusyRef.current = false;
+      setBackupBusy(false);
+    }
+  };
+
+  const handleSaveConfig = handleManualExport;
+
   const createGoogleDriveBackupBlob = async (): Promise<Blob> => {
     const payload = buildFullStatePayload();
     await persistCharacterRecords(payload.characterRecords);
@@ -1724,6 +1749,29 @@ export default function App() {
     await saveAppState(payload);
     playCyberBlip(880, 0.08);
     return blob;
+  };
+
+  const handleRestoreFromFile = async (handle: FileSystemFileHandle) => {
+    try {
+      const file = await handle.getFile();
+      const content = (await file.text()).trim();
+      const parsed = content ? JSON.parse(content) : {};
+      if (parsed && typeof parsed === 'object' && ['zoneImages', 'loreEntries', 'localStorage', 'worldLoreSettings'].some((k) => k in parsed)) {
+        await restoreBackupFile(file);
+        return;
+      }
+      if (parsed && Array.isArray(parsed.folders)) {
+        const validFolders = sanitizeFolders(parsed.folders);
+        setFolders(validFolders);
+        await saveAppState({ folders: validFolders });
+        setSettingsNotice('폴더 구조가 복원되었습니다.');
+        showBackupToast('폴더 구조 복원 완료');
+        return;
+      }
+      await restoreBackupFile(file);
+    } catch {
+      setSettingsNotice('복원 실패: 유효하지 않은 파일입니다.');
+    }
   };
 
   const handleExportFolders = () => {
@@ -2022,6 +2070,20 @@ export default function App() {
     event.target.value = '';
     if (file) void restoreBackupFile(file);
   };
+  const handleLoadBackupDirectory = async () => {
+    if (backupBusyRef.current) return;
+    if (!backupDirectoryHandle) { showBackupToast('먼저 저장 폴더를 지정해 주세요.'); return; }
+    backupBusyRef.current = true; setBackupBusy(true);
+    let file: File | null = null;
+    try {
+      if (!await ensureDirectoryPermission(backupDirectoryHandle, 'read')) throw new Error('불러오기 권한을 허용해 주세요.');
+      file = await readDirectoryBackup(backupDirectoryHandle);
+    } catch (error) {
+      const message = error instanceof DOMException && error.name === 'NotFoundError' ? `선택한 폴더에 ${BACKUP_FILE_NAME}이 없어요. 먼저 즉시 저장을 눌러 주세요.` : error instanceof Error ? error.message : String(error);
+      setSettingsNotice(message); showBackupToast(message);
+    } finally { backupBusyRef.current = false; setBackupBusy(false); }
+    if (file) await restoreBackupFile(file);
+  };
 
 
   const formatSeconds = (sec: number) => {
@@ -2039,253 +2101,32 @@ export default function App() {
   };
   const mainDisplayImage = getMainImage();
 
-  const [altTabState, setAltTabState] = useState<{ order: string[]; index: number } | null>(null);
-  const altTabStateRef = useRef<{ order: string[]; index: number } | null>(null);
-  altTabStateRef.current = altTabState;
-
-  const getWindowSwitchMeta = (winId: string): { title: string; icon: OSIconKind } => {
-    if (winId === 'main_os') return { title: '사이버토끼OS', icon: 'main' };
-    if (winId === 'settings') return { title: '환경 설정', icon: 'settings' };
-    if (winId === 'convenience') return { title: '편의성', icon: 'convenience' };
-    if (winId === 'creative_ai') return { title: '창작 AI', icon: 'creative_ai' };
-    if (winId === 'image_viewer') return { title: '사진첩', icon: 'gallery' };
-    if (winId === 'lore_archive') return { title: '자캐 설정집', icon: 'lorebook' };
-    const folder = folders.find((f) => f.id === winId);
-    if (folder) return { title: folder.name, icon: getFolderIconKind(folder) };
-    return { title: windows[winId]?.title || winId, icon: 'archive' };
-  };
-
-  const commitAltTabSwitch = (explicitId?: string) => {
-    const current = altTabStateRef.current;
-    const targetId = explicitId || current?.order[current.index];
-    altTabStateRef.current = null;
-    setAltTabState(null);
-    if (targetId) {
-      openWindow(targetId);
-      playCyberBlip(820, 0.08);
-    }
-  };
-
-  const shortcutStateRef = useRef({
-    handleDirectSave,
-    closeWindow,
-    openWindow,
-    playCyberBlip,
-    setIsStartMenuOpen,
-    setIsCreateFolderModalOpen,
-    setFolderContextMenu,
-    setEditingFolderId,
-    setSettingsNotice,
-    windows,
-    windowOrder,
-    folders,
-    showStartupVideo,
-    isStartMenuOpen,
-    isCreateFolderModalOpen,
-    isFolderContextMenuOpen: folderContextMenu.isOpen,
-    editingFolderId,
-    hasSelectedGalleryImage: Boolean(selectedGalleryImage),
-  });
-  shortcutStateRef.current = {
-    handleDirectSave,
-    closeWindow,
-    openWindow,
-    playCyberBlip,
-    setIsStartMenuOpen,
-    setIsCreateFolderModalOpen,
-    setFolderContextMenu,
-    setEditingFolderId,
-    setSettingsNotice,
-    windows,
-    windowOrder,
-    folders,
-    showStartupVideo,
-    isStartMenuOpen,
-    isCreateFolderModalOpen,
-    isFolderContextMenuOpen: folderContextMenu.isOpen,
-    editingFolderId,
-    hasSelectedGalleryImage: Boolean(selectedGalleryImage),
-  };
-
-  // 전역 키보드 단축키 시스템 (Ctrl+S, Esc, Alt+Tab)
+  // 전역 키보드 단축키 시스템 (Global Keyboard Shortcut: Ctrl+S / Cmd+S 즉시 저장만 유지)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const state = shortcutStateRef.current;
-      if (state.showStartupVideo) return;
+      if (e.key === 'Escape') setIsStartMenuOpen(false);
+      const isCtrlOrCmd = e.ctrlKey || e.metaKey;
+      if (!isCtrlOrCmd) return;
 
-      // 1. [Alt + Tab] : 창 전환 (PC와 동일한 MRU 순서 전환)
-      if (e.altKey && (e.key === 'Tab' || e.code === 'Tab')) {
+      if (e.key.toLowerCase() === 's') {
         e.preventDefault();
         e.stopPropagation();
-
-        const currentAltTab = altTabStateRef.current;
-        if (!currentAltTab) {
-          const openIds = [...state.windowOrder]
-            .reverse()
-            .filter((id) => state.windows[id]?.isOpen);
-          if (openIds.length === 0) return;
-          const nextIdx =
-            openIds.length > 1 ? (e.shiftKey ? openIds.length - 1 : 1) : 0;
-          const nextState = { order: openIds, index: nextIdx };
-          altTabStateRef.current = nextState;
-          setAltTabState(nextState);
-          state.playCyberBlip(680, 0.06);
-        } else {
-          const step = e.shiftKey ? -1 : 1;
-          const nextIdx =
-            (currentAltTab.index + step + currentAltTab.order.length) %
-            currentAltTab.order.length;
-          const nextState = { order: currentAltTab.order, index: nextIdx };
-          altTabStateRef.current = nextState;
-          setAltTabState(nextState);
-          state.playCyberBlip(720, 0.05);
-        }
-        return;
-      }
-
-      if (altTabStateRef.current) {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-          e.preventDefault();
-          e.stopPropagation();
-          const cur = altTabStateRef.current;
-          const nextState = {
-            order: cur.order,
-            index: (cur.index + 1) % cur.order.length,
-          };
-          altTabStateRef.current = nextState;
-          setAltTabState(nextState);
-          return;
-        }
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          e.stopPropagation();
-          const cur = altTabStateRef.current;
-          const nextState = {
-            order: cur.order,
-            index: (cur.index - 1 + cur.order.length) % cur.order.length,
-          };
-          altTabStateRef.current = nextState;
-          setAltTabState(nextState);
-          return;
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          const cur = altTabStateRef.current;
-          const targetId = cur.order[cur.index];
-          altTabStateRef.current = null;
-          setAltTabState(null);
-          if (targetId) {
-            state.openWindow(targetId);
-            state.playCyberBlip(820, 0.08);
-          }
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          altTabStateRef.current = null;
-          setAltTabState(null);
-          return;
-        }
-      }
-
-      // 2. [Ctrl + S] (및 Cmd + S) : 현재 작업 빠른 저장
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        e.stopPropagation();
-        state.handleDirectSave();
-        return;
-      }
-
-      // 3. [Esc] : 활성 창 닫기 (열린 팝업/메뉴가 없을 때 최상단 활성 창 닫기)
-      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (state.isFolderContextMenuOpen) {
-          e.preventDefault();
-          state.setFolderContextMenu({ isOpen: false, x: 0, y: 0, folder: null });
-          return;
-        }
-        if (state.isCreateFolderModalOpen) {
-          e.preventDefault();
-          state.setIsCreateFolderModalOpen(false);
-          return;
-        }
-        if (state.isStartMenuOpen) {
-          e.preventDefault();
-          state.setIsStartMenuOpen(false);
-          return;
-        }
-        if (state.editingFolderId) {
-          e.preventDefault();
-          state.setEditingFolderId(null);
-          return;
-        }
-        if (
-          document.querySelector(
-            '[role="dialog"][aria-modal="true"], .realm-overlay, .ai-settings-overlay, .world-edit-overlay, .interior-modal-overlay, .conv-dialog-backdrop, .cai-modal-backdrop'
-          )
-        ) {
-          return;
-        }
-
-        const activeWindowId = [...state.windowOrder]
-          .reverse()
-          .find(
-            (id) => state.windows[id]?.isOpen && !state.windows[id]?.isMinimized
-          );
-        if (!activeWindowId) return;
-        const activeFolderType = state.folders.find((f) => f.id === activeWindowId)?.type;
-        if (
-          state.hasSelectedGalleryImage &&
-          (activeWindowId === 'image_viewer' || activeFolderType === 'gallery')
-        ) {
-          return;
-        }
-
-        e.preventDefault();
-        state.closeWindow(activeWindowId);
-        if (activeWindowId === 'settings') {
-          state.setSettingsNotice(null);
-        }
-        state.playCyberBlip(480, 0.08);
-      }
-    };
-
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (!altTabStateRef.current) return;
-      if (e.key === 'Alt' || !e.altKey) {
-        e.preventDefault();
-        const cur = altTabStateRef.current;
-        const targetId = cur.order[cur.index];
-        altTabStateRef.current = null;
-        setAltTabState(null);
-        if (targetId) {
-          shortcutStateRef.current.openWindow(targetId);
-          shortcutStateRef.current.playCyberBlip(820, 0.08);
-        }
-      }
-    };
-
-    const handleWindowBlur = () => {
-      if (!altTabStateRef.current) return;
-      const cur = altTabStateRef.current;
-      const targetId = cur.order[cur.index];
-      altTabStateRef.current = null;
-      setAltTabState(null);
-      if (targetId) {
-        shortcutStateRef.current.openWindow(targetId);
+        handleDirectSave();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('keyup', handleKeyUp, true);
-    window.addEventListener('blur', handleWindowBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('keyup', handleKeyUp, true);
-      window.removeEventListener('blur', handleWindowBlur);
-    };
-  }, []);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [
+    folders.length,
+    backupDirectoryHandle,
+    loreEntries,
+    zoneImages,
+    bookmarks,
+    mediaDashboardState,
+    mediaSlides,
+    tracks,
+  ]);
 
   // --- RENDER ---
   return (
@@ -2367,7 +2208,7 @@ export default function App() {
           <DesktopIcon id="desktop-icon-main-os" title="사이버토끼OS" defaultPosition={{x:18,y:18}} onOpen={()=>openWindow('main_os')}>
             <span className="desktop-icon-frame"><OSIcon kind="main"/></span>
           </DesktopIcon>
-          <DesktopIcon id="desktop-icon-settings" title="환경 설정" defaultPosition={{x:18,y:116}} onOpen={()=>openWindow('settings')}>
+          <DesktopIcon id="desktop-icon-settings" title="환경설정" defaultPosition={{x:112,y:18}} onOpen={()=>openWindow('settings')}>
             <span className="desktop-icon-frame"><OSIcon kind="settings"/></span>
           </DesktopIcon>
         </div>
@@ -2512,69 +2353,8 @@ export default function App() {
                 </span>
               </div>
 
-              <span className="text-[9px] text-cyan-300/70 shrink-0 ml-auto mr-3" title="편의성·시작 영상 업데이트">{BUILD_LABEL}</span>
-
-              {/* 우측 기존 윈도우 컨트롤 버튼 (비율 고정 / 핀 고정 / 최소화 / 최대화 / 닫기) */}
-              <div className="main-os-controls relative z-[48] flex items-center gap-1.5 sm:gap-2.5 shrink-0" data-no-drag="true">
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleAspectRatioLock('main_os');
-                    playCyberBlip(600, 0.08);
-                  }}
-                  title={windows.main_os.isAspectRatioLocked ? '비율 고정 해제' : '비율 고정'}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 border rounded-md flex items-center justify-center transition-all cursor-pointer ${
-                    windows.main_os.isAspectRatioLocked
-                      ? 'bg-[#00f3ff]/25 text-[#00f3ff] border-[#00f3ff] shadow-[0_0_10px_rgba(0,243,255,0.5)]'
-                      : 'bg-[#0a121e]/90 hover:bg-[#112236] border-[#00f3ff]/40 text-[#00f3ff]'
-                  }`}
-                >
-                  <Maximize className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePinWindow('main_os');
-                    playCyberBlip(400, 0.08);
-                  }}
-                  title={windows.main_os.isPinned ? '화면 중앙 고정됨' : '화면 위치 고정'}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 border rounded-md flex items-center justify-center transition-all cursor-pointer ${
-                    windows.main_os.isPinned
-                      ? 'bg-[#00f3ff] text-[#090414] border-[#00f3ff] shadow-[0_0_14px_rgba(0,243,255,0.85)]'
-                      : 'bg-[#0a121e]/90 hover:bg-[#112236] border-[#00f3ff]/40 text-[#00f3ff]'
-                  }`}
-                >
-                  <Pin className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${windows.main_os.isPinned ? 'fill-current' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    minimizeWindow('main_os');
-                    playCyberBlip(320, 0.08);
-                  }}
-                  title="창 최소화"
-                  className="text-[#f5d0fe] hover:text-[#00f3ff] p-1 cursor-pointer transition-colors"
-                >
-                  <Minus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleMaximizeWindow('main_os');
-                    playCyberBlip(550, 0.08);
-                  }}
-                  title={windows.main_os.isMaximized ? '창 크기 복원' : '창 최대화'}
-                  className="text-[#f5d0fe] hover:text-[#00f3ff] p-1 cursor-pointer transition-colors"
-                >
-                  <Square className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                </button>
+              {/* 우측 핵심 윈도우 컨트롤 버튼 (닫기) */}
+              <div className="main-os-controls relative z-[48] flex items-center gap-2 shrink-0" data-no-drag="true">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -2583,9 +2363,10 @@ export default function App() {
                     playCyberBlip(280, 0.1);
                   }}
                   title="창 닫기"
+                  aria-label="사이버토끼OS 창 닫기"
                   className="text-[#f5d0fe] hover:text-[#ff4da6] p-1 cursor-pointer transition-colors"
                 >
-                  <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -2931,26 +2712,24 @@ export default function App() {
           titleBarProps={settingsTitleBarProps}
           windowStyle={settingsWindowStyle}
           resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
-          playCyberBlip={playCyberBlip}
-          folders={folders}
+          autoSaveEnabled={autoSaveEnabled}
+          setAutoSaveEnabled={setAutoSaveEnabled}
+          onRestore={handleRestoreFromFile}
+          createBackupBlob={createGoogleDriveBackupBlob}
+          onRestoreBlob={restoreBackupFile}
           backupBusy={backupBusy}
-          handleExportFolders={handleExportFolders}
-          folderImportInputRef={folderImportInputRef}
-          handleImportFolders={handleImportFolders}
+          backupDirectoryHandle={backupDirectoryHandle}
+          handlePickSaveFile={handlePickSaveFile}
+          handleDirectSave={handleDirectSave}
+          handleManualExport={handleManualExport}
+          importInputRef={importInputRef}
           mainDisplayImage={mainDisplayImage}
           zoneImages={zoneImages}
           triggerZoneUpload={triggerZoneUpload}
           clearZoneImage={clearZoneImage}
           settingsNotice={settingsNotice}
           isMaximized={windows.settings.isMaximized}
-          isPinned={windows.settings.isPinned}
-          isAspectRatioLocked={windows.settings.isAspectRatioLocked}
-          toggleAspectRatioLock={() => toggleAspectRatioLock('settings')}
-          togglePinWindow={() => togglePinWindow('settings')}
-          minimizeWindow={() => minimizeWindow('settings')}
-          toggleMaximizeWindow={() => toggleMaximizeWindow('settings')}
           bringToFront={() => bringToFront('settings')}
-          openFolder={(id) => openWindow(id)}
         />
         {windows.convenience?.isOpen && (
           <ConvenienceWindow
@@ -3049,6 +2828,11 @@ export default function App() {
                 slideInterval={slideInterval}
                 onSelectSlideInterval={(sec: number) => setSlideInterval(sec)}
                 mediaSlides={mediaSlides}
+                onPickSaveFile={handlePickSaveFile}
+                onDirectSave={handleDirectSave}
+                onExportBackup={handleManualExport}
+                onTriggerRestoreBackup={() => importInputRef.current?.click()}
+                linkedFileName={backupDirectoryHandle?.name || null}
               />
             );
           })}
@@ -3070,54 +2854,6 @@ export default function App() {
 
       {/* 사진첩 전용 사이버 메카닉 이미지 뷰어 모달 */}
       <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
-
-      {/* Alt + Tab PC 스타일 창 전환 HUD */}
-      {altTabState && altTabState.order.length > 0 && (
-        <div
-          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="창 전환"
-          onClick={() => setAltTabState(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-xl border border-[#b16be0] bg-[#11091c]/95 p-4 shadow-[0_0_36px_rgba(177,107,224,0.45)]"
-          >
-            <div className="mb-3 flex items-center justify-between border-b border-[#b085cd33] pb-2 text-xs font-mono text-[#e5a2ff]">
-              <span className="font-bold tracking-wider">WINDOW SWITCHER // ALT + TAB</span>
-              <span className="text-[10px] text-[#80e5ee]">Alt 해제: 전환 · Esc: 취소</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              {altTabState.order.map((winId, idx) => {
-                const meta = getWindowSwitchMeta(winId);
-                const isSelected = idx === altTabState.index;
-                const isMinimized = Boolean(windows[winId]?.isMinimized);
-                return (
-                  <button
-                    key={winId}
-                    type="button"
-                    onClick={() => commitAltTabSwitch(winId)}
-                    className={`flex flex-col items-center gap-2 rounded-lg border p-3 text-center transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-[#80e5ee] bg-[#3c1f4d] text-white shadow-[0_0_16px_rgba(128,229,238,0.4)]'
-                        : 'border-[#b085cd33] bg-[#1b1027]/90 text-[#cbb4da] hover:border-[#e5a2ff]'
-                    }`}
-                  >
-                    <span className="flex h-10 w-10 items-center justify-center">
-                      <OSIcon kind={meta.icon} fill />
-                    </span>
-                    <span className="w-full truncate text-xs font-semibold">{meta.title}</span>
-                    {isMinimized && (
-                      <span className="text-[10px] font-mono text-[#80e5ee]">최소화됨</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 로컬 스토리지 & 메모리 정리 실시간 알림 토스트 */}
       <MemoryCleanupToast />

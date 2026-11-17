@@ -82,6 +82,11 @@ interface FolderWindowModalProps {
   mediaSlides: string[];
   onTriggerMediaAdd: () => void;
   folders: FolderItem[];
+  onPickSaveFile?: () => void;
+  onDirectSave?: () => void;
+  onExportBackup?: () => void;
+  onTriggerRestoreBackup?: () => void;
+  linkedFileName?: string | null;
 }
 
 export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
@@ -127,6 +132,11 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
   mediaSlides,
   onTriggerMediaAdd,
   folders,
+  onPickSaveFile,
+  onDirectSave,
+  onExportBackup,
+  onTriggerRestoreBackup,
+  linkedFileName,
 }) => {
   const {
     windows,
