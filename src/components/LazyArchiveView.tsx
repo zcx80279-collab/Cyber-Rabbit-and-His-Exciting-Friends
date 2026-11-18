@@ -1,4 +1,4 @@
-import React, {lazy, Suspense} from 'react';
+import {lazy, Suspense} from 'react';
 import type {CharacterLoreArchiveViewProps} from './CharacterLoreArchiveView';
 const Archive = lazy(() => import('./CharacterLoreArchiveView').then(module => ({default: module.CharacterLoreArchiveView})));
 export function LazyArchiveView(props: CharacterLoreArchiveViewProps) {

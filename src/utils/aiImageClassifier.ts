@@ -233,7 +233,6 @@ export async function classifySingleImage(
       let transparentPixels = 0;
 
       const totalPixels = size * size;
-      const quantColors = new Set<number>();
 
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
@@ -247,12 +246,6 @@ export async function classifySingleImage(
             transparentPixels++;
             continue;
           }
-
-          // 양자화 색상 수 측정
-          const qr = r >> 5;
-          const qg = g >> 5;
-          const qb = b >> 5;
-          quantColors.add((qr << 6) | (qg << 3) | qb);
 
           const [h, s, l] = rgbToHsl(r, g, b);
 
@@ -331,7 +324,6 @@ export async function classifySingleImage(
       const uiFlatRatio = (darkUiPixels + lightUiPixels) / totalPixels;
       const sharpRectRatio = sharpAxisAlignedEdges / totalPixels;
       const lineArtRatio = lineArtContrastEdges / totalPixels;
-      const colorDiversity = quantColors.size / 220; // 0 ~ 1+
 
       // --- 카테고리별 비전 스코어 합산 ---
 

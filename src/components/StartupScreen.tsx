@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 export function StartupScreen({onComplete}:{onComplete:()=>void}) {
   const video = useRef<HTMLVideoElement>(null);
   const [waiting,setWaiting] = useState(false);

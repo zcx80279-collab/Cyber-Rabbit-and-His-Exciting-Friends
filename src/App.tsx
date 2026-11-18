@@ -2,9 +2,8 @@ import {StartupScreen} from './components/StartupScreen';
 import {clearRetiredBrowserStorage, withoutRetiredFeatures, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
-import {GeminiApiSettings} from './components/GeminiApiSettings';
-import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, canPickBackupDirectory, ensureDirectoryPermission, readDirectoryBackup} from './utils/backupDirectory';
-import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey, shareOrDownloadBlob} from './utils/backup';
+import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, canPickBackupDirectory, ensureDirectoryPermission} from './utils/backupDirectory';
+import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey} from './utils/backup';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {getStoredCharacters, saveStoredCharacters, hydrateCharacterStorage, persistCharacterRecords} from './utils/characterArchiveStorage';
 import {DesktopIcon} from './components/DesktopTools';
@@ -12,7 +11,6 @@ import { MemoryCleanupToast } from './components/MemoryCleanupToast';
 import { CyberFrameMark } from './components/CyberWindowFrame';
 import { OSIcon, getFolderIconKind } from './components/OSIconV4';
 import { CyberDesktopBar, StartMenuEntry } from './components/CyberDesktopBar';
-import { RabbitCheckbox } from './components/RabbitCheckbox';
 import { NeonParticleEngine } from './components/NeonParticleEngine';
 import {
   initGlobalClickSoundListener,
@@ -26,36 +24,16 @@ import {
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Search,
-  SkipBack,
-  SkipForward,
-  Copy,
-  Minimize2,
   X,
   Plus,
   FolderOpen,
-  EyeOff,
-  Volume2,
-  VolumeX,
-  Settings,
-  BookOpen,
-  FileText,
   Pencil,
   Trash2,
-  Music,
-  Download,
   Upload,
-  Camera,
-  FolderPlus,
   Image as ImageIcon,
-  GripHorizontal,
-  Play,
-  Pause,
   Link2,
   Layers,
-  Bookmark,
   LayoutGrid,
-  Folder,
 } from 'lucide-react';
 import {
   NeonBunnyHudCenter,
@@ -63,9 +41,6 @@ import {
   NeonEcgWaveform,
   NeonSakuraFlower,
 } from './components/CyberDashboardHud';
-import { FolderLinkCollectionView } from './components/FolderLinkCollectionView';
-import { FolderPhotoAlbumView } from './components/FolderPhotoAlbumView';
-import { FolderMediaDashboardView } from './components/FolderMediaDashboardView';
 import { FolderWindowModal } from './components/FolderWindowModal';
 import { CyberTargetingCursor } from './components/CyberTargetingCursor';
 import {
@@ -212,13 +187,8 @@ export default function App() {
     windowOrder,
     openWindow,
     closeWindow,
-    minimizeWindow,
-    toggleMaximizeWindow,
-    togglePinWindow,
-    toggleAspectRatioLock,
     bringToFront,
     restoreWindowsState,
-    getZIndex,
     isWindowFocused,
   } = useWindowManager();
 
@@ -266,7 +236,6 @@ export default function App() {
   const [volume, setVolume] = useState<number>(0.8);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(0);
 
   // OS 음소거 상태와 전역 UI 클릭 효과음 연동
   useEffect(() => {
@@ -274,7 +243,6 @@ export default function App() {
   }, [isMuted]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const musicInputRef = useRef<HTMLInputElement | null>(null);
   const synthTimerRef = useRef<any>(null);
 
   const DEFAULT_MAIN_CANVAS_IMAGE = '/assets/aistudio/1793230512950_1__1__1d7eec28.png';
@@ -461,8 +429,6 @@ export default function App() {
     };
   };
 
-  const [appSearchQuery, setAppSearchQuery] = useState<string>('');
-  const [loreSearchQuery, setLoreSearchQuery] = useState<string>('');
   const [loreEntries, setLoreEntries] = useState<LoreEntry[]>(() => {
     try {
       const saved = localStorage.getItem('omnis_lore_data');
@@ -473,26 +439,6 @@ export default function App() {
     } catch {}
     return INITIAL_LORE_ENTRIES;
   });
-  
-  // 멀티 윈도우 동기화 헬퍼 (기존 호출부와 100% 호환)
-  const showLoreArchive = windows.lore_archive.isOpen && !windows.lore_archive.isMinimized;
-  const setShowLoreArchive = (val: boolean | ((prev: boolean) => boolean)) => {
-    const next = typeof val === 'function' ? val(showLoreArchive) : val;
-    if (next) openWindow('lore_archive');
-    else closeWindow('lore_archive');
-  };
-
-  const [galleryFilter, setGalleryFilter] = useState<string>('all');
-  const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
-  const [selectedLore, setSelectedLore] = useState<LoreEntry | null>(null);
-  const [isAddingLore, setIsAddingLore] = useState<boolean>(false);
-  const [isEditingLoreDetails, setIsEditingLoreDetails] = useState<boolean>(false);
-  const [newLoreTitle, setNewLoreTitle] = useState<string>('');
-  const [newLoreCategory, setNewLoreCategory] = useState<LoreEntry['category']>('기술');
-  const [newLoreSummary, setNewLoreSummary] = useState<string>('');
-  const [newLoreImage, setNewLoreImage] = useState<string | null>(null);
-  const [newLoreSubCategory, setNewLoreSubCategory] = useState<string>('');
-  const refImageInputRef = useRef<HTMLInputElement | null>(null);
 
   const [zoneImages, setZoneImages] = useState<ZoneImages>(() => {
     try {
@@ -545,10 +491,6 @@ export default function App() {
   }, []);
 
   const {
-    openViewer,
-    closeViewer,
-    toggleViewer,
-    isViewerOpen,
     galleryImages,
     replaceAllImages,
     loadFromDataTransfer,
@@ -588,7 +530,6 @@ export default function App() {
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingFolderSource, setEditingFolderSource] = useState<'dock' | 'window'>('dock');
   const [editingFolderName, setEditingFolderName] = useState<string>('');
-  const [showImageAccordion, setShowImageAccordion] = useState<boolean>(false);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
 
   // 미디어 대시보드 상태
@@ -622,7 +563,6 @@ export default function App() {
   // 미디어 슬라이드 쇼 및 뷰어 타이틀바 설정 상태
   const [autoSlideEnabled, setAutoSlideEnabled] = useState<boolean>(true);
   const [slideInterval, setSlideInterval] = useState<number>(5);
-  const [showMediaSettingsPopup, setShowMediaSettingsPopup] = useState<boolean>(false);
   const [mediaSlides, setMediaSlides] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('omnis_media_slides');
@@ -637,12 +577,6 @@ export default function App() {
     ];
   });
   const mediaAddFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const handleTriggerMediaAdd = () => {
-    if (mediaAddFileInputRef.current) {
-      mediaAddFileInputRef.current.click();
-    }
-  };
 
   const handleAddMediaFiles = async (files: FileList | File[]) => {
     const fileArray = Array.from(files);
@@ -843,15 +777,11 @@ export default function App() {
   ];
 
   // 전역 드래그 앤 드롭 상태 (화면 어디든 폴더/이미지 드롭 시 공용 로더 인식)
-  const [isGlobalDragging, setIsGlobalDragging] = useState<boolean>(false);
   const dragCounter = useRef<number>(0);
 
   const handleGlobalDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
     dragCounter.current += 1;
-    if (e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files')) {
-      setIsGlobalDragging(true);
-    }
   };
 
   const handleGlobalDragLeave = (e: React.DragEvent) => {
@@ -859,7 +789,6 @@ export default function App() {
     dragCounter.current -= 1;
     if (dragCounter.current <= 0) {
       dragCounter.current = 0;
-      setIsGlobalDragging(false);
     }
   };
 
@@ -882,7 +811,6 @@ export default function App() {
   const handleGlobalDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     dragCounter.current = 0;
-    setIsGlobalDragging(false);
     playCyberBlip(800, 0.12);
 
     const files = Array.from(e.dataTransfer.files || []);
@@ -1030,13 +958,6 @@ export default function App() {
     playCyberBlip(720, 0.08);
   };
 
-  const handleOpenCreateFolderModal = () => {
-    setNewFolderNameInput(`미디어 폴더 ${folders.length + 1}`);
-    setNewFolderTypeChoice('media_dashboard');
-    setIsCreateFolderModalOpen(true);
-    playCyberBlip(720, 0.08);
-  };
-
   const handleConfirmCreateFolder = (e: React.FormEvent) => {
     e.preventDefault();
     const name = newFolderNameInput.trim();
@@ -1112,7 +1033,6 @@ export default function App() {
   };
 
   // 멀티 윈도우 메인/설정 상태 동기화
-  const isMaximized = windows.main_os.isMaximized;
   const isWindowOpen = windows.main_os.isOpen && !windows.main_os.isMinimized;
   const showSettings = windows.settings.isOpen && !windows.settings.isMinimized;
 
@@ -1120,9 +1040,6 @@ export default function App() {
     const next = typeof val === 'function' ? val(isWindowOpen) : val;
     if (next) openWindow('main_os');
     else closeWindow('main_os');
-  };
-  const setIsMaximized = (_val?: boolean | ((prev: boolean) => boolean)) => {
-    toggleMaximizeWindow('main_os');
   };
   const setShowSettings = (val: boolean | ((prev: boolean) => boolean)) => {
     const next = typeof val === 'function' ? val(showSettings) : val;
@@ -1164,43 +1081,7 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const folderImportInputRef = useRef<HTMLInputElement>(null);
-  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-
-  // --- LOGIC ---
-  const isSearching = appSearchQuery.trim().length > 0 || loreSearchQuery.trim().length > 0;
-  const shouldDisplayLore = isSearching || showLoreArchive;
-
-  // Current active folder object
-  const currentFolder = folders.find((f) => f.id === currentFolderId) || folders[0] || null;
-
-  const filteredLore = loreEntries.filter((entry) => {
-    const isAllFolder = currentFolder?.category === '전체';
-    const matchesFolder =
-      isAllFolder ||
-      entry.folderId === currentFolderId ||
-      (!entry.folderId && currentFolderId === 'folder-1');
-
-    const matchesGalleryFilter =
-      galleryFilter === 'all' ||
-      entry.refCategory === galleryFilter ||
-      (galleryFilter === 'face' && (entry.tagText?.includes('얼굴') || entry.category === '인물')) ||
-      (galleryFilter === 'outfit' && (entry.tagText?.includes('의상') || entry.category === '기술')) ||
-      (galleryFilter === 'body' && (entry.tagText?.includes('전신') || entry.category === '기술')) ||
-      (galleryFilter === 'illust' && (entry.tagText?.includes('일러스트') || entry.category === '지역' || entry.category === '사건'));
-
-    const matchesLoreSearch =
-      loreSearchQuery.trim() === '' ||
-      entry.title.toLowerCase().includes(loreSearchQuery.toLowerCase()) ||
-      entry.summary.toLowerCase().includes(loreSearchQuery.toLowerCase()) ||
-      entry.details.toLowerCase().includes(loreSearchQuery.toLowerCase()) ||
-      entry.category.toLowerCase().includes(loreSearchQuery.toLowerCase()) ||
-      (entry.tagText && entry.tagText.toLowerCase().includes(loreSearchQuery.toLowerCase())) ||
-      entry.code.toLowerCase().includes(loreSearchQuery.toLowerCase());
-
-    return matchesFolder && matchesGalleryFilter && matchesLoreSearch;
-  });
 
   const triggerZoneUpload = (
     zone: keyof ZoneImages
@@ -1273,7 +1154,6 @@ export default function App() {
   const currentTrack = tracks[currentTrackIndex] || tracks[0] || {...MUSIC_TRACKS[0], url: undefined};
   const media = useStoredMediaUrl(currentTrack.url);
   useEffect(() => {if (media.error) {setIsPlaying(false); setSettingsNotice(media.error); showBackupToast(media.error);}}, [media.error]);
-  const progress = Math.min(100, Math.max(0, (currentTime / (currentTrack.duration || 1)) * 100));
 
   const playSynthTone = (freq: number, duration = 0.22) => {
     try {
@@ -1309,7 +1189,6 @@ export default function App() {
 
 
   const {
-    isDragging: isSettingsDragging,
     titleBarProps: settingsTitleBarProps,
     windowStyle: settingsWindowStyle,
   } = useDraggableWindow('settings', settingsWindowRef, { onPlaySound: playCyberBlip });
@@ -1375,26 +1254,6 @@ export default function App() {
     setCurrentTime(0);
     if (tracks.length) setCurrentTrackIndex((prev) => (prev + 1) % tracks.length);
   };
-
-  const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files?.length) void handleAddTracks(e.target.files);
-    e.target.value = '';
-  };
-
-  const handleSeekClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!progressBarRef.current) return;
-    const rect = progressBarRef.current.getBoundingClientRect();
-    const percentage = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    const newTime = Math.round((percentage / 100) * currentTrack.duration);
-    setCurrentTime(newTime);
-    if (audioRef.current && currentTrack.url) {
-      audioRef.current.currentTime = newTime;
-    }
-  };
-
-  useEffect(() => {
-    setIsEditingLoreDetails(false);
-  }, [selectedLore]);
 
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const migrateCollectionWindow = (items: typeof DEFAULT_FOLDERS) => items.map(folder =>
@@ -1535,52 +1394,6 @@ export default function App() {
     }
   }, [isHydrated, loreEntries, loreImage, zoneImages, folders, bookmarks, mediaDashboardState, mediaSlides, tracks, currentFolderId, activeFolder, autoSaveEnabled]);
 
-  const handleUpdateLore = (updatedEntry: LoreEntry) => {
-    setLoreEntries(loreEntries.map(entry => entry.id === updatedEntry.id ? updatedEntry : entry));
-    setSelectedLore(updatedEntry);
-  };
-
-  const handleDeleteLore = (id: string) => {
-    setLoreEntries(loreEntries.filter(entry => entry.id !== id));
-    setSelectedLore(null);
-  };
-
-  const handleCreateLore = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newLoreTitle.trim()) return;
-    const newEntry: LoreEntry = {
-      id: `lore-${Date.now()}`,
-      folderId: currentFolderId || 'folder-1',
-      code: `ARC-00${loreEntries.length + 1}`,
-      title: newLoreTitle.trim(),
-      category: newLoreCategory,
-      tagText:
-        newLoreCategory === '기술'
-          ? '메인 스토리'
-          : newLoreCategory === '세력'
-          ? '서브 스토리'
-          : newLoreCategory === '인물'
-          ? '인물'
-          : '세계관',
-      refCategory: newLoreCategory === '인물' ? 'face' : newLoreCategory === '기술' ? 'outfit' : 'illust',
-      appModule: `${currentFolder?.name || '폴더'} // ${newLoreCategory} 모듈`,
-      summary: newLoreSummary.trim() || '신규 등록된 세계관 설정 데이터입니다.',
-      details: newLoreSummary.trim() || '사이버토끼OS 터미널을 통해 기록된 사용자 정의 세계관 아카이브 문서입니다.',
-      securityLevel: 'LEVEL 3',
-      updatedAt: new Date().toLocaleDateString('ko-KR'),
-      imageUrl: newLoreImage || undefined,
-      subCategory: newLoreCategory === '세계관' ? newLoreSubCategory : undefined,
-      palette: ['#10b981', '#34d399', '#064e3b', '#022c22'],
-    };
-    setLoreEntries([newEntry, ...loreEntries]);
-    setNewLoreTitle('');
-    setNewLoreSummary('');
-    setNewLoreImage(null);
-    setNewLoreSubCategory('');
-    setIsAddingLore(false);
-    setShowLoreArchive(true);
-  };
-
   const handleAddLore = (data: {
     title: string;
     summary: string;
@@ -1603,61 +1416,6 @@ export default function App() {
       palette: ['#10b981', '#34d399', '#064e3b', '#022c22'],
     };
     setLoreEntries((prev) => [newEntry, ...prev]);
-  };
-
-  const handleBatchImageUpload = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const categories: Array<'face' | 'outfit' | 'body' | 'illust'> = ['face', 'outfit', 'body', 'illust'];
-    const catLabels: Record<string, string> = {
-      face: '얼굴/표정',
-      outfit: '의상/소품',
-      body: '전신/포즈',
-      illust: '일러스트',
-    };
-    const palettes = [
-      ['#10b981', '#34d399', '#064e3b', '#022c22'],
-      ['#059669', '#a7f3d0', '#111827', '#ffffff'],
-      ['#047857', '#065f46', '#0f172a', '#10b981'],
-      ['#10b981', '#064e3b', '#000000', '#6ee7b7'],
-    ];
-
-    Array.from(files).forEach((file, idx) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const randomCat = categories[(loreEntries.length + idx) % categories.length];
-        const randomPalette = palettes[(loreEntries.length + idx) % palettes.length];
-        const newEntry: LoreEntry = {
-          id: `REF-00${loreEntries.length + idx + 1}`,
-          folderId: currentFolderId || 'folder-1',
-          code: `REF-00${loreEntries.length + idx + 1}`,
-          title: file.name.replace(/\.[^/.]+$/, ''),
-          category: '인물',
-          refCategory: randomCat,
-          tagText: catLabels[randomCat],
-          appModule: `${currentFolder?.name || '설정집'} // 자동 분류 리소스`,
-          summary: '새로 등록된 캐릭터 참조 리소스 파일',
-          details: '사이버토끼OS 터미널을 통해 실시간 등록된 캐릭터 레퍼런스 및 세계관 자료입니다.',
-          securityLevel: 'LEVEL 3',
-          updatedAt: new Date().toLocaleDateString('ko-KR'),
-          imageUrl: e.target?.result as string,
-          palette: randomPalette,
-        };
-        setLoreEntries((prev) => [newEntry, ...prev]);
-      };
-      reader.readAsDataURL(file);
-    });
-    playCyberBlip(720, 0.1);
-  };
-
-  const handleNewLoreImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setNewLoreImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
   };
 
   // Full State Data Payload Builder (빈 껍데기 방지 및 1:1 스키마 보장)
@@ -1799,35 +1557,6 @@ export default function App() {
   const handlePickSaveFile = () => runBackup('link');
   const handleDirectSave = () => runBackup('save');
   const handleManualExport = () => runBackup('export');
-  const handleShareBackup = async () => {
-    if (backupBusyRef.current) return;
-    if (!isHydrated) { showBackupToast('기존 데이터를 불러오는 중이에요. 잠시 후 공유해 주세요.'); return; }
-    backupBusyRef.current = true;
-    setBackupBusy(true);
-    setSettingsNotice('백업 파일 준비 중…');
-    try {
-      const payload = buildFullStatePayload();
-      await persistCharacterRecords(payload.characterRecords);
-      const imageAssets = await exportImageAssets();
-      const blob = createBackupBlob({ ...payload, imageAssets });
-      const filename = generateDatedBackupFileName();
-      const res = await shareOrDownloadBlob(blob, filename);
-      await saveAppState(payload);
-      playCyberBlip(880, 0.08);
-      const msg = res.method === 'share' ? '백업 파일 공유 완료' : '백업 다운로드 완료';
-      setSettingsNotice(msg);
-      showBackupToast(msg);
-    } catch (err: any) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setSettingsNotice('공유 실패: ' + msg);
-      showBackupToast('공유 실패: ' + msg);
-    } finally {
-      backupBusyRef.current = false;
-      setBackupBusy(false);
-    }
-  };
-
-  const handleSaveConfig = handleManualExport;
 
   const createGoogleDriveBackupBlob = async (): Promise<Blob> => {
     const payload = buildFullStatePayload();
@@ -1860,69 +1589,6 @@ export default function App() {
     } catch {
       setSettingsNotice('복원 실패: 유효하지 않은 파일입니다.');
     }
-  };
-
-  const handleExportFolders = () => {
-    const data = {
-      type: 'OMNIS_FOLDER_STRUCTURE',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      folders,
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    downloadBlob(blob, `omnis_folders_layout_${new Date().toISOString().slice(0, 10)}.json`);
-    setSettingsNotice('폴더 구조 레이아웃 파일(JSON)을 성공적으로 내보냈습니다.');
-  };
-
-  const handleImportFolders = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        try {
-          const parsed = JSON.parse(event.target?.result as string);
-          let loadedFolders: any[] | null = null;
-          if (Array.isArray(parsed)) {
-            loadedFolders = parsed;
-          } else if (parsed && Array.isArray(parsed.folders)) {
-            loadedFolders = parsed.folders;
-          }
-
-          if (loadedFolders && loadedFolders.length > 0) {
-            const validFolders = sanitizeFolders(
-              loadedFolders.map((f: any, idx: number) => ({
-                id: f.id ? String(f.id) : `folder-${idx + 1}`,
-                name: String(f.name || `폴더 ${idx + 1}`).trim(),
-                category: f.category || '기타',
-                type: f.type,
-              }))
-            );
-
-            setFolders(validFolders);
-            if (!validFolders.some((f) => f.id === currentFolderId)) {
-              setCurrentFolderId(validFolders[0].id);
-              setActiveFolder(validFolders[0].name);
-            }
-
-            saveAppState({
-              loreEntries,
-              loreImage: zoneImages.main || loreImage,
-              zoneImages,
-              folders: validFolders,
-            });
-            setSettingsNotice(
-              `폴더 구조 레이아웃(${validFolders.length}개)을 성공적으로 불러왔습니다.`
-            );
-          } else {
-            setSettingsNotice('폴더 데이터 형식이 비어 있거나 올바르지 않습니다.');
-          }
-        } catch {
-          setSettingsNotice('폴더 레이아웃 JSON 파일을 파싱할 수 없습니다.');
-        }
-      };
-      reader.readAsText(file);
-    }
-    e.target.value = '';
   };
 
   // [백업 파일 복원 (Import) -> 1:1 스키마 검증, 기본 Fallback 보장 및 화면 즉시 재렌더링]
@@ -2158,29 +1824,6 @@ export default function App() {
     event.target.value = '';
     if (file) void restoreBackupFile(file);
   };
-  const handleLoadBackupDirectory = async () => {
-    if (backupBusyRef.current) return;
-    if (!backupDirectoryHandle) { showBackupToast('먼저 저장 폴더를 지정해 주세요.'); return; }
-    backupBusyRef.current = true; setBackupBusy(true);
-    let file: File | null = null;
-    try {
-      if (!await ensureDirectoryPermission(backupDirectoryHandle, 'read')) throw new Error('불러오기 권한을 허용해 주세요.');
-      file = await readDirectoryBackup(backupDirectoryHandle);
-    } catch (error) {
-      const message = error instanceof DOMException && error.name === 'NotFoundError' ? `선택한 폴더에 ${BACKUP_FILE_NAME}이 없어요. 먼저 즉시 저장을 눌러 주세요.` : error instanceof Error ? error.message : String(error);
-      setSettingsNotice(message); showBackupToast(message);
-    } finally { backupBusyRef.current = false; setBackupBusy(false); }
-    if (file) await restoreBackupFile(file);
-  };
-
-
-  const formatSeconds = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
-  const currentElapsedSec = Math.floor((progress / 100) * currentTrack.duration);
 
   const getMainImage = () => {
     if (zoneImages.main && zoneImages.main.trim() !== '') return zoneImages.main.trim();
@@ -2338,9 +1981,6 @@ export default function App() {
               onTimeUpdate={() => {
                 if (audioRef.current) {
                   setCurrentTime(Math.floor(audioRef.current.currentTime));
-                  if (audioRef.current.duration) {
-                    setDuration(Math.floor(audioRef.current.duration));
-                  }
                 }
               }}
               onError={() => {setIsPlaying(false); showBackupToast('오디오를 읽지 못했어요. 로컬 파일을 다시 선택해 주세요.');}}
@@ -2645,7 +2285,7 @@ export default function App() {
 
             {/* 3. 오른쪽: 창작 AI, 편의성, 서브보드, 아카이브 바로가기 */}
             <aside className="w-[72px] sm:w-[80px] shrink-0 h-full flex flex-col items-center justify-between relative z-20">
-              <div style={{'--dock-icon-count': resolvedDashboardFolders.length} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-3">
+              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 1} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
                 {resolvedDashboardFolders.map((slot) => {
                   const folder = slot.folder;
                   const isEditing = editingFolderId === folder.id && editingFolderSource === 'dock';
@@ -2775,6 +2415,28 @@ export default function App() {
                     </div>
                   );
                 })}
+                <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
+                  <button
+                    type="button"
+                    aria-label="다이어리 (연동 준비 중)"
+                    aria-disabled="true"
+                    title="다이어리 (연동 준비 중)"
+                    onClick={(e) => {
+                      e.preventDefault();
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 border border-[#e879f9]/80 shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] flex items-center justify-center transition-all duration-200 cursor-default overflow-hidden"
+                  >
+                    <OSIcon
+                      fill
+                      kind="diary"
+                      className="w-full h-full shrink-0 aspect-square flex items-center justify-center"
+                    />
+                  </button>
+                </div>
               </div>
 
               {/* 우측 하단 네온 토끼 엠블럼 & 벚꽃 장식 (시안 동일 배치) */}

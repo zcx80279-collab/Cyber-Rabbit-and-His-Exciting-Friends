@@ -10,17 +10,13 @@ import {
   ExternalLink,
   ChevronDown,
   Check,
-  Tag,
-  Clock,
   Sparkles,
-  ArrowRight,
   Bookmark,
   BookOpen,
   Camera,
   X,
-  AlertCircle,
 } from 'lucide-react';
-import { BookmarkLink, FolderType } from '../utils/idbStorage';
+import { FolderType } from '../utils/idbStorage';
 import { useImageGallery } from '../context/ImageGalleryContext';
 
 export type ScrapType = 'link' | 'note' | 'image';
@@ -156,7 +152,6 @@ export const FolderUnclassifiedScrapView: React.FC<FolderUnclassifiedScrapViewPr
 
   const [activeFilter, setActiveFilter] = useState<'all' | ScrapType>('all');
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
-  const [isFolderAttrMenuOpen, setIsFolderAttrMenuOpen] = useState<boolean>(false);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [scrapBatchResult, setScrapBatchResult] = useState<{

@@ -1,6 +1,6 @@
 import {readStoredList, persistStoredList} from '../utils/storedList';
 import React, { useState } from 'react';
-import { ArrowLeft, Search, Tag, FileText, ChevronRight, Sparkles, Filter, Edit3, Feather } from 'lucide-react';
+import { ArrowLeft, Search, ChevronRight, Sparkles, Edit3, Feather } from 'lucide-react';
 import { ArchiveAiReviewTool } from './ArchiveAiReviewTool';
 
 interface CategoryListViewProps {
@@ -80,36 +80,6 @@ const CategoryListContent: React.FC<CategoryListViewProps> = ({ category, onBack
 
   const handleAddCategory = () => {
     setModalMode({ type: 'add', value: '' });
-  };
-  const handleRenameCategory = (name: string) => {
-    setModalMode({ type: 'rename', target: name, value: name });
-  };
-  const handleDeleteCategory = (name: string) => {
-    if (SAMPLE_DATA[name] && SAMPLE_DATA[name].length > 0) {
-      setNotice('해당 분류에 문서가 존재하여 삭제할 수 없습니다. 먼저 문서를 이동해 주세요.');
-      return;
-    }
-    setModalMode({ type: 'delete', target: name });
-  };
-
-  const submitCategoryModal = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!modalMode) return;
-    if (loadedItems.issue || loadedCategories.issue) {setNotice(loadedItems.issue || loadedCategories.issue); return;}
-    if (modalMode.type === 'add') {
-      const trimmed = modalMode.value.trim();
-      if (trimmed && !categories.includes(trimmed)) {
-        setCategories([...categories, trimmed]);
-      }
-    } else if (modalMode.type === 'rename') {
-      const trimmed = modalMode.value.trim();
-      if (trimmed) {
-        setCategories(categories.map((c: string) => (c === modalMode.target ? trimmed : c)));
-      }
-    } else if (modalMode.type === 'delete') {
-      setCategories(categories.filter((c: string) => c !== modalMode.target));
-    }
-    setModalMode(null);
   };
 
   React.useEffect(() => {

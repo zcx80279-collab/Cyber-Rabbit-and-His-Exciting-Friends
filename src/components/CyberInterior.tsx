@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import { memo } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 export interface InteriorNavItem { id: string; label: string; icon: LucideIcon; count?: number; }

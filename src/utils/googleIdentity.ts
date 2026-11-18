@@ -159,26 +159,82 @@ export function consumeRedirectFeedback(): { error: string | null; successNotice
   return feedback;
 }
 
+const REDIRECT_QUERY_PARAM = 'google_auth_redirect';
+
+function consumeAutoRedirectQueryParam(): GoogleAuthReturnTarget | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const param = url.searchParams.get(REDIRECT_QUERY_PARAM);
+    if (param !== 'settings' && param !== 'convenience') return null;
+    url.searchParams.delete(REDIRECT_QUERY_PARAM);
+    window.history.replaceState({}, '', url.toString());
+    return param;
+  } catch {
+    return null;
+  }
+}
+
+export function getTopLevelGoogleAuthHref(target: GoogleAuthReturnTarget): string {
+  if (typeof window === 'undefined') return '#';
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set(REDIRECT_QUERY_PARAM, target);
+    return url.toString();
+  } catch {
+    return window.location.href;
+  }
+}
+
 export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> => {
   if (redirectPromise) return redirectPromise;
 
   redirectPromise = (async () => {
     const pending = readAndClearPendingRedirect();
-    if (pending?.target === 'convenience') {
+    const autoRedirectTarget = !pending && !isEmbeddedInIframe() ? consumeAutoRedirectQueryParam() : null;
+    if (pending?.target === 'convenience' || autoRedirectTarget === 'convenience') {
       pendingConvenienceDriveTab = true;
     }
 
     const auth = getFirebaseAuth();
     if (!auth) {
-      const errorMessage = pending ? 'Firebase 인증 설정을 초기화하지 못했습니다.' : null;
+      const errorMessage = pending || autoRedirectTarget ? 'Firebase 인증 설정을 초기화하지 못했습니다.' : null;
       if (errorMessage) lastRedirectError = errorMessage;
       return {
-        handled: Boolean(pending),
-        target: pending?.target ?? null,
+        handled: Boolean(pending || autoRedirectTarget),
+        target: pending?.target ?? autoRedirectTarget ?? null,
         user: null,
         accessToken: null,
         errorMessage,
       };
+    }
+
+    if (autoRedirectTarget && !window.cyberRabbitGoogle) {
+      try {
+        isSigningIn = true;
+        savePendingRedirect(autoRedirectTarget);
+        await signInWithRedirect(auth, getGoogleProvider());
+        return {
+          handled: true,
+          target: autoRedirectTarget,
+          user: null,
+          accessToken: null,
+          errorMessage: null,
+        };
+      } catch (error: unknown) {
+        clearPendingRedirect();
+        const errorMessage = formatGoogleAuthError(error);
+        lastRedirectError = errorMessage;
+        return {
+          handled: true,
+          target: autoRedirectTarget,
+          user: null,
+          accessToken: null,
+          errorMessage,
+        };
+      } finally {
+        isSigningIn = false;
+      }
     }
 
     try {
@@ -230,7 +286,7 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
         errorMessage: null,
       };
     } catch (error: unknown) {
-      console.error('Google redirect auth failed:', (error as { code?: string })?.code || 'unknown');
+      console.warn('Google redirect auth notice:', (error as { code?: string })?.code || 'error');
       const errorMessage = formatGoogleAuthError(error);
       lastRedirectError = errorMessage;
       return {
@@ -316,7 +372,7 @@ export const initAuth = (
 
 export const googleSignIn = async (
   returnTarget: GoogleAuthReturnTarget = 'settings'
-): Promise<{ user: User; accessToken: string } | { redirected: true } | null> => {
+): Promise<{ user: User; accessToken: string } | { redirected: true } | { requiresTopLevel: true } | null> => {
   const auth = getFirebaseAuth();
   if (!auth) {
     throw new Error('Firebase 인증 설정을 초기화하지 못했습니다.');
@@ -340,9 +396,7 @@ export const googleSignIn = async (
     }
 
     if (isEmbeddedInIframe()) {
-      throw new Error(
-        '임베드된 미리보기 프레임 안에서는 Google 계정 선택 페이지로 직접 이동할 수 없어요. 아래 "새 탭에서 열어 로그인" 버튼을 눌러 전체 화면에서 연결해 주세요.'
-      );
+      return { requiresTopLevel: true };
     }
 
     savePendingRedirect(returnTarget);
@@ -350,7 +404,10 @@ export const googleSignIn = async (
     return { redirected: true };
   } catch (error: unknown) {
     clearPendingRedirect();
-    console.error('Google sign-in failed:', (error as { code?: string })?.code || 'unknown');
+    const code = (error as { code?: string })?.code;
+    if (code) {
+      console.warn('Google sign-in notice:', code);
+    }
     throw new Error(formatGoogleAuthError(error));
   } finally {
     isSigningIn = false;

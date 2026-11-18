@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { BookOpen, Check, Copy, Dice5, Download, FileText, FolderOpen, Orbit, RefreshCw, Save, Search, Shuffle, SlidersHorizontal, Sparkles, Trash2, UserRound, Wand2, X } from 'lucide-react';
 import { useWindowManager, createDefaultFolderWindowState } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';

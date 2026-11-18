@@ -6,10 +6,6 @@ import {
   Upload,
   User,
   ArrowLeft,
-  FileText,
-  FolderOpen,
-  Palette,
-  Lock,
 } from 'lucide-react';
 import { useGenre } from '../context/GenreContext';
 import { GENRE_CONFIG } from '../data/genreData';
@@ -71,22 +67,6 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
 }) => {
   const { genre } = useGenre();
   const config = GENRE_CONFIG[genre];
-
-  const SUB_TABS: LoreSubTab[] = [
-    'APPEARANCE',
-    'EQUIPMENT',
-    'LORE',
-    'RELATIONS',
-    'GALLERY',
-  ];
-
-  const TAB_LABELS: Record<string, string> = {
-    APPEARANCE: '외형',
-    EQUIPMENT: '장비',
-    LORE: '스토리 및 비하인드',
-    RELATIONS: '관계',
-    GALLERY: '이미지',
-  };
 
   const [activeTab, setActiveTab] = useState<LoreSubTab | 'PROFILE'>('PROFILE');
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -201,16 +181,13 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
   const currentIsPrivate: boolean =
     charRecord?.isPrivate ?? defaultChar.isPrivate;
   const charName = charRecord?.name || defaultChar.name;
-  const charTitle = charRecord?.title || defaultChar.title;
   const charRole = charRecord?.role || defaultChar.classRole;
-  const charTags = charRecord?.tags || defaultChar.tags;
 
   const playBlip = (freq = 640, dur = 0.07) => {
     if (onPlaySound) onPlaySound(freq, dur);
   };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [localCustomImage, setLocalCustomImage] = useState<string | null>(null);
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -218,7 +195,6 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
     try {
       const compressed = await compressImageFile(file, 720, 720, 0.82);
       if (compressed) {
-        setLocalCustomImage(compressed);
         await updateCharacterImageInStorage(characterId, compressed);
         setCharRecord((prev) => (prev ? { ...prev, image: compressed } : null));
         if (onUpdateCharacterImage) onUpdateCharacterImage(compressed);

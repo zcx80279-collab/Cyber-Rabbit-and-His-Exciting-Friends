@@ -4,7 +4,6 @@ import {
   Search,
   Upload,
   FolderPlus,
-  Trash2,
   ExternalLink,
   Calendar,
   HardDrive,

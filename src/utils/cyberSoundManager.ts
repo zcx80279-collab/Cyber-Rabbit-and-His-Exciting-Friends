@@ -126,11 +126,9 @@ export function playGlobalClickSound(force = false) {
 
 // Track pointer position on pointerdown to distinguish click from drag
 let pointerDownPos = { x: 0, y: 0 };
-let pointerDownTime = 0;
 
 function handleGlobalPointerDown(e: PointerEvent | MouseEvent) {
   pointerDownPos = { x: e.clientX, y: e.clientY };
-  pointerDownTime = performance.now();
 
   // Create/decode Web Audio only inside a user gesture, avoiding autoplay warnings at boot.
   if (!soundBuffer && !isAudioContextLoading) void loadSoundBuffer();

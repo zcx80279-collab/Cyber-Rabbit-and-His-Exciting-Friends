@@ -1599,6 +1599,9 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   position: static !important;
   transform: none !important;
 }
+.os-right-dock-button > [data-os-icon="diary"] > svg {
+  filter: drop-shadow(0 0 6px rgba(217, 70, 239, 0.58));
+}
 .cyber-settings-title > .os-icon-glyph {
   width: 40px;
   height: 40px;

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Orbit, Globe, Sparkles, Search, Plus, ChevronLeft, ChevronRight, LayoutGrid, List, FileText, Clock, Users, MapPin, Scale, UserCheck, BookOpen, FolderOpen, ArrowRight, X, Share2, Crown, Settings, Layers, Network, Trash2 } from 'lucide-react';
+import { Orbit, Globe, Sparkles, Plus, ChevronLeft, ChevronRight, LayoutGrid, List, FileText, Clock, Users, MapPin, Scale, UserCheck, ArrowRight, X, Share2, Crown, Settings, Layers, Trash2 } from 'lucide-react';
 import type { ArchiveViewType } from './CharacterLoreArchiveView';
 import { playGlobalClickSound } from '../utils/cyberSoundManager';
 import { readStoredList, persistStoredList } from '../utils/storedList';
@@ -44,7 +44,7 @@ export function MultiverseWorldArchiveView({onNavigateView,onPlaySound,onAddLore
   const [selectedId,setSelectedId]=useState('elysium');
   const [filter,setFilter]=useState<Category|'all'>('all');
   const [query,setQuery]=useState('');const [page,setPage]=useState(1);
-  const [sort,setSort]=useState('default');const [view,setView]=useState<'grid'|'list'>('grid');
+  const [sort]=useState('default');const [view,setView]=useState<'grid'|'list'>('grid');
   const [modal,setModal]=useState<'add'|'graph'|'rules'|'detail'|null>(null);
   const [tab,setTab]=useState<Detail>('overview');const [notice,setNotice]=useState('');
   const [draft,setDraft]=useState({name:'',nameEn:'',category:'special' as Category,tagline:'',properties:'',description:''});

@@ -1,4 +1,4 @@
-import React, {useState, useEffect, useRef} from 'react';
+import React, {useState, useRef} from 'react';
 import {initDB} from '../utils/idbStorage';
 const KEY='desktop_drop_directory';
 export async function dropDirectory(write?: FileSystemDirectoryHandle): Promise<any> {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, X, Check, Zap, Trash2 } from 'lucide-react';
+import { KeyRound, X } from 'lucide-react';
 import { geminiRequest, GEMINI_MODELS } from '../utils/geminiClient';
 import {
   getGeminiApiKey,

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {
   consumeConvenienceDriveRedirectFlag,
   consumeRedirectFeedback,
+  getTopLevelGoogleAuthHref,
   GOOGLE_DRIVE_SCOPES,
   isEmbeddedInIframe,
 } from '../src/utils/googleIdentity.ts';
@@ -19,6 +20,8 @@ test('googleIdentity uses redirect auth instead of popup auth', async () => {
   assert.match(identitySource, /signInWithRedirect/);
   assert.match(identitySource, /getRedirectResult/);
   assert.doesNotMatch(identitySource, /signInWithPopup/);
+  assert.doesNotMatch(identitySource, /Google sign-in failed:/);
+  assert.match(identitySource, /requiresTopLevel/);
 
   assert.match(desktopAuthSource, /signInWithRedirect/);
   assert.match(desktopAuthSource, /getRedirectResult/);
@@ -32,6 +35,8 @@ test('googleIdentity uses redirect auth instead of popup auth', async () => {
 
 test('googleIdentity helper defaults safely in non-browser environment', () => {
   assert.equal(isEmbeddedInIframe(), false);
+  assert.equal(getTopLevelGoogleAuthHref('settings'), '#');
+  assert.equal(getTopLevelGoogleAuthHref('convenience'), '#');
   assert.equal(consumeConvenienceDriveRedirectFlag(), false);
   assert.deepEqual(consumeRedirectFeedback(), {error: null, successNotice: null});
 });

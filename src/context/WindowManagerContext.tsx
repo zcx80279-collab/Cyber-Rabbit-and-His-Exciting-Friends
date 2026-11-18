@@ -9,7 +9,6 @@ export type WindowId =
   | 'image_viewer'
   | 'settings'
   | 'convenience'
-  | 'diary'
   | 'creative_ai'
   | 'folder-1'
   | 'folder-2'
@@ -127,11 +126,6 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     size: { width: 1180, height: 740 },
     position: { x: 0, y: 0 },
   },
-  diary: {
-    ...createDefaultFolderWindowState('diary', '다이어리 // 일정 관리'),
-    size: { width: 1040, height: 680 },
-    position: { x: 0, y: 0 },
-  },
   creative_ai: {
     ...createDefaultFolderWindowState('creative_ai', '창작 AI'),
     size: { width: 1080, height: 720 },
@@ -157,7 +151,7 @@ function sanitizeWindowsRecord(
   const next: Record<string, WindowState> = { ...DEFAULT_WINDOWS };
 
   for (const id of Object.keys(raw)) {
-    if (isRetiredWindow(id)) continue;
+    if (isRetiredWindow(id) || id === 'diary') continue;
     const item = raw[id];
     const def = DEFAULT_WINDOWS[id] || createDefaultFolderWindowState(id);
     if (item && typeof item === 'object') {
@@ -208,7 +202,7 @@ function sanitizeWindowsRecord(
 function sanitizeWindowOrder(raw?: WindowId[]): WindowId[] {
   const defaultOrder = Object.keys(DEFAULT_WINDOWS);
   if (!Array.isArray(raw)) return defaultOrder;
-  const valid = raw.filter((id): id is WindowId => typeof id === 'string' && id.length > 0 && !isRetiredWindow(id));
+  const valid = raw.filter((id): id is WindowId => typeof id === 'string' && id.length > 0 && !isRetiredWindow(id) && id !== 'diary');
   for (const id of defaultOrder) {
     if (!valid.includes(id)) {
       valid.unshift(id);
@@ -295,7 +289,7 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const openWindow = useCallback(
     (id: WindowId) => {
-      if (isRetiredWindow(id)) return;
+      if (isRetiredWindow(id) || id === 'diary') return;
       setOpenWindows((prev) => {
         if (prev.includes(id)) return prev;
         return [...prev, id];
@@ -504,6 +498,7 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const toggleWindow = useCallback(
     (id: WindowId) => {
+      if (isRetiredWindow(id) || id === 'diary') return;
       const target = windows[id] || createDefaultFolderWindowState(id);
       if (!target.isOpen) {
         openWindow(id);

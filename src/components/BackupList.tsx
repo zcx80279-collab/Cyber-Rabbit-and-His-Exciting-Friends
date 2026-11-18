@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {RefreshCw, RotateCcw} from 'lucide-react';
 import {backupFileInfo} from '../utils/desktopBackup';
 

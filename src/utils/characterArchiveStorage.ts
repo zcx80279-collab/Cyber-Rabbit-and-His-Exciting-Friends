@@ -1,5 +1,5 @@
 import { initDB } from './idbStorage';
-import { saveImage, getImage, deleteImage, persistImageToIdb } from './imageStorage';
+import { saveImage, deleteImage, persistImageToIdb } from './imageStorage';
 
 export type CharacterCategory = 'MAIN' | 'SUB' | 'ETC' | 'UNCLASSIFIED';
 
@@ -289,7 +289,6 @@ export const deleteCharacterFromStorage = async (id: string): Promise<void> => {
 export const createCharacterInStorage = async (
   newChar: Omit<CharacterRecord, 'id'> & { id?: string }
 ): Promise<CharacterRecord> => {
-  const characters = getStoredCharacters();
   const id = newChar.id || `char_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   let finalImage = newChar.image;
   
