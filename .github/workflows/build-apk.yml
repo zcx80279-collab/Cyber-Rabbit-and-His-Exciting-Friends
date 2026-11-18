@@ -86,7 +86,7 @@ jobs:
           tag_name: apk-${{ github.run_number }}-${{ github.run_attempt }}
           name: Cyber Rabbit OS APK build ${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          prerelease: true
+          prerelease: false
           generate_release_notes: false
           files: android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
