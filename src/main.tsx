@@ -6,7 +6,6 @@ import { WindowManagerProvider } from './context/WindowManagerContext.tsx';
 import { GenreProvider } from './context/GenreContext.tsx';
 import { initAutoMemoryManager } from './utils/storageCleaner.ts';
 import './index.css';
-import './mobile/runtime';
 
 document.documentElement.dataset.build = BUILD_ID;
 initAutoMemoryManager();
