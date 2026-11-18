@@ -26,6 +26,14 @@ export function detectAppPlatform(): AppRuntimePlatform {
   return 'web';
 }
 
+export function isAndroidEnvironment(): boolean {
+  if (detectAppPlatform() === 'android') return true;
+  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '')) {
+    return true;
+  }
+  return false;
+}
+
 export function getPlatformLabel(platform: AppRuntimePlatform = detectAppPlatform()): string {
   if (platform === 'android') return 'Android 앱 (Capacitor · 오프라인 영구 저장)';
   if (platform === 'desktop') return '데스크톱 앱 (로컬 폴더 · IndexedDB 연동)';

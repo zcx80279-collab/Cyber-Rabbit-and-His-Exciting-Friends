@@ -25,6 +25,7 @@ export const cancelGoogleSignIn = () => window.cyberRabbitGoogle?.cancel();
 export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/drive.appdata',
+  'https://www.googleapis.com/auth/drive.readonly',
 ] as const;
 
 export type GoogleAuthReturnTarget = 'settings' | 'convenience';
@@ -51,6 +52,26 @@ let redirectPromise: Promise<GoogleRedirectOutcome> | null = null;
 let lastRedirectError: string | null = null;
 let lastRedirectSuccessNotice: string | null = null;
 let pendingConvenienceDriveTab = false;
+const tokenListeners = new Set<(user: User | null, token: string | null) => void>();
+
+function notifyTokenListeners(user: User | null, token: string | null): void {
+  for (const listener of tokenListeners) {
+    try {
+      listener(user, token);
+    } catch {
+      // Ignore subscriber errors.
+    }
+  }
+}
+
+export function subscribeGoogleAuthToken(
+  listener: (user: User | null, token: string | null) => void
+): () => void {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
 
 export function isEmbeddedInIframe(): boolean {
   if (typeof window === 'undefined') return false;
@@ -243,6 +264,7 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
         const credential = GoogleAuthProvider.credentialFromResult(result);
         if (credential?.accessToken) {
           cachedAccessToken = credential.accessToken;
+          notifyTokenListeners(result.user, cachedAccessToken);
           const accountLabel = result.user.email || result.user.displayName || '계정 연결됨';
           lastRedirectSuccessNotice = `Google Drive 연동 완료 (${accountLabel})`;
           return {
@@ -392,6 +414,7 @@ export const googleSignIn = async (
         throw new Error('Google 인증에서 액세스 토큰을 가져오지 못했습니다.');
       }
       cachedAccessToken = browserCredential.accessToken;
+      notifyTokenListeners(result.user, cachedAccessToken);
       return { user: result.user, accessToken: cachedAccessToken };
     }
 
@@ -432,4 +455,5 @@ export const logout = async (): Promise<void> => {
   lastRedirectError = null;
   lastRedirectSuccessNotice = null;
   pendingConvenienceDriveTab = false;
+  notifyTokenListeners(null, null);
 };

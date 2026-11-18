@@ -5,6 +5,7 @@ import { LoadedImageRecord } from './imageFileLoader';
 import type {
   ConvenienceDriveLink,
   ConvenienceShortcut,
+  DiaryCalendarSyncMeta,
   DiaryEntry,
 } from './diaryStorage';
 
@@ -77,6 +78,7 @@ export interface SavedAppState {
   archiveWindowTypeVersion?: number;
   collectionWindowTypeVersion?: number;
   diaryEntries?: DiaryEntry[];
+  diaryCalendarSyncMeta?: DiaryCalendarSyncMeta;
   conveniencePc?: ConvenienceShortcut[];
   convenienceTablet?: ConvenienceShortcut[];
   convenienceDrive?: ConvenienceDriveLink | null;

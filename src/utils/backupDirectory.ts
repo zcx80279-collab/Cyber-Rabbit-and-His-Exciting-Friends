@@ -1,8 +1,10 @@
 import {initDB} from './idbStorage';
 import {desktopBackup, nativeBackupDirectory} from './desktopBackup';
+import {isAndroidEnvironment} from './crossPlatformStorage';
 export const BACKUP_FILE_NAME = 'siriana_main.json';
 const KEY = 'siriana_backup_directory_v1';
 export async function loadBackupDirectory(): Promise<FileSystemDirectoryHandle | null> {
+  if (isAndroidEnvironment()) return null;
   const native = desktopBackup();
   if (native) { const directory = await native.current(); return directory ? nativeBackupDirectory(directory) : null; }
   const db = await initDB();
@@ -20,7 +22,9 @@ export async function pickBackupDirectory(): Promise<FileSystemDirectoryHandle> 
     if (!directory) throw new DOMException('폴더 선택을 취소했어요.', 'AbortError');
     return nativeBackupDirectory(directory);
   }
-  if (!('showDirectoryPicker' in window)) throw new Error('저장 폴더 지정은 PC Chrome·Edge에서 지원돼요. 여기서는 EXPORT와 RESTORE_DATA를 사용해 주세요.');
+  if (isAndroidEnvironment() || !('showDirectoryPicker' in window)) {
+    throw new Error('안드로이드 및 모바일 환경에서는 폴더 지정 없이 ‘즉시 저장’ 또는 ‘수동 백업 EXPORT’로 기기 다운로드 폴더에 바로 저장됩니다.');
+  }
   const handle: FileSystemDirectoryHandle = await (window as any).showDirectoryPicker({mode: 'readwrite', id: 'siriana-backups'});
   const db = await initDB();
   await new Promise<void>((resolve, reject) => {
@@ -32,6 +36,7 @@ export async function pickBackupDirectory(): Promise<FileSystemDirectoryHandle> 
   return handle;
 }
 export function canPickBackupDirectory(): boolean {
+  if (isAndroidEnvironment()) return false;
   return !!desktopBackup() || 'showDirectoryPicker' in window;
 }
 export async function ensureDirectoryPermission(handle: FileSystemDirectoryHandle, mode: 'read' | 'readwrite'): Promise<boolean> {

@@ -1,6 +1,8 @@
 export const DRIVE_BACKUP_FOLDER_NAME = 'CyberRabbitOS_Backups';
 export const DRIVE_BACKUP_FILE_NAME = 'cyber_rabbit_os_backup.json';
+export const DIARY_CALENDAR_SYNC_FILE_NAME = 'diary_calendar_sync.json';
 export const DRIVE_BACKUP_MIME_TYPE = 'application/json';
+export const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 
 export interface DriveBackupFileItem {
   id: string;
@@ -10,8 +12,22 @@ export interface DriveBackupFileItem {
   webViewLink?: string;
 }
 
+export interface DriveBrowseItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  isFolder: boolean;
+  modifiedTime: string;
+  size?: string;
+  webViewLink?: string;
+}
+
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+
+function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
 
 function authHeaders(accessToken: string, extra?: Record<string, string>): Record<string, string> {
   return {
@@ -49,7 +65,7 @@ export function formatDriveFileSize(bytesStr?: string): string {
 
 export async function ensureDriveBackupFolder(accessToken: string): Promise<string> {
   const query = encodeURIComponent(
-    `name = '${DRIVE_BACKUP_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+    `name = '${DRIVE_BACKUP_FOLDER_NAME}' and mimeType = '${DRIVE_FOLDER_MIME_TYPE}' and trashed = false`
   );
   const searchRes = await fetch(
     `${DRIVE_FILES_API}?q=${query}&fields=files(id,name)&spaces=drive&pageSize=1`,
@@ -68,7 +84,7 @@ export async function ensureDriveBackupFolder(accessToken: string): Promise<stri
     headers: authHeaders(accessToken, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       name: DRIVE_BACKUP_FOLDER_NAME,
-      mimeType: 'application/vnd.google-apps.folder',
+      mimeType: DRIVE_FOLDER_MIME_TYPE,
     }),
   });
   if (!createRes.ok) {
@@ -81,7 +97,7 @@ export async function ensureDriveBackupFolder(accessToken: string): Promise<stri
 export async function listGoogleDriveBackups(accessToken: string): Promise<DriveBackupFileItem[]> {
   const folderId = await ensureDriveBackupFolder(accessToken);
   const query = encodeURIComponent(
-    `'${folderId}' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false`
+    `'${folderId}' in parents and mimeType != '${DRIVE_FOLDER_MIME_TYPE}' and trashed = false`
   );
   const res = await fetch(
     `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,modifiedTime,size,webViewLink)&orderBy=modifiedTime desc&pageSize=20`,
@@ -92,6 +108,149 @@ export async function listGoogleDriveBackups(accessToken: string): Promise<Drive
   }
   const data = await res.json();
   return Array.isArray(data.files) ? data.files : [];
+}
+
+export async function findDriveFileByName(
+  accessToken: string,
+  fileName: string
+): Promise<DriveBackupFileItem | null> {
+  const escaped = escapeDriveQueryValue(fileName);
+  const query = encodeURIComponent(
+    `name = '${escaped}' and mimeType != '${DRIVE_FOLDER_MIME_TYPE}' and trashed = false`
+  );
+  const res = await fetch(
+    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,modifiedTime,size,webViewLink)&orderBy=modifiedTime desc&spaces=drive&pageSize=5`,
+    { headers: authHeaders(accessToken) }
+  );
+  if (!res.ok) {
+    throw await parseDriveError(res, `Google Drive에서 ${fileName} 파일을 찾지 못했습니다`);
+  }
+  const data = await res.json();
+  const files = Array.isArray(data.files) ? (data.files as DriveBackupFileItem[]) : [];
+  return files[0] ?? null;
+}
+
+export async function listDriveFolderContents(
+  accessToken: string,
+  folderId = 'root',
+  options?: { foldersOnly?: boolean }
+): Promise<DriveBrowseItem[]> {
+  const safeParent = escapeDriveQueryValue(folderId || 'root');
+  const folderFilter = options?.foldersOnly
+    ? ` and mimeType = '${DRIVE_FOLDER_MIME_TYPE}'`
+    : '';
+  const query = encodeURIComponent(
+    `'${safeParent}' in parents and trashed = false${folderFilter}`
+  );
+  const res = await fetch(
+    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,mimeType,modifiedTime,size,webViewLink)&orderBy=folder,modifiedTime desc&spaces=drive&pageSize=100`,
+    { headers: authHeaders(accessToken) }
+  );
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Google Drive 폴더 목록을 불러오지 못했습니다');
+  }
+  const data = await res.json();
+  const rawFiles = Array.isArray(data.files) ? data.files : [];
+  const items: DriveBrowseItem[] = rawFiles
+    .filter((f: any) => f && typeof f.id === 'string' && typeof f.name === 'string')
+    .map((f: any) => ({
+      id: String(f.id),
+      name: String(f.name),
+      mimeType: String(f.mimeType || 'application/octet-stream'),
+      isFolder: f.mimeType === DRIVE_FOLDER_MIME_TYPE,
+      modifiedTime: String(f.modifiedTime || ''),
+      size: typeof f.size === 'string' ? f.size : undefined,
+      webViewLink: typeof f.webViewLink === 'string' ? f.webViewLink : undefined,
+    }));
+
+  return items.sort((a, b) => {
+    if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+    if (a.isFolder) return a.name.localeCompare(b.name, 'ko');
+    return (b.modifiedTime || '').localeCompare(a.modifiedTime || '') || a.name.localeCompare(b.name, 'ko');
+  });
+}
+
+export async function uploadFileToDriveFolder(
+  accessToken: string,
+  file: File,
+  parentFolderId = 'root'
+): Promise<DriveBrowseItem> {
+  const metadata = {
+    name: file.name,
+    ...(parentFolderId && parentFolderId !== 'root' ? { parents: [parentFolderId] } : {}),
+  };
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append('file', file);
+
+  const res = await fetch(
+    `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size,webViewLink`,
+    {
+      method: 'POST',
+      headers: authHeaders(accessToken),
+      body: form,
+    }
+  );
+  if (!res.ok) {
+    throw await parseDriveError(res, `${file.name} 파일을 Google Drive에 업로드하지 못했습니다`);
+  }
+  const data = await res.json();
+  return {
+    id: String(data.id),
+    name: String(data.name || file.name),
+    mimeType: String(data.mimeType || file.type || 'application/octet-stream'),
+    isFolder: data.mimeType === DRIVE_FOLDER_MIME_TYPE,
+    modifiedTime: String(data.modifiedTime || new Date().toISOString()),
+    size: typeof data.size === 'string' ? data.size : undefined,
+    webViewLink: typeof data.webViewLink === 'string' ? data.webViewLink : undefined,
+  };
+}
+
+export async function downloadDriveFileBlob(
+  accessToken: string,
+  item: Pick<DriveBrowseItem, 'id' | 'name' | 'mimeType'>
+): Promise<{ blob: Blob; fileName: string; openedExternalUrl?: string }> {
+  if (item.mimeType.startsWith('application/vnd.google-apps.')) {
+    const exportMap: Record<string, { mime: string; ext: string }> = {
+      'application/vnd.google-apps.document': { mime: 'application/pdf', ext: '.pdf' },
+      'application/vnd.google-apps.spreadsheet': {
+        mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ext: '.xlsx',
+      },
+      'application/vnd.google-apps.presentation': { mime: 'application/pdf', ext: '.pdf' },
+    };
+    const target = exportMap[item.mimeType];
+    if (!target) {
+      return {
+        blob: new Blob(),
+        fileName: item.name,
+        openedExternalUrl: `https://drive.google.com/file/d/${encodeURIComponent(item.id)}/view`,
+      };
+    }
+    const res = await fetch(
+      `${DRIVE_FILES_API}/${encodeURIComponent(item.id)}/export?mimeType=${encodeURIComponent(target.mime)}`,
+      { headers: authHeaders(accessToken) }
+    );
+    if (!res.ok) {
+      throw await parseDriveError(res, 'Google 문서 파일을 내보내지 못했습니다');
+    }
+    return {
+      blob: await res.blob(),
+      fileName: item.name.endsWith(target.ext) ? item.name : `${item.name}${target.ext}`,
+    };
+  }
+
+  const res = await fetch(
+    `${DRIVE_FILES_API}/${encodeURIComponent(item.id)}?alt=media`,
+    { headers: authHeaders(accessToken) }
+  );
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Google Drive에서 파일을 다운로드하지 못했습니다');
+  }
+  return {
+    blob: await res.blob(),
+    fileName: item.name,
+  };
 }
 
 export async function uploadGoogleDriveBackup(
