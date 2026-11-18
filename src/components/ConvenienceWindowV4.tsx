@@ -8,6 +8,7 @@ import {dropDirectory} from './DesktopTools';
 import {deleteBrowserFile, readBrowserFiles, readDeviceFiles, renameBrowserFile, saveConvenienceFiles, type FileRow} from '../utils/convenienceFiles';
 import {downloadBlob} from '../utils/backup';
 import {GoogleDriveBackupPanel} from './GoogleDriveBackupPanelV4';
+import {consumeConvenienceDriveRedirectFlag} from '../utils/googleIdentity';
 import {
   DEFAULT_CONVENIENCE_PC,
   DEFAULT_CONVENIENCE_TABLET,
@@ -138,7 +139,8 @@ export function ConvenienceWindow({
   const [rows,setRows]=useState<FileRow[]>([]);
   const [directory,setDirectory]=useState<any>(null);
   const [trail,setTrail]=useState<any[]>([]);
-  const [destination,setDestination]=useState<'browser'|'device'|'drive'>('browser');
+  const openedForDriveRedirect=useRef(consumeConvenienceDriveRedirectFlag());
+  const [destination,setDestination]=useState<'browser'|'device'|'drive'>(()=>openedForDriveRedirect.current?'drive':'browser');
   const [drive,setDrive]=useState(()=>readConvenienceDriveSync());
   const [dialog,setDialog]=useState<null|{kind:'shortcut';group:'pc'|'tablet';index:number}|{kind:'drive'}|{kind:'rename'|'delete';row:FileRow}|{kind:'folder'}>(null);
   const [formName,setFormName]=useState('');
@@ -155,7 +157,7 @@ export function ConvenienceWindow({
   const selectedEntries=useMemo(()=>getEntriesForDate(diaryEntries,selectedDateKey),[diaryEntries,selectedDateKey]);
   const refresh=async()=>{const request=++latestRead.current;try {const files=destination==='device'?(current?await readDeviceFiles(current):[]):destination==='browser'?await readBrowserFiles():[];if(request===latestRead.current)setRows(files);}catch(error:any){if(request===latestRead.current){setRows([]);setNotice(error.message||'파일 목록을 불러오지 못했어요.');}}};
   useEffect(()=>{void refresh();return()=>{latestRead.current++;};},[destination,current]);
-  useEffect(()=>{let alive=true;const load=()=>dropDirectory().then(handle=>{if(alive&&handle){setDirectory(handle);setTrail([]);setDestination('device');}}).catch(()=>{});void load();window.addEventListener('desktop_drop_directory_changed',load);return()=>{alive=false;window.removeEventListener('desktop_drop_directory_changed',load);};},[]);
+  useEffect(()=>{let alive=true;const load=()=>dropDirectory().then(handle=>{if(alive&&handle){setDirectory(handle);setTrail([]);if(!openedForDriveRedirect.current){setDestination('device');}}}).catch(()=>{});void load();window.addEventListener('desktop_drop_directory_changed',load);return()=>{alive=false;window.removeEventListener('desktop_drop_directory_changed',load);};},[]);
   useEffect(()=>{const syncDiary=()=>setDiaryEntries(readDiaryEntriesSync());const syncDate=(e:Event)=>{if(e instanceof CustomEvent&&typeof e.detail==='string')setSelected(normalizeDateKey(e.detail));};const syncConv=()=>{setPc(readConvenienceShortcutsSync('pc',DEFAULT_PC));setTablet(readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));setDrive(readConvenienceDriveSync());};const syncAll=()=>{syncDiary();syncConv();};window.addEventListener('omnis-diary-updated',syncDiary);window.addEventListener('omnis-diary-date-select',syncDate);window.addEventListener('omnis-convenience-updated',syncConv);window.addEventListener('omnis-backup-restored',syncAll);return()=>{window.removeEventListener('omnis-diary-updated',syncDiary);window.removeEventListener('omnis-diary-date-select',syncDate);window.removeEventListener('omnis-convenience-updated',syncConv);window.removeEventListener('omnis-backup-restored',syncAll);};},[]);
   useEffect(()=>{if(!dialog)return;setFormError('');const previous=document.activeElement as HTMLElement|null;dialogRef.current?.querySelector<HTMLInputElement>('input')?.focus();const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setDialog(null);};window.addEventListener('keydown',escape);return()=>{window.removeEventListener('keydown',escape);previous?.focus();};},[dialog]);
   if(!state.isOpen||state.isMinimized)return null;

@@ -16,6 +16,8 @@ import {
   cancelGoogleSignIn,
   getAccessToken,
   getCurrentGoogleUser,
+  consumeRedirectFeedback,
+  isEmbeddedInIframe,
   logout,
 } from '../utils/googleIdentity';
 import {
@@ -323,11 +325,23 @@ export function GoogleDriveBackupPanel({
   );
 
   useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setBusy(false);
+        setWaitingForBrowser(false);
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+
     const unsubscribe = initAuth(
       (authedUser, accessToken) => {
         setUser(authedUser);
         setToken(accessToken);
         setNeedsAuth(false);
+        const { successNotice } = consumeRedirectFeedback();
+        if (successNotice) {
+          report(successNotice);
+        }
         void refreshDriveFiles(accessToken);
       },
       () => {
@@ -335,22 +349,34 @@ export function GoogleDriveBackupPanel({
         setToken(null);
         setNeedsAuth(true);
         setFiles([]);
+      },
+      (redirectError) => {
+        report(redirectError);
       }
     );
-    return () => unsubscribe();
-  }, [refreshDriveFiles]);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      unsubscribe();
+    };
+  }, [refreshDriveFiles, report]);
 
   const handleLogin = async () => {
     if (busy || disabled) return;
     setBusy(true);
+    let navigatingAway = false;
     if (window.cyberRabbitGoogle) {
       setWaitingForBrowser(true);
       report('기본 브라우저에서 Google 로그인을 진행해 주세요.');
     }
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn(compact ? 'convenience' : 'settings');
       if (!result) {
         report('Google 로그인 창이 닫혀 연동을 취소했습니다.');
+        return;
+      }
+      if ('redirected' in result) {
+        navigatingAway = true;
+        report('Google 계정 선택 페이지로 이동합니다…');
         return;
       }
       setUser(result.user);
@@ -363,7 +389,9 @@ export function GoogleDriveBackupPanel({
       report(`Google 로그인 실패: ${msg}`);
     } finally {
       setWaitingForBrowser(false);
-      setBusy(false);
+      if (!navigatingAway) {
+        setBusy(false);
+      }
     }
   };
 
@@ -544,6 +572,17 @@ export function GoogleDriveBackupPanel({
             <button type="button" className="cyber-settings-secondary" onClick={() => void cancelGoogleSignIn()}>
               로그인 취소
             </button>
+          )}
+          {typeof window !== 'undefined' && isEmbeddedInIframe() && !window.cyberRabbitGoogle && (
+            <a
+              href={window.location.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="gsi-material-button"
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+            >
+              <span className="gsi-material-button-contents">새 탭에서 열어 로그인</span>
+            </a>
           )}
         </div>
       ) : (

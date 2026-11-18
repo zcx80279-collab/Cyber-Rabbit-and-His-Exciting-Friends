@@ -37,8 +37,11 @@ function createGoogleAuthService({openExternal, assetDirectory, timeoutMs = 1800
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
       res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' https://apis.google.com; style-src 'self'; connect-src 'self' https://*.googleapis.com https://*.google.com; frame-src https://*.firebaseapp.com; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
       function reply(status, body) { res.writeHead(status, {'Content-Type': 'text/plain; charset=utf-8'}); res.end(body); }
-      if (finished || !origin || req.headers.host !== new URL(origin).host || !req.url.startsWith(prefix)) return reply(404, 'Not found');
-      const name = req.url.slice(prefix.length);
+      if (finished || !origin || req.headers.host !== new URL(origin).host) return reply(404, 'Not found');
+      let reqUrl;
+      try { reqUrl = new URL(req.url, origin); } catch { return reply(404, 'Not found'); }
+      if (!reqUrl.pathname.startsWith(prefix)) return reply(404, 'Not found');
+      const name = reqUrl.pathname.slice(prefix.length);
       if (req.method === 'GET' && (name === '' || assets.has(name))) {
         const asset = assets.get(name || 'index.html');
         res.writeHead(200, {'Content-Type': asset.type});

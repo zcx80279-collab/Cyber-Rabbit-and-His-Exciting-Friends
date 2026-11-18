@@ -1,7 +1,8 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
-  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithCredential,
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -26,8 +27,96 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.appdata',
 ] as const;
 
+export type GoogleAuthReturnTarget = 'settings' | 'convenience';
+
+export interface GoogleRedirectOutcome {
+  handled: boolean;
+  target: GoogleAuthReturnTarget | null;
+  user: User | null;
+  accessToken: string | null;
+  errorMessage: string | null;
+}
+
+const REDIRECT_PENDING_KEY = 'cyber_rabbit_google_redirect_pending';
+const REDIRECT_PENDING_TTL_MS = 15 * 60 * 1000;
+
 let cachedAuth: Auth | null = null;
 let cachedProvider: GoogleAuthProvider | null = null;
+
+// Flag to indicate if we are in the middle of a sign-in flow.
+let isSigningIn = false;
+// Cache the access token in memory only (never in localStorage or sessionStorage).
+let cachedAccessToken: string | null = null;
+let redirectPromise: Promise<GoogleRedirectOutcome> | null = null;
+let lastRedirectError: string | null = null;
+let lastRedirectSuccessNotice: string | null = null;
+let pendingConvenienceDriveTab = false;
+
+export function isEmbeddedInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function formatGoogleAuthError(error: unknown): string {
+  const code = (error as { code?: string })?.code;
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  if (code === 'auth/unauthorized-domain') {
+    return `현재 앱 주소(${host})가 Firebase의 Google 로그인 허용 목록에 없어요. Firebase 프로젝트의 인증 설정에서 허용 주소를 등록해야 해요.`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Google 인증 서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.';
+  }
+  if (code === 'auth/user-cancelled' || code === 'auth/cancelled-popup-request') {
+    return 'Google 계정을 선택하지 않고 돌아왔습니다. 다시 연결 버튼을 눌러 진행해 주세요.';
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return '현재 브라우저 환경에서는 리다이렉트 인증 저장소가 제한되어 있어요. 기본 브라우저 또는 새 탭에서 열어 시도해 주세요.';
+  }
+  return error instanceof Error ? error.message : 'Google 로그인에 실패했습니다.';
+}
+
+function readAndClearPendingRedirect(): { target: GoogleAuthReturnTarget; startedAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(REDIRECT_PENDING_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    const parsed = JSON.parse(raw) as { target?: unknown; startedAt?: unknown };
+    const startedAt = typeof parsed?.startedAt === 'number' ? parsed.startedAt : 0;
+    if (!startedAt || Date.now() - startedAt > REDIRECT_PENDING_TTL_MS) {
+      return null;
+    }
+    const target: GoogleAuthReturnTarget = parsed?.target === 'convenience' ? 'convenience' : 'settings';
+    return { target, startedAt };
+  } catch {
+    return null;
+  }
+}
+
+function savePendingRedirect(target: GoogleAuthReturnTarget): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      REDIRECT_PENDING_KEY,
+      JSON.stringify({ target, startedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota / security restrictions.
+  }
+}
+
+function clearPendingRedirect(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
 
 function getFirebaseAuth(): Auth | null {
   if (cachedAuth) return cachedAuth;
@@ -54,22 +143,139 @@ function getGoogleProvider(): GoogleAuthProvider {
   return provider;
 }
 
-// Flag to indicate if we are in the middle of a sign-in flow.
-let isSigningIn = false;
-// Cache the access token in memory only (never in localStorage or sessionStorage).
-let cachedAccessToken: string | null = null;
+export function consumeConvenienceDriveRedirectFlag(): boolean {
+  const active = pendingConvenienceDriveTab;
+  pendingConvenienceDriveTab = false;
+  return active;
+}
+
+export function consumeRedirectFeedback(): { error: string | null; successNotice: string | null } {
+  const feedback = {
+    error: lastRedirectError,
+    successNotice: lastRedirectSuccessNotice,
+  };
+  lastRedirectError = null;
+  lastRedirectSuccessNotice = null;
+  return feedback;
+}
+
+export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> => {
+  if (redirectPromise) return redirectPromise;
+
+  redirectPromise = (async () => {
+    const pending = readAndClearPendingRedirect();
+    if (pending?.target === 'convenience') {
+      pendingConvenienceDriveTab = true;
+    }
+
+    const auth = getFirebaseAuth();
+    if (!auth) {
+      const errorMessage = pending ? 'Firebase 인증 설정을 초기화하지 못했습니다.' : null;
+      if (errorMessage) lastRedirectError = errorMessage;
+      return {
+        handled: Boolean(pending),
+        target: pending?.target ?? null,
+        user: null,
+        accessToken: null,
+        errorMessage,
+      };
+    }
+
+    try {
+      const result = await getRedirectResult(auth);
+      if (result?.user) {
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          cachedAccessToken = credential.accessToken;
+          const accountLabel = result.user.email || result.user.displayName || '계정 연결됨';
+          lastRedirectSuccessNotice = `Google Drive 연동 완료 (${accountLabel})`;
+          return {
+            handled: true,
+            target: pending?.target ?? null,
+            user: result.user,
+            accessToken: cachedAccessToken,
+            errorMessage: null,
+          };
+        }
+
+        const errorMessage = 'Google 인증에서 드라이브 액세스 토큰을 가져오지 못했습니다. 다시 로그인해 주세요.';
+        lastRedirectError = errorMessage;
+        return {
+          handled: true,
+          target: pending?.target ?? null,
+          user: result.user,
+          accessToken: null,
+          errorMessage,
+        };
+      }
+
+      if (pending) {
+        const errorMessage =
+          'Google 계정 선택 페이지에서 돌아왔지만 브라우저의 서드파티 쿠키/저장소 차단 설정으로 인증 결과를 읽지 못했습니다. 브라우저에서 서드파티 쿠키를 허용하거나 새 탭에서 다시 시도해 주세요.';
+        lastRedirectError = errorMessage;
+        return {
+          handled: true,
+          target: pending.target,
+          user: auth.currentUser,
+          accessToken: cachedAccessToken,
+          errorMessage,
+        };
+      }
+
+      return {
+        handled: false,
+        target: null,
+        user: auth.currentUser,
+        accessToken: cachedAccessToken,
+        errorMessage: null,
+      };
+    } catch (error: unknown) {
+      console.error('Google redirect auth failed:', (error as { code?: string })?.code || 'unknown');
+      const errorMessage = formatGoogleAuthError(error);
+      lastRedirectError = errorMessage;
+      return {
+        handled: true,
+        target: pending?.target ?? null,
+        user: null,
+        accessToken: null,
+        errorMessage,
+      };
+    }
+  })();
+
+  return redirectPromise;
+};
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void
+  onAuthFailure?: () => void,
+  onRedirectError?: (message: string) => void
 ): (() => void) => {
   const auth = getFirebaseAuth();
   if (!auth) {
     if (onAuthFailure) onAuthFailure();
     return () => {};
   }
+
+  let active = true;
+
+  void ensureRedirectProcessed().then((outcome) => {
+    if (!active) return;
+    const feedback = consumeRedirectFeedback();
+    if (feedback.error && onRedirectError) {
+      onRedirectError(feedback.error);
+    } else if (outcome.errorMessage && onRedirectError) {
+      onRedirectError(outcome.errorMessage);
+    }
+    if (outcome.user && cachedAccessToken && onAuthSuccess) {
+      onAuthSuccess(outcome.user, cachedAccessToken);
+    }
+  });
+
   try {
-    return onAuthStateChanged(auth, async (user: User | null) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user: User | null) => {
+      await ensureRedirectProcessed();
+      if (!active) return;
       if (user) {
         if (cachedAccessToken) {
           if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
@@ -82,37 +288,57 @@ export const initAuth = (
         if (onAuthFailure) onAuthFailure();
       }
     });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   } catch (error) {
     console.error('onAuthStateChanged error:', error);
     if (onAuthFailure) onAuthFailure();
-    return () => {};
+    return () => {
+      active = false;
+    };
   }
 };
 
-export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+export const googleSignIn = async (
+  returnTarget: GoogleAuthReturnTarget = 'settings'
+): Promise<{ user: User; accessToken: string } | { redirected: true } | null> => {
   const auth = getFirebaseAuth();
   if (!auth) {
     throw new Error('Firebase 인증 설정을 초기화하지 못했습니다.');
   }
+
   try {
     isSigningIn = true;
-    const browserCredential = window.cyberRabbitGoogle ? await window.cyberRabbitGoogle.signIn() : null;
-    const result = browserCredential
-      ? await signInWithCredential(auth, GoogleAuthProvider.credential(browserCredential.idToken, browserCredential.accessToken))
-      : await signInWithPopup(auth, getGoogleProvider());
-    const credential = browserCredential || GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Google 인증에서 액세스 토큰을 가져오지 못했습니다.');
+
+    if (window.cyberRabbitGoogle) {
+      const browserCredential = await window.cyberRabbitGoogle.signIn();
+      if (!browserCredential) return null;
+      const result = await signInWithCredential(
+        auth,
+        GoogleAuthProvider.credential(browserCredential.idToken, browserCredential.accessToken)
+      );
+      if (!browserCredential.accessToken) {
+        throw new Error('Google 인증에서 액세스 토큰을 가져오지 못했습니다.');
+      }
+      cachedAccessToken = browserCredential.accessToken;
+      return { user: result.user, accessToken: cachedAccessToken };
     }
 
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } catch (error: unknown) {
-    console.error('Google sign-in failed:', (error as {code?: string})?.code || 'unknown');
-    if ((error as {code?: string})?.code === 'auth/unauthorized-domain') {
-      throw new Error(`현재 앱 주소(${window.location.hostname})가 Firebase의 Google 로그인 허용 목록에 없어요. Firebase 프로젝트의 인증 설정에서 허용 주소를 등록해야 해요.`);
+    if (isEmbeddedInIframe()) {
+      throw new Error(
+        '임베드된 미리보기 프레임 안에서는 Google 계정 선택 페이지로 직접 이동할 수 없어요. 아래 "새 탭에서 열어 로그인" 버튼을 눌러 전체 화면에서 연결해 주세요.'
+      );
     }
-    throw error;
+
+    savePendingRedirect(returnTarget);
+    await signInWithRedirect(auth, getGoogleProvider());
+    return { redirected: true };
+  } catch (error: unknown) {
+    clearPendingRedirect();
+    console.error('Google sign-in failed:', (error as { code?: string })?.code || 'unknown');
+    throw new Error(formatGoogleAuthError(error));
   } finally {
     isSigningIn = false;
   }
@@ -133,4 +359,7 @@ export const logout = async (): Promise<void> => {
     await auth.signOut();
   }
   cachedAccessToken = null;
+  lastRedirectError = null;
+  lastRedirectSuccessNotice = null;
+  pendingConvenienceDriveTab = false;
 };

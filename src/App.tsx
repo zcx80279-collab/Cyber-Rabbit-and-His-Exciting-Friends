@@ -106,6 +106,7 @@ import {
   getCurrentAppVersion,
   type UpdateCheckResult,
 } from './utils/appUpdater';
+import { ensureRedirectProcessed } from './utils/googleIdentity';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(true);
@@ -220,6 +221,24 @@ export default function App() {
     getZIndex,
     isWindowFocused,
   } = useWindowManager();
+
+  useEffect(() => {
+    let active = true;
+    void ensureRedirectProcessed().then((outcome) => {
+      if (!active || !outcome.handled) return;
+      setShowStartupVideo(false);
+      if (outcome.target === 'convenience') {
+        openWindow('convenience');
+        bringToFront('convenience');
+      } else if (outcome.target === 'settings') {
+        openWindow('settings');
+        bringToFront('settings');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [isStartMenuOpen, setIsStartMenuOpen] = useState<boolean>(false);
   const startMenuRef = useRef<HTMLDivElement | null>(null);

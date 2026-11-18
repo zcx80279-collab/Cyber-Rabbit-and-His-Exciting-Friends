@@ -44,6 +44,9 @@ test('system browser receives an isolated one-use login page and credentials ret
   assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
   assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
   assert.match(await page.text(), /Google로 로그인/);
+  const redirectQueryPage = await fetch(f.url + '?state=oauth-redirect');
+  assert.equal(redirectQueryPage.status, 200);
+  await redirectQueryPage.text();
   assert.equal((await fetch(f.url + 'client.js')).status, 200);
   assert.equal((await fetch(f.origin + '/api/gemini/settings')).status, 404);
   assert.equal((await fetch(f.origin + '/')).status, 404);
