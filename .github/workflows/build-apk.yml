@@ -26,8 +26,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      
       - name: Install dependencies
-        run: npm install
+        run: |
+         npm install
+         npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app-launcher
+
 
       - name: Build web application
         run: npm run build
