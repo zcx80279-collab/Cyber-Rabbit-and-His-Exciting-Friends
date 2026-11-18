@@ -140,7 +140,7 @@ function createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeS
     } finally { busy = false; getWindow()?.setProgressBar(-1); }
   }
 
-  return {check, openSettings, start() { const timer = setTimeout(() => void check(false), 30000); timer.unref(); }};
+  return {check, openSettings, readToken: () => credentials.read(), start() { const timer = setTimeout(() => void check(false), 30000); timer.unref(); }};
 }
 
 module.exports = {createDesktopUpdater, createCredentialStore};

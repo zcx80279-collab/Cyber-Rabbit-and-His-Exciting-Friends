@@ -2,6 +2,11 @@ import {withoutRetiredFeatures} from './retiredFeatures';
 import {createDatabaseConnection, readDatabaseValue} from './databaseConnection';
 import { LoreEntry } from '../data/loreData';
 import { LoadedImageRecord } from './imageFileLoader';
+import type {
+  ConvenienceDriveLink,
+  ConvenienceShortcut,
+  DiaryEntry,
+} from './diaryStorage';
 
 const DB_NAME = 'OmnisLoreDB';
 const STORE_NAME = 'appData';
@@ -71,6 +76,10 @@ export interface SavedAppState {
   dashboardSlotTypesVersion?: number;
   archiveWindowTypeVersion?: number;
   collectionWindowTypeVersion?: number;
+  diaryEntries?: DiaryEntry[];
+  conveniencePc?: ConvenienceShortcut[];
+  convenienceTablet?: ConvenienceShortcut[];
+  convenienceDrive?: ConvenienceDriveLink | null;
 }
 
 export const initDB = createDatabaseConnection(DB_NAME, STORE_NAME, DB_VERSION);

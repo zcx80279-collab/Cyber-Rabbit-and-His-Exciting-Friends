@@ -99,6 +99,13 @@ import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { CreativeAiWindow } from './components/CreativeAiWindow';
 import { StoredImage } from './components/StoredImage';
 import { persistImageToIdb } from './utils/imageStorage';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import {
+  checkForAppUpdate,
+  detectUpdatePlatform,
+  getCurrentAppVersion,
+  type UpdateCheckResult,
+} from './utils/appUpdater';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(true);
@@ -135,6 +142,69 @@ export default function App() {
     const cleanup = initGlobalClickSoundListener();
     return cleanup;
   }, []);
+
+  const [appVersion, setAppVersion] = useState(() => getCurrentAppVersion());
+  const [updatePlatform, setUpdatePlatform] = useState(() => detectUpdatePlatform());
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateStatusText, setUpdateStatusText] = useState('');
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const autoUpdatePromptedRef = useRef(false);
+  const updateCheckingRef = useRef(false);
+
+  const runUpdateCheck = async (manual = false) => {
+    if (updateCheckingRef.current) return;
+    updateCheckingRef.current = true;
+    setUpdateChecking(true);
+    if (manual) {
+      setUpdateStatusText('GitHub에서 최신 릴리스를 확인하고 있어요…');
+    }
+
+    try {
+      const res = await checkForAppUpdate();
+      setAppVersion(res.currentVersion);
+      setUpdatePlatform(res.platform);
+
+      if (res.status === 'update-available' && res.release) {
+        setAvailableUpdate(res);
+        setUpdateStatusText(`새 버전 v${res.release.version}이 출시되었어요!`);
+        if (manual) {
+          setIsUpdateModalOpen(true);
+        }
+      } else if (res.status === 'up-to-date') {
+        setAvailableUpdate(res);
+        if (manual) {
+          setUpdateStatusText(`현재 최신 버전(v${res.currentVersion})을 사용 중이에요.`);
+        }
+      } else {
+        if (manual) {
+          setUpdateStatusText(res.errorMessage || '업데이트 확인 중 오류가 발생했어요.');
+        }
+      }
+    } catch (error: any) {
+      if (manual) {
+        setUpdateStatusText(error?.message || '업데이트 확인 중 오류가 발생했어요.');
+      }
+    } finally {
+      updateCheckingRef.current = false;
+      setUpdateChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    void runUpdateCheck(false);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !showStartupVideo &&
+      availableUpdate?.status === 'update-available' &&
+      !autoUpdatePromptedRef.current
+    ) {
+      autoUpdatePromptedRef.current = true;
+      setIsUpdateModalOpen(true);
+    }
+  }, [showStartupVideo, availableUpdate]);
   const {
     windows,
     openWindows,
@@ -2729,6 +2799,13 @@ export default function App() {
           settingsNotice={settingsNotice}
           isMaximized={windows.settings.isMaximized}
           bringToFront={() => bringToFront('settings')}
+          appVersion={appVersion}
+          updatePlatform={updatePlatform}
+          updateChecking={updateChecking}
+          updateStatusText={updateStatusText}
+          availableUpdate={availableUpdate}
+          onCheckUpdate={() => runUpdateCheck(true)}
+          onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
         />
         {windows.convenience?.isOpen && (
           <ConvenienceWindow
@@ -3220,6 +3297,11 @@ export default function App() {
         menuRef={startMenuRef}
         entries={sharedStartEntries}
         onPlaySound={playCyberBlip}
+      />
+      <AppUpdateModal
+        isOpen={isUpdateModalOpen}
+        updateResult={availableUpdate}
+        onClose={() => setIsUpdateModalOpen(false)}
       />
       <CyberTargetingCursor />
     </div>

@@ -198,6 +198,127 @@ async function start() {
   mainWindow.on('closed', () => googleAuth.cancel());
   mainWindow.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) googleAuth.cancel(); });
   desktopUpdater = createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow: () => mainWindow});
+  const isAuthorizedMainFrame = (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      return false;
+    }
+    try { return new URL(event.senderFrame.url).origin === ORIGIN; } catch { return false; }
+  };
+  const isTrustedGitHubUrl = (raw) => {
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'https:' && (
+        parsed.hostname === 'github.com' ||
+        parsed.hostname === 'api.github.com' ||
+        parsed.hostname.endsWith('.githubusercontent.com')
+      );
+    } catch { return false; }
+  };
+  ipcMain.on('magicrabbit-app-sync-info', (event) => {
+    event.returnValue = isAuthorizedMainFrame(event)
+      ? {platform: process.platform, version: app.getVersion()}
+      : null;
+  });
+  ipcMain.handle('magicrabbit-app-check-release', async (event) => {
+    if (!isAuthorizedMainFrame(event)) return {ok: false, error: '요청한 창을 확인할 수 없어요.'};
+    try {
+      const token = desktopUpdater?.readToken?.();
+      const headers = {Accept: 'application/vnd.github+json', ...(token ? {Authorization: `Bearer ${token}`} : {})};
+      let response = await net.fetch('https://api.github.com/repos/zcx80279-collab/Magic-Rabbit/releases/latest', {
+        headers, signal: AbortSignal.timeout(12000),
+      });
+      let raw;
+      if (response.status === 404) {
+        const listRes = await net.fetch('https://api.github.com/repos/zcx80279-collab/Magic-Rabbit/releases?per_page=1', {
+          headers, signal: AbortSignal.timeout(12000),
+        });
+        if (!listRes.ok) return {ok: false, error: `릴리스 정보를 불러오지 못했어요. (HTTP ${listRes.status})`};
+        const list = await listRes.json();
+        raw = Array.isArray(list) ? list.find(item => item && !item.draft) : null;
+        if (!raw) return {ok: false, error: '아직 게시된 릴리스 버전이 없어요.'};
+      } else if (!response.ok) {
+        return {ok: false, error: `릴리스 정보를 불러오지 못했어요. (HTTP ${response.status})`};
+      } else {
+        raw = await response.json();
+      }
+      const tagName = String(raw?.tag_name || '').trim();
+      const title = String(raw?.name || tagName || '').trim();
+      const verMatch = (tagName.match(/(\d+)\.(\d+)(?:\.(\d+))?/) || title.match(/(\d+)\.(\d+)(?:\.(\d+))?/));
+      const version = verMatch ? `${verMatch[1]}.${verMatch[2]}.${verMatch[3] || 0}` : tagName.replace(/^v/i, '').trim();
+      const assets = Array.isArray(raw?.assets)
+        ? raw.assets.filter(a => a && typeof a.name === 'string' && typeof a.browser_download_url === 'string').map(a => ({
+            name: a.name, browserDownloadUrl: a.browser_download_url, apiUrl: String(a.url || ''),
+            size: Number(a.size) || 0, contentType: String(a.content_type || ''),
+          }))
+        : [];
+      return {
+        ok: true,
+        value: {
+          version, tagName, title: title || `v${version}`, notes: String(raw?.body || '').trim(),
+          htmlUrl: String(raw?.html_url || 'https://github.com/zcx80279-collab/Magic-Rabbit/releases'),
+          publishedAt: String(raw?.published_at || ''), assets,
+        },
+      };
+    } catch (err) {
+      return {ok: false, error: err?.message || '릴리스 정보를 확인하지 못했어요.'};
+    }
+  });
+  ipcMain.handle('magicrabbit-app-download-exe', async (event, payload) => {
+    if (!isAuthorizedMainFrame(event)) return {ok: false, error: '요청한 창을 확인할 수 없어요.'};
+    const safeName = path.basename(String(payload?.fileName || '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    if (!/\.exe$/i.test(safeName)) return {ok: false, error: '유효한 .exe 설치 파일이 아니에요.'};
+    const token = desktopUpdater?.readToken?.();
+    const useApi = Boolean(token && payload?.apiAssetUrl && isTrustedGitHubUrl(payload.apiAssetUrl));
+    const startUrl = useApi ? payload.apiAssetUrl : payload?.downloadUrl;
+    if (!isTrustedGitHubUrl(startUrl)) return {ok: false, error: '신뢰할 수 있는 GitHub 릴리스 주소가 아니에요.'};
+    try {
+      let response;
+      if (useApi) {
+        response = await net.fetch(startUrl, {
+          headers: {Authorization: `Bearer ${token}`, Accept: 'application/octet-stream'},
+          redirect: 'manual',
+          signal: AbortSignal.timeout(30000),
+        });
+        if (response.status >= 300 && response.status < 400) {
+          const redirectedUrl = response.headers.get('location') || '';
+          if (!isTrustedGitHubUrl(redirectedUrl)) return {ok: false, error: '리다이렉트 주소를 확인할 수 없어요.'};
+          response = await net.fetch(redirectedUrl, {signal: AbortSignal.timeout(120000)});
+        }
+      } else {
+        response = await net.fetch(startUrl, {signal: AbortSignal.timeout(120000)});
+      }
+      if (!response.ok || !response.body) return {ok: false, error: `설치 파일을 받지 못했어요. (HTTP ${response.status})`};
+      const total = Number(response.headers.get('content-length')) || 0;
+      const downloadsDir = app.getPath('downloads');
+      const destPath = path.join(downloadsDir, safeName);
+      const tempPath = destPath + '.tmp';
+      const reader = response.body.getReader();
+      const stream = fs.createWriteStream(tempPath);
+      let received = 0;
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+          if (!stream.write(value)) await new Promise(resolve => stream.once('drain', resolve));
+          if (total > 0 && mainWindow && !mainWindow.isDestroyed()) {
+            const percent = Math.min(100, Math.round((received / total) * 100));
+            mainWindow.webContents.send('magicrabbit-desktop-update-progress', {percent});
+          }
+        }
+        await new Promise((resolve, reject) => { stream.on('finish', resolve); stream.on('error', reject); stream.end(); });
+        fs.renameSync(tempPath, destPath);
+      } catch (err) {
+        stream.destroy();
+        fs.rmSync(tempPath, {force: true});
+        throw err;
+      }
+      const openErr = await shell.openPath(destPath);
+      return {ok: true, value: {filePath: destPath, launched: !openErr}};
+    } catch (err) {
+      return {ok: false, error: err?.message || '설치 파일 다운로드 중 오류가 발생했어요.'};
+    }
+  });
   makeMenu();
   mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.maximize(); mainWindow.show(); } });
   mainWindow.webContents.on('render-process-gone', () => {

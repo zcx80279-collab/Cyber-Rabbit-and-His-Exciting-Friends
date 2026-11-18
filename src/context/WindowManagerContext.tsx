@@ -9,6 +9,8 @@ export type WindowId =
   | 'image_viewer'
   | 'settings'
   | 'convenience'
+  | 'diary'
+  | 'creative_ai'
   | 'folder-1'
   | 'folder-2'
   | 'folder-3'
@@ -123,6 +125,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
   convenience: {
     ...createDefaultFolderWindowState('convenience', '편의성'),
     size: { width: 1180, height: 740 },
+    position: { x: 0, y: 0 },
+  },
+  diary: {
+    ...createDefaultFolderWindowState('diary', '다이어리 // 일정 관리'),
+    size: { width: 1040, height: 680 },
     position: { x: 0, y: 0 },
   },
   creative_ai: {
