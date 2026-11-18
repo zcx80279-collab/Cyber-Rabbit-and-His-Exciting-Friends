@@ -32,8 +32,10 @@ jobs:
       - name: Build web application
         run: npm run build
 
-      - name: Generate Android project
+      - name: Install and initialize Capacitor Android
         run: |
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap init "Cyber Rabbit OS" "com.cyberrabbit.os" --web-dir=dist || true
           rm -rf android
           npx cap add android
           npx cap sync android
@@ -42,12 +44,30 @@ jobs:
         run: |
           keytool -genkey -v -keystore android/app/rabbit-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias rabbit-key -storepass 123456 -keypass 123456 -dname "CN=App, OU=Dev, O=MyOrg, L=Seoul, S=Seoul, C=KR"
 
-      - name: Build release APK
+      - name: Configure Android release build
         env:
-          ANDROID_KEYSTORE_PATH: rabbit-release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: rabbit-key
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          cat >> android/app/build.gradle <<'EOF'
+
+          android {
+              signingConfigs {
+                  rabbitRelease {
+                      storeFile file('rabbit-release.jks')
+                      storePassword System.getenv('KEYSTORE_PASSWORD') ?: '123456'
+                      keyAlias 'rabbit-key'
+                      keyPassword System.getenv('KEYSTORE_PASSWORD') ?: '123456'
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.rabbitRelease
+                  }
+              }
+          }
+          EOF
+
+      - name: Build release APK
         run: |
           chmod +x android/gradlew
           cd android
