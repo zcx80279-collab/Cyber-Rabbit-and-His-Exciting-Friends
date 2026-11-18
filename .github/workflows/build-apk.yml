@@ -34,10 +34,11 @@ jobs:
 
       - name: Install and initialize Capacitor Android
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
           npx cap init "Cyber Rabbit OS" "com.cyberrabbit.os" --web-dir=dist || true
           rm -rf android
           npx cap add android
+          npx capacitor-assets generate --android --assetPath resources --iconBackgroundColor '#12071f'
           npx cap sync android
 
       - name: Generate keystore

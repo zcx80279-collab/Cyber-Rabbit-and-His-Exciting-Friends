@@ -258,17 +258,28 @@ export const initAuth = (
   }
 
   let active = true;
+  let lastNotifiedKey: string | null = null;
+  let reportedError = false;
+
+  const notifySuccessOnce = (user: User, token: string) => {
+    const key = `${user.uid}:${token}`;
+    if (lastNotifiedKey === key) return;
+    lastNotifiedKey = key;
+    if (onAuthSuccess) onAuthSuccess(user, token);
+  };
 
   void ensureRedirectProcessed().then((outcome) => {
     if (!active) return;
-    const feedback = consumeRedirectFeedback();
-    if (feedback.error && onRedirectError) {
-      onRedirectError(feedback.error);
-    } else if (outcome.errorMessage && onRedirectError) {
-      onRedirectError(outcome.errorMessage);
+    if (!reportedError) {
+      const errorToReport = lastRedirectError || outcome.errorMessage;
+      if (errorToReport && onRedirectError) {
+        reportedError = true;
+        lastRedirectError = null;
+        onRedirectError(errorToReport);
+      }
     }
-    if (outcome.user && cachedAccessToken && onAuthSuccess) {
-      onAuthSuccess(outcome.user, cachedAccessToken);
+    if (outcome.user && cachedAccessToken) {
+      notifySuccessOnce(outcome.user, cachedAccessToken);
     }
   });
 
@@ -278,12 +289,14 @@ export const initAuth = (
       if (!active) return;
       if (user) {
         if (cachedAccessToken) {
-          if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
+          notifySuccessOnce(user, cachedAccessToken);
         } else if (!isSigningIn) {
+          lastNotifiedKey = null;
           cachedAccessToken = null;
           if (onAuthFailure) onAuthFailure();
         }
       } else {
+        lastNotifiedKey = null;
         cachedAccessToken = null;
         if (onAuthFailure) onAuthFailure();
       }

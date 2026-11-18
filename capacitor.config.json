@@ -1,0 +1,20 @@
+{
+  "appId": "com.cyberrabbit.os",
+  "appName": "Cyber Rabbit OS",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": [
+      "gen-lang-client-0421684601.firebaseapp.com",
+      "accounts.google.com",
+      "accounts.youtube.com",
+      "myaccount.google.com",
+      "gds.google.com",
+      "ssl.gstatic.com",
+      "www.gstatic.com"
+    ]
+  },
+  "android": {
+    "overrideUserAgent": "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+  }
+}

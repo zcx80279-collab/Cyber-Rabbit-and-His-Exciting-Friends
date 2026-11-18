@@ -22,7 +22,10 @@ for (const file of ['main.cjs', 'backup.cjs', 'google-auth.cjs', 'preload.cjs', 
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
 await cp(path.join(root, 'firebase-applet-config.json'), path.join(stage, 'firebase-applet-config.json'));
-const icon = await sharp(path.join(root, 'public/os-icons/main.webp')).resize(256, 256).png().toBuffer();
+const icon = await sharp(path.join(root, 'public/assets/aistudio/icon_2cff82d2.png'))
+  .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+  .png()
+  .toBuffer();
 await writeFile(path.join(stage, 'desktop/icon.png'), icon);
 const header = Buffer.alloc(22);
 header.writeUInt16LE(1, 2); header.writeUInt16LE(1, 4);
