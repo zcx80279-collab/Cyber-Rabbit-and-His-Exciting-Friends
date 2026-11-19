@@ -17,10 +17,7 @@ import {
   getAccessToken,
   getCurrentGoogleUser,
   consumeRedirectFeedback,
-  getTopLevelGoogleAuthHref,
-  isEmbeddedInIframe,
   logout,
-  subscribeGoogleAuthToken,
 } from '../utils/googleIdentity';
 import {
   DRIVE_BACKUP_FILE_NAME,
@@ -335,17 +332,6 @@ export function GoogleDriveBackupPanel({
     };
     window.addEventListener('pageshow', onPageShow);
 
-    const unsubscribeToken = subscribeGoogleAuthToken((authedUser, accessToken) => {
-      setUser(authedUser);
-      setToken(accessToken);
-      setNeedsAuth(!accessToken);
-      if (accessToken) {
-        void refreshDriveFiles(accessToken);
-      } else {
-        setFiles([]);
-      }
-    });
-
     const unsubscribe = initAuth(
       (authedUser, accessToken) => {
         setUser(authedUser);
@@ -369,7 +355,6 @@ export function GoogleDriveBackupPanel({
     );
     return () => {
       window.removeEventListener('pageshow', onPageShow);
-      unsubscribeToken();
       unsubscribe();
     };
   }, [refreshDriveFiles, report]);
@@ -393,15 +378,13 @@ export function GoogleDriveBackupPanel({
         report('Google 계정 선택 페이지로 이동합니다…');
         return;
       }
-      if ('requiresTopLevel' in result) {
-        report('임베드된 미리보기에서는 새 탭에서 Google 계정 선택 페이지로 이동해 로그인합니다.');
-        return;
-      }
       setUser(result.user);
       setToken(result.accessToken);
       setNeedsAuth(false);
       report(`Google Drive 연동 완료 (${result.user?.email || result.user?.displayName || '계정 연결됨'})`);
-      await refreshDriveFiles(result.accessToken);
+      if (!result.user) {
+        await refreshDriveFiles(result.accessToken);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       report(`Google 로그인 실패: ${msg}`);
@@ -547,87 +530,45 @@ export function GoogleDriveBackupPanel({
           <p>
             Google 계정을 연결하면 <b>{DRIVE_BACKUP_FOLDER_NAME}</b> 폴더에 전체 백업을 안전하게 저장하고 복원할 수 있습니다.
           </p>
-          {typeof window !== 'undefined' && isEmbeddedInIframe() && !window.cyberRabbitGoogle ? (
-            <a
-              href={getTopLevelGoogleAuthHref(compact ? 'convenience' : 'settings')}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="gsi-material-button"
-              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
-              onClick={() => report('새 탭에서 Google 계정 선택 페이지로 이동합니다…')}
-            >
-              <div className="gsi-material-button-state" />
-              <div className="gsi-material-button-content-wrapper">
-                <div className="gsi-material-button-icon">
-                  <svg
-                    version="1.1"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 48 48"
-                    style={{ display: 'block' }}
-                  >
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                    <path fill="none" d="M0 0h48v48H0z" />
-                  </svg>
-                </div>
-                <span className="gsi-material-button-contents">Sign in with Google</span>
+          <button
+            type="button"
+            className="gsi-material-button"
+            disabled={isDisabled}
+            onClick={handleLogin}
+          >
+            <div className="gsi-material-button-state" />
+            <div className="gsi-material-button-content-wrapper">
+              <div className="gsi-material-button-icon">
+                <svg
+                  version="1.1"
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 48 48"
+                  style={{ display: 'block' }}
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                  <path fill="none" d="M0 0h48v48H0z" />
+                </svg>
               </div>
-            </a>
-          ) : (
-            <button
-              type="button"
-              className="gsi-material-button"
-              disabled={isDisabled}
-              onClick={handleLogin}
-            >
-              <div className="gsi-material-button-state" />
-              <div className="gsi-material-button-content-wrapper">
-                <div className="gsi-material-button-icon">
-                  <svg
-                    version="1.1"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 48 48"
-                    style={{ display: 'block' }}
-                  >
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                    <path fill="none" d="M0 0h48v48H0z" />
-                  </svg>
-                </div>
-                <span className="gsi-material-button-contents">
-                  {busy ? '연결 중…' : 'Sign in with Google'}
-                </span>
-              </div>
-            </button>
-          )}
+              <span className="gsi-material-button-contents">
+                {busy ? '연결 중…' : 'Sign in with Google'}
+              </span>
+            </div>
+          </button>
           {waitingForBrowser && (
             <button type="button" className="cyber-settings-secondary" onClick={() => void cancelGoogleSignIn()}>
               로그인 취소

@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInWithCredential,
@@ -10,25 +11,13 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { detectAppPlatform, isAndroidEnvironment } from './crossPlatformStorage';
 
 declare global {
   interface Window {
     cyberRabbitGoogle?: {
       signIn(): Promise<{idToken: string | null; accessToken: string}>;
       cancel(): Promise<boolean>;
-    };
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient(config: {
-            client_id: string;
-            scope: string;
-            callback: (response: { access_token?: string; error?: string; error_description?: string }) => void;
-          }): {
-            requestAccessToken(opts?: { prompt?: string }): void;
-          };
-        };
-      };
     };
   }
 }
@@ -86,6 +75,8 @@ export function subscribeGoogleAuthToken(
   };
 }
 
+export type GoogleAuthMode = 'desktop-bridge' | 'redirect' | 'popup';
+
 export function isEmbeddedInIframe(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -95,74 +86,18 @@ export function isEmbeddedInIframe(): boolean {
   }
 }
 
-function getOAuthClientId(): string {
-  if (typeof import.meta !== 'undefined' && (import.meta as any).env) {
-    const envId = (import.meta as any).env.VITE_GOOGLE_CLIENT_ID || (import.meta as any).env.VITE_GOOGLE_DRIVE_CLIENT_ID;
-    if (envId) return envId;
-  }
-  if (firebaseConfig && (firebaseConfig as any).oAuthClientId) {
-    return (firebaseConfig as any).oAuthClientId;
-  }
-  return '374362719845-le9gf9ru26vf1akii03559fm359atmlm.apps.googleusercontent.com';
+export function shouldUseRedirectAuth(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.cyberRabbitGoogle) return false;
+  if (detectAppPlatform() === 'android') return true;
+  return isAndroidEnvironment() && !isEmbeddedInIframe();
 }
 
-function loadGsiScript(): Promise<void> {
-  if (typeof window === 'undefined') return Promise.resolve();
-  if (window.google?.accounts?.oauth2) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
-    if (existing) {
-      existing.addEventListener('load', () => resolve());
-      existing.addEventListener('error', () => reject(new Error('Google Identity Services 스크립트를 불러오지 못했습니다.')));
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Google Identity Services 스크립트를 불러오지 못했습니다.'));
-    document.head.appendChild(script);
-  });
-}
-
-export async function requestGsiToken(): Promise<{ user: User | null; accessToken: string }> {
-  await loadGsiScript();
-  const clientId = getOAuthClientId();
-  if (!clientId) {
-    throw new Error('Google OAuth 클라이언트 ID가 설정되지 않았습니다 (VITE_GOOGLE_CLIENT_ID).');
+export function getGoogleAuthMode(): GoogleAuthMode {
+  if (typeof window !== 'undefined' && window.cyberRabbitGoogle) {
+    return 'desktop-bridge';
   }
-
-  return new Promise((resolve, reject) => {
-    try {
-      if (!window.google?.accounts?.oauth2) {
-        reject(new Error('Google Identity Services가 로드되지 않았습니다.'));
-        return;
-      }
-      const client = window.google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: GOOGLE_DRIVE_SCOPES.join(' '),
-        callback: (response: { access_token?: string; error?: string; error_description?: string }) => {
-          if (response.error) {
-            reject(new Error(`Google 인증 오류: ${response.error_description || response.error}`));
-            return;
-          }
-          const accessToken = response.access_token;
-          if (!accessToken) {
-            reject(new Error('Google 인증에서 액세스 토큰을 받지 못했습니다.'));
-            return;
-          }
-          cachedAccessToken = accessToken;
-          const user = getCurrentGoogleUser();
-          notifyTokenListeners(user, accessToken);
-          resolve({ user, accessToken });
-        },
-      });
-      client.requestAccessToken({ prompt: 'select_account' });
-    } catch (err: unknown) {
-      reject(new Error(formatGoogleAuthError(err)));
-    }
-  });
+  return shouldUseRedirectAuth() ? 'redirect' : 'popup';
 }
 
 function formatGoogleAuthError(error: unknown): string {
@@ -174,11 +109,18 @@ function formatGoogleAuthError(error: unknown): string {
   if (code === 'auth/network-request-failed') {
     return 'Google 인증 서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.';
   }
-  if (code === 'auth/user-cancelled' || code === 'auth/cancelled-popup-request') {
+  if (code === 'auth/popup-blocked') {
+    return '브라우저가 Google 로그인 팝업을 차단했습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.';
+  }
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/user-cancelled' ||
+    code === 'auth/cancelled-popup-request'
+  ) {
     return 'Google 계정을 선택하지 않고 돌아왔습니다. 다시 연결 버튼을 눌러 진행해 주세요.';
   }
   if (code === 'auth/operation-not-supported-in-this-environment') {
-    return '현재 브라우저 환경에서는 리다이렉트 인증 저장소가 제한되어 있어요. 기본 브라우저 또는 새 탭에서 열어 시도해 주세요.';
+    return '현재 브라우저 환경에서는 Google 로그인 인증 저장소가 제한되어 있어요. 팝업 및 쿠키 설정을 확인한 뒤 다시 시도해 주세요.';
   }
   return error instanceof Error ? error.message : 'Google 로그인에 실패했습니다.';
 }
@@ -265,28 +207,15 @@ export function consumeRedirectFeedback(): { error: string | null; successNotice
 
 const REDIRECT_QUERY_PARAM = 'google_auth_redirect';
 
-function consumeAutoRedirectQueryParam(): GoogleAuthReturnTarget | null {
-  if (typeof window === 'undefined') return null;
+function stripLegacyRedirectQueryParam(): void {
+  if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
-    const param = url.searchParams.get(REDIRECT_QUERY_PARAM);
-    if (param !== 'settings' && param !== 'convenience') return null;
+    if (!url.searchParams.has(REDIRECT_QUERY_PARAM)) return;
     url.searchParams.delete(REDIRECT_QUERY_PARAM);
     window.history.replaceState({}, '', url.toString());
-    return param;
   } catch {
-    return null;
-  }
-}
-
-export function getTopLevelGoogleAuthHref(target: GoogleAuthReturnTarget): string {
-  if (typeof window === 'undefined') return '#';
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set(REDIRECT_QUERY_PARAM, target);
-    return url.toString();
-  } catch {
-    return window.location.href;
+    // Ignore history API restrictions.
   }
 }
 
@@ -294,51 +223,23 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
   if (redirectPromise) return redirectPromise;
 
   redirectPromise = (async () => {
+    stripLegacyRedirectQueryParam();
     const pending = readAndClearPendingRedirect();
-    const autoRedirectTarget = !pending && !isEmbeddedInIframe() ? consumeAutoRedirectQueryParam() : null;
-    if (pending?.target === 'convenience' || autoRedirectTarget === 'convenience') {
+    if (pending?.target === 'convenience') {
       pendingConvenienceDriveTab = true;
     }
 
     const auth = getFirebaseAuth();
     if (!auth) {
-      const errorMessage = pending || autoRedirectTarget ? 'Firebase 인증 설정을 초기화하지 못했습니다.' : null;
+      const errorMessage = pending ? 'Firebase 인증 설정을 초기화하지 못했습니다.' : null;
       if (errorMessage) lastRedirectError = errorMessage;
       return {
-        handled: Boolean(pending || autoRedirectTarget),
-        target: pending?.target ?? autoRedirectTarget ?? null,
+        handled: Boolean(pending),
+        target: pending?.target ?? null,
         user: null,
         accessToken: null,
         errorMessage,
       };
-    }
-
-    if (autoRedirectTarget && !window.cyberRabbitGoogle) {
-      try {
-        isSigningIn = true;
-        savePendingRedirect(autoRedirectTarget);
-        await signInWithRedirect(auth, getGoogleProvider());
-        return {
-          handled: true,
-          target: autoRedirectTarget,
-          user: null,
-          accessToken: null,
-          errorMessage: null,
-        };
-      } catch (error: unknown) {
-        clearPendingRedirect();
-        const errorMessage = formatGoogleAuthError(error);
-        lastRedirectError = errorMessage;
-        return {
-          handled: true,
-          target: autoRedirectTarget,
-          user: null,
-          accessToken: null,
-          errorMessage,
-        };
-      } finally {
-        isSigningIn = false;
-      }
     }
 
     try {
@@ -439,6 +340,10 @@ export const initAuth = (
     }
   });
 
+  if (auth.currentUser && cachedAccessToken) {
+    notifySuccessOnce(auth.currentUser, cachedAccessToken);
+  }
+
   void ensureRedirectProcessed().then((outcome) => {
     if (!active) return;
     if (!reportedError) {
@@ -449,8 +354,9 @@ export const initAuth = (
         onRedirectError(errorToReport);
       }
     }
-    if (outcome.user && cachedAccessToken) {
-      notifySuccessOnce(outcome.user, cachedAccessToken);
+    const resolvedUser = outcome.user ?? auth.currentUser;
+    if (resolvedUser && cachedAccessToken) {
+      notifySuccessOnce(resolvedUser, cachedAccessToken);
     }
   });
 
@@ -489,13 +395,14 @@ export const initAuth = (
 
 export const googleSignIn = async (
   returnTarget: GoogleAuthReturnTarget = 'settings'
-): Promise<{ user: User | null; accessToken: string } | { redirected: true } | { requiresTopLevel: true } | null> => {
+): Promise<{ user: User | null; accessToken: string } | { redirected: true } | null> => {
   const auth = getFirebaseAuth();
+  const mode = getGoogleAuthMode();
 
   try {
     isSigningIn = true;
 
-    if (window.cyberRabbitGoogle) {
+    if (mode === 'desktop-bridge' && window.cyberRabbitGoogle) {
       const browserCredential = await window.cyberRabbitGoogle.signIn();
       if (!browserCredential) return null;
       if (auth) {
@@ -510,25 +417,37 @@ export const googleSignIn = async (
       return { user, accessToken: cachedAccessToken };
     }
 
-    // Attempt Google Identity Services (GIS) token client request first (seamless web / Android WebView flow)
-    try {
-      const gsiResult = await requestGsiToken();
-      return gsiResult;
-    } catch (gsiErr) {
-      console.warn('GIS token request notice, falling back to redirect auth:', gsiErr);
-    }
-
-    if (isEmbeddedInIframe()) {
-      return { requiresTopLevel: true };
-    }
-
     if (!auth) {
       throw new Error('Firebase 인증 설정을 초기화하지 못했습니다.');
     }
 
-    savePendingRedirect(returnTarget);
-    await signInWithRedirect(auth, getGoogleProvider());
-    return { redirected: true };
+    if (mode === 'redirect') {
+      savePendingRedirect(returnTarget);
+      await signInWithRedirect(auth, getGoogleProvider());
+      return { redirected: true };
+    }
+
+    try {
+      const result = await signInWithPopup(auth, getGoogleProvider());
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('Google 인증에서 드라이브 액세스 토큰을 가져오지 못했습니다. 다시 로그인해 주세요.');
+      }
+      cachedAccessToken = credential.accessToken;
+      notifyTokenListeners(result.user, cachedAccessToken);
+      return { user: result.user, accessToken: cachedAccessToken };
+    } catch (popupError: unknown) {
+      const popupCode = (popupError as { code?: string })?.code;
+      if (popupCode === 'auth/popup-closed-by-user' || popupCode === 'auth/cancelled-popup-request') {
+        return null;
+      }
+      if (popupCode === 'auth/popup-blocked' && !isEmbeddedInIframe()) {
+        savePendingRedirect(returnTarget);
+        await signInWithRedirect(auth, getGoogleProvider());
+        return { redirected: true };
+      }
+      throw popupError;
+    }
   } catch (error: unknown) {
     clearPendingRedirect();
     const code = (error as { code?: string })?.code;
