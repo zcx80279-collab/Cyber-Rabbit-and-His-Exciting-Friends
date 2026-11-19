@@ -30,6 +30,7 @@ test('googleIdentity uses redirect auth instead of popup auth', async () => {
   assert.deepEqual([...GOOGLE_DRIVE_SCOPES], [
     'https://www.googleapis.com/auth/drive.file',
     'https://www.googleapis.com/auth/drive.appdata',
+    'https://www.googleapis.com/auth/drive.readonly',
   ]);
 });
 

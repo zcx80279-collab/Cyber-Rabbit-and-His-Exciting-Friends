@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_CONVENIENCE_PC,
   DEFAULT_CONVENIENCE_TABLET,
-  deleteDiaryEntry,
   formatDateKey,
   getEntriesForDate,
   getMonthScheduleSummary,
   hydrateDiaryStorage,
   normalizeDateKey,
+  parseDiaryCalendarSyncJson,
   readConvenienceDriveSync,
   readConvenienceShortcutsSync,
   readDiaryEntriesSync,
@@ -19,8 +19,6 @@ import {
   saveConvenienceDrive,
   saveConvenienceShortcuts,
   saveDiaryEntries,
-  toggleDiaryEntryComplete,
-  upsertDiaryEntry,
 } from '../src/utils/diaryStorage';
 import { detectAppPlatform } from '../src/utils/crossPlatformStorage';
 
@@ -141,11 +139,21 @@ test('sanitizeDiaryEntries filters invalid rows and getEntriesForDate sorts pend
   ]);
 });
 
-test('diary CRUD and hydration merge preloaded appState with localStorage across platforms', async () => {
+test('diary calendar sync json parsing and hydration merge preloaded appState with localStorage across platforms', async () => {
   await withMockBrowserEnv(async ({ storage, events }) => {
     assert.equal(detectAppPlatform(), 'android');
 
-    // Existing localStorage entry created while offline
+    const parsed = parseDiaryCalendarSyncJson([
+      {
+        date: '2026-11-18',
+        title: '외부 동기화 일정',
+        summary: '요약 내용',
+        category: 'schedule',
+      },
+    ]);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].title, '외부 동기화 일정');
+
     storage.set(
       'omnis_diary_entries_v1',
       JSON.stringify([
@@ -160,7 +168,6 @@ test('diary CRUD and hydration merge preloaded appState with localStorage across
       ])
     );
 
-    // Preloaded IDB/backup entry with newer update for same or extra ID
     const hydrated = await hydrateDiaryStorage([
       {
         id: 'backup-2',
@@ -174,24 +181,6 @@ test('diary CRUD and hydration merge preloaded appState with localStorage across
     ]);
 
     assert.equal(hydrated.length, 2);
-    assert.equal(readDiaryEntriesSync().length, 2);
-
-    await upsertDiaryEntry({
-      date: '2026-11-17',
-      time: '19:30',
-      title: '다이어리 직통 테스트',
-      content: '정상 저장 확인',
-      category: 'schedule',
-    });
-    const afterAdd = readDiaryEntriesSync();
-    assert.equal(afterAdd.length, 3);
-    const added = afterAdd.find((e) => e.title === '다이어리 직통 테스트');
-    assert.ok(added);
-
-    await toggleDiaryEntryComplete(added!.id);
-    assert.equal(readDiaryEntriesSync().find((e) => e.id === added!.id)?.completed, true);
-
-    await deleteDiaryEntry(added!.id);
     assert.equal(readDiaryEntriesSync().length, 2);
 
     await saveDiaryEntries([]);

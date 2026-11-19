@@ -567,6 +567,23 @@ export async function syncDiaryCalendarFromLocalHandle(
   };
 }
 
+export async function syncDiaryCalendarFromFile(
+  file: File
+): Promise<{ ok: boolean; count: number; message: string; meta: DiaryCalendarSyncMeta }> {
+  const text = await file.text();
+  const { entries, meta } = await applyDiaryCalendarSyncPayload(text, {
+    source: 'local',
+    fileName: file.name || DIARY_CALENDAR_SYNC_FILE_NAME,
+    driveFileId: undefined,
+  });
+  return {
+    ok: true,
+    count: entries.length,
+    message: `로컬 파일(${file.name})에서 달력 요약 ${entries.length}건을 불러왔어요.`,
+    meta,
+  };
+}
+
 export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Promise<DiaryEntry[]> {
   let idbList = sanitizeDiaryEntries(preloadedFromAppState);
   if (idbList.length === 0 && hasIndexedDb()) {

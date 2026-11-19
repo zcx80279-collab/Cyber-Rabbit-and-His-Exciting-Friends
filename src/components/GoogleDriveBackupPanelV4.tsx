@@ -20,6 +20,7 @@ import {
   getTopLevelGoogleAuthHref,
   isEmbeddedInIframe,
   logout,
+  subscribeGoogleAuthToken,
 } from '../utils/googleIdentity';
 import {
   DRIVE_BACKUP_FILE_NAME,
@@ -334,6 +335,17 @@ export function GoogleDriveBackupPanel({
     };
     window.addEventListener('pageshow', onPageShow);
 
+    const unsubscribeToken = subscribeGoogleAuthToken((authedUser, accessToken) => {
+      setUser(authedUser);
+      setToken(accessToken);
+      setNeedsAuth(!accessToken);
+      if (accessToken) {
+        void refreshDriveFiles(accessToken);
+      } else {
+        setFiles([]);
+      }
+    });
+
     const unsubscribe = initAuth(
       (authedUser, accessToken) => {
         setUser(authedUser);
@@ -357,6 +369,7 @@ export function GoogleDriveBackupPanel({
     );
     return () => {
       window.removeEventListener('pageshow', onPageShow);
+      unsubscribeToken();
       unsubscribe();
     };
   }, [refreshDriveFiles, report]);
@@ -387,7 +400,7 @@ export function GoogleDriveBackupPanel({
       setUser(result.user);
       setToken(result.accessToken);
       setNeedsAuth(false);
-      report(`Google Drive 연동 완료 (${result.user.email || result.user.displayName || '계정 연결됨'})`);
+      report(`Google Drive 연동 완료 (${result.user?.email || result.user?.displayName || '계정 연결됨'})`);
       await refreshDriveFiles(result.accessToken);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

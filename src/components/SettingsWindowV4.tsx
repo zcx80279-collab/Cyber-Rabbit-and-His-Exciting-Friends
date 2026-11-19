@@ -27,9 +27,9 @@ interface SettingsModalProps {
   onRestoreBlob?: (blob: Blob) => Promise<boolean | void>;
   backupBusy: boolean;
   backupDirectoryHandle: FileSystemDirectoryHandle | null;
-  handlePickSaveFile: () => void | Promise<void>;
   handleDirectSave: () => void | Promise<void>;
   handleManualExport: () => void | Promise<void>;
+  onSyncCalendarFile?: (file: File) => void;
   importInputRef: React.RefObject<HTMLInputElement | null>;
   mainDisplayImage: string;
   zoneImages: ZoneImages;
@@ -58,6 +58,7 @@ const SECTIONS = [
 export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   const {windows} = useWindowManager();
   const contentRef = useRef<HTMLDivElement>(null);
+  const calendarFileInputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<string>('backup');
   const [localNotice, setLocalNotice] = useState(props.settingsNotice || '');
   useEffect(() => { setLocalNotice(props.settingsNotice || ''); }, [props.settingsNotice]);
@@ -119,7 +120,8 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
             <p>현재 원고와 아카이브, 사진, 폴더 구성을 저장하고 불러옵니다.</p>
             <div className="cyber-settings-actions">
               <button type="button" className="cyber-settings-primary" disabled={props.backupBusy} aria-busy={props.backupBusy} onClick={props.handleDirectSave}><Save size={15}/>{props.backupBusy ? '저장 처리 중…' : '즉시 저장'}</button>
-              <button type="button" disabled={props.backupBusy} onClick={props.handlePickSaveFile}><FolderOpen size={15}/>{props.backupDirectoryHandle ? `저장 폴더: ${props.backupDirectoryHandle.name}` : '저장 폴더 지정'}</button>
+              <button type="button" disabled={props.backupBusy} onClick={() => calendarFileInputRef.current?.click()}><FolderOpen size={15}/>달력 연동 파일 지정(JSON 선택)</button>
+              <input ref={calendarFileInputRef} type="file" accept=".json,application/json" style={{display:'none'}} aria-hidden="true" onChange={(e) => { const file = e.target.files?.[0]; if (file && props.onSyncCalendarFile) { props.onSyncCalendarFile(file); } e.currentTarget.value = ''; }} />
               <button type="button" disabled={props.backupBusy} onClick={props.handleManualExport}><Download size={15}/>수동 백업 EXPORT</button>
               <button type="button" disabled={props.backupBusy} onClick={() => props.importInputRef.current?.click()}><Upload size={15}/>RESTORE_DATA</button>
             </div>

@@ -2,7 +2,8 @@ import {StartupScreen} from './components/StartupScreen';
 import {clearRetiredBrowserStorage, withoutRetiredFeatures, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
-import {BACKUP_FILE_NAME, loadBackupDirectory, pickBackupDirectory, canPickBackupDirectory, ensureDirectoryPermission} from './utils/backupDirectory';
+import {BACKUP_FILE_NAME, loadBackupDirectory} from './utils/backupDirectory';
+import {syncDiaryCalendarFromFile} from './utils/diaryStorage';
 import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey} from './utils/backup';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {getStoredCharacters, saveStoredCharacters, hydrateCharacterStorage, persistCharacterRecords} from './utils/characterArchiveStorage';
@@ -1501,62 +1502,45 @@ export default function App() {
     };
   };
 
-  const runBackup = async (mode: 'link' | 'save' | 'export') => {
+  const runBackup = async () => {
     if (backupBusyRef.current) return;
     if (!isHydrated) { showBackupToast('기존 데이터를 불러오는 중이에요. 잠시 후 저장해 주세요.'); return; }
     backupBusyRef.current = true;
     setBackupBusy(true);
-    let fileDelivered = false;
-    let savedToDirectory = false;
     setSettingsNotice('저장 준비 중…');
     try {
-      let directory = mode === 'export' ? null : backupDirectoryHandle;
-      if (mode === 'link') {
-        const selected = await pickBackupDirectory();
-        setBackupDirectoryHandle(selected);
-        setSettingsNotice(`저장 폴더 지정 완료: ${selected.name}. ‘즉시 저장’을 누르면 ${BACKUP_FILE_NAME}에 저장돼요.`);
-        showBackupToast(`저장 폴더 지정: ${selected.name}`);
-        return;
-      }
-      if (mode === 'save' && !directory && canPickBackupDirectory()) {
-        directory = await pickBackupDirectory();
-        setBackupDirectoryHandle(directory);
-      }
-      const canWrite = directory ? await ensureDirectoryPermission(directory, 'readwrite') : false;
-      if (directory && !canWrite) throw new Error('저장 폴더에 쓸 권한이 없어요. 폴더를 다시 지정해 주세요.');
       const payload = buildFullStatePayload();
-      if (directory) payload.linkedFileName = directory.name;
       await persistCharacterRecords(payload.characterRecords);
       const imageAssets = await exportImageAssets();
       const blob = createBackupBlob({...payload, imageAssets});
-      if (directory && canWrite) {
-        const handle = await directory.getFileHandle(BACKUP_FILE_NAME, {create: true});
-        await writeToFileHandle(handle, blob);
-        fileDelivered = true;
-        savedToDirectory = true;
-        setSettingsNotice(`수동 저장 완료: ${directory.name}/${BACKUP_FILE_NAME}`);
-      }
-      if (!fileDelivered) {
-        const filename = generateDatedBackupFileName();
-        downloadBlob(blob, filename);
-        fileDelivered = true;
-        setSettingsNotice(`백업 다운로드 요청: ${filename}`);
-      }
+      const filename = generateDatedBackupFileName();
+      downloadBlob(blob, filename);
       await saveAppState(payload);
       playCyberBlip(880, 0.08);
-      showBackupToast(savedToDirectory ? '지정 폴더에 수동 저장 완료' : '백업 다운로드 요청 및 내부 저장 완료');
+      setSettingsNotice(`백업 파일 다운로드 완료: ${filename}`);
+      showBackupToast('백업 파일 다운로드 완료');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setSettingsNotice(fileDelivered ? `백업 파일은 처리했지만 내부 저장 실패: ${message}` : `저장 실패: ${message}`);
-      showBackupToast(error instanceof DOMException && error.name === 'AbortError' ? '폴더 선택을 취소했어요.' : `저장 실패: ${message}`);
+      setSettingsNotice(`저장 실패: ${message}`);
+      showBackupToast(`저장 실패: ${message}`);
     } finally {
       backupBusyRef.current = false;
       setBackupBusy(false);
     }
   };
-  const handlePickSaveFile = () => runBackup('link');
-  const handleDirectSave = () => runBackup('save');
-  const handleManualExport = () => runBackup('export');
+  const handleDirectSave = () => runBackup();
+  const handleManualExport = () => runBackup();
+  const handleSyncCalendarFile = async (file: File) => {
+    try {
+      const res = await syncDiaryCalendarFromFile(file);
+      setSettingsNotice(res.message);
+      showBackupToast(res.message);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSettingsNotice(`달력 연동 파일 불러오기 실패: ${msg}`);
+      showBackupToast(`불러오기 실패: ${msg}`);
+    }
+  };
 
   const createGoogleDriveBackupBlob = async (): Promise<Blob> => {
     const payload = buildFullStatePayload();
@@ -2469,7 +2453,7 @@ export default function App() {
           onRestoreBlob={restoreBackupFile}
           backupBusy={backupBusy}
           backupDirectoryHandle={backupDirectoryHandle}
-          handlePickSaveFile={handlePickSaveFile}
+          onSyncCalendarFile={handleSyncCalendarFile}
           handleDirectSave={handleDirectSave}
           handleManualExport={handleManualExport}
           importInputRef={importInputRef}
@@ -2585,7 +2569,7 @@ export default function App() {
                 slideInterval={slideInterval}
                 onSelectSlideInterval={(sec: number) => setSlideInterval(sec)}
                 mediaSlides={mediaSlides}
-                onPickSaveFile={handlePickSaveFile}
+                onPickSaveFile={() => {}}
                 onDirectSave={handleDirectSave}
                 onExportBackup={handleManualExport}
                 onTriggerRestoreBackup={() => importInputRef.current?.click()}
