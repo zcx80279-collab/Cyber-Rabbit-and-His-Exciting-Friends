@@ -9,7 +9,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
-import {GOOGLE_DRIVE_SCOPES} from './utils/googleIdentity';
+import {GOOGLE_DRIVE_SCOPES, tryCloseAuthWindow} from './utils/googleIdentity';
 
 const status = document.getElementById('status')!;
 const signIn = document.getElementById('sign-in') as HTMLButtonElement;
@@ -46,8 +46,16 @@ async function bootstrap() {
       ended = true;
       signIn.disabled = true;
       cancel.disabled = true;
-      status.textContent = '로그인 정보를 PC앱에 전달했습니다. 앱에서 연결 결과를 확인해 주세요. 이 탭은 닫아도 됩니다.';
+      status.textContent = '로그인 정보를 PC앱에 전달했습니다. 인증 창을 자동으로 닫는 중입니다…';
       await signOut(auth).catch(() => {});
+      tryCloseAuthWindow(window, {
+        delayMs: 80,
+        verifyDelayMs: 300,
+        onBlocked: () => {
+          status.textContent =
+            '로그인 정보를 PC앱에 전달했습니다. 브라우저 정책으로 자동 닫기가 제한되어 있으니 이 탭을 직접 닫아 주세요.';
+        },
+      });
       return;
     }
 
@@ -107,5 +115,12 @@ cancel.addEventListener('click', async () => {
   cancel.disabled = true;
   await send('cancel', {}).catch(() => {});
   await signOut(auth).catch(() => {});
-  status.textContent = '연결을 취소했습니다. 이 탭은 닫아도 됩니다.';
+  status.textContent = '연결을 취소했습니다. 인증 창을 닫는 중입니다…';
+  tryCloseAuthWindow(window, {
+    delayMs: 80,
+    verifyDelayMs: 300,
+    onBlocked: () => {
+      status.textContent = '연결을 취소했습니다. 이 탭은 닫아도 됩니다.';
+    },
+  });
 });

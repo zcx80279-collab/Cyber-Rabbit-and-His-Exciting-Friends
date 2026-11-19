@@ -16,6 +16,7 @@ import {
   cancelGoogleSignIn,
   getAccessToken,
   getCurrentGoogleUser,
+  getLastGoogleAuthError,
   consumeRedirectFeedback,
   logout,
 } from '../utils/googleIdentity';
@@ -370,7 +371,12 @@ export function GoogleDriveBackupPanel({
     try {
       const result = await googleSignIn(compact ? 'convenience' : 'settings');
       if (!result) {
-        report('Google 로그인 창이 닫혀 연동을 취소했습니다.');
+        const lastErr = getLastGoogleAuthError();
+        report(
+          lastErr?.code && lastErr.code !== 'unknown'
+            ? `Google 로그인 창이 닫혔습니다 (${lastErr.code}). 인증 화면이 멈춘 경우 팝업·쿠키 허용 및 허용 도메인을 확인해 주세요.`
+            : 'Google 로그인 창이 닫혀 연동을 취소했습니다.'
+        );
         return;
       }
       if ('redirected' in result) {

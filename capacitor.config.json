@@ -5,11 +5,14 @@
   "server": {
     "androidScheme": "https",
     "allowNavigation": [
-      "gen-lang-client-0421684601.firebaseapp.com",
+      "gen-lang-client-0476966009.firebaseapp.com",
+      "gen-lang-client-0476966009.web.app",
       "accounts.google.com",
       "accounts.youtube.com",
       "myaccount.google.com",
       "gds.google.com",
+      "apis.google.com",
+      "oauth2.googleapis.com",
       "ssl.gstatic.com",
       "www.gstatic.com"
     ]
