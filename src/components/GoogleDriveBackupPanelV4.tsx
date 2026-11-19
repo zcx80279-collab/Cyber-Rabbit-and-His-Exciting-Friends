@@ -20,6 +20,7 @@ import {
   getGoogleAuthSnapshot,
   getLastGoogleAuthError,
   consumeRedirectFeedback,
+  markDrivePermissionDenied,
   logout,
   type GoogleAuthStatus,
 } from '../utils/googleIdentity';
@@ -32,6 +33,7 @@ import {
   deleteGoogleDriveBackup,
   buildDriveDatedBackupName,
   formatDriveFileSize,
+  isDrivePermissionDeniedError,
   type DriveBackupFileItem,
 } from '../utils/googleDriveBackup';
 
@@ -292,6 +294,7 @@ export function GoogleDriveBackupPanel({
   const [waitingForBrowser, setWaitingForBrowser] = useState(false);
   const [files, setFiles] = useState<DriveBackupFileItem[]>([]);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [permissionRetryNeeded, setPermissionRetryNeeded] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
 
   const report = useCallback(
@@ -301,6 +304,20 @@ export function GoogleDriveBackupPanel({
     },
     [onNotice]
   );
+
+  const handleDriveAuthFailure = useCallback((msg: string) => {
+    if (isDrivePermissionDeniedError(msg)) {
+      markDrivePermissionDenied();
+      setPermissionRetryNeeded(true);
+      clearCachedAccessToken();
+      setToken(null);
+      return;
+    }
+    if (/401|UNAUTHENTICATED/i.test(msg)) {
+      clearCachedAccessToken();
+      setToken(null);
+    }
+  }, []);
 
   const refreshDriveFiles = useCallback(
     async (activeToken?: string | null) => {
@@ -313,19 +330,16 @@ export function GoogleDriveBackupPanel({
       try {
         const list = await listGoogleDriveBackups(resolvedToken);
         setFiles(list);
+        setPermissionRetryNeeded(false);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (/401|403|UNAUTHENTICATED/i.test(msg)) {
-          // Keep Firebase login session intact; only clear expired in-memory Drive token.
-          clearCachedAccessToken();
-          setToken(null);
-        }
+        handleDriveAuthFailure(msg);
         report(`Drive 목록 조회 실패: ${msg}`);
       } finally {
         setBusy(false);
       }
     },
-    [report]
+    [handleDriveAuthFailure, report]
   );
 
   useEffect(() => {
@@ -471,10 +485,7 @@ export function GoogleDriveBackupPanel({
       await refreshDriveFiles(activeToken);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/401|403|UNAUTHENTICATED/i.test(msg)) {
-        clearCachedAccessToken();
-        setToken(null);
-      }
+      handleDriveAuthFailure(msg);
       report(`Google Drive 백업 업로드 실패: ${msg}`);
     } finally {
       setBusy(false);
@@ -511,10 +522,7 @@ export function GoogleDriveBackupPanel({
       report(`Google Drive 백업 복원 완료: ${file.name}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/401|403|UNAUTHENTICATED/i.test(msg)) {
-        clearCachedAccessToken();
-        setToken(null);
-      }
+      handleDriveAuthFailure(msg);
       report(`Google Drive 백업 복원 실패: ${msg}`);
     } finally {
       setBusy(false);
@@ -532,10 +540,7 @@ export function GoogleDriveBackupPanel({
       await refreshDriveFiles(activeToken);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/401|403|UNAUTHENTICATED/i.test(msg)) {
-        clearCachedAccessToken();
-        setToken(null);
-      }
+      handleDriveAuthFailure(msg);
       report(`Google Drive 백업 삭제 실패: ${msg}`);
     } finally {
       setBusy(false);
@@ -733,11 +738,25 @@ export function GoogleDriveBackupPanel({
           <div className="cyber-drive-list" aria-label="Google Drive 백업 파일 목록">
             {!token ? (
               <div style={{ padding: '8px 6px', fontSize: 11, color: '#b8e8ef', textAlign: 'center', lineHeight: 1.55 }}>
-                Google 계정 로그인 상태가 자동 복원되었습니다.
-                <br />
-                <span style={{ color: '#a48bb9', fontSize: 10 }}>
-                  백업 저장 또는 <b>Drive 목록 불러오기</b>를 누르면 현재 계정 세션으로 Drive 권한을 자동 갱신합니다.
-                </span>
+                {permissionRetryNeeded ? (
+                  <>
+                    <span style={{ color: '#f9a8d4', fontWeight: 600 }}>
+                      Google Drive 접근 권한 승인이 필요합니다.
+                    </span>
+                    <br />
+                    <span style={{ color: '#cbb4da', fontSize: 10 }}>
+                      <b>Drive 목록 불러오기</b>를 눌러 권한 동의 화면에서 Google Drive 항목을 모두 체크해 허용해 주세요.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Google 계정 로그인 상태가 자동 복원되었습니다.
+                    <br />
+                    <span style={{ color: '#a48bb9', fontSize: 10 }}>
+                      백업 저장 또는 <b>Drive 목록 불러오기</b>를 누르면 현재 계정 세션으로 Drive 권한을 자동 갱신합니다.
+                    </span>
+                  </>
+                )}
               </div>
             ) : files.length === 0 ? (
               <div style={{ padding: '8px 4px', fontSize: 11, color: '#a48bb9', textAlign: 'center' }}>

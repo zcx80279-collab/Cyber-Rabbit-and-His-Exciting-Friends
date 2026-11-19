@@ -7,6 +7,7 @@ import {
   buildGoogleProviderParameters,
   buildPlatformGoogleSignInOptions,
   classifyPopupAuthError,
+  clearDrivePermissionDenied,
   consumeConvenienceDriveRedirectFlag,
   consumeRedirectFeedback,
   EXPECTED_FIREBASE_AUTH_DOMAIN,
@@ -19,10 +20,12 @@ import {
   getGoogleAuthSnapshot,
   GOOGLE_DRIVE_SCOPES,
   isCapacitorNativeAndroid,
+  isDrivePermissionRetryPending,
   isEmbeddedInIframe,
   isNativeAndroidAuthCancellation,
   isSameOriginAuthPopupWindow,
   isUnrecoverableAuthError,
+  markDrivePermissionDenied,
   readPersistedSessionMeta,
   shouldUseRedirectAuth,
   tryCloseAuthWindow,
@@ -450,4 +453,35 @@ test('persistent login helpers prevent login flicker, skip account chooser for a
   assert.equal(isUnrecoverableAuthError({ code: 'auth/user-not-found' }), true);
   assert.equal(isUnrecoverableAuthError({ code: 'auth/network-request-failed' }), false);
   assert.equal(isUnrecoverableAuthError({ code: 'auth/too-many-requests' }), false);
+
+  // forceConsent re-opens Google's Drive permission checkboxes after a 403 insufficient scope error
+  assert.deepEqual(
+    buildGoogleProviderParameters({ loginHint: 'user@example.com', forceSelectAccount: false, forceConsent: true }),
+    { login_hint: 'user@example.com', prompt: 'consent' }
+  );
+  assert.deepEqual(
+    buildGoogleProviderParameters({ forceSelectAccount: true, forceConsent: true }),
+    { prompt: 'consent select_account' }
+  );
+
+  const mobileConsent = buildPlatformGoogleSignInOptions({
+    platform: 'mobile-android',
+    preferSilentAuthorizedAccount: true,
+    forceConsent: true,
+    webClientId: 'test-web-client-id',
+  });
+  assert.equal(mobileConsent.platform, 'mobile-android');
+  assert.equal(mobileConsent.style, 'standard');
+  assert.equal(mobileConsent.filterByAuthorizedAccounts, false);
+  assert.equal(mobileConsent.forcePrompt, true);
+
+  markDrivePermissionDenied();
+  assert.equal(isDrivePermissionRetryPending(), true);
+  clearDrivePermissionDenied();
+  assert.equal(isDrivePermissionRetryPending(), false);
+
+  assert.match(formatGoogleAuthError(new Error('Error 403: org_internal')), /외부\(External\)/);
+  assert.match(formatGoogleAuthError(new Error('Error 403: access_denied')), /테스트 사용자/);
+  assert.match(formatGoogleAuthError(new Error('Account reauth failed')), /Credential Manager/);
+  assert.match(formatGoogleAuthError(new Error('Authorization failed')), /인가 처리 중 오류/);
 });

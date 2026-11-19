@@ -30,11 +30,13 @@ import {
   getAccessToken,
   getGoogleAuthSnapshot,
   googleSignIn,
+  markDrivePermissionDenied,
   subscribeGoogleAuthToken,
 } from '../utils/googleIdentity';
 import {
   downloadDriveFileBlob,
   extractDriveFolderIdFromUrl,
+  isDrivePermissionDeniedError,
   listDriveDestinationFolders,
   listDriveFolderContents,
   moveDriveItem,
@@ -305,8 +307,15 @@ export function ConvenienceWindow({
         }
       }catch(error:any){
         if(request===latestRead.current){
+          const msg=error?.message||'Google Drive 폴더 목록을 불러오지 못했어요.';
+          if(isDrivePermissionDeniedError(msg)){
+            markDrivePermissionDenied();
+            clearCachedAccessToken();
+          }else if(/401|UNAUTHENTICATED/i.test(msg)){
+            clearCachedAccessToken();
+          }
           setDriveRows([]);
-          setDriveBrowseError(error?.message||'Google Drive 폴더 목록을 불러오지 못했어요.');
+          setDriveBrowseError(msg);
         }
       }finally{
         if(request===latestRead.current)setDriveLoading(false);
@@ -332,7 +341,7 @@ export function ConvenienceWindow({
       if(request===latestRead.current){
         setRows([]);
         if(destination==='device')setDeviceWritable(false);
-        setNotice(error.message||'파일 목록을 불러오지 못했어요.');
+        setNotice(error?.message||'파일 목록을 불러오지 못했어요.');
       }
     }
   },[activeDriveFolderId,current,currentDevicePathKey,destination,driveToken]);
@@ -371,7 +380,10 @@ export function ConvenienceWindow({
         setCalendarSyncError('');
         setNotice(res.message);
       }else{
-        if(/401|403|UNAUTHENTICATED/i.test(res.message)){
+        if(isDrivePermissionDeniedError(res.message)){
+          markDrivePermissionDenied();
+          clearCachedAccessToken();
+        }else if(/401|UNAUTHENTICATED/i.test(res.message)){
           clearCachedAccessToken();
         }
         setCalendarHudAction('manual-error');

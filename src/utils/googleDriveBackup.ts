@@ -58,11 +58,45 @@ function authHeaders(accessToken: string, extra?: Record<string, string>): Recor
   };
 }
 
+export function isDrivePermissionDeniedError(message: string): boolean {
+  return /403|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions|insufficient authentication scopes|DRIVE_API_DISABLED/i.test(
+    message
+  );
+}
+
+export function formatDriveApiErrorPayload(
+  status: number,
+  data: { error?: { message?: string; status?: string; errors?: Array<{ reason?: string; message?: string }> } } | null,
+  fallback: string
+): string {
+  const rawMessage = data?.error?.message || fallback;
+  const apiStatus = data?.error?.status || '';
+  const reason = data?.error?.errors?.[0]?.reason || '';
+  const combined = `${apiStatus} ${reason} ${rawMessage}`;
+
+  if (
+    status === 403 &&
+    /ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions|insufficient authentication scopes/i.test(
+      combined
+    )
+  ) {
+    return 'Google Drive 접근 권한이 승인되지 않았습니다. 다시 연결할 때 나타나는 Google 권한 화면에서 Google Drive 항목을 모두 체크해 허용해 주세요. [ACCESS_TOKEN_SCOPE_INSUFFICIENT] (HTTP 403)';
+  }
+  if (
+    status === 403 &&
+    /accessNotConfigured|SERVICE_DISABLED|has not been used in project|Drive API has not been used/i.test(
+      combined
+    )
+  ) {
+    return 'Google Cloud 프로젝트(gen-lang-client-0476966009)에서 Google Drive API가 활성화되어 있지 않습니다. Google Cloud Console에서 Google Drive API를 사용 설정해 주세요. [DRIVE_API_DISABLED] (HTTP 403)';
+  }
+  return `${rawMessage} (HTTP ${status})`;
+}
+
 async function parseDriveError(res: Response, fallback: string): Promise<Error> {
   try {
     const data = await res.json();
-    const message = data?.error?.message || fallback;
-    return new Error(`${message} (HTTP ${res.status})`);
+    return new Error(formatDriveApiErrorPayload(res.status, data, fallback));
   } catch {
     return new Error(`${fallback} (HTTP ${res.status})`);
   }

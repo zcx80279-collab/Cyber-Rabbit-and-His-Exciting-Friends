@@ -39,7 +39,7 @@ const send = (action: string, value: object) => fetch(`./${action}`, {
 function buildProvider() {
   const provider = new GoogleAuthProvider();
   for (const scope of GOOGLE_DRIVE_SCOPES) provider.addScope(scope);
-  provider.setCustomParameters({prompt: 'select_account'});
+  provider.setCustomParameters({prompt: 'select_account consent'});
   return provider;
 }
 

@@ -96,6 +96,8 @@ let lastSessionInvalidationError: string | null = null;
 let pendingConvenienceDriveTab = false;
 let visibilityRefreshInstalled = false;
 let nativeAndroidGoogleInitPromise: Promise<void> | null = null;
+// Set when Drive API returns 403 insufficient scopes so the very next sign-in re-opens Google's Drive consent checkboxes.
+let needsDriveConsentPrompt = false;
 const tokenListeners = new Set<(user: User | null, token: string | null) => void>();
 
 function notifyTokenListeners(user: User | null, token: string | null): void {
@@ -142,6 +144,18 @@ export function getGoogleAuthSnapshot(): GoogleAuthStateSnapshot {
 export function clearCachedAccessToken(): void {
   cachedAccessToken = null;
   notifyTokenListeners(getCurrentGoogleUser(), null);
+}
+
+export function markDrivePermissionDenied(): void {
+  needsDriveConsentPrompt = true;
+}
+
+export function clearDrivePermissionDenied(): void {
+  needsDriveConsentPrompt = false;
+}
+
+export function isDrivePermissionRetryPending(): boolean {
+  return needsDriveConsentPrompt;
 }
 
 export type GoogleAuthMode = 'desktop-bridge' | 'android-native' | 'redirect' | 'popup';
@@ -480,13 +494,17 @@ export function buildPlatformGoogleSignInOptions(params: {
   platform?: GoogleAuthPlatform;
   loginHint?: string | null;
   forceSelectAccount?: boolean;
+  forceConsent?: boolean;
   preferSilentAuthorizedAccount?: boolean;
   webClientId?: string;
 } = {}): PlatformGoogleSignInOptions {
   const platform = params.platform ?? getGoogleAuthPlatform();
+  const forceConsent = Boolean(params.forceConsent);
 
   if (platform === 'mobile-android') {
-    const preferSilent = Boolean(params.preferSilentAuthorizedAccount && !params.forceSelectAccount);
+    const preferSilent = Boolean(
+      params.preferSilentAuthorizedAccount && !params.forceSelectAccount && !forceConsent
+    );
     return {
       platform: 'mobile-android',
       webClientId: params.webClientId ?? firebaseConfig.oAuthClientId ?? '',
@@ -495,7 +513,7 @@ export function buildPlatformGoogleSignInOptions(params: {
       style: preferSilent ? 'bottom' : 'standard',
       filterByAuthorizedAccounts: preferSilent,
       autoSelectEnabled: preferSilent,
-      forcePrompt: Boolean(params.forceSelectAccount),
+      forcePrompt: Boolean(params.forceSelectAccount || forceConsent),
       persistenceOrder: ['local', 'indexeddb'] as const,
       usePopupRedirectResolver: false,
     };
@@ -516,6 +534,7 @@ export function buildPlatformGoogleSignInOptions(params: {
     customParameters: buildGoogleProviderParameters({
       loginHint: params.loginHint,
       forceSelectAccount: params.forceSelectAccount,
+      forceConsent,
     }),
     persistenceOrder: ['indexeddb', 'local'] as const,
     usePopupRedirectResolver: true,
@@ -748,8 +767,17 @@ export function formatGoogleAuthError(error: unknown): string {
   if (/NoCredentialException|No credentials available|Cannot find a matching credential/i.test(rawMessage)) {
     return '이 기기에서 사용할 수 있는 Google 계정을 찾지 못했습니다. 안드로이드 설정에서 Google 계정을 로그인하거나 Google Play 서비스를 최신 버전으로 업데이트해 주세요.';
   }
-  if (/Account reauth failed|access_denied|Authorization failed/i.test(rawMessage)) {
-    return 'Google 드라이브 권한 승인이 완료되지 않았습니다. 권한 요청 화면에서 허용을 선택한 뒤 다시 시도해 주세요.';
+  if (/org_internal/i.test(rawMessage)) {
+    return 'Google Cloud OAuth 동의 화면이 조직 내부(Internal) 전용으로 설정되어 일반 계정의 접근이 차단되었습니다. Google Cloud Console(gen-lang-client-0476966009)에서 대상 유형을 외부(External)로 변경해 주세요.';
+  }
+  if (/Account reauth failed/i.test(rawMessage)) {
+    return 'Google 계정 인증(Credential Manager) 재인증에 실패했습니다. (Account reauth failed) APK 서명 SHA-1과 Google Cloud Android OAuth 클라이언트 등록 여부, 또는 테스트 사용자 등록 여부를 확인해 주세요.';
+  }
+  if (/access_denied/i.test(rawMessage)) {
+    return 'Google 드라이브 접근 권한 승인이 거부되었거나 완료되지 않았습니다. 권한 동의 화면에서 Google Drive 항목을 모두 허용했는지, 그리고 Google Cloud OAuth 동의 화면의 테스트 사용자에 본인 계정이 등록되어 있는지 확인해 주세요. [access_denied]';
+  }
+  if (/Authorization failed|Failed to authorize|Cannot get getAuthorizationResultFromIntent/i.test(rawMessage)) {
+    return `Google 드라이브 인가 처리 중 오류가 발생했습니다. (${rawMessage}) [Authorization failed]`;
   }
   const baseMessage = error instanceof Error ? error.message : 'Google 로그인에 실패했습니다.';
   return code && !baseMessage.includes(code) ? `${baseMessage} [${code}]` : baseMessage;
@@ -855,15 +883,23 @@ function getFirebaseAuth(): Auth | null {
 export function buildGoogleProviderParameters(options: {
   loginHint?: string | null;
   forceSelectAccount?: boolean;
+  forceConsent?: boolean;
 } = {}): Record<string, string> {
   const params: Record<string, string> = {};
   const trimmedHint = typeof options.loginHint === 'string' ? options.loginHint.trim() : '';
   if (trimmedHint) {
     params.login_hint = trimmedHint;
   }
+  const promptTokens: string[] = [];
+  if (options.forceConsent) {
+    promptTokens.push('consent');
+  }
   // Only force Google's account chooser when no valid session hint is present or explicitly requested.
   if (options.forceSelectAccount || !trimmedHint) {
-    params.prompt = 'select_account';
+    promptTokens.push('select_account');
+  }
+  if (promptTokens.length > 0) {
+    params.prompt = promptTokens.join(' ');
   }
   return params;
 }
@@ -871,11 +907,13 @@ export function buildGoogleProviderParameters(options: {
 function getGoogleProvider(options: {
   loginHint?: string | null;
   forceSelectAccount?: boolean;
+  forceConsent?: boolean;
 } = {}): GoogleAuthProvider {
   const webOptions = buildPlatformGoogleSignInOptions({
     platform: 'web',
     loginHint: options.loginHint,
     forceSelectAccount: options.forceSelectAccount,
+    forceConsent: options.forceConsent,
   }) as WebGoogleSignInOptions;
   const provider = new GoogleAuthProvider();
   for (const scope of webOptions.scopes) {
@@ -1042,23 +1080,26 @@ async function tryRestoreNativeAndroidSession(auth: Auth): Promise<void> {
 
 async function signInWithNativeAndroidGoogle(
   auth: Auth,
-  options: { forceSelectAccount?: boolean } = {}
+  options: { forceSelectAccount?: boolean; forceConsent?: boolean } = {}
 ): Promise<{ user: User; accessToken: string } | null> {
   await ensureNativeAndroidGoogleInitialized();
 
   const existingUser = auth.currentUser;
+  const shouldForceConsent = Boolean(options.forceConsent || needsDriveConsentPrompt);
   const standardMobileOptions = buildPlatformGoogleSignInOptions({
     platform: 'mobile-android',
     forceSelectAccount: Boolean(options.forceSelectAccount),
+    forceConsent: shouldForceConsent,
     preferSilentAuthorizedAccount: false,
   }) as MobileAndroidGoogleSignInOptions;
 
   let loginResponse: { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
   try {
-    if (existingUser && !options.forceSelectAccount) {
+    if (existingUser && !options.forceSelectAccount && !shouldForceConsent) {
       const silentMobileOptions = buildPlatformGoogleSignInOptions({
         platform: 'mobile-android',
         forceSelectAccount: false,
+        forceConsent: false,
         preferSilentAuthorizedAccount: true,
       }) as MobileAndroidGoogleSignInOptions;
       try {
@@ -1094,6 +1135,7 @@ async function signInWithNativeAndroidGoogle(
           style: standardMobileOptions.style,
           filterByAuthorizedAccounts: standardMobileOptions.filterByAuthorizedAccounts,
           forcePrompt: standardMobileOptions.forcePrompt,
+          forceRefreshToken: shouldForceConsent,
         },
       })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
     }
@@ -1138,6 +1180,7 @@ async function signInWithNativeAndroidGoogle(
   );
   const signedInUser = credentialResult.user;
   cachedAccessToken = accessToken;
+  needsDriveConsentPrompt = false;
   authSessionResolved = true;
   writePersistedSessionMeta(signedInUser);
   notifyTokenListeners(signedInUser, cachedAccessToken);
@@ -1384,10 +1427,11 @@ export const initAuth = (
 
 export const googleSignIn = async (
   returnTarget: GoogleAuthReturnTarget = 'settings',
-  options: { forceSelectAccount?: boolean } = {}
+  options: { forceSelectAccount?: boolean; forceConsent?: boolean } = {}
 ): Promise<{ user: User | null; accessToken: string } | { redirected: true } | null> => {
   const auth = getFirebaseAuth();
   const mode = getGoogleAuthMode();
+  const shouldForceConsent = Boolean(options.forceConsent || needsDriveConsentPrompt);
   lastAuthErrorRecord = null;
   lastSessionInvalidationError = null;
 
@@ -1406,6 +1450,7 @@ export const googleSignIn = async (
         signedInUser = credentialResult.user;
       }
       cachedAccessToken = browserCredential.accessToken;
+      needsDriveConsentPrompt = false;
       authSessionResolved = true;
       const user = signedInUser ?? getCurrentGoogleUser();
       writePersistedSessionMeta(user);
@@ -1418,13 +1463,17 @@ export const googleSignIn = async (
     }
 
     if (mode === 'android-native') {
-      return await signInWithNativeAndroidGoogle(auth, options);
+      return await signInWithNativeAndroidGoogle(auth, {
+        ...options,
+        forceConsent: shouldForceConsent,
+      });
     }
 
     const existingUser = auth.currentUser;
     const provider = getGoogleProvider({
       loginHint: existingUser?.email ?? null,
       forceSelectAccount: options.forceSelectAccount ?? !existingUser,
+      forceConsent: shouldForceConsent,
     });
 
     if (mode === 'redirect') {
@@ -1447,7 +1496,10 @@ export const googleSignIn = async (
         } catch (reauthErr: unknown) {
           const reauthCode = (reauthErr as { code?: string })?.code;
           if (reauthCode === 'auth/user-mismatch') {
-            result = await signInWithPopup(auth, getGoogleProvider({ forceSelectAccount: true }));
+            result = await signInWithPopup(
+              auth,
+              getGoogleProvider({ forceSelectAccount: true, forceConsent: shouldForceConsent })
+            );
           } else {
             throw reauthErr;
           }
@@ -1461,6 +1513,7 @@ export const googleSignIn = async (
         throw new Error('Google 인증에서 드라이브 액세스 토큰을 가져오지 못했습니다. 다시 로그인해 주세요.');
       }
       cachedAccessToken = credential.accessToken;
+      needsDriveConsentPrompt = false;
       authSessionResolved = true;
       writePersistedSessionMeta(result.user);
       notifyTokenListeners(result.user, cachedAccessToken);
@@ -1508,6 +1561,7 @@ export const getCurrentGoogleUser = (): User | null => {
 
 export const logout = async (): Promise<void> => {
   clearPersistedSessionMeta();
+  needsDriveConsentPrompt = false;
   if (getGoogleAuthMode() === 'android-native') {
     await ensureNativeAndroidGoogleInitialized()
       .then(() => SocialLogin.logout({ provider: 'google' }))
