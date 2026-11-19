@@ -1,12 +1,19 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  onIdTokenChanged,
+  reauthenticateWithPopup,
+  reauthenticateWithRedirect,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInWithCredential,
   GoogleAuthProvider,
-  onAuthStateChanged,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -45,22 +52,43 @@ const REDIRECT_PENDING_TTL_MS = 15 * 60 * 1000;
 const AUTH_FALLBACK_APP_NAME = 'cyber-rabbit-google-auth';
 const MIN_MANUAL_POPUP_CLOSE_MS = 1200;
 
+const UNRECOVERABLE_AUTH_ERROR_CODES = new Set([
+  'auth/user-token-expired',
+  'auth/user-disabled',
+  'auth/invalid-user-token',
+  'auth/user-not-found',
+  'auth/token-revoked',
+  'auth/requires-recent-login',
+]);
+
 export const EXPECTED_FIREBASE_AUTH_DOMAIN = firebaseConfig.authDomain;
 export const EXPECTED_OAUTH_REDIRECT_URI = EXPECTED_FIREBASE_AUTH_DOMAIN
   ? `https://${EXPECTED_FIREBASE_AUTH_DOMAIN}/__/auth/handler`
   : null;
 
+export type GoogleAuthStatus = 'checking' | 'signed-in' | 'signed-out';
+
+export interface GoogleAuthStateSnapshot {
+  status: GoogleAuthStatus;
+  user: User | null;
+  accessToken: string | null;
+}
+
 let cachedAuth: Auth | null = null;
 
-// Flag to indicate if we are in the middle of a sign-in flow.
+// Flag to indicate if we are in the middle of an interactive sign-in flow.
 let isSigningIn = false;
-// Cache the access token in memory only (never in localStorage or sessionStorage).
+// True once auth.authStateReady() and initial redirect processing have completed.
+let authSessionResolved = false;
+// Cache the Drive OAuth access token strictly in memory only (never in localStorage or sessionStorage).
 let cachedAccessToken: string | null = null;
 let redirectPromise: Promise<GoogleRedirectOutcome> | null = null;
 let lastRedirectError: string | null = null;
 let lastRedirectSuccessNotice: string | null = null;
 let lastAuthErrorRecord: GoogleAuthErrorRecord | null = null;
+let lastSessionInvalidationError: string | null = null;
 let pendingConvenienceDriveTab = false;
+let visibilityRefreshInstalled = false;
 const tokenListeners = new Set<(user: User | null, token: string | null) => void>();
 
 function notifyTokenListeners(user: User | null, token: string | null): void {
@@ -82,6 +110,33 @@ export function subscribeGoogleAuthToken(
   };
 }
 
+export function isUnrecoverableAuthError(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'string' && UNRECOVERABLE_AUTH_ERROR_CODES.has(code);
+}
+
+export function getGoogleAuthSnapshot(): GoogleAuthStateSnapshot {
+  const auth = cachedAuth;
+  const user = auth?.currentUser ?? null;
+  if (!authSessionResolved) {
+    return {
+      status: user ? 'signed-in' : 'checking',
+      user,
+      accessToken: cachedAccessToken,
+    };
+  }
+  return {
+    status: user ? 'signed-in' : 'signed-out',
+    user,
+    accessToken: cachedAccessToken,
+  };
+}
+
+export function clearCachedAccessToken(): void {
+  cachedAccessToken = null;
+  notifyTokenListeners(getCurrentGoogleUser(), null);
+}
+
 export type GoogleAuthMode = 'desktop-bridge' | 'redirect' | 'popup';
 export type GoogleAuthRuntime = 'capacitor-android' | 'desktop-bridge' | 'web-preview' | 'web';
 
@@ -96,7 +151,7 @@ export interface GoogleAuthDiagnostics {
 }
 
 export interface GoogleAuthErrorRecord {
-  stage: 'popup' | 'redirect' | 'redirect-result' | 'desktop-bridge' | 'init';
+  stage: 'popup' | 'redirect' | 'redirect-result' | 'desktop-bridge' | 'init' | 'session-restore';
   code: string;
   message: string;
   customData?: unknown;
@@ -558,7 +613,21 @@ function getFirebaseAuth(): Auth | null {
       const existingFallback = getApps().find((candidate) => candidate.name === AUTH_FALLBACK_APP_NAME);
       app = existingFallback ?? initializeApp(firebaseConfig, AUTH_FALLBACK_APP_NAME);
     }
-    const auth = getAuth(app);
+
+    let auth: Auth;
+    try {
+      // Explicitly enable persistent storage (IndexedDB -> LocalStorage fallback) for both Web Preview & Capacitor Android.
+      auth = initializeAuth(app, {
+        persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+        popupRedirectResolver: browserPopupRedirectResolver,
+      });
+    } catch {
+      auth = getAuth(app);
+      void setPersistence(auth, indexedDBLocalPersistence).catch(() =>
+        setPersistence(auth, browserLocalPersistence).catch(() => {})
+      );
+    }
+
     if (EXPECTED_FIREBASE_AUTH_DOMAIN && auth.config.authDomain !== EXPECTED_FIREBASE_AUTH_DOMAIN) {
       console.error('[GoogleAuth] Auth runtime authDomain 불일치 감지:', {
         actual: auth.config.authDomain,
@@ -573,15 +642,72 @@ function getFirebaseAuth(): Auth | null {
   }
 }
 
-function getGoogleProvider(): GoogleAuthProvider {
+export function buildGoogleProviderParameters(options: {
+  loginHint?: string | null;
+  forceSelectAccount?: boolean;
+} = {}): Record<string, string> {
+  const params: Record<string, string> = {};
+  const trimmedHint = typeof options.loginHint === 'string' ? options.loginHint.trim() : '';
+  if (trimmedHint) {
+    params.login_hint = trimmedHint;
+  }
+  // Only force Google's account chooser when no valid session hint is present or explicitly requested.
+  if (options.forceSelectAccount || !trimmedHint) {
+    params.prompt = 'select_account';
+  }
+  return params;
+}
+
+function getGoogleProvider(options: {
+  loginHint?: string | null;
+  forceSelectAccount?: boolean;
+} = {}): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
   for (const scope of GOOGLE_DRIVE_SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters({
-    prompt: 'select_account',
-  });
+  const customParams = buildGoogleProviderParameters(options);
+  if (Object.keys(customParams).length > 0) {
+    provider.setCustomParameters(customParams);
+  }
   return provider;
+}
+
+async function verifyAndRefreshFirebaseSession(
+  auth: Auth,
+  user: User,
+  forceRefresh = false
+): Promise<{ valid: boolean; errorMessage: string | null }> {
+  try {
+    // Uses Firebase Auth's built-in automatic token refresh backed by its persistent refresh token.
+    await user.getIdToken(forceRefresh);
+    return { valid: true, errorMessage: null };
+  } catch (error: unknown) {
+    const code = (error as { code?: string })?.code;
+    if (isUnrecoverableAuthError(error)) {
+      recordGoogleAuthError('session-restore', error);
+      cachedAccessToken = null;
+      await auth.signOut().catch(() => {});
+      const message = `저장된 Google 로그인 세션이 만료되었거나 무효화되었습니다. 안전하게 다시 로그인해 주세요. [${code}]`;
+      lastSessionInvalidationError = message;
+      notifyTokenListeners(null, null);
+      return { valid: false, errorMessage: message };
+    }
+    // Temporary offline/network errors must not wipe an otherwise valid persisted login session.
+    console.warn('[GoogleAuth] 일시적 네트워크 지연으로 토큰 갱신 보류(기존 세션 유지):', code || error);
+    return { valid: true, errorMessage: null };
+  }
+}
+
+function installVisibilityTokenRefreshListener(): void {
+  if (typeof document === 'undefined' || visibilityRefreshInstalled) return;
+  visibilityRefreshInstalled = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const auth = cachedAuth;
+    if (!auth?.currentUser || isSigningIn) return;
+    void verifyAndRefreshFirebaseSession(auth, auth.currentUser, false);
+  });
 }
 
 export function consumeConvenienceDriveRedirectFlag(): boolean {
@@ -626,6 +752,7 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
 
     const auth = getFirebaseAuth();
     if (!auth) {
+      authSessionResolved = true;
       const errorMessage = pending ? 'Firebase 인증 설정을 초기화하지 못했습니다.' : null;
       if (errorMessage) lastRedirectError = errorMessage;
       return {
@@ -638,9 +765,15 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
     }
 
     try {
+      // Wait for Firebase persistent storage (IndexedDB / LocalStorage) to finish hydrating currentUser first.
+      if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady();
+      }
+
       const result = await getRedirectResult(auth);
       if (result?.user) {
         const credential = GoogleAuthProvider.credentialFromResult(result);
+        authSessionResolved = true;
         if (credential?.accessToken) {
           cachedAccessToken = credential.accessToken;
           notifyTokenListeners(result.user, cachedAccessToken);
@@ -667,6 +800,23 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
         };
       }
 
+      // Restore and verify any persisted Firebase Auth user across app restarts without forcing re-login.
+      if (auth.currentUser) {
+        const verified = await verifyAndRefreshFirebaseSession(auth, auth.currentUser, false);
+        if (!verified.valid) {
+          authSessionResolved = true;
+          return {
+            handled: Boolean(pending),
+            target: pending?.target ?? null,
+            user: null,
+            accessToken: null,
+            errorMessage: verified.errorMessage,
+          };
+        }
+      }
+
+      authSessionResolved = true;
+
       if (pending) {
         const errorMessage =
           'Google 계정 선택 페이지에서 돌아왔지만 브라우저의 서드파티 쿠키/저장소 차단 설정으로 인증 결과를 읽지 못했습니다. 브라우저에서 서드파티 쿠키를 허용한 뒤 다시 시도해 주세요.';
@@ -689,14 +839,15 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
         errorMessage: null,
       };
     } catch (error: unknown) {
+      authSessionResolved = true;
       recordGoogleAuthError('redirect-result', error);
       const errorMessage = formatGoogleAuthError(error);
       lastRedirectError = errorMessage;
       return {
         handled: true,
         target: pending?.target ?? null,
-        user: null,
-        accessToken: null,
+        user: auth.currentUser,
+        accessToken: cachedAccessToken,
         errorMessage,
       };
     }
@@ -706,13 +857,15 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
 };
 
 export const initAuth = (
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void,
+  onAuthSuccess?: (user: User, token: string | null) => void,
+  onAuthFailure?: (reason?: string | null) => void,
   onRedirectError?: (message: string) => void
 ): (() => void) => {
   installPopupAuthMessageListener();
+  installVisibilityTokenRefreshListener();
   const auth = getFirebaseAuth();
   if (!auth) {
+    authSessionResolved = true;
     if (onAuthFailure) onAuthFailure();
     return () => {};
   }
@@ -721,25 +874,32 @@ export const initAuth = (
   let lastNotifiedKey: string | null = null;
   let reportedError = false;
 
-  const notifySuccessOnce = (user: User, token: string) => {
-    const key = `${user.uid}:${token}`;
+  const notifySignedInOnce = (user: User, token: string | null) => {
+    const key = `${user.uid}:${token ?? '__session_only__'}`;
     if (lastNotifiedKey === key) return;
     lastNotifiedKey = key;
     if (onAuthSuccess) onAuthSuccess(user, token);
   };
 
+  const notifySignedOutOnce = (reason?: string | null) => {
+    if (lastNotifiedKey === '__signed_out__' && !reason) return;
+    lastNotifiedKey = '__signed_out__';
+    if (onAuthFailure) onAuthFailure(reason);
+  };
+
   const unsubscribeToken = subscribeGoogleAuthToken((user, token) => {
     if (!active) return;
-    if (user && token) {
-      notifySuccessOnce(user, token);
-    } else {
-      lastNotifiedKey = null;
-      if (onAuthFailure) onAuthFailure();
+    if (user) {
+      notifySignedInOnce(user, token);
+    } else if (authSessionResolved) {
+      const reason = lastSessionInvalidationError;
+      lastSessionInvalidationError = null;
+      notifySignedOutOnce(reason);
     }
   });
 
-  if (auth.currentUser && cachedAccessToken) {
-    notifySuccessOnce(auth.currentUser, cachedAccessToken);
+  if (auth.currentUser) {
+    notifySignedInOnce(auth.currentUser, cachedAccessToken);
   }
 
   void ensureRedirectProcessed().then((outcome) => {
@@ -753,27 +913,27 @@ export const initAuth = (
       }
     }
     const resolvedUser = outcome.user ?? auth.currentUser;
-    if (resolvedUser && cachedAccessToken) {
-      notifySuccessOnce(resolvedUser, cachedAccessToken);
+    if (resolvedUser) {
+      notifySignedInOnce(resolvedUser, cachedAccessToken);
+    } else if (!isSigningIn) {
+      const reason = lastSessionInvalidationError;
+      lastSessionInvalidationError = null;
+      notifySignedOutOnce(reason);
     }
   });
 
   try {
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user: User | null) => {
+    // onIdTokenChanged responds to sign-in, sign-out, AND Firebase automatic background ID token refresh.
+    const unsubscribeAuth = onIdTokenChanged(auth, async (user: User | null) => {
       await ensureRedirectProcessed();
       if (!active) return;
       if (user) {
-        if (cachedAccessToken) {
-          notifySuccessOnce(user, cachedAccessToken);
-        } else if (!isSigningIn) {
-          lastNotifiedKey = null;
-          cachedAccessToken = null;
-          if (onAuthFailure) onAuthFailure();
-        }
-      } else {
-        lastNotifiedKey = null;
+        notifySignedInOnce(user, cachedAccessToken);
+      } else if (!isSigningIn) {
         cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
+        const reason = lastSessionInvalidationError;
+        lastSessionInvalidationError = null;
+        notifySignedOutOnce(reason);
       }
     });
     return () => {
@@ -782,7 +942,7 @@ export const initAuth = (
       unsubscribeAuth();
     };
   } catch (error) {
-    console.error('onAuthStateChanged error:', error);
+    console.error('onIdTokenChanged error:', error);
     if (onAuthFailure) onAuthFailure();
     return () => {
       active = false;
@@ -792,11 +952,13 @@ export const initAuth = (
 };
 
 export const googleSignIn = async (
-  returnTarget: GoogleAuthReturnTarget = 'settings'
+  returnTarget: GoogleAuthReturnTarget = 'settings',
+  options: { forceSelectAccount?: boolean } = {}
 ): Promise<{ user: User | null; accessToken: string } | { redirected: true } | null> => {
   const auth = getFirebaseAuth();
   const mode = getGoogleAuthMode();
   lastAuthErrorRecord = null;
+  lastSessionInvalidationError = null;
 
   try {
     isSigningIn = true;
@@ -811,6 +973,7 @@ export const googleSignIn = async (
         );
       }
       cachedAccessToken = browserCredential.accessToken;
+      authSessionResolved = true;
       const user = getCurrentGoogleUser();
       notifyTokenListeners(user, cachedAccessToken);
       return { user, accessToken: cachedAccessToken };
@@ -820,22 +983,48 @@ export const googleSignIn = async (
       throw new Error('Firebase 인증 설정을 초기화하지 못했습니다.');
     }
 
+    const existingUser = auth.currentUser;
+    const provider = getGoogleProvider({
+      loginHint: existingUser?.email ?? null,
+      forceSelectAccount: options.forceSelectAccount ?? !existingUser,
+    });
+
     if (mode === 'redirect') {
       // Capacitor native Android runtime keeps the in-app redirect flow.
       savePendingRedirect(returnTarget);
-      await signInWithRedirect(auth, getGoogleProvider());
+      if (existingUser && !options.forceSelectAccount) {
+        await reauthenticateWithRedirect(existingUser, provider);
+      } else {
+        await signInWithRedirect(auth, provider);
+      }
       return { redirected: true };
     }
 
     // Web & Web Preview always use Firebase Web SDK popup sign-in.
     const popupStartedAt = Date.now();
     try {
-      const result = await signInWithPopup(auth, getGoogleProvider());
+      let result;
+      if (existingUser && !options.forceSelectAccount) {
+        try {
+          result = await reauthenticateWithPopup(existingUser, provider);
+        } catch (reauthErr: unknown) {
+          const reauthCode = (reauthErr as { code?: string })?.code;
+          if (reauthCode === 'auth/user-mismatch') {
+            result = await signInWithPopup(auth, getGoogleProvider({ forceSelectAccount: true }));
+          } else {
+            throw reauthErr;
+          }
+        }
+      } else {
+        result = await signInWithPopup(auth, provider);
+      }
+
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (!credential?.accessToken) {
         throw new Error('Google 인증에서 드라이브 액세스 토큰을 가져오지 못했습니다. 다시 로그인해 주세요.');
       }
       cachedAccessToken = credential.accessToken;
+      authSessionResolved = true;
       notifyTokenListeners(result.user, cachedAccessToken);
       if (typeof window !== 'undefined') {
         tryFocusWindow(window);
@@ -879,6 +1068,8 @@ export const logout = async (): Promise<void> => {
     await auth.signOut().catch(() => {});
   }
   cachedAccessToken = null;
+  authSessionResolved = true;
+  lastSessionInvalidationError = null;
   lastRedirectError = null;
   lastRedirectSuccessNotice = null;
   pendingConvenienceDriveTab = false;

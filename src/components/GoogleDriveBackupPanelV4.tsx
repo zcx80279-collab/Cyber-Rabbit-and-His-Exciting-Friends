@@ -14,11 +14,14 @@ import {
   initAuth,
   googleSignIn,
   cancelGoogleSignIn,
+  clearCachedAccessToken,
   getAccessToken,
   getCurrentGoogleUser,
+  getGoogleAuthSnapshot,
   getLastGoogleAuthError,
   consumeRedirectFeedback,
   logout,
+  type GoogleAuthStatus,
 } from '../utils/googleIdentity';
 import {
   DRIVE_BACKUP_FILE_NAME,
@@ -281,9 +284,10 @@ export function GoogleDriveBackupPanel({
   onRestoreBlob,
   onNotice,
 }: GoogleDriveBackupPanelProps) {
-  const [needsAuth, setNeedsAuth] = useState(true);
-  const [user, setUser] = useState<User | null>(() => getCurrentGoogleUser());
-  const [token, setToken] = useState<string | null>(null);
+  const initialSnapshot = getGoogleAuthSnapshot();
+  const [authStatus, setAuthStatus] = useState<GoogleAuthStatus>(() => initialSnapshot.status);
+  const [user, setUser] = useState<User | null>(() => initialSnapshot.user);
+  const [token, setToken] = useState<string | null>(() => initialSnapshot.accessToken);
   const [busy, setBusy] = useState(false);
   const [waitingForBrowser, setWaitingForBrowser] = useState(false);
   const [files, setFiles] = useState<DriveBackupFileItem[]>([]);
@@ -302,7 +306,6 @@ export function GoogleDriveBackupPanel({
     async (activeToken?: string | null) => {
       const resolvedToken = activeToken ?? (await getAccessToken());
       if (!resolvedToken) {
-        setNeedsAuth(true);
         setToken(null);
         return;
       }
@@ -313,7 +316,8 @@ export function GoogleDriveBackupPanel({
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         if (/401|403|UNAUTHENTICATED/i.test(msg)) {
-          setNeedsAuth(true);
+          // Keep Firebase login session intact; only clear expired in-memory Drive token.
+          clearCachedAccessToken();
           setToken(null);
         }
         report(`Drive 목록 조회 실패: ${msg}`);
@@ -337,18 +341,23 @@ export function GoogleDriveBackupPanel({
       (authedUser, accessToken) => {
         setUser(authedUser);
         setToken(accessToken);
-        setNeedsAuth(false);
+        setAuthStatus('signed-in');
         const { successNotice } = consumeRedirectFeedback();
         if (successNotice) {
           report(successNotice);
         }
-        void refreshDriveFiles(accessToken);
+        if (accessToken) {
+          void refreshDriveFiles(accessToken);
+        }
       },
-      () => {
+      (invalidationReason) => {
         setUser(getCurrentGoogleUser());
         setToken(null);
-        setNeedsAuth(true);
+        setAuthStatus('signed-out');
         setFiles([]);
+        if (invalidationReason) {
+          report(invalidationReason);
+        }
       },
       (redirectError) => {
         report(redirectError);
@@ -360,46 +369,71 @@ export function GoogleDriveBackupPanel({
     };
   }, [refreshDriveFiles, report]);
 
+  const requestDriveAuthorization = useCallback(
+    async (forceSelectAccount = false): Promise<string | null> => {
+      let navigatingAway = false;
+      if (window.cyberRabbitGoogle) {
+        setWaitingForBrowser(true);
+        report('기본 브라우저에서 Google 로그인을 진행해 주세요.');
+      }
+      try {
+        const result = await googleSignIn(compact ? 'convenience' : 'settings', {
+          forceSelectAccount,
+        });
+        if (!result) {
+          const lastErr = getLastGoogleAuthError();
+          report(
+            lastErr?.code && lastErr.code !== 'unknown'
+              ? `Google 로그인 창이 닫혔습니다 (${lastErr.code}). 인증 화면이 멈춘 경우 팝업·쿠키 허용 및 허용 도메인을 확인해 주세요.`
+              : 'Google 로그인 창이 닫혀 연동을 취소했습니다.'
+          );
+          return null;
+        }
+        if ('redirected' in result) {
+          navigatingAway = true;
+          report('Google 계정 인증 페이지로 이동합니다…');
+          return null;
+        }
+        setUser(result.user);
+        setToken(result.accessToken);
+        setAuthStatus('signed-in');
+        report(`Google Drive 연동 완료 (${result.user?.email || result.user?.displayName || '계정 연결됨'})`);
+        return result.accessToken;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        report(`Google 로그인 실패: ${msg}`);
+        return null;
+      } finally {
+        setWaitingForBrowser(false);
+        if (!navigatingAway) {
+          setBusy(false);
+        }
+      }
+    },
+    [compact, report]
+  );
+
   const handleLogin = async () => {
     if (busy || disabled) return;
     setBusy(true);
-    let navigatingAway = false;
-    if (window.cyberRabbitGoogle) {
-      setWaitingForBrowser(true);
-      report('기본 브라우저에서 Google 로그인을 진행해 주세요.');
+    const activeToken = await requestDriveAuthorization(authStatus !== 'signed-in');
+    if (activeToken && !getCurrentGoogleUser()) {
+      await refreshDriveFiles(activeToken);
     }
-    try {
-      const result = await googleSignIn(compact ? 'convenience' : 'settings');
-      if (!result) {
-        const lastErr = getLastGoogleAuthError();
-        report(
-          lastErr?.code && lastErr.code !== 'unknown'
-            ? `Google 로그인 창이 닫혔습니다 (${lastErr.code}). 인증 화면이 멈춘 경우 팝업·쿠키 허용 및 허용 도메인을 확인해 주세요.`
-            : 'Google 로그인 창이 닫혀 연동을 취소했습니다.'
-        );
-        return;
-      }
-      if ('redirected' in result) {
-        navigatingAway = true;
-        report('Google 계정 선택 페이지로 이동합니다…');
-        return;
-      }
-      setUser(result.user);
-      setToken(result.accessToken);
-      setNeedsAuth(false);
-      report(`Google Drive 연동 완료 (${result.user?.email || result.user?.displayName || '계정 연결됨'})`);
-      if (!result.user) {
-        await refreshDriveFiles(result.accessToken);
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      report(`Google 로그인 실패: ${msg}`);
-    } finally {
-      setWaitingForBrowser(false);
-      if (!navigatingAway) {
-        setBusy(false);
-      }
-    }
+  };
+
+  const ensureDriveToken = async (): Promise<string | null> => {
+    const existing = token || (await getAccessToken());
+    if (existing) return existing;
+    setBusy(true);
+    return requestDriveAuthorization(false);
+  };
+
+  const handleRefreshList = async () => {
+    if (busy || disabled) return;
+    const activeToken = await ensureDriveToken();
+    if (!activeToken) return;
+    await refreshDriveFiles(activeToken);
   };
 
   const handleLogout = async () => {
@@ -409,10 +443,10 @@ export function GoogleDriveBackupPanel({
       await logout();
       setUser(null);
       setToken(null);
-      setNeedsAuth(true);
+      setAuthStatus('signed-out');
       setFiles([]);
       setPendingConfirm(null);
-      report('Google Drive 계정 연동을 해제했습니다.');
+      report('Google 계정 로그아웃 및 Drive 연동을 해제했습니다.');
     } finally {
       setBusy(false);
     }
@@ -423,12 +457,8 @@ export function GoogleDriveBackupPanel({
       report('백업 생성 함수가 연결되지 않았습니다.');
       return;
     }
-    const activeToken = token || (await getAccessToken());
-    if (!activeToken) {
-      setNeedsAuth(true);
-      report('Google Drive 로그인이 필요합니다.');
-      return;
-    }
+    const activeToken = await ensureDriveToken();
+    if (!activeToken) return;
     setBusy(true);
     setPendingConfirm(null);
     try {
@@ -441,6 +471,10 @@ export function GoogleDriveBackupPanel({
       await refreshDriveFiles(activeToken);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (/401|403|UNAUTHENTICATED/i.test(msg)) {
+        clearCachedAccessToken();
+        setToken(null);
+      }
       report(`Google Drive 백업 업로드 실패: ${msg}`);
     } finally {
       setBusy(false);
@@ -467,12 +501,8 @@ export function GoogleDriveBackupPanel({
       report('백업 복원 함수가 연결되지 않았습니다.');
       return;
     }
-    const activeToken = token || (await getAccessToken());
-    if (!activeToken) {
-      setNeedsAuth(true);
-      report('Google Drive 로그인이 필요합니다.');
-      return;
-    }
+    const activeToken = await ensureDriveToken();
+    if (!activeToken) return;
     setBusy(true);
     setPendingConfirm(null);
     try {
@@ -481,6 +511,10 @@ export function GoogleDriveBackupPanel({
       report(`Google Drive 백업 복원 완료: ${file.name}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (/401|403|UNAUTHENTICATED/i.test(msg)) {
+        clearCachedAccessToken();
+        setToken(null);
+      }
       report(`Google Drive 백업 복원 실패: ${msg}`);
     } finally {
       setBusy(false);
@@ -488,12 +522,8 @@ export function GoogleDriveBackupPanel({
   };
 
   const executeDelete = async (file: DriveBackupFileItem) => {
-    const activeToken = token || (await getAccessToken());
-    if (!activeToken) {
-      setNeedsAuth(true);
-      report('Google Drive 로그인이 필요합니다.');
-      return;
-    }
+    const activeToken = await ensureDriveToken();
+    if (!activeToken) return;
     setBusy(true);
     setPendingConfirm(null);
     try {
@@ -502,6 +532,10 @@ export function GoogleDriveBackupPanel({
       await refreshDriveFiles(activeToken);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (/401|403|UNAUTHENTICATED/i.test(msg)) {
+        clearCachedAccessToken();
+        setToken(null);
+      }
       report(`Google Drive 백업 삭제 실패: ${msg}`);
     } finally {
       setBusy(false);
@@ -519,8 +553,13 @@ export function GoogleDriveBackupPanel({
           <Cloud size={15} />
           <span>Google Drive 클라우드 백업</span>
         </span>
-        <span className="cyber-drive-badge" data-connected={!needsAuth && !!token ? 'true' : 'false'}>
-          {!needsAuth && token ? (
+        <span
+          className="cyber-drive-badge"
+          data-connected={authStatus === 'signed-in' ? 'true' : 'false'}
+        >
+          {authStatus === 'checking' ? (
+            <span>로그인 상태 확인 중…</span>
+          ) : authStatus === 'signed-in' ? (
             <>
               <CheckCircle2 size={11} />
               <span>{user?.email || user?.displayName || 'Drive 연결됨'}</span>
@@ -531,7 +570,11 @@ export function GoogleDriveBackupPanel({
         </span>
       </div>
 
-      {needsAuth || !token ? (
+      {authStatus === 'checking' ? (
+        <div className="cyber-drive-auth-box" aria-busy="true">
+          <p>저장된 Google 로그인 세션을 확인하고 있습니다…</p>
+        </div>
+      ) : authStatus === 'signed-out' ? (
         <div className="cyber-drive-auth-box">
           <p>
             Google 계정을 연결하면 <b>{DRIVE_BACKUP_FOLDER_NAME}</b> 폴더에 전체 백업을 안전하게 저장하고 복원할 수 있습니다.
@@ -604,10 +647,10 @@ export function GoogleDriveBackupPanel({
             <button
               type="button"
               disabled={isDisabled}
-              onClick={() => void refreshDriveFiles()}
+              onClick={() => void handleRefreshList()}
             >
               <RefreshCw size={14} />
-              목록 새로고침
+              {token ? '목록 새로고침' : 'Drive 목록 불러오기'}
             </button>
             <button
               type="button"
@@ -615,9 +658,16 @@ export function GoogleDriveBackupPanel({
               onClick={() => void handleLogout()}
             >
               <LogOut size={14} />
-              연동 해제
+              로그아웃
             </button>
           </div>
+          {waitingForBrowser && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="cyber-settings-secondary" onClick={() => void cancelGoogleSignIn()}>
+                인증 취소
+              </button>
+            </div>
+          )}
 
           {pendingConfirm && (
             <div className="cyber-drive-confirm" role="alertdialog" aria-label="Google Drive 작업 확인">
@@ -681,7 +731,15 @@ export function GoogleDriveBackupPanel({
           )}
 
           <div className="cyber-drive-list" aria-label="Google Drive 백업 파일 목록">
-            {files.length === 0 ? (
+            {!token ? (
+              <div style={{ padding: '8px 6px', fontSize: 11, color: '#b8e8ef', textAlign: 'center', lineHeight: 1.55 }}>
+                Google 계정 로그인 상태가 자동 복원되었습니다.
+                <br />
+                <span style={{ color: '#a48bb9', fontSize: 10 }}>
+                  백업 저장 또는 <b>Drive 목록 불러오기</b>를 누르면 현재 계정 세션으로 Drive 권한을 자동 갱신합니다.
+                </span>
+              </div>
+            ) : files.length === 0 ? (
               <div style={{ padding: '8px 4px', fontSize: 11, color: '#a48bb9', textAlign: 'center' }}>
                 저장된 Google Drive 백업 파일이 없습니다.
               </div>

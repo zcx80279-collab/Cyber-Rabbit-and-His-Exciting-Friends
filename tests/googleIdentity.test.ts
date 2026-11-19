@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
+  buildGoogleProviderParameters,
   classifyPopupAuthError,
   consumeConvenienceDriveRedirectFlag,
   consumeRedirectFeedback,
@@ -12,10 +13,12 @@ import {
   getGoogleAuthDiagnostics,
   getGoogleAuthMode,
   getGoogleAuthRuntime,
+  getGoogleAuthSnapshot,
   GOOGLE_DRIVE_SCOPES,
   isCapacitorNativeAndroid,
   isEmbeddedInIframe,
   isSameOriginAuthPopupWindow,
+  isUnrecoverableAuthError,
   shouldUseRedirectAuth,
   tryCloseAuthWindow,
 } from '../src/utils/googleIdentity.ts';
@@ -28,6 +31,12 @@ test('googleIdentity separates web popup auth from Capacitor Android redirect au
   const desktopAuthSource = await fs.readFile(path.join(rootDir, 'src/desktopGoogleAuth.ts'), 'utf8');
 
   assert.match(identitySource, /from '@capacitor\/core'/);
+  assert.match(identitySource, /indexedDBLocalPersistence/);
+  assert.match(identitySource, /browserLocalPersistence/);
+  assert.match(identitySource, /authStateReady/);
+  assert.match(identitySource, /onIdTokenChanged/);
+  assert.match(identitySource, /reauthenticateWithPopup/);
+  assert.match(identitySource, /reauthenticateWithRedirect/);
   assert.match(identitySource, /signInWithPopup/);
   assert.match(identitySource, /signInWithRedirect/);
   assert.match(identitySource, /getRedirectResult/);
@@ -35,9 +44,12 @@ test('googleIdentity separates web popup auth from Capacitor Android redirect au
   assert.match(identitySource, /classifyPopupAuthError/);
   assert.doesNotMatch(identitySource, /Google sign-in failed:/);
   assert.doesNotMatch(identitySource, /getTopLevelGoogleAuthHref/);
+  assert.doesNotMatch(identitySource, /localStorage\.setItem\([^)]*accessToken/i);
+  assert.doesNotMatch(identitySource, /sessionStorage\.setItem\([^)]*accessToken/i);
 
   assert.doesNotMatch(panelSource, /target="_blank"/);
   assert.doesNotMatch(panelSource, /getTopLevelGoogleAuthHref/);
+  assert.match(panelSource, /authStatus === 'checking'/);
 
   assert.match(desktopAuthSource, /signInWithRedirect/);
   assert.match(desktopAuthSource, /getRedirectResult/);
@@ -278,4 +290,34 @@ test('capacitor.config.json allowNavigation matches firebase-applet-config.json 
   assert.ok(config.server?.allowNavigation?.includes('apis.google.com'));
   assert.ok(config.server?.allowNavigation?.includes('oauth2.googleapis.com'));
   assert.ok(typeof config.android?.overrideUserAgent === 'string' && !config.android.overrideUserAgent.includes('; wv)'));
+});
+
+test('persistent login helpers prevent login flicker, skip account chooser for active session, and only sign out on unrecoverable errors', () => {
+  // Initial snapshot before authStateReady settles starts in checking state (no sign-in flash)
+  const initialSnapshot = getGoogleAuthSnapshot();
+  assert.equal(initialSnapshot.status, 'checking');
+  assert.equal(initialSnapshot.user, null);
+
+  // Fresh login (no session hint) prompts account chooser
+  assert.deepEqual(buildGoogleProviderParameters({}), { prompt: 'select_account' });
+
+  // Restored active session uses login_hint WITHOUT forcing select_account
+  assert.deepEqual(
+    buildGoogleProviderParameters({ loginHint: 'user@example.com', forceSelectAccount: false }),
+    { login_hint: 'user@example.com' }
+  );
+
+  // Explicit account switch forces select_account even with loginHint
+  assert.deepEqual(
+    buildGoogleProviderParameters({ loginHint: 'user@example.com', forceSelectAccount: true }),
+    { login_hint: 'user@example.com', prompt: 'select_account' }
+  );
+
+  // Unrecoverable Firebase auth errors trigger safe re-login, while transient network errors preserve session
+  assert.equal(isUnrecoverableAuthError({ code: 'auth/user-token-expired' }), true);
+  assert.equal(isUnrecoverableAuthError({ code: 'auth/user-disabled' }), true);
+  assert.equal(isUnrecoverableAuthError({ code: 'auth/invalid-user-token' }), true);
+  assert.equal(isUnrecoverableAuthError({ code: 'auth/user-not-found' }), true);
+  assert.equal(isUnrecoverableAuthError({ code: 'auth/network-request-failed' }), false);
+  assert.equal(isUnrecoverableAuthError({ code: 'auth/too-many-requests' }), false);
 });

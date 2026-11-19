@@ -1,5 +1,125 @@
 @import "tailwindcss";
 
+/* ============================================================================
+ * Web Font Rendering Optimization (@font-face + font-display: swap)
+ * Self-hosted Latin/UI/Tech WOFF2 fonts + metric-adjusted fallback faces
+ * to prevent FOIT (invisible text) and minimize FOUT layout shift/flicker.
+ * ============================================================================ */
+
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Plus Jakarta Sans Fallback';
+  src: local('Segoe UI'), local('Apple SD Gothic Neo'), local('Roboto'), local('Helvetica Neue'), local('Arial');
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  size-adjust: 100.5%;
+  ascent-override: 97%;
+  descent-override: 25%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Noto Sans KR Fallback';
+  src: local('Malgun Gothic'), local('Apple SD Gothic Neo'), local('Noto Sans CJK KR'), local('NanumGothic'), local('Roboto');
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  size-adjust: 100%;
+  ascent-override: 96%;
+  descent-override: 25%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Fallback';
+  src: local('Consolas'), local('SFMono-Regular'), local('Menlo'), local('DejaVu Sans Mono'), local('Courier New');
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  size-adjust: 100%;
+  ascent-override: 97%;
+  descent-override: 26%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Rajdhani';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/rajdhani-500-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Rajdhani';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/rajdhani-600-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Rajdhani';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/rajdhani-700-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Rajdhani Fallback';
+  src: local('Segoe UI'), local('Roboto'), local('Arial Narrow'), local('Arial');
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  size-adjust: 92%;
+  ascent-override: 95%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Share Tech Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/share-tech-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Share Tech Mono Fallback';
+  src: local('Consolas'), local('SFMono-Regular'), local('Menlo'), local('Courier New');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 94%;
+  ascent-override: 95%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
 .writing-mode-vertical {
   writing-mode: vertical-rl;
   text-orientation: upright;
@@ -398,7 +518,10 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
     overscroll-behavior: none;
     position: fixed;
     inset: 0;
-    font-family: 'Plus Jakarta Sans', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Plus Jakarta Sans Fallback', 'Noto Sans KR', 'Noto Sans KR Fallback', system-ui, -apple-system, sans-serif;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     background-color: #0a0f14;
     color: #e2f8ea;
     word-break: keep-all;
@@ -430,7 +553,7 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   }
 
   code, pre, .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-family: 'JetBrains Mono', 'JetBrains Mono Fallback', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
 }
@@ -486,11 +609,11 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 }
 
 .font-mono-tech {
-  font-family: 'Share Tech Mono', monospace;
+  font-family: 'Share Tech Mono', 'Share Tech Mono Fallback', monospace;
 }
 
 .font-rajdhani {
-  font-family: 'Rajdhani', sans-serif;
+  font-family: 'Rajdhani', 'Rajdhani Fallback', sans-serif;
 }
 
 /* 사이버네틱 챔퍼(각진 모서리) 클립 패스 */
@@ -862,7 +985,7 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 }
 
 /* Window interiors use their own available width, including when a desktop window is resized. */
-.cyber-interior { display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; position: relative; background: #100a1a; color: var(--frame-text, #f4eaf9); font-family: 'Noto Sans KR', system-ui, sans-serif; font-size: 12px; }
+.cyber-interior { display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; position: relative; background: #100a1a; color: var(--frame-text, #f4eaf9); font-family: 'Noto Sans KR', 'Noto Sans KR Fallback', system-ui, sans-serif; font-size: 12px; }
 .interior-sidebar { display: flex; flex-direction: column; gap: 12px; width: clamp(110px, 18cqi, 164px); flex-shrink: 0; padding: 13px 8px; border-right: 1px solid #c78ae32c; background: linear-gradient(180deg, #21112e80, #120a1f); overflow-y: auto; box-shadow: inset -1px 0 0 rgba(235, 161, 236, 0.3); }
 .interior-sidebar-label { display: flex; align-items: center; gap: 9px; padding: 3px 7px 9px; color: var(--frame-accent); font-size: 12px; font-weight: 750; letter-spacing: .09em; }
 .interior-sidebar-label small { color: #ac90bd; font-size: 9px; font-weight: 400; letter-spacing: .03em; }
@@ -1321,7 +1444,7 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 .convenience-window {position:fixed;display:flex;flex-direction:column;overflow:hidden;color:#f8e9ff;}
 
 /* Archive AI workspace inside the existing OS frame. */
-.ai-workshop {display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;height:100%;padding:10px;gap:9px;color:#f4defa;background:#12091e;font-family:'Noto Sans KR',system-ui,sans-serif;font-size:11px;position:relative;overflow:hidden;container-type:inline-size;}
+.ai-workshop {display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;height:100%;padding:10px;gap:9px;color:#f4defa;background:#12091e;font-family:'Noto Sans KR','Noto Sans KR Fallback',system-ui,sans-serif;font-size:11px;position:relative;overflow:hidden;container-type:inline-size;}
 .ai-workshop button,.ai-api-panel button {display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 9px;border:1px solid #c28cda80;border-radius:7px 2px;background:linear-gradient(135deg,#47244f,#241132);color:#f1c9fa;cursor:pointer;font-size:10px;}
 .ai-workshop button:hover,.ai-api-panel button:hover {border-color:#ffb2fc;background:#62316a;}
 .ai-workshop button:disabled,.ai-api-panel button:disabled {opacity:.4;cursor:default;}
