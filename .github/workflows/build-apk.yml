@@ -46,13 +46,31 @@ jobs:
           npx cap sync android
           node scripts/configure-android-manifest.mjs
 
-      - name: Generate keystore
+      - name: Prepare release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          keytool -genkey -v -keystore android/app/rabbit-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias rabbit-key -storepass 123456 -keypass 123456 -dname "CN=App, OU=Dev, O=MyOrg, L=Seoul, S=Seoul, C=KR"
+          STORE_PASS="${KEYSTORE_PASSWORD:-123456}"
+          ALIAS_NAME="${KEY_ALIAS:-rabbit-key}"
+          K_PASS="${KEY_PASSWORD:-$STORE_PASS}"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Using fixed release keystore from ANDROID_KEYSTORE_BASE64 secret"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/rabbit-release.jks
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured. Generating an ephemeral keystore; native Android Google Sign-In requires a fixed keystore SHA-1 registered in Google Cloud."
+            keytool -genkey -v -keystore android/app/rabbit-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias "$ALIAS_NAME" -storepass "$STORE_PASS" -keypass "$K_PASS" -dname "CN=App, OU=Dev, O=MyOrg, L=Seoul, S=Seoul, C=KR"
+          fi
+          echo "=== Release APK Signing Certificate SHA-1 ==="
+          keytool -list -v -keystore android/app/rabbit-release.jks -alias "$ALIAS_NAME" -storepass "$STORE_PASS" | grep -E "SHA1:|SHA256:" || true
 
       - name: Configure Android release build
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cat >> android/app/build.gradle <<'EOF'
 
@@ -61,8 +79,8 @@ jobs:
                   rabbitRelease {
                       storeFile file('rabbit-release.jks')
                       storePassword System.getenv('KEYSTORE_PASSWORD') ?: '123456'
-                      keyAlias 'rabbit-key'
-                      keyPassword System.getenv('KEYSTORE_PASSWORD') ?: '123456'
+                      keyAlias System.getenv('KEY_ALIAS') ?: 'rabbit-key'
+                      keyPassword System.getenv('KEY_PASSWORD') ?: (System.getenv('KEYSTORE_PASSWORD') ?: '123456')
                   }
               }
               buildTypes {

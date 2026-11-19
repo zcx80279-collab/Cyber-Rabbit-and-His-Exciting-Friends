@@ -128,6 +128,72 @@ export function formatDiarySyncTime(isoString: string | null | undefined, now = 
   return `${mm}.${dd} ${hh}:${min}`;
 }
 
+export type CalendarHudTone = 'syncing' | 'ok' | 'error' | 'idle';
+
+export interface CalendarHudState {
+  tone: CalendarHudTone;
+  statusLabel: string;
+  lastSyncedLabel: string;
+  detailLabel: string;
+}
+
+export function buildCalendarHudState(params: {
+  syncing: boolean;
+  meta: DiaryCalendarSyncMeta;
+  entryCount: number;
+  errorMessage?: string | null;
+  lastAction?: 'none' | 'manual-success' | 'manual-error';
+  now?: Date;
+}): CalendarHudState {
+  const safeCount = Math.max(0, Math.trunc(Number.isFinite(params.entryCount) ? params.entryCount : 0));
+  const formattedTime = formatDiarySyncTime(params.meta.syncedAt, params.now);
+  const lastSyncedLabel = formattedTime ? `동기화 ${formattedTime}` : '동기화 기록 없음';
+  const detailLabel = `읽기 전용 · ${safeCount}건`;
+
+  if (params.syncing) {
+    return {
+      tone: 'syncing',
+      statusLabel: '동기화 중…',
+      lastSyncedLabel,
+      detailLabel,
+    };
+  }
+
+  if (params.errorMessage || params.lastAction === 'manual-error') {
+    return {
+      tone: 'error',
+      statusLabel: safeCount > 0 ? '오류 · 기존 유지' : '동기화 실패',
+      lastSyncedLabel,
+      detailLabel,
+    };
+  }
+
+  if (params.lastAction === 'manual-success') {
+    return {
+      tone: 'ok',
+      statusLabel: '최신 동기화',
+      lastSyncedLabel,
+      detailLabel,
+    };
+  }
+
+  if (params.meta.syncedAt) {
+    return {
+      tone: 'ok',
+      statusLabel: params.meta.source === 'google-drive' ? 'Drive 연동됨' : '동기화됨',
+      lastSyncedLabel,
+      detailLabel,
+    };
+  }
+
+  return {
+    tone: 'idle',
+    statusLabel: safeCount > 0 ? '로컬 캐시' : '미연동',
+    lastSyncedLabel,
+    detailLabel,
+  };
+}
+
 export function formatDateKey(year: number, month1To12: number, day: number): string {
   const y = String(Math.max(1970, Math.min(9999, Math.trunc(year)))).padStart(4, '0');
   const m = String(Math.max(1, Math.min(12, Math.trunc(month1To12)))).padStart(2, '0');

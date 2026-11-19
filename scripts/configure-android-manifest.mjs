@@ -41,9 +41,94 @@ const LAUNCHER_INTENT_BLOCK = [
   '        </intent>',
 ].join('\n');
 
+export const REQUIRED_MAIN_ACTIVITY_CONFIG_CHANGES = [
+  'orientation',
+  'keyboardHidden',
+  'keyboard',
+  'screenSize',
+  'locale',
+  'smallestScreenSize',
+  'screenLayout',
+  'uiMode',
+  'navigation',
+  'density',
+  'fontScale',
+];
+
+const SESSION_BREAKING_ACTIVITY_ATTRS = [
+  'android:noHistory',
+  'android:clearTaskOnLaunch',
+  'android:finishOnTaskLaunch',
+];
+
+/**
+ * Ensures MainActivity in AndroidManifest.xml preserves WebView state and
+ * delivers Google Credential Manager / AuthorizationClient results reliably
+ * across configuration changes, backgrounding, and app restarts.
+ */
+export function patchMainActivityManifestElement(xml) {
+  return xml.replace(
+    /<activity\b([^>]*\bandroid:name="(?:\.MainActivity|com\.cyberrabbit\.os\.MainActivity)"[^>]*)>/,
+    (_fullMatch, rawAttrs) => {
+      let attrs = rawAttrs;
+
+      // Remove flags that destroy MainActivity or wipe task state mid-login/restart.
+      for (const forbiddenAttr of SESSION_BREAKING_ACTIVITY_ATTRS) {
+        const attrRegex = new RegExp(`\\s*${forbiddenAttr}="[^"]*"`, 'g');
+        attrs = attrs.replace(attrRegex, '');
+      }
+
+      // Ensure launchMode="singleTask" (singleInstance breaks startIntentSenderForResult callbacks).
+      if (/\bandroid:launchMode="[^"]*"/.test(attrs)) {
+        attrs = attrs.replace(/\bandroid:launchMode="[^"]*"/, 'android:launchMode="singleTask"');
+      } else {
+        attrs = `${attrs}\n            android:launchMode="singleTask"`;
+      }
+
+      // Ensure exported="true" for Android 12+ (API 31+) launcher intent-filter compliance.
+      if (/\bandroid:exported="[^"]*"/.test(attrs)) {
+        attrs = attrs.replace(/\bandroid:exported="[^"]*"/, 'android:exported="true"');
+      } else {
+        attrs = `${attrs}\n            android:exported="true"`;
+      }
+
+      // Ensure alwaysRetainTaskState="true" so Android does not clear the WebView task stack in background.
+      if (/\bandroid:alwaysRetainTaskState="[^"]*"/.test(attrs)) {
+        attrs = attrs.replace(
+          /\bandroid:alwaysRetainTaskState="[^"]*"/,
+          'android:alwaysRetainTaskState="true"'
+        );
+      } else {
+        attrs = `${attrs}\n            android:alwaysRetainTaskState="true"`;
+      }
+
+      // Merge required configChanges so rotation / system dialogs never recreate MainActivity mid-auth.
+      if (/\bandroid:configChanges="([^"]*)"/.test(attrs)) {
+        attrs = attrs.replace(/\bandroid:configChanges="([^"]*)"/, (_m, existing) => {
+          const tokens = existing
+            .split('|')
+            .map((t) => t.trim())
+            .filter(Boolean);
+          for (const required of REQUIRED_MAIN_ACTIVITY_CONFIG_CHANGES) {
+            if (!tokens.includes(required)) {
+              tokens.push(required);
+            }
+          }
+          return `android:configChanges="${tokens.join('|')}"`;
+        });
+      } else {
+        attrs = `${attrs}\n            android:configChanges="${REQUIRED_MAIN_ACTIVITY_CONFIG_CHANGES.join('|')}"`;
+      }
+
+      return `<activity${attrs}>`;
+    }
+  );
+}
+
 /**
  * Patches AndroidManifest.xml content idempotently so @capacitor/app-launcher
- * can query and launch external installed apps on Android 11+ (API 30+).
+ * can query and launch external installed apps on Android 11+ (API 30+) and
+ * MainActivity preserves auth session/activity results safely.
  */
 export function patchAndroidManifestContent(xml) {
   if (typeof xml !== 'string' || !xml.includes('<manifest') || !xml.includes('</manifest>')) {
@@ -97,6 +182,9 @@ export function patchAndroidManifestContent(xml) {
     next = next.replace('</manifest>', `\n${queriesBlock}\n</manifest>`);
   }
 
+  // 4. Validate and patch MainActivity <activity> attributes for stable native auth & session retention
+  next = patchMainActivityManifestElement(next);
+
   return next;
 }
 
@@ -123,27 +211,140 @@ export async function configureAndroidManifestFile(customManifestPath) {
   return { updated: true, skipped: false, path: manifestPath };
 }
 
+/**
+ * Patches Capacitor Android MainActivity.java idempotently so @capgo/capacitor-social-login
+ * can forward Google Drive custom-scope authorization results back to SocialLoginPlugin.
+ */
+export function patchMainActivityForSocialLogin(javaSource) {
+  if (typeof javaSource !== 'string' || !javaSource.includes('class MainActivity')) {
+    throw new Error('유효한 Capacitor MainActivity.java 형식이 아닙니다.');
+  }
+
+  if (
+    javaSource.includes('ModifiedMainActivityForSocialLoginPlugin') &&
+    javaSource.includes('handleGoogleLoginIntent') &&
+    javaSource.includes('IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin')
+  ) {
+    return javaSource;
+  }
+
+  const packageMatch = javaSource.match(/^\s*package\s+([a-zA-Z0-9_.]+)\s*;/m);
+  const packageDecl = packageMatch ? `package ${packageMatch[1]};` : 'package com.cyberrabbit.os;';
+
+  return `${packageDecl}
+
+import android.content.Intent;
+import android.util.Log;
+import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginHandle;
+import ee.forgr.capacitor.social.login.GoogleProvider;
+import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
+import ee.forgr.capacitor.social.login.SocialLoginPlugin;
+
+public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (
+            requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN &&
+            requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX
+        ) {
+            PluginHandle pluginHandle = getBridge().getPlugin("SocialLogin");
+            if (pluginHandle == null) {
+                Log.i("Google Activity Result", "SocialLogin login handle is null");
+                return;
+            }
+            Plugin plugin = pluginHandle.getInstance();
+            if (!(plugin instanceof SocialLoginPlugin)) {
+                Log.i("Google Activity Result", "SocialLogin plugin instance is not SocialLoginPlugin");
+                return;
+            }
+            ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
+        }
+    }
+
+    @Override
+    public void IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin() {}
+}
+`;
+}
+
+export async function configureAndroidMainActivityFile(customMainActivityPath) {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const mainActivityPath = customMainActivityPath
+    ? path.resolve(customMainActivityPath)
+    : path.join(
+        rootDir,
+        'android',
+        'app',
+        'src',
+        'main',
+        'java',
+        'com',
+        'cyberrabbit',
+        'os',
+        'MainActivity.java'
+      );
+
+  try {
+    await access(mainActivityPath);
+  } catch {
+    return { updated: false, skipped: true, path: mainActivityPath };
+  }
+
+  const original = await readFile(mainActivityPath, 'utf8');
+  const patched = patchMainActivityForSocialLogin(original);
+
+  if (patched === original) {
+    return { updated: false, skipped: false, path: mainActivityPath };
+  }
+
+  await writeFile(mainActivityPath, patched, 'utf8');
+  return { updated: true, skipped: false, path: mainActivityPath };
+}
+
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 const currentPath = fileURLToPath(import.meta.url);
 
 if (invokedPath === currentPath) {
   const argPath = process.argv[2];
-  configureAndroidManifestFile(argPath)
-    .then((res) => {
-      if (res.skipped) {
+  const mainActivityArgPath = process.argv[3];
+  Promise.all([
+    configureAndroidManifestFile(argPath),
+    configureAndroidMainActivityFile(mainActivityArgPath),
+  ])
+    .then(([manifestRes, mainActivityRes]) => {
+      if (manifestRes.skipped) {
         console.log(
           '[android-manifest] android/app/src/main/AndroidManifest.xml 파일이 아직 없습니다. (npx cap add android && npx cap sync android 실행 시 자동 반영됩니다.)'
         );
-      } else if (res.updated) {
+      } else if (manifestRes.updated) {
         console.log(
-          `[android-manifest] QUERY_ALL_PACKAGES 및 <queries> 설정이 반영되었습니다: ${res.path}`
+          `[android-manifest] QUERY_ALL_PACKAGES 및 <queries> 설정이 반영되었습니다: ${manifestRes.path}`
         );
       } else {
-        console.log(`[android-manifest] 이미 최신 권한 설정이 적용되어 있습니다: ${res.path}`);
+        console.log(`[android-manifest] 이미 최신 권한 설정이 적용되어 있습니다: ${manifestRes.path}`);
+      }
+
+      if (mainActivityRes.skipped) {
+        console.log(
+          '[android-main-activity] MainActivity.java 파일이 아직 없습니다. (npx cap add android 실행 시 자동 반영됩니다.)'
+        );
+      } else if (mainActivityRes.updated) {
+        console.log(
+          `[android-main-activity] Google 네이티브 로그인(SocialLoginPlugin) 권한 콜백이 반영되었습니다: ${mainActivityRes.path}`
+        );
+      } else {
+        console.log(
+          `[android-main-activity] 이미 최신 Google 네이티브 로그인 설정이 적용되어 있습니다: ${mainActivityRes.path}`
+        );
       }
     })
     .catch((err) => {
-      console.error('[android-manifest] 설정 반영 실패:', err);
+      console.error('[android-config] 설정 반영 실패:', err);
       process.exitCode = 1;
     });
 }

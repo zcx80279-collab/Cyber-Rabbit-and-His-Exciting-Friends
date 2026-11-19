@@ -7,7 +7,10 @@ import {
   isValidShortcutTarget,
   launchTabletOrPcShortcut,
 } from '../src/utils/tabletAppLauncher';
-import { patchAndroidManifestContent } from '../scripts/configure-android-manifest.mjs';
+import {
+  patchAndroidManifestContent,
+  patchMainActivityForSocialLogin,
+} from '../scripts/configure-android-manifest.mjs';
 
 test('TABLET_APP_PRESETS includes Cyber Diary and essential Android tablet presets', () => {
   const pkgSet = new Set(TABLET_APP_PRESETS.map((p) => p.packageName));
@@ -132,10 +135,23 @@ test('launchTabletOrPcShortcut blocks native app launch on web browser with a cl
   assert.match(res.message || '', /com\.cyberrabbit\.diary/);
 });
 
-test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES and <queries> idempotently', () => {
+test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES, <queries>, and safe MainActivity attributes idempotently', () => {
   const sampleManifest = `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="Cyber Rabbit OS">
+        <activity
+            android:configChanges="orientation|keyboardHidden|screenSize"
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:clearTaskOnLaunch="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
     <uses-permission android:name="android.permission.INTERNET" />
 </manifest>
@@ -147,7 +163,34 @@ test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES and <queries> idemp
   assert.match(once, /<queries>/);
   assert.match(once, /android\.intent\.category\.LAUNCHER/);
   assert.match(once, /<package android:name="com\.cyberrabbit\.diary" \/>/);
+  assert.match(once, /android:launchMode="singleTask"/);
+  assert.match(once, /android:exported="true"/);
+  assert.match(once, /android:alwaysRetainTaskState="true"/);
+  assert.match(once, /android:configChanges="[^"]*smallestScreenSize[^"]*density\|fontScale"/);
+  assert.doesNotMatch(once, /android:noHistory=/);
+  assert.doesNotMatch(once, /android:clearTaskOnLaunch=/);
+  assert.doesNotMatch(once, /android:launchMode="singleInstance"/);
 
   const twice = patchAndroidManifestContent(once);
   assert.equal(twice, once, 'Manifest patching must be strictly idempotent');
+});
+
+test('patchMainActivityForSocialLogin adds ModifiedMainActivityForSocialLoginPlugin and Drive scope intent callback idempotently', () => {
+  const defaultMainActivity = `package com.cyberrabbit.os;
+
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {}
+`;
+
+  const once = patchMainActivityForSocialLogin(defaultMainActivity);
+  assert.match(once, /^package com\.cyberrabbit\.os;/);
+  assert.match(once, /implements ModifiedMainActivityForSocialLoginPlugin/);
+  assert.match(once, /GoogleProvider\.REQUEST_AUTHORIZE_GOOGLE_MIN/);
+  assert.match(once, /GoogleProvider\.REQUEST_AUTHORIZE_GOOGLE_MAX/);
+  assert.match(once, /\(\(SocialLoginPlugin\) plugin\)\.handleGoogleLoginIntent\(requestCode, data\);/);
+  assert.match(once, /IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin\(\)/);
+
+  const twice = patchMainActivityForSocialLogin(once);
+  assert.equal(twice, once, 'MainActivity patching must be strictly idempotent');
 });

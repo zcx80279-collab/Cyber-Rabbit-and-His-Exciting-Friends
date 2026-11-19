@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_CONVENIENCE_PC,
   DEFAULT_CONVENIENCE_TABLET,
+  buildCalendarHudState,
   formatDateKey,
   formatDiarySyncTime,
   getEntriesForDate,
@@ -213,6 +214,58 @@ test('formatDiarySyncTime formats same-day, prior-day, and invalid timestamps', 
   assert.equal(formatDiarySyncTime(prevDay, now), '11.18 21:45');
   assert.equal(formatDiarySyncTime(null, now), '');
   assert.equal(formatDiarySyncTime('not-a-date', now), '');
+});
+
+test('buildCalendarHudState reflects syncing, manual refresh success, failure preservation, and idle states', () => {
+  const now = new Date(2026, 10, 19, 14, 30, 0);
+  const syncedAt = new Date(2026, 10, 19, 14, 15, 0).toISOString();
+  const baseMeta = {
+    source: 'google-drive' as const,
+    autoSyncDrive: true,
+    fileName: 'diary_calendar_sync.json',
+    syncedAt,
+    itemCount: 4,
+    lastError: null,
+  };
+
+  const syncing = buildCalendarHudState({ syncing: true, meta: baseMeta, entryCount: 4, now });
+  assert.equal(syncing.tone, 'syncing');
+  assert.equal(syncing.statusLabel, '동기화 중…');
+  assert.equal(syncing.lastSyncedLabel, '동기화 오늘 14:15');
+  assert.equal(syncing.detailLabel, '읽기 전용 · 4건');
+
+  const refreshed = buildCalendarHudState({
+    syncing: false,
+    meta: baseMeta,
+    entryCount: 4,
+    lastAction: 'manual-success',
+    now,
+  });
+  assert.equal(refreshed.tone, 'ok');
+  assert.equal(refreshed.statusLabel, '최신 동기화');
+  assert.equal(refreshed.lastSyncedLabel, '동기화 오늘 14:15');
+
+  const failedWithCache = buildCalendarHudState({
+    syncing: false,
+    meta: baseMeta,
+    entryCount: 4,
+    errorMessage: '네트워크 오류',
+    lastAction: 'manual-error',
+    now,
+  });
+  assert.equal(failedWithCache.tone, 'error');
+  assert.equal(failedWithCache.statusLabel, '오류 · 기존 유지');
+  assert.equal(failedWithCache.lastSyncedLabel, '동기화 오늘 14:15');
+
+  const idleEmpty = buildCalendarHudState({
+    syncing: false,
+    meta: { ...baseMeta, source: 'none', syncedAt: null, itemCount: 0 },
+    entryCount: 0,
+    now,
+  });
+  assert.equal(idleEmpty.tone, 'idle');
+  assert.equal(idleEmpty.statusLabel, '미연동');
+  assert.equal(idleEmpty.lastSyncedLabel, '동기화 기록 없음');
 });
 
 test('syncDiaryCalendarFromDrive updates entries on success and preserves existing data & syncedAt on failure', async () => {

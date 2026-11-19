@@ -5,41 +5,55 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
   buildGoogleProviderParameters,
+  buildPlatformGoogleSignInOptions,
   classifyPopupAuthError,
   consumeConvenienceDriveRedirectFlag,
   consumeRedirectFeedback,
   EXPECTED_FIREBASE_AUTH_DOMAIN,
   EXPECTED_OAUTH_REDIRECT_URI,
+  formatGoogleAuthError,
   getGoogleAuthDiagnostics,
   getGoogleAuthMode,
+  getGoogleAuthPlatform,
   getGoogleAuthRuntime,
   getGoogleAuthSnapshot,
   GOOGLE_DRIVE_SCOPES,
   isCapacitorNativeAndroid,
   isEmbeddedInIframe,
+  isNativeAndroidAuthCancellation,
   isSameOriginAuthPopupWindow,
   isUnrecoverableAuthError,
+  readPersistedSessionMeta,
   shouldUseRedirectAuth,
   tryCloseAuthWindow,
 } from '../src/utils/googleIdentity.ts';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('googleIdentity separates web popup auth from Capacitor Android redirect auth without spawning duplicate OS windows', async () => {
+test('googleIdentity separates web popup auth, PC desktop-bridge auth, and Capacitor Android native auth cleanly', async () => {
   const identitySource = await fs.readFile(path.join(rootDir, 'src/utils/googleIdentity.ts'), 'utf8');
   const panelSource = await fs.readFile(path.join(rootDir, 'src/components/GoogleDriveBackupPanelV4.tsx'), 'utf8');
   const desktopAuthSource = await fs.readFile(path.join(rootDir, 'src/desktopGoogleAuth.ts'), 'utf8');
 
   assert.match(identitySource, /from '@capacitor\/core'/);
+  assert.match(identitySource, /from '@capgo\/capacitor-social-login'/);
+  assert.match(identitySource, /SocialLogin\.initialize/);
+  assert.match(identitySource, /SocialLogin\.login/);
+  assert.match(identitySource, /SocialLogin\.refresh/);
+  assert.match(identitySource, /SocialLogin\.getAuthorizationCode/);
+  assert.match(identitySource, /SocialLogin\.logout/);
+  assert.match(identitySource, /signInWithCredential/);
+  assert.ok(
+    identitySource.indexOf('SocialLogin.refresh(') <
+      identitySource.indexOf('SocialLogin.getAuthorizationCode('),
+    'Android session restore must call SocialLogin.refresh() before getAuthorizationCode() to avoid rawLogout on expired ID tokens'
+  );
   assert.match(identitySource, /indexedDBLocalPersistence/);
   assert.match(identitySource, /browserLocalPersistence/);
   assert.match(identitySource, /authStateReady/);
   assert.match(identitySource, /onIdTokenChanged/);
   assert.match(identitySource, /reauthenticateWithPopup/);
-  assert.match(identitySource, /reauthenticateWithRedirect/);
   assert.match(identitySource, /signInWithPopup/);
-  assert.match(identitySource, /signInWithRedirect/);
-  assert.match(identitySource, /getRedirectResult/);
   assert.match(identitySource, /tryCloseAuthWindow/);
   assert.match(identitySource, /classifyPopupAuthError/);
   assert.doesNotMatch(identitySource, /Google sign-in failed:/);
@@ -98,7 +112,7 @@ test('googleIdentity distinguishes Capacitor native Android from web preview, mo
     assert.equal(getGoogleAuthRuntime(), 'web');
     assert.equal(getGoogleAuthMode(), 'popup');
 
-    // 3. Capacitor native Android app -> capacitor-android + redirect
+    // 3. Capacitor native Android app -> capacitor-android + android-native (no Chrome redirect)
     const capWin: any = {
       location: { origin: 'https://localhost' },
       Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
@@ -107,9 +121,9 @@ test('googleIdentity distinguishes Capacitor native Android from web preview, mo
     capWin.top = capWin;
     (globalThis as any).window = capWin;
     assert.equal(isCapacitorNativeAndroid(), true);
-    assert.equal(shouldUseRedirectAuth(), true);
+    assert.equal(shouldUseRedirectAuth(), false);
     assert.equal(getGoogleAuthRuntime(), 'capacitor-android');
-    assert.equal(getGoogleAuthMode(), 'redirect');
+    assert.equal(getGoogleAuthMode(), 'android-native');
 
     // 4. Desktop Electron bridge -> desktop-bridge
     const electronWin: any = {
@@ -291,6 +305,121 @@ test('capacitor.config.json allowNavigation matches firebase-applet-config.json 
   assert.ok(config.server?.allowNavigation?.includes('apis.google.com'));
   assert.ok(config.server?.allowNavigation?.includes('oauth2.googleapis.com'));
   assert.ok(typeof config.android?.overrideUserAgent === 'string' && !config.android.overrideUserAgent.includes('; wv)'));
+  assert.deepEqual(config.plugins?.SocialLogin?.providers, {
+    google: true,
+    facebook: false,
+    apple: false,
+    twitter: false,
+  });
+});
+
+test('native Android Google auth helpers classify cancellations and format clear diagnostics', () => {
+  assert.equal(isNativeAndroidAuthCancellation({ code: 'USER_CANCELLED', message: 'Cancelled' }), true);
+  assert.equal(
+    isNativeAndroidAuthCancellation(new Error('GetCredentialCancellationException: activity is cancelled by the user')),
+    true
+  );
+  assert.equal(
+    isNativeAndroidAuthCancellation(new Error('Developer console is not set up correctly')),
+    false
+  );
+
+  assert.match(
+    formatGoogleAuthError(new Error('28444: Developer console is not set up correctly')),
+    /com\.cyberrabbit\.os.*SHA-1/
+  );
+  assert.match(
+    formatGoogleAuthError(new Error('You CANNOT use scopes without modifying the main activity')),
+    /MainActivity/
+  );
+  assert.match(
+    formatGoogleAuthError(new Error('NoCredentialException: No credentials available')),
+    /Google Play/
+  );
+});
+
+test('buildPlatformGoogleSignInOptions isolates Web, Mobile Android, and Desktop options without conflicts', () => {
+  assert.equal(getGoogleAuthPlatform('web'), 'web');
+  assert.equal(getGoogleAuthPlatform('web-preview'), 'web');
+  assert.equal(getGoogleAuthPlatform('capacitor-android'), 'mobile-android');
+  assert.equal(getGoogleAuthPlatform('desktop-bridge'), 'desktop-electron');
+
+  // Web build options: popup resolver enabled, IndexedDB-first persistence, customParameters only
+  const webOpts = buildPlatformGoogleSignInOptions({
+    platform: 'web',
+    loginHint: 'rabbit@example.com',
+    forceSelectAccount: false,
+  });
+  assert.equal(webOpts.platform, 'web');
+  assert.equal(webOpts.usePopupRedirectResolver, true);
+  assert.deepEqual([...webOpts.persistenceOrder], ['indexeddb', 'local']);
+  assert.deepEqual(webOpts.customParameters, { login_hint: 'rabbit@example.com' });
+  assert.equal('style' in webOpts, false);
+  assert.equal('filterByAuthorizedAccounts' in webOpts, false);
+
+  // Mobile Android build options: synchronous localStorage-first persistence, no web popup resolver, native options only
+  const mobileInteractive = buildPlatformGoogleSignInOptions({
+    platform: 'mobile-android',
+    forceSelectAccount: true,
+    preferSilentAuthorizedAccount: false,
+    webClientId: 'test-web-client-id',
+  });
+  assert.equal(mobileInteractive.platform, 'mobile-android');
+  assert.equal(mobileInteractive.usePopupRedirectResolver, false);
+  assert.deepEqual([...mobileInteractive.persistenceOrder], ['local', 'indexeddb']);
+  assert.equal(mobileInteractive.webClientId, 'test-web-client-id');
+  assert.equal(mobileInteractive.mode, 'online');
+  assert.equal(mobileInteractive.style, 'standard');
+  assert.equal(mobileInteractive.filterByAuthorizedAccounts, false);
+  assert.equal(mobileInteractive.autoSelectEnabled, false);
+  assert.equal(mobileInteractive.forcePrompt, true);
+  assert.equal('customParameters' in mobileInteractive, false);
+
+  const mobileSilent = buildPlatformGoogleSignInOptions({
+    platform: 'mobile-android',
+    forceSelectAccount: false,
+    preferSilentAuthorizedAccount: true,
+    webClientId: 'test-web-client-id',
+  });
+  assert.equal(mobileSilent.platform, 'mobile-android');
+  assert.equal(mobileSilent.style, 'bottom');
+  assert.equal(mobileSilent.filterByAuthorizedAccounts, true);
+  assert.equal(mobileSilent.autoSelectEnabled, true);
+  assert.equal(mobileSilent.forcePrompt, false);
+
+  // Desktop Electron build options: localStorage-first persistence, no web popup resolver
+  const desktopOpts = buildPlatformGoogleSignInOptions({ platform: 'desktop-electron' });
+  assert.equal(desktopOpts.platform, 'desktop-electron');
+  assert.equal(desktopOpts.usePopupRedirectResolver, false);
+  assert.deepEqual([...desktopOpts.persistenceOrder], ['local', 'indexeddb']);
+
+  // Platform-scoped session metadata isolates mobile-android from web storage
+  const prevWindow = (globalThis as any).window;
+  try {
+    const store = new Map<string, string>();
+    store.set(
+      'cyber_rabbit_google_session_meta_v1',
+      JSON.stringify({
+        platform: 'mobile-android',
+        uid: 'uid-123',
+        email: 'user@example.com',
+        displayName: 'Rabbit',
+        updatedAt: 1700000000000,
+      })
+    );
+    (globalThis as any).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    };
+    assert.equal(readPersistedSessionMeta('mobile-android')?.uid, 'uid-123');
+    assert.equal(readPersistedSessionMeta('web'), null);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
 });
 
 test('persistent login helpers prevent login flicker, skip account chooser for active session, and only sign out on unrecoverable errors', () => {

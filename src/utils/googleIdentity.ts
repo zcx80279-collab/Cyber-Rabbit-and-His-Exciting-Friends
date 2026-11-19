@@ -18,6 +18,10 @@ import {
   type User,
 } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
+import {
+  SocialLogin,
+  type GoogleLoginResponseOnline,
+} from '@capgo/capacitor-social-login';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 declare global {
@@ -51,6 +55,8 @@ const REDIRECT_PENDING_KEY = 'cyber_rabbit_google_redirect_pending';
 const REDIRECT_PENDING_TTL_MS = 15 * 60 * 1000;
 const AUTH_FALLBACK_APP_NAME = 'cyber-rabbit-google-auth';
 const MIN_MANUAL_POPUP_CLOSE_MS = 1200;
+// Stores ONLY non-sensitive account/platform metadata (never passwords, access tokens, or refresh tokens).
+const PERSISTED_SESSION_META_KEY = 'cyber_rabbit_google_session_meta_v1';
 
 const UNRECOVERABLE_AUTH_ERROR_CODES = new Set([
   'auth/user-token-expired',
@@ -89,6 +95,7 @@ let lastAuthErrorRecord: GoogleAuthErrorRecord | null = null;
 let lastSessionInvalidationError: string | null = null;
 let pendingConvenienceDriveTab = false;
 let visibilityRefreshInstalled = false;
+let nativeAndroidGoogleInitPromise: Promise<void> | null = null;
 const tokenListeners = new Set<(user: User | null, token: string | null) => void>();
 
 function notifyTokenListeners(user: User | null, token: string | null): void {
@@ -137,11 +144,54 @@ export function clearCachedAccessToken(): void {
   notifyTokenListeners(getCurrentGoogleUser(), null);
 }
 
-export type GoogleAuthMode = 'desktop-bridge' | 'redirect' | 'popup';
+export type GoogleAuthMode = 'desktop-bridge' | 'android-native' | 'redirect' | 'popup';
 export type GoogleAuthRuntime = 'capacitor-android' | 'desktop-bridge' | 'web-preview' | 'web';
+export type GoogleAuthPlatform = 'web' | 'mobile-android' | 'desktop-electron';
+
+export interface PersistedGoogleSessionMeta {
+  platform: GoogleAuthPlatform;
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  updatedAt: number;
+}
+
+export interface WebGoogleSignInOptions {
+  platform: 'web';
+  scopes: readonly string[];
+  customParameters: Record<string, string>;
+  persistenceOrder: readonly ['indexeddb', 'local'];
+  usePopupRedirectResolver: true;
+}
+
+export interface MobileAndroidGoogleSignInOptions {
+  platform: 'mobile-android';
+  webClientId: string;
+  mode: 'online';
+  scopes: string[];
+  style: 'standard' | 'bottom';
+  filterByAuthorizedAccounts: boolean;
+  autoSelectEnabled: boolean;
+  forcePrompt: boolean;
+  persistenceOrder: readonly ['local', 'indexeddb'];
+  usePopupRedirectResolver: false;
+}
+
+export interface DesktopGoogleSignInOptions {
+  platform: 'desktop-electron';
+  scopes: readonly string[];
+  persistenceOrder: readonly ['local', 'indexeddb'];
+  usePopupRedirectResolver: false;
+}
+
+export type PlatformGoogleSignInOptions =
+  | WebGoogleSignInOptions
+  | MobileAndroidGoogleSignInOptions
+  | DesktopGoogleSignInOptions;
 
 export interface GoogleAuthDiagnostics {
   runtime: GoogleAuthRuntime;
+  platform: GoogleAuthPlatform;
   mode: GoogleAuthMode;
   configuredAuthDomain: string | null;
   runtimeAuthDomain: string | null;
@@ -151,7 +201,14 @@ export interface GoogleAuthDiagnostics {
 }
 
 export interface GoogleAuthErrorRecord {
-  stage: 'popup' | 'redirect' | 'redirect-result' | 'desktop-bridge' | 'init' | 'session-restore';
+  stage:
+    | 'popup'
+    | 'redirect'
+    | 'redirect-result'
+    | 'desktop-bridge'
+    | 'android-native'
+    | 'init'
+    | 'session-restore';
   code: string;
   message: string;
   customData?: unknown;
@@ -400,25 +457,128 @@ export function getGoogleAuthRuntime(): GoogleAuthRuntime {
   return 'web';
 }
 
+export function getGoogleAuthPlatform(
+  runtime: GoogleAuthRuntime = getGoogleAuthRuntime()
+): GoogleAuthPlatform {
+  if (runtime === 'capacitor-android') return 'mobile-android';
+  if (runtime === 'desktop-bridge') return 'desktop-electron';
+  return 'web';
+}
+
 export function shouldUseRedirectAuth(): boolean {
-  return getGoogleAuthRuntime() === 'capacitor-android';
+  return false;
 }
 
 export function getGoogleAuthMode(): GoogleAuthMode {
   const runtime = getGoogleAuthRuntime();
   if (runtime === 'desktop-bridge') return 'desktop-bridge';
-  if (runtime === 'capacitor-android') return 'redirect';
+  if (runtime === 'capacitor-android') return 'android-native';
   return 'popup';
+}
+
+export function buildPlatformGoogleSignInOptions(params: {
+  platform?: GoogleAuthPlatform;
+  loginHint?: string | null;
+  forceSelectAccount?: boolean;
+  preferSilentAuthorizedAccount?: boolean;
+  webClientId?: string;
+} = {}): PlatformGoogleSignInOptions {
+  const platform = params.platform ?? getGoogleAuthPlatform();
+
+  if (platform === 'mobile-android') {
+    const preferSilent = Boolean(params.preferSilentAuthorizedAccount && !params.forceSelectAccount);
+    return {
+      platform: 'mobile-android',
+      webClientId: params.webClientId ?? firebaseConfig.oAuthClientId ?? '',
+      mode: 'online',
+      scopes: [...GOOGLE_DRIVE_SCOPES],
+      style: preferSilent ? 'bottom' : 'standard',
+      filterByAuthorizedAccounts: preferSilent,
+      autoSelectEnabled: preferSilent,
+      forcePrompt: Boolean(params.forceSelectAccount),
+      persistenceOrder: ['local', 'indexeddb'] as const,
+      usePopupRedirectResolver: false,
+    };
+  }
+
+  if (platform === 'desktop-electron') {
+    return {
+      platform: 'desktop-electron',
+      scopes: [...GOOGLE_DRIVE_SCOPES],
+      persistenceOrder: ['local', 'indexeddb'] as const,
+      usePopupRedirectResolver: false,
+    };
+  }
+
+  return {
+    platform: 'web',
+    scopes: [...GOOGLE_DRIVE_SCOPES],
+    customParameters: buildGoogleProviderParameters({
+      loginHint: params.loginHint,
+      forceSelectAccount: params.forceSelectAccount,
+    }),
+    persistenceOrder: ['indexeddb', 'local'] as const,
+    usePopupRedirectResolver: true,
+  };
+}
+
+export function readPersistedSessionMeta(
+  expectedPlatform: GoogleAuthPlatform = getGoogleAuthPlatform()
+): PersistedGoogleSessionMeta | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PERSISTED_SESSION_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedGoogleSessionMeta> | null;
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid) return null;
+    if (parsed.platform !== expectedPlatform) return null;
+    return {
+      platform: parsed.platform,
+      uid: parsed.uid,
+      email: typeof parsed.email === 'string' ? parsed.email : null,
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName : null,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSessionMeta(user: User | null): void {
+  if (typeof window === 'undefined' || !user?.uid) return;
+  try {
+    const meta: PersistedGoogleSessionMeta = {
+      platform: getGoogleAuthPlatform(),
+      uid: user.uid,
+      email: user.email ?? null,
+      displayName: user.displayName ?? null,
+      updatedAt: Date.now(),
+    };
+    window.localStorage.setItem(PERSISTED_SESSION_META_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota or privacy restrictions.
+  }
+}
+
+function clearPersistedSessionMeta(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PERSISTED_SESSION_META_KEY);
+  } catch {
+    // Ignore storage restrictions.
+  }
 }
 
 export function getGoogleAuthDiagnostics(): GoogleAuthDiagnostics {
   const runtime = getGoogleAuthRuntime();
+  const platform = getGoogleAuthPlatform(runtime);
   const mode = getGoogleAuthMode();
   const configuredAuthDomain = EXPECTED_FIREBASE_AUTH_DOMAIN || null;
   const runtimeAuthDomain = cachedAuth?.config?.authDomain ?? configuredAuthDomain;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   return {
     runtime,
+    platform,
     mode,
     configuredAuthDomain,
     runtimeAuthDomain,
@@ -530,8 +690,26 @@ function recordGoogleAuthError(
   return record;
 }
 
-function formatGoogleAuthError(error: unknown): string {
+export function isNativeAndroidAuthCancellation(error: unknown): boolean {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = typeof errObj?.code === 'string' ? errObj.code : '';
+  if (code === 'USER_CANCELLED' || code === 'auth/user-cancelled') {
+    return true;
+  }
+  const message =
+    typeof errObj?.message === 'string'
+      ? errObj.message
+      : error instanceof Error
+      ? error.message
+      : String(error || '');
+  return /USER_CANCELLED|GetCredentialCancellationException|activity is cancelled by the user|cancelled by user|canceled by user|user cancelled|user canceled|user dismissed/i.test(
+    message
+  );
+}
+
+export function formatGoogleAuthError(error: unknown): string {
   const code = (error as { code?: string })?.code;
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
   if (code === 'auth/unauthorized-domain') {
     return `현재 앱 주소(${host})가 Firebase(${EXPECTED_FIREBASE_AUTH_DOMAIN})의 Google 로그인 허용 도메인에 등록되어 있지 않습니다. [auth/unauthorized-domain]`;
@@ -548,14 +726,30 @@ function formatGoogleAuthError(error: unknown): string {
   if (code === 'auth/popup-closed-by-user') {
     return 'Google 로그인 팝업이 인증 오류로 인해 예기치 않게 닫혔습니다. 브라우저 팝업/쿠키 설정과 Firebase 허용 도메인을 확인해 주세요. [auth/popup-closed-by-user]';
   }
-  if (code === 'auth/user-cancelled') {
-    return 'Google 계정을 선택하지 않고 돌아왔습니다. 다시 연결 버튼을 눌러 진행해 주세요. [auth/user-cancelled]';
+  if (code === 'auth/user-cancelled' || code === 'USER_CANCELLED') {
+    return 'Google 계정을 선택하지 않고 돌아왔습니다. 다시 연결 버튼을 눌러 진행해 주세요. [USER_CANCELLED]';
   }
   if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
     return `현재 브라우저 환경에서는 Google 로그인 인증 저장소가 제한되어 있어요. 팝업 및 쿠키 설정을 확인한 뒤 다시 시도해 주세요. [${code}]`;
   }
   if (code === 'auth/internal-error') {
     return `Google 인증 처리 중 내부 오류가 발생했습니다. 브라우저 쿠키 차단 설정 또는 Firebase authDomain(${EXPECTED_FIREBASE_AUTH_DOMAIN}) 구성을 확인해 주세요. [auth/internal-error]`;
+  }
+  if (/ModifiedMainActivityForSocialLoginPlugin|without modifying the main activity/i.test(rawMessage)) {
+    return '안드로이드 네이티브 Google 드라이브 권한 설정(MainActivity)이 APK에 반영되지 않았습니다. 최신 APK로 다시 빌드·설치해 주세요.';
+  }
+  if (
+    /Developer console is not set up correctly|DEVELOPER_ERROR|\b28444\b|ApiException:\s*10\b/i.test(
+      rawMessage
+    )
+  ) {
+    return 'Google Cloud 프로젝트(gen-lang-client-0476966009)에 Android OAuth 클라이언트(패키지명 com.cyberrabbit.os + APK 서명 SHA-1)가 등록되어 있지 않거나 일치하지 않습니다. Google Cloud 설정을 확인해 주세요.';
+  }
+  if (/NoCredentialException|No credentials available|Cannot find a matching credential/i.test(rawMessage)) {
+    return '이 기기에서 사용할 수 있는 Google 계정을 찾지 못했습니다. 안드로이드 설정에서 Google 계정을 로그인하거나 Google Play 서비스를 최신 버전으로 업데이트해 주세요.';
+  }
+  if (/Account reauth failed|access_denied|Authorization failed/i.test(rawMessage)) {
+    return 'Google 드라이브 권한 승인이 완료되지 않았습니다. 권한 요청 화면에서 허용을 선택한 뒤 다시 시도해 주세요.';
   }
   const baseMessage = error instanceof Error ? error.message : 'Google 로그인에 실패했습니다.';
   return code && !baseMessage.includes(code) ? `${baseMessage} [${code}]` : baseMessage;
@@ -614,17 +808,33 @@ function getFirebaseAuth(): Auth | null {
       app = existingFallback ?? initializeApp(firebaseConfig, AUTH_FALLBACK_APP_NAME);
     }
 
+    const platformOptions = buildPlatformGoogleSignInOptions();
+    const persistenceList =
+      platformOptions.persistenceOrder[0] === 'local'
+        ? [browserLocalPersistence, indexedDBLocalPersistence]
+        : [indexedDBLocalPersistence, browserLocalPersistence];
+
     let auth: Auth;
     try {
-      // Explicitly enable persistent storage (IndexedDB -> LocalStorage fallback) for both Web Preview & Capacitor Android.
-      auth = initializeAuth(app, {
-        persistence: [indexedDBLocalPersistence, browserLocalPersistence],
-        popupRedirectResolver: browserPopupRedirectResolver,
-      });
+      // Branch Firebase Auth persistence & resolver by platform:
+      // - Web/Preview: IndexedDB -> LocalStorage + browserPopupRedirectResolver
+      // - Android Native / Desktop: Synchronous LocalStorage -> IndexedDB without web popup/redirect resolver
+      auth = initializeAuth(
+        app,
+        platformOptions.usePopupRedirectResolver
+          ? {
+              persistence: persistenceList,
+              popupRedirectResolver: browserPopupRedirectResolver,
+            }
+          : {
+              persistence: persistenceList,
+            }
+      );
     } catch {
       auth = getAuth(app);
-      void setPersistence(auth, indexedDBLocalPersistence).catch(() =>
-        setPersistence(auth, browserLocalPersistence).catch(() => {})
+      const [primaryPersistence, fallbackPersistence] = persistenceList;
+      void setPersistence(auth, primaryPersistence).catch(() =>
+        setPersistence(auth, fallbackPersistence).catch(() => {})
       );
     }
 
@@ -662,13 +872,17 @@ function getGoogleProvider(options: {
   loginHint?: string | null;
   forceSelectAccount?: boolean;
 } = {}): GoogleAuthProvider {
+  const webOptions = buildPlatformGoogleSignInOptions({
+    platform: 'web',
+    loginHint: options.loginHint,
+    forceSelectAccount: options.forceSelectAccount,
+  }) as WebGoogleSignInOptions;
   const provider = new GoogleAuthProvider();
-  for (const scope of GOOGLE_DRIVE_SCOPES) {
+  for (const scope of webOptions.scopes) {
     provider.addScope(scope);
   }
-  const customParams = buildGoogleProviderParameters(options);
-  if (Object.keys(customParams).length > 0) {
-    provider.setCustomParameters(customParams);
+  if (Object.keys(webOptions.customParameters).length > 0) {
+    provider.setCustomParameters(webOptions.customParameters);
   }
   return provider;
 }
@@ -681,12 +895,14 @@ async function verifyAndRefreshFirebaseSession(
   try {
     // Uses Firebase Auth's built-in automatic token refresh backed by its persistent refresh token.
     await user.getIdToken(forceRefresh);
+    writePersistedSessionMeta(user);
     return { valid: true, errorMessage: null };
   } catch (error: unknown) {
     const code = (error as { code?: string })?.code;
     if (isUnrecoverableAuthError(error)) {
       recordGoogleAuthError('session-restore', error);
       cachedAccessToken = null;
+      clearPersistedSessionMeta();
       await auth.signOut().catch(() => {});
       const message = `저장된 Google 로그인 세션이 만료되었거나 무효화되었습니다. 안전하게 다시 로그인해 주세요. [${code}]`;
       lastSessionInvalidationError = message;
@@ -706,7 +922,11 @@ function installVisibilityTokenRefreshListener(): void {
     if (document.visibilityState !== 'visible') return;
     const auth = cachedAuth;
     if (!auth?.currentUser || isSigningIn) return;
-    void verifyAndRefreshFirebaseSession(auth, auth.currentUser, false);
+    void verifyAndRefreshFirebaseSession(auth, auth.currentUser, false).then((verified) => {
+      if (verified.valid && getGoogleAuthMode() === 'android-native' && !cachedAccessToken) {
+        void tryRestoreNativeAndroidSession(auth);
+      }
+    });
   });
 }
 
@@ -740,6 +960,190 @@ function stripLegacyRedirectQueryParam(): void {
   }
 }
 
+async function ensureNativeAndroidGoogleInitialized(): Promise<void> {
+  const mobileOptions = buildPlatformGoogleSignInOptions({
+    platform: 'mobile-android',
+  }) as MobileAndroidGoogleSignInOptions;
+  if (!mobileOptions.webClientId) {
+    throw new Error('Firebase Web OAuth Client ID(oAuthClientId)가 설정되어 있지 않습니다.');
+  }
+  if (!nativeAndroidGoogleInitPromise) {
+    nativeAndroidGoogleInitPromise = SocialLogin.initialize({
+      google: {
+        webClientId: mobileOptions.webClientId,
+        mode: mobileOptions.mode,
+      },
+    }).catch((err: unknown) => {
+      nativeAndroidGoogleInitPromise = null;
+      throw err;
+    });
+  }
+  return nativeAndroidGoogleInitPromise;
+}
+
+async function tryRestoreNativeAndroidSession(auth: Auth): Promise<void> {
+  const persistedMeta = readPersistedSessionMeta('mobile-android');
+  // Never probe native credentials on boot if user is signed out and has no persisted mobile session.
+  if (!auth.currentUser && !persistedMeta) {
+    return;
+  }
+
+  try {
+    await ensureNativeAndroidGoogleInitialized();
+    const mobileOptions = buildPlatformGoogleSignInOptions({
+      platform: 'mobile-android',
+      preferSilentAuthorizedAccount: true,
+    }) as MobileAndroidGoogleSignInOptions;
+
+    // IMPORTANT: Call SocialLogin.refresh() BEFORE getAuthorizationCode().
+    // In GoogleProvider.java, calling getAuthorizationCode() with an expired 1-hour ID token invokes rawLogout()
+    // and wipes Android SharedPreferences + Credential Manager state; refresh() silently renews tokens instead.
+    await SocialLogin.refresh({
+      provider: 'google',
+      options: {
+        scopes: mobileOptions.scopes,
+        style: mobileOptions.style,
+        filterByAuthorizedAccounts: mobileOptions.filterByAuthorizedAccounts,
+        autoSelectEnabled: mobileOptions.autoSelectEnabled,
+      },
+    });
+
+    const authCode = await SocialLogin.getAuthorizationCode({ provider: 'google' });
+    const restoredAccessToken =
+      typeof authCode?.accessToken === 'string' && authCode.accessToken.trim()
+        ? authCode.accessToken.trim()
+        : null;
+    const restoredIdToken =
+      typeof authCode?.jwt === 'string' && authCode.jwt.trim() ? authCode.jwt.trim() : null;
+
+    if (!auth.currentUser && restoredIdToken) {
+      try {
+        const recovered = await signInWithCredential(
+          auth,
+          GoogleAuthProvider.credential(restoredIdToken, restoredAccessToken)
+        );
+        writePersistedSessionMeta(recovered.user);
+      } catch {
+        // Keep existing Firebase state if stored native ID token cannot be exchanged silently.
+      }
+    }
+
+    if (restoredAccessToken) {
+      cachedAccessToken = restoredAccessToken;
+      if (auth.currentUser) {
+        writePersistedSessionMeta(auth.currentUser);
+        notifyTokenListeners(auth.currentUser, cachedAccessToken);
+      }
+    }
+  } catch {
+    // Silent startup check: never show interactive UI or break Firebase persisted login on boot.
+  }
+}
+
+async function signInWithNativeAndroidGoogle(
+  auth: Auth,
+  options: { forceSelectAccount?: boolean } = {}
+): Promise<{ user: User; accessToken: string } | null> {
+  await ensureNativeAndroidGoogleInitialized();
+
+  const existingUser = auth.currentUser;
+  const standardMobileOptions = buildPlatformGoogleSignInOptions({
+    platform: 'mobile-android',
+    forceSelectAccount: Boolean(options.forceSelectAccount),
+    preferSilentAuthorizedAccount: false,
+  }) as MobileAndroidGoogleSignInOptions;
+
+  let loginResponse: { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+  try {
+    if (existingUser && !options.forceSelectAccount) {
+      const silentMobileOptions = buildPlatformGoogleSignInOptions({
+        platform: 'mobile-android',
+        forceSelectAccount: false,
+        preferSilentAuthorizedAccount: true,
+      }) as MobileAndroidGoogleSignInOptions;
+      try {
+        loginResponse = (await SocialLogin.login({
+          provider: 'google',
+          options: {
+            scopes: silentMobileOptions.scopes,
+            style: silentMobileOptions.style,
+            filterByAuthorizedAccounts: silentMobileOptions.filterByAuthorizedAccounts,
+            autoSelectEnabled: silentMobileOptions.autoSelectEnabled,
+          },
+        })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+      } catch (silentErr: unknown) {
+        if (isNativeAndroidAuthCancellation(silentErr)) {
+          return null;
+        }
+        // Fallback to standard native Android Google account picker if no auto-selectable credential matched.
+        loginResponse = (await SocialLogin.login({
+          provider: 'google',
+          options: {
+            scopes: standardMobileOptions.scopes,
+            style: standardMobileOptions.style,
+            filterByAuthorizedAccounts: standardMobileOptions.filterByAuthorizedAccounts,
+            forcePrompt: false,
+          },
+        })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+      }
+    } else {
+      loginResponse = (await SocialLogin.login({
+        provider: 'google',
+        options: {
+          scopes: standardMobileOptions.scopes,
+          style: standardMobileOptions.style,
+          filterByAuthorizedAccounts: standardMobileOptions.filterByAuthorizedAccounts,
+          forcePrompt: standardMobileOptions.forcePrompt,
+        },
+      })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+    }
+  } catch (nativeErr: unknown) {
+    if (isNativeAndroidAuthCancellation(nativeErr)) {
+      return null;
+    }
+    recordGoogleAuthError('android-native', nativeErr);
+    throw nativeErr;
+  }
+
+  const rawResult = loginResponse?.result;
+  if (!rawResult || rawResult.responseType !== 'online') {
+    const err = new Error('안드로이드 Google 네이티브 로그인 응답 형식이 올바르지 않습니다.');
+    recordGoogleAuthError('android-native', err);
+    throw err;
+  }
+
+  const idToken = typeof rawResult.idToken === 'string' && rawResult.idToken.trim() ? rawResult.idToken.trim() : null;
+  const accessToken =
+    typeof rawResult.accessToken?.token === 'string' && rawResult.accessToken.token.trim()
+      ? rawResult.accessToken.token.trim()
+      : null;
+
+  if (!idToken) {
+    const err = new Error('안드로이드 Google 로그인에서 인증 ID 토큰을 받지 못했습니다. 다시 시도해 주세요.');
+    recordGoogleAuthError('android-native', err);
+    throw err;
+  }
+
+  if (!accessToken) {
+    const err = new Error(
+      'Google Drive 접근 권한 토큰을 받지 못했습니다. 권한 요청 화면에서 드라이브 접근을 허용한 뒤 다시 시도해 주세요.'
+    );
+    recordGoogleAuthError('android-native', err);
+    throw err;
+  }
+
+  const credentialResult = await signInWithCredential(
+    auth,
+    GoogleAuthProvider.credential(idToken, accessToken)
+  );
+  const signedInUser = credentialResult.user;
+  cachedAccessToken = accessToken;
+  authSessionResolved = true;
+  writePersistedSessionMeta(signedInUser);
+  notifyTokenListeners(signedInUser, cachedAccessToken);
+  return { user: signedInUser, accessToken: cachedAccessToken };
+}
+
 export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> => {
   if (redirectPromise) return redirectPromise;
 
@@ -768,6 +1172,32 @@ export const ensureRedirectProcessed = async (): Promise<GoogleRedirectOutcome> 
       // Wait for Firebase persistent storage (IndexedDB / LocalStorage) to finish hydrating currentUser first.
       if (typeof auth.authStateReady === 'function') {
         await auth.authStateReady();
+      }
+
+      if (getGoogleAuthMode() === 'android-native') {
+        if (auth.currentUser) {
+          const verified = await verifyAndRefreshFirebaseSession(auth, auth.currentUser, false);
+          if (!verified.valid) {
+            authSessionResolved = true;
+            return {
+              handled: false,
+              target: null,
+              user: null,
+              accessToken: null,
+              errorMessage: verified.errorMessage,
+            };
+          }
+        }
+
+        await tryRestoreNativeAndroidSession(auth);
+        authSessionResolved = true;
+        return {
+          handled: false,
+          target: null,
+          user: auth.currentUser,
+          accessToken: cachedAccessToken,
+          errorMessage: null,
+        };
       }
 
       const result = await getRedirectResult(auth);
@@ -928,6 +1358,7 @@ export const initAuth = (
       await ensureRedirectProcessed();
       if (!active) return;
       if (user) {
+        writePersistedSessionMeta(user);
         notifySignedInOnce(user, cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
@@ -977,12 +1408,17 @@ export const googleSignIn = async (
       cachedAccessToken = browserCredential.accessToken;
       authSessionResolved = true;
       const user = signedInUser ?? getCurrentGoogleUser();
+      writePersistedSessionMeta(user);
       notifyTokenListeners(user, cachedAccessToken);
       return { user, accessToken: cachedAccessToken };
     }
 
     if (!auth) {
       throw new Error('Firebase 인증 설정을 초기화하지 못했습니다.');
+    }
+
+    if (mode === 'android-native') {
+      return await signInWithNativeAndroidGoogle(auth, options);
     }
 
     const existingUser = auth.currentUser;
@@ -992,7 +1428,6 @@ export const googleSignIn = async (
     });
 
     if (mode === 'redirect') {
-      // Capacitor native Android runtime keeps the in-app redirect flow.
       savePendingRedirect(returnTarget);
       if (existingUser && !options.forceSelectAccount) {
         await reauthenticateWithRedirect(existingUser, provider);
@@ -1027,6 +1462,7 @@ export const googleSignIn = async (
       }
       cachedAccessToken = credential.accessToken;
       authSessionResolved = true;
+      writePersistedSessionMeta(result.user);
       notifyTokenListeners(result.user, cachedAccessToken);
       if (typeof window !== 'undefined') {
         tryFocusWindow(window);
@@ -1045,7 +1481,13 @@ export const googleSignIn = async (
     clearPendingRedirect();
     if (!lastAuthErrorRecord) {
       recordGoogleAuthError(
-        mode === 'desktop-bridge' ? 'desktop-bridge' : mode === 'redirect' ? 'redirect' : 'popup',
+        mode === 'desktop-bridge'
+          ? 'desktop-bridge'
+          : mode === 'android-native'
+          ? 'android-native'
+          : mode === 'redirect'
+          ? 'redirect'
+          : 'popup',
         error
       );
     }
@@ -1065,6 +1507,12 @@ export const getCurrentGoogleUser = (): User | null => {
 };
 
 export const logout = async (): Promise<void> => {
+  clearPersistedSessionMeta();
+  if (getGoogleAuthMode() === 'android-native') {
+    await ensureNativeAndroidGoogleInitialized()
+      .then(() => SocialLogin.logout({ provider: 'google' }))
+      .catch(() => {});
+  }
   const auth = getFirebaseAuth();
   if (auth) {
     await auth.signOut().catch(() => {});
