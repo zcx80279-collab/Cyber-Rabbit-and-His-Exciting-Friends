@@ -4,6 +4,7 @@ import {
   DEFAULT_CONVENIENCE_PC,
   DEFAULT_CONVENIENCE_TABLET,
   formatDateKey,
+  formatDiarySyncTime,
   getEntriesForDate,
   getMonthScheduleSummary,
   hydrateDiaryStorage,
@@ -11,6 +12,7 @@ import {
   parseDiaryCalendarSyncJson,
   readConvenienceDriveSync,
   readConvenienceShortcutsSync,
+  readDiaryCalendarSyncMetaSync,
   readDiaryEntriesSync,
   resetDiaryMemoryCacheForTests,
   sanitizeConvenienceDrive,
@@ -19,6 +21,7 @@ import {
   saveConvenienceDrive,
   saveConvenienceShortcuts,
   saveDiaryEntries,
+  syncDiaryCalendarFromDrive,
 } from '../src/utils/diaryStorage';
 import { detectAppPlatform } from '../src/utils/crossPlatformStorage';
 
@@ -168,25 +171,135 @@ test('diary calendar sync json parsing and hydration merge preloaded appState wi
       ])
     );
 
-    const hydrated = await hydrateDiaryStorage([
+    const hydrated = await hydrateDiaryStorage(
+      [
+        {
+          id: 'backup-2',
+          date: '2026-11-18',
+          time: '10:00',
+          title: '백업 일정',
+          content: '동기화됨',
+          category: 'schedule',
+          updatedAt: '2026-11-17T09:00:00.000Z',
+        },
+      ],
       {
-        id: 'backup-2',
-        date: '2026-11-18',
-        time: '10:00',
-        title: '백업 일정',
-        content: '동기화됨',
-        category: 'schedule',
-        updatedAt: '2026-11-17T09:00:00.000Z',
-      },
-    ]);
+        source: 'google-drive',
+        autoSyncDrive: true,
+        fileName: 'diary_calendar_sync.json',
+        syncedAt: '2026-11-18T05:30:00.000Z',
+        itemCount: 2,
+        lastError: null,
+      }
+    );
 
     assert.equal(hydrated.length, 2);
     assert.equal(readDiaryEntriesSync().length, 2);
+    assert.equal(readDiaryCalendarSyncMetaSync().syncedAt, '2026-11-18T05:30:00.000Z');
+    assert.equal(readDiaryCalendarSyncMetaSync().source, 'google-drive');
 
     await saveDiaryEntries([]);
     assert.equal(readDiaryEntriesSync().length, 0);
     assert.ok(events.some((e) => e.type === 'omnis-diary-updated'));
   }, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' } });
+});
+
+test('formatDiarySyncTime formats same-day, prior-day, and invalid timestamps', () => {
+  const now = new Date(2026, 10, 19, 14, 30, 0);
+  const sameDay = new Date(2026, 10, 19, 9, 5, 0).toISOString();
+  const prevDay = new Date(2026, 10, 18, 21, 45, 0).toISOString();
+
+  assert.equal(formatDiarySyncTime(sameDay, now), '오늘 09:05');
+  assert.equal(formatDiarySyncTime(prevDay, now), '11.18 21:45');
+  assert.equal(formatDiarySyncTime(null, now), '');
+  assert.equal(formatDiarySyncTime('not-a-date', now), '');
+});
+
+test('syncDiaryCalendarFromDrive updates entries on success and preserves existing data & syncedAt on failure', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    await withMockBrowserEnv(async () => {
+      let mode: 'success' | 'http-error' | 'not-found' | 'invalid-json' = 'success';
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/drive/v3/files?')) {
+          if (mode === 'http-error') {
+            return new Response('Internal Server Error', { status: 500 });
+          }
+          if (mode === 'not-found') {
+            return new Response(JSON.stringify({ files: [] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              files: [{ id: 'drive-cal-1', name: 'diary_calendar_sync.json' }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/drive/v3/files/drive-cal-1?alt=media')) {
+          if (mode === 'invalid-json') {
+            return new Response('{broken-json', { status: 200 });
+          }
+          return new Response(
+            JSON.stringify({
+              entries: [
+                {
+                  id: 'cal-1',
+                  date: '2026-11-19',
+                  time: '15:00',
+                  title: '드라이브 달력 일정',
+                  summary: '자동 불러오기 검증',
+                  category: 'schedule',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }) as typeof fetch;
+
+      // 1. Successful sync populates entries and syncedAt
+      const first = await syncDiaryCalendarFromDrive('valid-token');
+      assert.equal(first.ok, true);
+      assert.equal(first.count, 1);
+      assert.equal(readDiaryEntriesSync().length, 1);
+      assert.equal(readDiaryEntriesSync()[0].title, '드라이브 달력 일정');
+      const goodSyncedAt = first.meta.syncedAt;
+      assert.ok(goodSyncedAt, 'syncedAt should be recorded on success');
+      assert.equal(first.meta.lastError, null);
+
+      // 2. Subsequent HTTP error preserves existing entries and previous syncedAt
+      mode = 'http-error';
+      const failedHttp = await syncDiaryCalendarFromDrive('valid-token');
+      assert.equal(failedHttp.ok, false);
+      assert.equal(readDiaryEntriesSync().length, 1);
+      assert.equal(readDiaryEntriesSync()[0].title, '드라이브 달력 일정');
+      assert.equal(readDiaryCalendarSyncMetaSync().syncedAt, goodSyncedAt);
+      assert.ok(readDiaryCalendarSyncMetaSync().lastError);
+
+      // 3. Missing file on Drive preserves existing entries and previous syncedAt
+      mode = 'not-found';
+      const failedMissing = await syncDiaryCalendarFromDrive('valid-token');
+      assert.equal(failedMissing.ok, false);
+      assert.equal(failedMissing.found, false);
+      assert.equal(readDiaryEntriesSync().length, 1);
+      assert.equal(readDiaryCalendarSyncMetaSync().syncedAt, goodSyncedAt);
+
+      // 4. Invalid JSON payload preserves existing entries and previous syncedAt
+      mode = 'invalid-json';
+      const failedJson = await syncDiaryCalendarFromDrive('valid-token');
+      assert.equal(failedJson.ok, false);
+      assert.equal(readDiaryEntriesSync().length, 1);
+      assert.equal(readDiaryCalendarSyncMetaSync().syncedAt, goodSyncedAt);
+    });
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });
 
 test('convenience shortcuts and Drive URL sanitizers persist safely', async () => {

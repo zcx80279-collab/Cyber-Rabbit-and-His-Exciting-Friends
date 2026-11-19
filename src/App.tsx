@@ -3,7 +3,12 @@ import {clearRetiredBrowserStorage, withoutRetiredFeatures, isRetiredFolder} fro
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {BACKUP_FILE_NAME, loadBackupDirectory} from './utils/backupDirectory';
-import {syncDiaryCalendarFromFile} from './utils/diaryStorage';
+import {
+  hydrateDiaryStorage,
+  readDiaryCalendarSyncMetaSync,
+  syncDiaryCalendarFromDrive,
+  syncDiaryCalendarFromFile,
+} from './utils/diaryStorage';
 import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey} from './utils/backup';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {getStoredCharacters, saveStoredCharacters, hydrateCharacterStorage, persistCharacterRecords} from './utils/characterArchiveStorage';
@@ -82,7 +87,11 @@ import {
   getCurrentAppVersion,
   type UpdateCheckResult,
 } from './utils/appUpdater';
-import { ensureRedirectProcessed } from './utils/googleIdentity';
+import {
+  ensureRedirectProcessed,
+  getAccessToken,
+  subscribeGoogleAuthToken,
+} from './utils/googleIdentity';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(true);
@@ -193,21 +202,51 @@ export default function App() {
     isWindowFocused,
   } = useWindowManager();
 
+  const autoSyncedCalendarTokenRef = useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
-    void ensureRedirectProcessed().then((outcome) => {
-      if (!active || !outcome.handled) return;
-      setShowStartupVideo(false);
-      if (outcome.target === 'convenience') {
-        openWindow('convenience');
-        bringToFront('convenience');
-      } else if (outcome.target === 'settings') {
-        openWindow('settings');
-        bringToFront('settings');
+
+    const autoLoadDiaryCalendar = async (token: string | null) => {
+      if (!active || !token) return;
+      if (autoSyncedCalendarTokenRef.current === token) return;
+      const meta = readDiaryCalendarSyncMetaSync();
+      if (meta.autoSyncDrive === false) return;
+      autoSyncedCalendarTokenRef.current = token;
+      try {
+        await syncDiaryCalendarFromDrive(token);
+      } catch {
+        // Keep existing calendar entries intact on background auto-load failure.
+      }
+    };
+
+    const unsubscribeCalendarAuth = subscribeGoogleAuthToken((_user, token) => {
+      if (token) {
+        void autoLoadDiaryCalendar(token);
       }
     });
+
+    void ensureRedirectProcessed().then(async (outcome) => {
+      if (!active) return;
+      if (outcome.handled) {
+        setShowStartupVideo(false);
+        if (outcome.target === 'convenience') {
+          openWindow('convenience');
+          bringToFront('convenience');
+        } else if (outcome.target === 'settings') {
+          openWindow('settings');
+          bringToFront('settings');
+        }
+      }
+      const token = outcome.accessToken ?? (await getAccessToken());
+      if (token) {
+        void autoLoadDiaryCalendar(token);
+      }
+    });
+
     return () => {
       active = false;
+      unsubscribeCalendarAuth();
     };
   }, []);
 
@@ -1284,6 +1323,8 @@ export default function App() {
     const initAppState = async () => {
       await hydrateCharacterStorage();
       const savedState = await loadAppState();
+      if (!isMounted) return;
+      await hydrateDiaryStorage(savedState?.diaryEntries, savedState?.diaryCalendarSyncMeta);
       if (!isMounted) return;
 
       if (savedState && typeof savedState === 'object' && Object.keys(savedState).length > 0) {

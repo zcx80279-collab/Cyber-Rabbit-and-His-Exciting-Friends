@@ -102,6 +102,31 @@ export const DIARY_CATEGORY_META: Record<
 
 let diaryMemoryCache: DiaryEntry[] | null = null;
 let syncMetaMemoryCache: DiaryCalendarSyncMeta | null = null;
+let inFlightDriveCalendarSync: Promise<{
+  ok: boolean;
+  found: boolean;
+  count: number;
+  message: string;
+  meta: DiaryCalendarSyncMeta;
+}> | null = null;
+
+export function formatDiarySyncTime(isoString: string | null | undefined, now = new Date()): string {
+  if (!isoString || typeof isoString !== 'string') return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isSameDay) {
+    return `오늘 ${hh}:${min}`;
+  }
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${mm}.${dd} ${hh}:${min}`;
+}
 
 export function formatDateKey(year: number, month1To12: number, day: number): string {
   const y = String(Math.max(1970, Math.min(9999, Math.trunc(year)))).padStart(4, '0');
@@ -478,45 +503,60 @@ export async function applyDiaryCalendarSyncPayload(
 export async function syncDiaryCalendarFromDrive(
   accessToken: string
 ): Promise<{ ok: boolean; found: boolean; count: number; message: string; meta: DiaryCalendarSyncMeta }> {
-  try {
-    const file = await findDriveFileByName(accessToken, DIARY_CALENDAR_SYNC_FILE_NAME);
-    if (!file) {
-      const meta = await saveDiaryCalendarSyncMeta({
-        lastError: `Google Drive에서 ${DIARY_CALENDAR_SYNC_FILE_NAME} 파일을 찾지 못했어요.`,
+  if (inFlightDriveCalendarSync) {
+    return inFlightDriveCalendarSync;
+  }
+
+  const run = (async () => {
+    try {
+      const file = await findDriveFileByName(accessToken, DIARY_CALENDAR_SYNC_FILE_NAME);
+      if (!file) {
+        const meta = await saveDiaryCalendarSyncMeta({
+          lastError: `Google Drive에서 ${DIARY_CALENDAR_SYNC_FILE_NAME} 파일을 찾지 못했어요.`,
+        });
+        return {
+          ok: false,
+          found: false,
+          count: 0,
+          message: `Google Drive에서 ${DIARY_CALENDAR_SYNC_FILE_NAME} 파일을 찾지 못했어요. 다이어리 앱에서 Google Drive 백업을 먼저 실행해 주세요.`,
+          meta,
+        };
+      }
+
+      const blob = await downloadGoogleDriveBackup(accessToken, file.id);
+      const text = await blob.text();
+      const { entries, meta } = await applyDiaryCalendarSyncPayload(text, {
+        source: 'google-drive',
+        fileName: file.name || DIARY_CALENDAR_SYNC_FILE_NAME,
+        driveFileId: file.id,
       });
+      return {
+        ok: true,
+        found: true,
+        count: entries.length,
+        message: `Google Drive(${file.name})에서 달력 요약 ${entries.length}건을 불러왔어요.`,
+        meta,
+      };
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const meta = await saveDiaryCalendarSyncMeta({ lastError: errMsg });
       return {
         ok: false,
         found: false,
         count: 0,
-        message: `Google Drive에서 ${DIARY_CALENDAR_SYNC_FILE_NAME} 파일을 찾지 못했어요. 다이어리 앱에서 Google Drive 백업을 먼저 실행해 주세요.`,
+        message: `달력 불러오기 실패: ${errMsg}`,
         meta,
       };
     }
+  })();
 
-    const blob = await downloadGoogleDriveBackup(accessToken, file.id);
-    const text = await blob.text();
-    const { entries, meta } = await applyDiaryCalendarSyncPayload(text, {
-      source: 'google-drive',
-      fileName: file.name || DIARY_CALENDAR_SYNC_FILE_NAME,
-      driveFileId: file.id,
-    });
-    return {
-      ok: true,
-      found: true,
-      count: entries.length,
-      message: `Google Drive(${file.name})에서 달력 요약 ${entries.length}건을 동기화했어요.`,
-      meta,
-    };
-  } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    const meta = await saveDiaryCalendarSyncMeta({ lastError: errMsg });
-    return {
-      ok: false,
-      found: false,
-      count: 0,
-      message: `달력 동기화 실패: ${errMsg}`,
-      meta,
-    };
+  inFlightDriveCalendarSync = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightDriveCalendarSync === run) {
+      inFlightDriveCalendarSync = null;
+    }
   }
 }
 
@@ -584,7 +624,21 @@ export async function syncDiaryCalendarFromFile(
   };
 }
 
-export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Promise<DiaryEntry[]> {
+export async function hydrateDiaryStorage(
+  preloadedFromAppState?: unknown,
+  preloadedSyncMeta?: unknown
+): Promise<DiaryEntry[]> {
+  if (preloadedSyncMeta && typeof preloadedSyncMeta === 'object') {
+    const preloadedMeta = sanitizeDiaryCalendarSyncMeta(preloadedSyncMeta);
+    const localMeta = sanitizeDiaryCalendarSyncMeta(safeReadLocalJson<unknown>(DIARY_CALENDAR_SYNC_META_KEY));
+    const resolvedMeta =
+      !localMeta.syncedAt || (preloadedMeta.syncedAt && preloadedMeta.syncedAt >= localMeta.syncedAt)
+        ? preloadedMeta
+        : localMeta;
+    syncMetaMemoryCache = resolvedMeta;
+    safeWriteLocalJson(DIARY_CALENDAR_SYNC_META_KEY, resolvedMeta);
+  }
+
   let idbList = sanitizeDiaryEntries(preloadedFromAppState);
   if (idbList.length === 0 && hasIndexedDb()) {
     const dedicated = await readIdbAppData<unknown>(DIARY_IDB_KEY);
@@ -771,5 +825,6 @@ export async function hydrateConvenienceStorage(savedAppState?: {
 export function resetDiaryMemoryCacheForTests(): void {
   diaryMemoryCache = null;
   syncMetaMemoryCache = null;
+  inFlightDriveCalendarSync = null;
   clearCrossPlatformMemoryCache();
 }
