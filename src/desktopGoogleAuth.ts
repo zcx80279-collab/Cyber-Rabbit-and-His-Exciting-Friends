@@ -1,26 +1,40 @@
 import {initializeApp} from 'firebase/app';
 import {
-  browserSessionPersistence,
-  getAuth,
-  getRedirectResult,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
-  setPersistence,
-  signInWithRedirect,
+  initializeAuth,
+  inMemoryPersistence,
+  signInWithPopup,
   signOut,
 } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
+import {classifyDesktopGoogleAuthError} from './utils/desktopGoogleAuthError';
 import {GOOGLE_DRIVE_SCOPES, tryCloseAuthWindow} from './utils/googleIdentity';
 
 const status = document.getElementById('status')!;
 const signIn = document.getElementById('sign-in') as HTMLButtonElement;
 const cancel = document.getElementById('cancel') as HTMLButtonElement;
-const auth = getAuth(initializeApp(firebaseConfig, 'desktop-browser-login'));
-const PENDING_KEY = 'magicrabbit_desktop_google_redirect';
+
+// Use inMemoryPersistence + signInWithPopup so the one-time localhost broker tab
+// never depends on third-party cookies or cross-origin redirect storage partitioning.
+const app = initializeApp(firebaseConfig, 'desktop-browser-login');
+const auth = initializeAuth(app, {
+  persistence: inMemoryPersistence,
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
+
 let ended = false;
+let signingIn = false;
 
 const send = (action: string, value: object) => fetch(`./${action}`, {
-  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value),
-}).then(response => { if (!response.ok) throw new Error('PC앱 연결이 만료되었습니다. 앱에서 다시 연결해 주세요.'); });
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify(value),
+}).then(response => {
+  if (!response.ok) {
+    throw new Error('PC앱 연결이 만료되었습니다. 앱에서 다시 연결해 주세요.');
+  }
+});
 
 function buildProvider() {
   const provider = new GoogleAuthProvider();
@@ -29,20 +43,41 @@ function buildProvider() {
   return provider;
 }
 
-async function bootstrap() {
-  try {
-    await setPersistence(auth, browserSessionPersistence);
-    const pending = sessionStorage.getItem(PENDING_KEY) === '1';
-    const result = await getRedirectResult(auth);
+function bootstrap() {
+  if (!ended) {
+    signIn.disabled = false;
+    status.textContent = '아래 버튼을 눌러 Google 계정을 선택해 주세요.';
+  }
+}
 
-    if (result) {
-      sessionStorage.removeItem(PENDING_KEY);
+bootstrap();
+
+signIn.addEventListener('click', () => {
+  if (ended || signingIn) return;
+  signingIn = true;
+  signIn.disabled = true;
+  status.textContent = 'Google 계정 선택 팝업을 열고 있습니다…';
+
+  const startedAt = Date.now();
+  // Call signInWithPopup synchronously inside the click handler so Chrome keeps user activation.
+  void signInWithPopup(auth, buildProvider())
+    .then(async result => {
       if (ended) return;
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (!credential?.accessToken) {
-        throw new Error('Google 드라이브 연결 권한을 받지 못했습니다.');
+        const missingTokenError = Object.assign(
+          new Error('Google Drive 액세스 토큰이 응답에 포함되지 않았습니다.'),
+          {code: 'auth/missing-access-token'}
+        );
+        throw missingTokenError;
       }
-      await send('complete', {accessToken: credential.accessToken, idToken: credential.idToken || null});
+
+      status.textContent = '인증 정보를 PC앱으로 전달하고 있습니다…';
+      await send('complete', {
+        accessToken: credential.accessToken,
+        idToken: credential.idToken || null,
+      });
+
       ended = true;
       signIn.disabled = true;
       cancel.disabled = true;
@@ -56,61 +91,36 @@ async function bootstrap() {
             '로그인 정보를 PC앱에 전달했습니다. 브라우저 정책으로 자동 닫기가 제한되어 있으니 이 탭을 직접 닫아 주세요.';
         },
       });
-      return;
-    }
+    })
+    .catch(async error => {
+      if (ended) return;
+      const classified = classifyDesktopGoogleAuthError(error, {
+        elapsedMs: Date.now() - startedAt,
+      });
+      status.textContent = classified.userMessage;
+      await signOut(auth).catch(() => {});
 
-    if (pending) {
-      sessionStorage.removeItem(PENDING_KEY);
-      status.textContent = 'Google 계정 선택 후 돌아왔지만 브라우저 서드파티 쿠키 차단으로 인증 정보를 읽지 못했습니다. 서드파티 쿠키를 허용한 뒤 다시 시도해 주세요.';
-      signIn.disabled = false;
-      return;
-    }
+      if (classified.retryable) {
+        signIn.disabled = false;
+        return;
+      }
 
-    if (!ended) {
-      signIn.disabled = false;
-      status.textContent = '로그인할 계정을 선택해 주세요.';
-    }
-  } catch (error) {
-    sessionStorage.removeItem(PENDING_KEY);
-    if (ended) return;
-    const code = (error as {code?: string})?.code;
-    status.textContent = code === 'auth/unauthorized-domain'
-      ? 'Firebase에서 PC앱 주소를 허용해야 합니다.\nAuthentication → Settings → Authorized domains에 localhost를 추가한 뒤 앱에서 다시 연결해 주세요.'
-      : (error as Error).message || 'Google 로그인에 실패했습니다. 앱에서 다시 연결해 주세요.';
-    await send('fail', {code: code || 'unknown'}).catch(() => {});
-    await signOut(auth).catch(() => {});
-    ended = true;
-    signIn.disabled = true;
-    cancel.disabled = true;
-  }
-}
-
-void bootstrap();
-
-signIn.addEventListener('click', async () => {
-  if (ended) return;
-  signIn.disabled = true;
-  status.textContent = 'Google 계정 선택 페이지로 이동하고 있습니다…';
-  try {
-    sessionStorage.setItem(PENDING_KEY, '1');
-    await signInWithRedirect(auth, buildProvider());
-  } catch (error) {
-    sessionStorage.removeItem(PENDING_KEY);
-    if (ended) return;
-    const code = (error as {code?: string})?.code;
-    status.textContent = code === 'auth/unauthorized-domain'
-      ? 'Firebase에서 PC앱 주소를 허용해야 합니다.\nAuthentication → Settings → Authorized domains에 localhost를 추가한 뒤 앱에서 다시 연결해 주세요.'
-      : (error as Error).message || 'Google 로그인에 실패했습니다. 앱에서 다시 연결해 주세요.';
-    await send('fail', {code: code || 'unknown'}).catch(() => {});
-    await signOut(auth).catch(() => {});
-    ended = true;
-    cancel.disabled = true;
-  }
+      await send('fail', {
+        code: classified.code,
+        detail: classified.detail,
+      }).catch(() => {});
+      ended = true;
+      signIn.disabled = true;
+      cancel.disabled = true;
+    })
+    .finally(() => {
+      signingIn = false;
+    });
 });
 
 cancel.addEventListener('click', async () => {
+  if (ended) return;
   ended = true;
-  sessionStorage.removeItem(PENDING_KEY);
   signIn.disabled = true;
   cancel.disabled = true;
   await send('cancel', {}).catch(() => {});

@@ -966,15 +966,17 @@ export const googleSignIn = async (
     if (mode === 'desktop-bridge' && window.cyberRabbitGoogle) {
       const browserCredential = await window.cyberRabbitGoogle.signIn();
       if (!browserCredential) return null;
+      let signedInUser: User | null = null;
       if (auth) {
-        await signInWithCredential(
+        const credentialResult = await signInWithCredential(
           auth,
           GoogleAuthProvider.credential(browserCredential.idToken, browserCredential.accessToken)
         );
+        signedInUser = credentialResult.user;
       }
       cachedAccessToken = browserCredential.accessToken;
       authSessionResolved = true;
-      const user = getCurrentGoogleUser();
+      const user = signedInUser ?? getCurrentGoogleUser();
       notifyTokenListeners(user, cachedAccessToken);
       return { user, accessToken: cachedAccessToken };
     }

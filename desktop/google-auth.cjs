@@ -7,8 +7,26 @@ const AUTH_ERRORS = {
   'auth/unauthorized-domain': 'PC앱 로그인 주소(localhost)가 Firebase 허용 도메인에 없습니다. Firebase Authentication → Settings → Authorized domains에 localhost를 추가해야 합니다.',
   'auth/popup-blocked': '브라우저에서 로그인 팝업을 차단했습니다. 팝업을 허용한 뒤 다시 연결해 주세요.',
   'auth/popup-closed-by-user': 'Google 로그인 창이 닫혔습니다. 다시 연결해 주세요.',
+  'auth/cancelled-popup-request': '이전 Google 로그인 팝업 요청과 충돌했습니다. 기존 인증 창을 닫은 뒤 다시 연결해 주세요.',
   'auth/network-request-failed': 'Google 로그인 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.',
+  'auth/operation-not-allowed': 'Firebase 프로젝트에서 Google 로그인이 비활성화되어 있습니다. Firebase Authentication 설정을 확인해 주세요.',
+  'auth/invalid-api-key': 'Firebase API 키 설정이 유효하지 않습니다. 앱 설정을 확인해 주세요.',
+  'auth/missing-access-token': 'Google Drive 액세스 토큰을 받지 못했습니다. 권한 동의 화면에서 Google Drive 접근을 허용해 주세요.',
+  'auth/internal-error': 'Google 인증 처리 중 내부 오류가 발생했습니다. 브라우저 확장 프로그램이나 네트워크 차단 여부를 확인한 뒤 다시 시도해 주세요.',
+  'auth/web-storage-unsupported': '현재 브라우저 환경에서 Firebase 인증 실행이 제한되었습니다. 일반 Chrome 창에서 다시 시도해 주세요.',
+  'auth/operation-not-supported-in-this-environment': '현재 브라우저 환경에서 Firebase 인증 실행이 제한되었습니다. 일반 Chrome 창에서 다시 시도해 주세요.',
 };
+
+function formatFailMessage(data) {
+  const code = typeof data?.code === 'string' ? data.code.replace(/[\x00-\x1f\x7f]+/g, '').trim().slice(0, 80) : '';
+  if (code && AUTH_ERRORS[code]) return AUTH_ERRORS[code];
+  const detail = typeof data?.detail === 'string' ? data.detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 220) : '';
+  const suffix = code && code !== 'unknown' ? ` [${code}]` : '';
+  if (detail && detail !== code) {
+    return `Google 로그인에 실패했습니다: ${detail}${suffix}`;
+  }
+  return `Google 로그인에 실패했습니다. 브라우저에 표시된 오류를 확인해 주세요.${suffix}`;
+}
 
 // This server exposes only a short-lived sign-in page, never the app or its data.
 function createGoogleAuthService({openExternal, assetDirectory, timeoutMs = 180000}) {
@@ -35,7 +53,7 @@ function createGoogleAuthService({openExternal, assetDirectory, timeoutMs = 1800
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('X-Frame-Options', 'DENY');
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' https://apis.google.com; style-src 'self'; connect-src 'self' https://*.googleapis.com https://*.google.com; frame-src https://*.firebaseapp.com; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' https://apis.google.com; style-src 'self'; connect-src 'self' https://*.googleapis.com https://*.google.com https://*.firebaseapp.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
       function reply(status, body) { res.writeHead(status, {'Content-Type': 'text/plain; charset=utf-8'}); res.end(body); }
       if (finished || !origin || req.headers.host !== new URL(origin).host) return reply(404, 'Not found');
       let reqUrl;
@@ -61,7 +79,7 @@ function createGoogleAuthService({openExternal, assetDirectory, timeoutMs = 1800
         if (name === 'cancel') { reply(200, 'Canceled'); finish(new Error('Google 로그인을 취소했습니다.')); return; }
         if (name === 'fail') {
           reply(200, 'Received');
-          finish(new Error(AUTH_ERRORS[data?.code] || 'Google 로그인에 실패했습니다. 브라우저에 표시된 오류를 확인해 주세요.'));
+          finish(new Error(formatFailMessage(data)));
           return;
         }
         const validToken = value => typeof value === 'string' && value.length >= 20 && value.length <= 16384 && !/[\s\x00-\x1f\x7f]/.test(value);

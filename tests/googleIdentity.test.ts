@@ -51,10 +51,11 @@ test('googleIdentity separates web popup auth from Capacitor Android redirect au
   assert.doesNotMatch(panelSource, /getTopLevelGoogleAuthHref/);
   assert.match(panelSource, /authStatus === 'checking'/);
 
-  assert.match(desktopAuthSource, /signInWithRedirect/);
-  assert.match(desktopAuthSource, /getRedirectResult/);
+  assert.match(desktopAuthSource, /signInWithPopup/);
+  assert.match(desktopAuthSource, /inMemoryPersistence/);
   assert.match(desktopAuthSource, /tryCloseAuthWindow/);
-  assert.doesNotMatch(desktopAuthSource, /signInWithPopup/);
+  assert.doesNotMatch(desktopAuthSource, /signInWithRedirect/);
+  assert.doesNotMatch(desktopAuthSource, /서드파티 쿠키/);
 
   assert.deepEqual([...GOOGLE_DRIVE_SCOPES], [
     'https://www.googleapis.com/auth/drive.file',

@@ -118,3 +118,55 @@ test('only the main app frame can initiate or cancel system-browser authenticati
   assert.equal(cancel({sender: contents, senderFrame: frame}), true);
   assert.equal(calls, 1); assert.equal(cancels, 1);
 });
+
+test('desktop auth CSP allows Firebase popup auth and fail endpoint preserves actual error details', async t => {
+  const f = await fixture(t);
+  const page = await fetch(f.url);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
+  const csp = page.headers.get('content-security-policy') || '';
+  assert.match(csp, /connect-src[^;]*https:\/\/\*\.firebaseapp\.com/);
+  assert.match(csp, /frame-src[^;]*https:\/\/\*\.firebaseapp\.com/);
+  await page.text();
+
+  const failed = await f.post('fail', {
+    code: 'auth/custom-oauth-error',
+    detail: 'OAuth handshake failed at provider',
+  });
+  assert.equal(failed.status, 200);
+  await failed.text();
+  await assert.rejects(f.result, /OAuth handshake failed at provider.*\[auth\/custom-oauth-error\]/);
+});
+
+test('classifyDesktopGoogleAuthError reports real causes and never falsely blames third-party cookies', async () => {
+  const {classifyDesktopGoogleAuthError} = await import('../src/utils/desktopGoogleAuthError.ts');
+
+  const blocked = classifyDesktopGoogleAuthError({code: 'auth/popup-blocked'});
+  assert.equal(blocked.retryable, true);
+  assert.match(blocked.userMessage, /팝업이 차단/);
+  assert.doesNotMatch(blocked.userMessage, /서드파티 쿠키|쿠키/);
+
+  const closedManual = classifyDesktopGoogleAuthError({code: 'auth/popup-closed-by-user'}, {elapsedMs: 4500});
+  assert.equal(closedManual.retryable, true);
+  assert.match(closedManual.userMessage, /팝업이 닫혔습니다/);
+  assert.doesNotMatch(closedManual.userMessage, /쿠키/);
+
+  const closedFast = classifyDesktopGoogleAuthError({code: 'auth/popup-closed-by-user'}, {elapsedMs: 250});
+  assert.equal(closedFast.retryable, true);
+  assert.match(closedFast.userMessage, /열리자마자 닫혔습니다/);
+  assert.doesNotMatch(closedFast.userMessage, /쿠키/);
+
+  const missingToken = classifyDesktopGoogleAuthError({code: 'auth/missing-access-token'});
+  assert.equal(missingToken.retryable, true);
+  assert.match(missingToken.userMessage, /액세스 토큰/);
+  assert.doesNotMatch(missingToken.userMessage, /쿠키/);
+
+  const unauthorized = classifyDesktopGoogleAuthError({code: 'auth/unauthorized-domain'});
+  assert.equal(unauthorized.retryable, false);
+  assert.match(unauthorized.userMessage, /localhost/);
+
+  const unknown = classifyDesktopGoogleAuthError(new Error('Unexpected token exchange error'));
+  assert.equal(unknown.retryable, false);
+  assert.match(unknown.userMessage, /Unexpected token exchange error/);
+  assert.doesNotMatch(unknown.userMessage, /쿠키/);
+});
