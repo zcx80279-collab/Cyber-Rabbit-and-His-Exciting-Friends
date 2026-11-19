@@ -20,10 +20,32 @@ export interface DriveBrowseItem {
   modifiedTime: string;
   size?: string;
   webViewLink?: string;
+  parents?: string[];
+  canMove?: boolean;
+  canTrash?: boolean;
+  canAddChildren?: boolean;
+}
+
+export interface DriveFolderOption {
+  id: string;
+  name: string;
+  canAddChildren: boolean;
 }
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+
+export function extractDriveFolderIdFromUrl(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== 'drive.google.com') return null;
+    const match = parsed.pathname.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function escapeDriveQueryValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -142,8 +164,11 @@ export async function listDriveFolderContents(
   const query = encodeURIComponent(
     `'${safeParent}' in parents and trashed = false${folderFilter}`
   );
+  const fields = encodeURIComponent(
+    'files(id,name,mimeType,modifiedTime,size,webViewLink,parents,capabilities(canMoveItemWithinDrive,canTrash,canAddChildren))'
+  );
   const res = await fetch(
-    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,mimeType,modifiedTime,size,webViewLink)&orderBy=folder,modifiedTime desc&spaces=drive&pageSize=100`,
+    `${DRIVE_FILES_API}?q=${query}&fields=${fields}&orderBy=folder,modifiedTime desc&spaces=drive&pageSize=100`,
     { headers: authHeaders(accessToken) }
   );
   if (!res.ok) {
@@ -161,6 +186,19 @@ export async function listDriveFolderContents(
       modifiedTime: String(f.modifiedTime || ''),
       size: typeof f.size === 'string' ? f.size : undefined,
       webViewLink: typeof f.webViewLink === 'string' ? f.webViewLink : undefined,
+      parents: Array.isArray(f.parents) ? f.parents.map(String) : undefined,
+      canMove:
+        typeof f.capabilities?.canMoveItemWithinDrive === 'boolean'
+          ? f.capabilities.canMoveItemWithinDrive
+          : undefined,
+      canTrash:
+        typeof f.capabilities?.canTrash === 'boolean'
+          ? f.capabilities.canTrash
+          : undefined,
+      canAddChildren:
+        typeof f.capabilities?.canAddChildren === 'boolean'
+          ? f.capabilities.canAddChildren
+          : undefined,
     }));
 
   return items.sort((a, b) => {
@@ -168,6 +206,129 @@ export async function listDriveFolderContents(
     if (a.isFolder) return a.name.localeCompare(b.name, 'ko');
     return (b.modifiedTime || '').localeCompare(a.modifiedTime || '') || a.name.localeCompare(b.name, 'ko');
   });
+}
+
+export async function listDriveDestinationFolders(
+  accessToken: string,
+  options?: { excludeFolderId?: string }
+): Promise<DriveFolderOption[]> {
+  const query = encodeURIComponent(`mimeType = '${DRIVE_FOLDER_MIME_TYPE}' and trashed = false`);
+  const fields = encodeURIComponent('files(id,name,capabilities(canAddChildren))');
+  const res = await fetch(
+    `${DRIVE_FILES_API}?q=${query}&fields=${fields}&orderBy=name&spaces=drive&pageSize=100`,
+    { headers: authHeaders(accessToken) }
+  );
+  if (!res.ok) {
+    throw await parseDriveError(res, 'Google Drive 대상 폴더 목록을 불러오지 못했습니다');
+  }
+  const data = await res.json();
+  const raw = Array.isArray(data.files) ? data.files : [];
+  const folders: DriveFolderOption[] = [{ id: 'root', name: '내 드라이브 (최상위)', canAddChildren: true }];
+  const seen = new Set<string>(['root']);
+
+  for (const f of raw) {
+    if (!f || typeof f.id !== 'string' || typeof f.name !== 'string') continue;
+    if (options?.excludeFolderId && f.id === options.excludeFolderId) continue;
+    if (seen.has(f.id)) continue;
+    const canAddChildren = f.capabilities?.canAddChildren !== false;
+    if (!canAddChildren) continue;
+    seen.add(f.id);
+    folders.push({ id: f.id, name: f.name, canAddChildren });
+  }
+  return folders;
+}
+
+export async function moveDriveItem(
+  accessToken: string,
+  item: Pick<DriveBrowseItem, 'id' | 'name' | 'parents' | 'isFolder' | 'canMove'>,
+  targetFolderId: string
+): Promise<{ id: string; parents: string[] }> {
+  if (!targetFolderId) {
+    throw new Error('이동할 대상 Google Drive 폴더를 선택해 주세요.');
+  }
+  if (item.id === targetFolderId) {
+    throw new Error('폴더를 자기 자신 안으로 이동할 수 없습니다.');
+  }
+  if (item.canMove === false) {
+    throw new Error('이 Google Drive 항목은 읽기 전용이거나 이동 권한이 없어 이동할 수 없습니다.');
+  }
+
+  let currentParents = Array.isArray(item.parents) ? item.parents.filter(Boolean) : [];
+  if (currentParents.length === 0) {
+    const metaRes = await fetch(
+      `${DRIVE_FILES_API}/${encodeURIComponent(item.id)}?fields=id,parents`,
+      { headers: authHeaders(accessToken) }
+    );
+    if (metaRes.ok) {
+      const meta = await metaRes.json();
+      if (Array.isArray(meta?.parents)) {
+        currentParents = meta.parents.map(String).filter(Boolean);
+      }
+    }
+  }
+
+  if (currentParents.includes(targetFolderId)) {
+    throw new Error('이미 선택한 폴더에 있는 항목입니다.');
+  }
+
+  const params = new URLSearchParams({
+    addParents: targetFolderId,
+    fields: 'id,name,parents',
+  });
+  if (currentParents.length > 0) {
+    params.set('removeParents', currentParents.join(','));
+  }
+
+  const res = await fetch(
+    `${DRIVE_FILES_API}/${encodeURIComponent(item.id)}?${params.toString()}`,
+    {
+      method: 'PATCH',
+      headers: authHeaders(accessToken, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({}),
+    }
+  );
+  if (!res.ok) {
+    if (res.status === 403 || res.status === 404) {
+      throw new Error(
+        `Google Drive 권한 제한으로 「${item.name}」을(를) 이동하지 못했습니다 (HTTP ${res.status}). 현재 권한(drive.file)은 사이버 토끼 OS가 생성·업로드한 항목만 이동할 수 있으며, 기존 Drive 파일 이동에는 전체 Drive 쓰기 권한(drive)이 필요합니다.`
+      );
+    }
+    throw await parseDriveError(res, `Google Drive 항목(「${item.name}」)을 이동하지 못했습니다`);
+  }
+  const updated = await res.json();
+  return {
+    id: String(updated?.id || item.id),
+    parents: Array.isArray(updated?.parents) ? updated.parents.map(String) : [targetFolderId],
+  };
+}
+
+export async function trashDriveItem(
+  accessToken: string,
+  item: Pick<DriveBrowseItem, 'id' | 'name' | 'canTrash'>
+): Promise<void> {
+  if (item.canTrash === false) {
+    throw new Error('이 Google Drive 항목은 휴지통으로 이동할 권한이 없습니다.');
+  }
+  const res = await fetch(
+    `${DRIVE_FILES_API}/${encodeURIComponent(item.id)}?fields=id,trashed`,
+    {
+      method: 'PATCH',
+      headers: authHeaders(accessToken, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ trashed: true }),
+    }
+  );
+  if (!res.ok) {
+    if (res.status === 403 || res.status === 404) {
+      throw new Error(
+        `Google Drive 권한 제한으로 「${item.name}」을(를) 휴지통으로 이동하지 못했습니다 (HTTP ${res.status}). 현재 권한(drive.file)은 사이버 토끼 OS가 생성·업로드한 항목만 삭제할 수 있습니다.`
+      );
+    }
+    throw await parseDriveError(res, `Google Drive 항목(「${item.name}」)을 휴지통으로 이동하지 못했습니다`);
+  }
+  const updated = await res.json().catch(() => null);
+  if (updated && updated.trashed !== true) {
+    throw new Error(`「${item.name}」 항목의 휴지통 이동을 확인하지 못했습니다.`);
+  }
 }
 
 export async function uploadFileToDriveFolder(

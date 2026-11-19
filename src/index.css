@@ -1332,18 +1332,57 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 .desktop-taskbar-ornament i { display: block; height: 1px; width: 15%; background: #ac65bd; }
 .desktop-taskbar-ornament i:nth-child(2n) { background: #5aadc2; }
 .desktop-taskbar-ornament span { color: #fac4ff; font-size: 7px; }
-.cyber-system-tray { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-shrink: 0; min-height: 30px; padding: 0 7px 0 12px; border-left: 1px solid #c38cd94a; }
+.cyber-system-tray { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-shrink: 0; min-height: 30px; padding: 0 7px 0 12px; border-left: 1px solid #c38cd94a; }
 .cyber-system-tray button { display: flex; align-items: center; justify-content: center; min-width: 25px; min-height: 27px; color: #e4b8f3; }
 .cyber-system-tray button:hover { color: #fff2ff; }
 .cyber-system-tray .os-icon-glyph { width: 23px; height: 23px; }
 .tray-sakura { position: absolute; width: 17px; height: 17px; left: -13px; top: -4px; pointer-events: none; }
 .desktop-tray-clock { color: #f4d6fc; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cyber-system-tray .tray-device-hud { display: inline-flex; align-items: center; gap: 7px; height: 28px; min-height: 28px; padding: 0 8px; border: 1px solid rgba(195, 140, 217, 0.32); border-radius: 5px 2px 5px 2px; background: rgba(25, 12, 38, 0.72); color: #f0d4fa; font: 500 11px/1 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease; }
+.cyber-system-tray .tray-device-hud:hover, .cyber-system-tray .tray-device-hud:focus-visible, .cyber-system-tray .tray-device-hud[data-hud-open="true"] { border-color: rgba(240, 182, 255, 0.78); background: rgba(58, 28, 76, 0.78); color: #fff4ff; outline: none; }
+.tray-hud-metric { display: inline-flex; align-items: center; gap: 4px; }
+.tray-hud-sep { width: 1px; height: 12px; background: rgba(195, 140, 217, 0.34); flex-shrink: 0; }
+.tray-hud-signal-svg { width: 15px; height: 12px; flex-shrink: 0; }
+.tray-hud-bar-active { fill: currentColor; }
+.tray-hud-bar-dim { fill: currentColor; opacity: 0.24; }
+.tray-hud-network[data-quality="excellent"], .tray-hud-network[data-quality="good"], .tray-hud-network[data-quality="online"] { color: #7ef9e5; }
+.tray-hud-network[data-quality="fair"] { color: #f6d57a; }
+.tray-hud-network[data-quality="weak"], .tray-hud-network[data-quality="offline"] { color: #fb8aa2; }
+.tray-hud-net-tag { font-size: 10px; letter-spacing: 0.02em; color: #ead2f4; }
+.tray-hud-network[data-quality="offline"] .tray-hud-net-tag { color: #fca5b6; }
+.tray-hud-battery-svg { width: 19px; height: 11px; flex-shrink: 0; }
+.tray-hud-battery-fill { fill: currentColor; }
+.tray-hud-battery-bolt { fill: #12081e; stroke: #ffffff; stroke-width: 0.55; stroke-linejoin: round; }
+.tray-hud-battery[data-severity="charging"] { color: #6ee7b7; }
+.tray-hud-battery[data-severity="normal"] { color: #f0d4fa; }
+.tray-hud-battery[data-severity="low"] { color: #fbbf24; }
+.tray-hud-battery[data-severity="critical"] { color: #fb7185; }
+.tray-hud-battery[data-severity="unavailable"] { color: #b795c7; }
+.tray-hud-bat-value { font-size: 10.5px; letter-spacing: -0.01em; }
+.tray-hud-popover { position: fixed; z-index: 10001; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 58px); width: 236px; padding: 11px 12px; background: linear-gradient(180deg, rgba(35, 16, 48, 0.96), rgba(16, 9, 28, 0.98)); border: 1px solid rgba(226, 168, 245, 0.55); border-radius: 6px 2px 6px 2px; box-shadow: 0 12px 30px rgba(7, 3, 15, 0.62), inset 0 0 12px rgba(211, 145, 222, 0.14); color: #f3dbfb; font-size: 11.5px; }
+.tray-hud-popover-section { display: flex; flex-direction: column; gap: 6px; }
+.tray-hud-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tray-hud-popover-title { font-size: 11px; font-weight: 600; color: #dcb5ea; letter-spacing: 0.01em; }
+.tray-hud-popover-state { font: 600 11px/1.2 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; color: #f8e5ff; }
+.tray-hud-popover-state[data-quality="excellent"], .tray-hud-popover-state[data-quality="good"], .tray-hud-popover-state[data-quality="online"] { color: #7ef9e5; }
+.tray-hud-popover-state[data-quality="fair"] { color: #f6d57a; }
+.tray-hud-popover-state[data-quality="weak"], .tray-hud-popover-state[data-quality="offline"] { color: #fb8aa2; }
+.tray-hud-popover-state[data-severity="charging"] { color: #6ee7b7; }
+.tray-hud-popover-state[data-severity="low"] { color: #fbbf24; }
+.tray-hud-popover-state[data-severity="critical"] { color: #fb7185; }
+.tray-hud-popover-grid { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 0; }
+.tray-hud-popover-grid > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.tray-hud-popover-grid dt { color: #b792c9; font-size: 10.5px; }
+.tray-hud-popover-grid dd { margin: 0; color: #f7e6fe; font: 500 11px/1.3 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; text-align: right; }
+.tray-hud-popover-divider { height: 1px; margin: 9px 0; background: rgba(195, 140, 217, 0.25); }
 @media (max-width: 620px) {
   .cyber-taskbar { gap: 6px; padding: 5px 15px; }
   .cyber-start-button { min-width: 82px; gap: 4px; }
   .cyber-start-button > span:last-child { font-size: 10px; }
   .cyber-start-button .os-icon-glyph { width: 22px; height: 26px; }
   .cyber-system-tray { gap: 5px; padding: 0 2px 0 6px; }
+  .cyber-system-tray .tray-device-hud { gap: 5px; padding: 0 6px; height: 26px; min-height: 26px; }
+  .tray-hud-net-tag { display: none; }
   .desktop-tray-clock { display: none; }
   .cyber-taskbar-tabs > button { padding: 4px 6px; }
   .cyber-taskbar-tabs > button > span:last-child { max-width: 86px; font-size: 9px; }

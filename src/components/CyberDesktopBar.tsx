@@ -1,8 +1,13 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { getFolderIconKind, OSIcon, OSIconKind } from './OSIconV4';
 import type { FolderType } from '../utils/idbStorage';
 import { NeonSakuraFlower } from './CyberDashboardHud';
+import {
+  TaskbarDeviceHudPopover,
+  TaskbarDeviceHudTrigger,
+  useDeviceHud,
+} from './TaskbarDeviceHud';
 
 export interface StartMenuEntry { id: string; label: string; description?: string; icon: OSIconKind; onOpen: () => void; }
 interface CyberDesktopBarProps {
@@ -31,6 +36,33 @@ function ChromeOutline({bar=false}: {bar?:boolean}) {
 }
 export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenuOpenChange,menuRef,entries,folders,onPlaySound}) => {
   const {windows,openWindows,isWindowFocused,toggleWindow}=useWindowManager();
+  const deviceHud = useDeviceHud();
+  const [hudOpen, setHudOpen] = useState(false);
+  const hudPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (menuOpen && hudOpen) setHudOpen(false);
+  }, [menuOpen, hudOpen]);
+
+  useEffect(() => {
+    if (!hudOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.tray-device-hud')) return;
+      if (hudPopoverRef.current?.contains(target)) return;
+      setHudOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHudOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [hudOpen]);
+
   const resolveTabMeta = (id: string): {id:string;name:string;icon:OSIconKind} => {
     if (id === 'main_os') return {id, name: '사이버토끼OS', icon: 'main'};
     if (id === 'settings') return {id, name: '환경설정', icon: 'settings'};
@@ -54,11 +86,21 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       <div className="cyber-start-entries">{entries.map(entry=><button key={entry.id} type="button" data-start-entry={entry.id} onClick={()=>{entry.onOpen();onMenuOpenChange(false);onPlaySound?.(720,.06);}}><OSIcon kind={entry.icon}/><span><strong>{entry.label}</strong>{entry.description&&<small>{entry.description}</small>}</span></button>)}</div>
       <div className="cyber-start-stripes" aria-hidden="true"/>
     </div>}
+    {hudOpen&&<TaskbarDeviceHudPopover hud={deviceHud} popoverRef={hudPopoverRef}/>}
     <footer className="cyber-taskbar" aria-label="작업표시줄">
       <ChromeOutline bar/>
       <button type="button" data-os-start-toggle="true" className="cyber-start-button cyber-start-button-always-active" aria-label="시작 메뉴" aria-expanded={menuOpen} onClick={()=>{onMenuOpenChange(!menuOpen);onPlaySound?.(menuOpen?320:720,.06);}}><OSIcon kind="start"/><span>START</span></button>
       <div className="cyber-taskbar-tabs">{tabs.map(tab=><button key={tab.id} type="button" data-taskbar-window={tab.id} data-focused={isWindowFocused(tab.id)} data-minimized={windows[tab.id].isMinimized} title={windows[tab.id].isMinimized?`${tab.name} 창 복원`:`${tab.name} 창 최소화 / 포커스`} onClick={()=>{toggleWindow(tab.id);onPlaySound?.(550,.06);}}><OSIcon kind={tab.icon}/><span>{tab.name}</span></button>)}</div>
       <div className="cyber-system-tray">
+        <TaskbarDeviceHudTrigger
+          hud={deviceHud}
+          open={hudOpen}
+          onToggle={() => {
+            if (menuOpen) onMenuOpenChange(false);
+            setHudOpen((prev) => !prev);
+            onPlaySound?.(hudOpen ? 380 : 620, 0.05);
+          }}
+        />
         <button type="button" title="환경설정 열기/닫기" aria-label="환경설정" onClick={()=>{toggleWindow('settings');onPlaySound?.(550,.06);}}><OSIcon kind="settings"/></button>
         <DesktopClock/>
       </div>
