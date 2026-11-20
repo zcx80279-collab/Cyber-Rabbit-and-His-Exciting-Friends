@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Cloud,
   CloudUpload,
@@ -17,6 +17,7 @@ import {
   clearCachedAccessToken,
   getAccessToken,
   getCurrentGoogleUser,
+  getGoogleAuthMode,
   getGoogleAuthSnapshot,
   getLastGoogleAuthError,
   consumeRedirectFeedback,
@@ -296,6 +297,7 @@ export function GoogleDriveBackupPanel({
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [permissionRetryNeeded, setPermissionRetryNeeded] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
+  const refreshInFlightRef = useRef<{ token: string; promise: Promise<void> } | null>(null);
 
   const report = useCallback(
     (msg: string) => {
@@ -326,18 +328,28 @@ export function GoogleDriveBackupPanel({
         setToken(null);
         return;
       }
-      setBusy(true);
-      try {
-        const list = await listGoogleDriveBackups(resolvedToken);
-        setFiles(list);
-        setPermissionRetryNeeded(false);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        handleDriveAuthFailure(msg);
-        report(`Drive 목록 조회 실패: ${msg}`);
-      } finally {
-        setBusy(false);
+      if (refreshInFlightRef.current?.token === resolvedToken) {
+        return refreshInFlightRef.current.promise;
       }
+      const task = (async () => {
+        setBusy(true);
+        try {
+          const list = await listGoogleDriveBackups(resolvedToken);
+          setFiles(list);
+          setPermissionRetryNeeded(false);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          handleDriveAuthFailure(msg);
+          report(`Drive 목록 조회 실패: ${msg}`);
+        } finally {
+          if (refreshInFlightRef.current?.token === resolvedToken) {
+            refreshInFlightRef.current = null;
+          }
+          setBusy(false);
+        }
+      })();
+      refreshInFlightRef.current = { token: resolvedToken, promise: task };
+      return task;
     },
     [handleDriveAuthFailure, report]
   );
@@ -396,11 +408,20 @@ export function GoogleDriveBackupPanel({
         });
         if (!result) {
           const lastErr = getLastGoogleAuthError();
-          report(
-            lastErr?.code && lastErr.code !== 'unknown'
-              ? `Google 로그인 창이 닫혔습니다 (${lastErr.code}). 인증 화면이 멈춘 경우 팝업·쿠키 허용 및 허용 도메인을 확인해 주세요.`
-              : 'Google 로그인 창이 닫혀 연동을 취소했습니다.'
-          );
+          const isAndroidNative = getGoogleAuthMode() === 'android-native';
+          if (isAndroidNative) {
+            report(
+              lastErr?.code && lastErr.code !== 'unknown' && lastErr.code !== 'USER_CANCELLED'
+                ? `Google 계정 선택 또는 인증 창이 중단되었습니다 (${lastErr.code}).`
+                : 'Google 계정 선택 또는 권한 승인이 취소되어 연동을 중단했습니다.'
+            );
+          } else {
+            report(
+              lastErr?.code && lastErr.code !== 'unknown'
+                ? `Google 로그인 창이 닫혔습니다 (${lastErr.code}). 인증 화면이 멈춘 경우 팝업·쿠키 허용 및 허용 도메인을 확인해 주세요.`
+                : 'Google 로그인 창이 닫혀 연동을 취소했습니다.'
+            );
+          }
           return null;
         }
         if ('redirected' in result) {
@@ -411,10 +432,15 @@ export function GoogleDriveBackupPanel({
         setUser(result.user);
         setToken(result.accessToken);
         setAuthStatus('signed-in');
+        setPermissionRetryNeeded(false);
         report(`Google Drive 연동 완료 (${result.user?.email || result.user?.displayName || '계정 연결됨'})`);
         return result.accessToken;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
+        if (isDrivePermissionDeniedError(msg) || /access_denied/i.test(msg)) {
+          markDrivePermissionDenied();
+          setPermissionRetryNeeded(true);
+        }
         report(`Google 로그인 실패: ${msg}`);
         return null;
       } finally {
@@ -431,7 +457,7 @@ export function GoogleDriveBackupPanel({
     if (busy || disabled) return;
     setBusy(true);
     const activeToken = await requestDriveAuthorization(authStatus !== 'signed-in');
-    if (activeToken && !getCurrentGoogleUser()) {
+    if (activeToken) {
       await refreshDriveFiles(activeToken);
     }
   };

@@ -223,7 +223,8 @@ export function patchMainActivityForSocialLogin(javaSource) {
   if (
     javaSource.includes('ModifiedMainActivityForSocialLoginPlugin') &&
     javaSource.includes('handleGoogleLoginIntent') &&
-    javaSource.includes('IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin')
+    javaSource.includes('IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin') &&
+    javaSource.includes('setAcceptThirdPartyCookies')
   ) {
     return javaSource;
   }
@@ -234,7 +235,9 @@ export function patchMainActivityForSocialLogin(javaSource) {
   return `${packageDecl}
 
 import android.content.Intent;
+import android.os.Bundle;
 import android.util.Log;
+import android.webkit.CookieManager;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
@@ -243,6 +246,30 @@ import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        CookieManager.getInstance().setAcceptCookie(true);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(getBridge().getWebView(), true);
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            CookieManager.getInstance().setAcceptCookie(true);
+            CookieManager.getInstance().setAcceptThirdPartyCookies(getBridge().getWebView(), true);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {

@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "prestart": "npm run build",
     "test": "node --import tsx --test tests/*.test.ts",
+    "auth:analyze": "node --import tsx scripts/analyze-google-oauth-webview.ts",
     "android:manifest": "node scripts/configure-android-manifest.mjs",
     "capacitor:sync:after": "node scripts/configure-android-manifest.mjs",
     "desktop:prepare": "npm run build && node desktop/build.mjs && npm install --prefix desktop-app --omit=dev --ignore-scripts --no-audit --no-fund",

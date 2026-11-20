@@ -190,6 +190,9 @@ public class MainActivity extends BridgeActivity {}
   assert.match(once, /GoogleProvider\.REQUEST_AUTHORIZE_GOOGLE_MAX/);
   assert.match(once, /\(\(SocialLoginPlugin\) plugin\)\.handleGoogleLoginIntent\(requestCode, data\);/);
   assert.match(once, /IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin\(\)/);
+  assert.match(once, /CookieManager\.getInstance\(\)\.setAcceptCookie\(true\)/);
+  assert.match(once, /CookieManager\.getInstance\(\)\.setAcceptThirdPartyCookies\(/);
+  assert.match(once, /CookieManager\.getInstance\(\)\.flush\(\)/);
 
   const twice = patchMainActivityForSocialLogin(once);
   assert.equal(twice, once, 'MainActivity patching must be strictly idempotent');

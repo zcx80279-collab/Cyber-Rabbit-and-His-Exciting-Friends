@@ -607,6 +607,403 @@ export function getGoogleAuthDiagnostics(): GoogleAuthDiagnostics {
   };
 }
 
+export interface CapacitorWebViewAuthConfig {
+  appId?: string;
+  server?: {
+    androidScheme?: string;
+    hostname?: string;
+    url?: string;
+    allowNavigation?: readonly string[];
+  };
+  android?: {
+    overrideUserAgent?: string;
+    appendUserAgent?: string;
+  };
+}
+
+export interface RedirectUriMatchDetail {
+  registeredUri: string;
+  exactMatch: boolean;
+  diffReasons: string[];
+}
+
+export interface WebViewDomainRecognitionResult {
+  webviewOrigin: string | null;
+  androidScheme: string | null;
+  isHttpOrHttpsOrigin: boolean;
+  redirectDomain: string | null;
+  redirectScheme: string | null;
+  redirectDomainInAllowNavigation: boolean;
+  requiredGoogleDomainsMissing: string[];
+  userAgentStripsWvToken: boolean;
+  isRecognizableInAndroidWebView: boolean;
+  reasons: string[];
+}
+
+export interface GoogleOAuthRedirectAndWebViewAnalysis {
+  configuredAuthDomain: string | null;
+  runtimeAuthDomain: string | null;
+  authDomainMatches: boolean;
+  oauthClientId: string | null;
+  expectedRedirectUri: string | null;
+  runtimeMode: GoogleAuthMode;
+  usesWebRedirectUriInCurrentMode: boolean;
+  redirectUriFormatValid: boolean;
+  gcpRegisteredUrisProvided: boolean;
+  exactRedirectUriMatch: boolean | null;
+  matchedRegisteredUri: string | null;
+  uriComparisons: RedirectUriMatchDetail[];
+  webViewRecognition: WebViewDomainRecognitionResult;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface FirebaseAuthHandlerProbeResult {
+  url: string | null;
+  reachable: boolean;
+  status: number | null;
+  contentType: string | null;
+  finalUrl: string | null;
+  redirected: boolean;
+  error: string | null;
+}
+
+const REQUIRED_ANDROID_WEBVIEW_GOOGLE_DOMAINS = [
+  'accounts.google.com',
+  'apis.google.com',
+  'oauth2.googleapis.com',
+] as const;
+
+function matchesAllowNavigationPattern(host: string, allowNavigation: readonly string[]): boolean {
+  const normalizedHost = host.trim().toLowerCase();
+  if (!normalizedHost) return false;
+  return allowNavigation.some((rawPattern) => {
+    const pattern = String(rawPattern ?? '').trim().toLowerCase();
+    if (!pattern) return false;
+    if (pattern === '*' || pattern === normalizedHost) return true;
+    if (pattern.startsWith('*.')) {
+      const suffix = pattern.slice(1); // includes leading dot
+      return normalizedHost.endsWith(suffix) && normalizedHost.length > suffix.length;
+    }
+    return false;
+  });
+}
+
+function compareRedirectUris(expectedUri: string, registeredUri: string): RedirectUriMatchDetail {
+  if (expectedUri === registeredUri) {
+    return {
+      registeredUri,
+      exactMatch: true,
+      diffReasons: [],
+    };
+  }
+
+  const diffReasons: string[] = [];
+  if (registeredUri.trim() !== registeredUri) {
+    diffReasons.push('leading_or_trailing_whitespace');
+  }
+
+  try {
+    const expectedUrl = new URL(expectedUri);
+    const actualUrl = new URL(registeredUri.trim());
+
+    if (expectedUrl.protocol !== actualUrl.protocol) {
+      diffReasons.push(`scheme_mismatch (expected ${expectedUrl.protocol}, got ${actualUrl.protocol})`);
+    }
+    if (expectedUrl.hostname.toLowerCase() !== actualUrl.hostname.toLowerCase()) {
+      diffReasons.push(`host_mismatch (expected ${expectedUrl.hostname}, got ${actualUrl.hostname})`);
+    } else if (expectedUrl.hostname !== actualUrl.hostname) {
+      diffReasons.push('host_case_mismatch');
+    }
+    if (expectedUrl.port !== actualUrl.port) {
+      diffReasons.push(`port_mismatch (expected ${expectedUrl.port || 'default'}, got ${actualUrl.port || 'default'})`);
+    }
+    if (expectedUrl.pathname !== actualUrl.pathname) {
+      if (`${expectedUrl.pathname}/` === actualUrl.pathname) {
+        diffReasons.push('trailing_slash_mismatch');
+      } else {
+        diffReasons.push(`path_mismatch (expected ${expectedUrl.pathname}, got ${actualUrl.pathname})`);
+      }
+    }
+    if (actualUrl.search) {
+      diffReasons.push('unexpected_query_string');
+    }
+    if (actualUrl.hash) {
+      diffReasons.push('unexpected_url_fragment');
+    }
+  } catch {
+    diffReasons.push('invalid_url_syntax');
+  }
+
+  if (diffReasons.length === 0) {
+    diffReasons.push('string_mismatch');
+  }
+
+  return {
+    registeredUri,
+    exactMatch: false,
+    diffReasons,
+  };
+}
+
+export function analyzeGoogleOAuthRedirectAndWebView(options: {
+  registeredRedirectUris?: readonly string[];
+  capacitorConfig?: CapacitorWebViewAuthConfig | null;
+  runtimeOrigin?: string | null;
+  runtimeAuthDomain?: string | null;
+  mode?: GoogleAuthMode;
+} = {}): GoogleOAuthRedirectAndWebViewAnalysis {
+  const diagnostics = getGoogleAuthDiagnostics();
+  const configuredAuthDomain = diagnostics.configuredAuthDomain;
+  const runtimeAuthDomain = options.runtimeAuthDomain ?? diagnostics.runtimeAuthDomain;
+  const authDomainMatches = Boolean(configuredAuthDomain && runtimeAuthDomain === configuredAuthDomain);
+  const expectedRedirectUri = EXPECTED_OAUTH_REDIRECT_URI;
+  const runtimeMode = options.mode ?? diagnostics.mode;
+  const usesWebRedirectUriInCurrentMode = runtimeMode === 'popup' || runtimeMode === 'redirect';
+
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  if (!configuredAuthDomain) {
+    errors.push('firebase-applet-config.json에 authDomain이 설정되어 있지 않습니다.');
+  }
+  if (!authDomainMatches) {
+    errors.push(
+      `런타임 Firebase Auth authDomain(${runtimeAuthDomain ?? 'null'})이 설정값(${configuredAuthDomain ?? 'null'})과 일치하지 않습니다.`
+    );
+  }
+  if (!firebaseConfig.oAuthClientId) {
+    errors.push('firebase-applet-config.json에 oAuthClientId(Web OAuth Client ID)가 설정되어 있지 않습니다.');
+  }
+
+  let parsedRedirectUrl: URL | null = null;
+  if (expectedRedirectUri) {
+    try {
+      parsedRedirectUrl = new URL(expectedRedirectUri);
+    } catch {
+      parsedRedirectUrl = null;
+    }
+  }
+
+  const redirectUriFormatValid = Boolean(
+    parsedRedirectUrl &&
+      parsedRedirectUrl.protocol === 'https:' &&
+      parsedRedirectUrl.pathname === '/__/auth/handler' &&
+      !parsedRedirectUrl.search &&
+      !parsedRedirectUrl.hash
+  );
+  if (!redirectUriFormatValid) {
+    errors.push(
+      `googleIdentity.ts의 EXPECTED_OAUTH_REDIRECT_URI(${expectedRedirectUri ?? 'null'})가 유효한 HTTPS Firebase Auth 핸들러 URI 형식이 아닙니다.`
+    );
+  }
+
+  const registeredUris = Array.isArray(options.registeredRedirectUris)
+    ? options.registeredRedirectUris.filter((u): u is string => typeof u === 'string')
+    : null;
+  const gcpRegisteredUrisProvided = Boolean(registeredUris && registeredUris.length > 0);
+
+  let uriComparisons: RedirectUriMatchDetail[] = [];
+  let matchedRegisteredUri: string | null = null;
+  let exactRedirectUriMatch: boolean | null = null;
+
+  if (gcpRegisteredUrisProvided && registeredUris && expectedRedirectUri) {
+    uriComparisons = registeredUris.map((uri) => compareRedirectUris(expectedRedirectUri, uri));
+    const matched = uriComparisons.find((item) => item.exactMatch) ?? null;
+    matchedRegisteredUri = matched?.registeredUri ?? null;
+    exactRedirectUriMatch = Boolean(matched);
+    if (!exactRedirectUriMatch) {
+      errors.push(
+        `Google Cloud Console 승인된 리디렉션 URI 목록에 '${expectedRedirectUri}'와 정확히 일치하는 항목이 없습니다.`
+      );
+    }
+  } else {
+    warnings.push(
+      'Google Cloud Console 서버에 등록된 승인된 리디렉션 URI 목록은 클라이언트 코드에서 원격 조회할 수 없으므로, 콘솔 값 또는 --registered 인자로 대조해야 합니다.'
+    );
+  }
+
+  const capConfig = options.capacitorConfig ?? null;
+  const androidSchemeRaw = capConfig?.server?.androidScheme?.trim().toLowerCase() ?? null;
+  const webviewHostname = capConfig?.server?.hostname?.trim() || 'localhost';
+  const inferredWebviewOrigin =
+    options.runtimeOrigin ??
+    (capConfig?.server?.url?.trim() ||
+      (androidSchemeRaw ? `${androidSchemeRaw}://${webviewHostname}` : null));
+
+  let originProtocol: string | null = null;
+  if (inferredWebviewOrigin) {
+    try {
+      originProtocol = new URL(inferredWebviewOrigin).protocol.replace(':', '').toLowerCase();
+    } catch {
+      originProtocol = null;
+    }
+  } else if (androidSchemeRaw) {
+    originProtocol = androidSchemeRaw;
+  }
+
+  const isHttpOrHttpsOrigin = originProtocol === 'https' || originProtocol === 'http';
+  const redirectDomain = parsedRedirectUrl?.hostname ?? null;
+  const redirectScheme = parsedRedirectUrl ? parsedRedirectUrl.protocol.replace(':', '') : null;
+  const allowNavigation = Array.isArray(capConfig?.server?.allowNavigation)
+    ? capConfig.server.allowNavigation
+    : [];
+
+  const redirectDomainInAllowNavigation = Boolean(
+    redirectDomain && matchesAllowNavigationPattern(redirectDomain, allowNavigation)
+  );
+  const requiredGoogleDomainsMissing = REQUIRED_ANDROID_WEBVIEW_GOOGLE_DOMAINS.filter(
+    (domain) => !matchesAllowNavigationPattern(domain, allowNavigation)
+  );
+
+  const overrideUa = capConfig?.android?.overrideUserAgent ?? '';
+  const userAgentStripsWvToken = capConfig
+    ? typeof overrideUa === 'string' && overrideUa.trim().length > 0 && !/;\s*wv\)/i.test(overrideUa)
+    : false;
+
+  const webViewReasons: string[] = [];
+  if (!capConfig) {
+    webViewReasons.push('capacitor.config.json이 전달되지 않아 Android WebView 구성을 검증하지 못했습니다.');
+  } else {
+    if (isHttpOrHttpsOrigin) {
+      webViewReasons.push(
+        `Android WebView 오리진(${inferredWebviewOrigin ?? `${originProtocol}://localhost`})이 표준 ${originProtocol?.toUpperCase()} 스킴을 사용하므로 Google/Firebase가 도메인으로 인지 가능합니다.`
+      );
+    } else {
+      webViewReasons.push(
+        `Android WebView 스킴(${originProtocol ?? androidSchemeRaw ?? 'unknown'})이 HTTP/HTTPS가 아니므로 Google OAuth 및 Firebase Auth가 웹 리디렉션 출처로 인지하지 못합니다.`
+      );
+    }
+
+    if (redirectDomainInAllowNavigation) {
+      webViewReasons.push(
+        `리디렉션 도메인(${redirectDomain})이 server.allowNavigation에 등록되어 WebView 내부 이동이 허용됩니다.`
+      );
+    } else {
+      webViewReasons.push(
+        `리디렉션 도메인(${redirectDomain ?? 'unknown'})이 server.allowNavigation에 누락되어 WebView 내부 탐색 시 외부 브라우저로 이탈하거나 차단될 수 있습니다.`
+      );
+    }
+
+    if (requiredGoogleDomainsMissing.length === 0) {
+      webViewReasons.push(
+        `필수 Google OAuth 도메인(${REQUIRED_ANDROID_WEBVIEW_GOOGLE_DOMAINS.join(', ')})이 모두 server.allowNavigation에 포함되어 있습니다.`
+      );
+    } else {
+      webViewReasons.push(
+        `server.allowNavigation에 필수 Google 도메인(${requiredGoogleDomainsMissing.join(', ')})이 누락되었습니다.`
+      );
+    }
+
+    if (userAgentStripsWvToken) {
+      webViewReasons.push(
+        'android.overrideUserAgent에서 WebView 식별 토큰("; wv)")이 제거되어 Google OAuth의 disallowed_useragent 차단을 회피합니다.'
+      );
+    } else {
+      webViewReasons.push(
+        'android.overrideUserAgent가 없거나 "; wv)" 토큰이 포함되어 WebView 내부 Google OAuth 요청이 disallowed_useragent(403)로 차단될 수 있습니다.'
+      );
+    }
+  }
+
+  const isRecognizableInAndroidWebView = Boolean(
+    capConfig &&
+      redirectUriFormatValid &&
+      isHttpOrHttpsOrigin &&
+      redirectDomainInAllowNavigation &&
+      requiredGoogleDomainsMissing.length === 0 &&
+      userAgentStripsWvToken
+  );
+
+  if (capConfig && !isRecognizableInAndroidWebView) {
+    errors.push('Android WebView 환경에서 OAuth 리디렉션 도메인 또는 User-Agent 조건이 충족되지 않았습니다.');
+  }
+
+  if (runtimeMode === 'android-native') {
+    warnings.push(
+      '현재 Capacitor Android 런타임에서는 WebView OAuth 리디렉션 대신 네이티브 Credential Manager + AuthorizationClient(android-native) 경로를 사용합니다.'
+    );
+  }
+
+  return {
+    configuredAuthDomain,
+    runtimeAuthDomain,
+    authDomainMatches,
+    oauthClientId: firebaseConfig.oAuthClientId ?? null,
+    expectedRedirectUri,
+    runtimeMode,
+    usesWebRedirectUriInCurrentMode,
+    redirectUriFormatValid,
+    gcpRegisteredUrisProvided,
+    exactRedirectUriMatch,
+    matchedRegisteredUri,
+    uriComparisons,
+    webViewRecognition: {
+      webviewOrigin: inferredWebviewOrigin,
+      androidScheme: androidSchemeRaw,
+      isHttpOrHttpsOrigin,
+      redirectDomain,
+      redirectScheme,
+      redirectDomainInAllowNavigation,
+      requiredGoogleDomainsMissing,
+      userAgentStripsWvToken,
+      isRecognizableInAndroidWebView,
+      reasons: webViewReasons,
+    },
+    warnings,
+    errors,
+  };
+}
+
+export async function probeFirebaseAuthHandlerReachability(
+  redirectUri: string | null = EXPECTED_OAUTH_REDIRECT_URI,
+  fetchFn: typeof fetch = fetch
+): Promise<FirebaseAuthHandlerProbeResult> {
+  if (!redirectUri) {
+    return {
+      url: null,
+      reachable: false,
+      status: null,
+      contentType: null,
+      finalUrl: null,
+      redirected: false,
+      error: 'No expected OAuth redirect URI configured.',
+    };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 6000) : null;
+
+  try {
+    const response = await fetchFn(redirectUri, {
+      method: 'GET',
+      redirect: 'follow',
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    return {
+      url: redirectUri,
+      reachable: response.status >= 200 && response.status < 400,
+      status: response.status,
+      contentType: response.headers?.get('content-type') ?? null,
+      finalUrl: response.url || redirectUri,
+      redirected: Boolean(response.redirected),
+      error: response.status >= 400 ? `HTTP ${response.status}` : null,
+    };
+  } catch (error: unknown) {
+    return {
+      url: redirectUri,
+      reachable: false,
+      status: null,
+      contentType: null,
+      finalUrl: null,
+      redirected: false,
+      error: error instanceof Error ? error.message : String(error || 'Network probe failed'),
+    };
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+}
+
 export function getLastGoogleAuthError(): GoogleAuthErrorRecord | null {
   return lastAuthErrorRecord;
 }
@@ -752,7 +1149,13 @@ export function formatGoogleAuthError(error: unknown): string {
     return `현재 브라우저 환경에서는 Google 로그인 인증 저장소가 제한되어 있어요. 팝업 및 쿠키 설정을 확인한 뒤 다시 시도해 주세요. [${code}]`;
   }
   if (code === 'auth/internal-error') {
+    if (getGoogleAuthMode() === 'android-native') {
+      return `Google 로그인 인증 교환 중 내부 오류가 발생했습니다. (${rawMessage || 'Firebase 인증 오류'}) [auth/internal-error]`;
+    }
     return `Google 인증 처리 중 내부 오류가 발생했습니다. 브라우저 쿠키 차단 설정 또는 Firebase authDomain(${EXPECTED_FIREBASE_AUTH_DOMAIN}) 구성을 확인해 주세요. [auth/internal-error]`;
+  }
+  if (code === 'auth/invalid-credential') {
+    return 'Google 인증 토큰(ID Token) 검증에 실패했습니다. 앱의 Google 로그인 설정(Web Client ID)을 확인한 뒤 다시 로그인해 주세요. [auth/invalid-credential]';
   }
   if (/ModifiedMainActivityForSocialLoginPlugin|without modifying the main activity/i.test(rawMessage)) {
     return '안드로이드 네이티브 Google 드라이브 권한 설정(MainActivity)이 APK에 반영되지 않았습니다. 최신 APK로 다시 빌드·설치해 주세요.';
@@ -773,7 +1176,7 @@ export function formatGoogleAuthError(error: unknown): string {
   if (/Account reauth failed/i.test(rawMessage)) {
     return 'Google 계정 인증(Credential Manager) 재인증에 실패했습니다. (Account reauth failed) APK 서명 SHA-1과 Google Cloud Android OAuth 클라이언트 등록 여부, 또는 테스트 사용자 등록 여부를 확인해 주세요.';
   }
-  if (/access_denied/i.test(rawMessage)) {
+  if (/access_denied|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(rawMessage)) {
     return 'Google 드라이브 접근 권한 승인이 거부되었거나 완료되지 않았습니다. 권한 동의 화면에서 Google Drive 항목을 모두 허용했는지, 그리고 Google Cloud OAuth 동의 화면의 테스트 사용자에 본인 계정이 등록되어 있는지 확인해 주세요. [access_denied]';
   }
   if (/Authorization failed|Failed to authorize|Cannot get getAuthorizationResultFromIntent/i.test(rawMessage)) {
@@ -998,6 +1401,115 @@ function stripLegacyRedirectQueryParam(): void {
   }
 }
 
+export interface DriveAccessTokenVerificationResult {
+  ok: boolean;
+  grantedScopes: string[];
+  missingScopes: string[];
+  reason?: 'insufficient_scope' | 'invalid_token' | 'network_skipped';
+}
+
+export async function verifyGoogleDriveAccessToken(
+  accessToken: string,
+  requiredScopes: readonly string[] = GOOGLE_DRIVE_SCOPES,
+  fetchFn: typeof fetch = fetch
+): Promise<DriveAccessTokenVerificationResult> {
+  const trimmed = typeof accessToken === 'string' ? accessToken.trim() : '';
+  if (!trimmed) {
+    return {
+      ok: false,
+      grantedScopes: [],
+      missingScopes: [...requiredScopes],
+      reason: 'invalid_token',
+    };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 6000) : null;
+
+  try {
+    const res = await fetchFn(
+      `https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(trimmed)}`,
+      controller ? { signal: controller.signal } : undefined
+    );
+    if (res.ok) {
+      const payload = (await res.json().catch(() => null)) as { scope?: unknown } | null;
+      const scopeText = typeof payload?.scope === 'string' ? payload.scope : '';
+      const grantedScopes = scopeText
+        .split(/\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const grantedSet = new Set(grantedScopes);
+      const missingScopes = requiredScopes.filter((scope) => !grantedSet.has(scope));
+      if (missingScopes.length > 0) {
+        return {
+          ok: false,
+          grantedScopes,
+          missingScopes,
+          reason: 'insufficient_scope',
+        };
+      }
+      return {
+        ok: true,
+        grantedScopes,
+        missingScopes: [],
+      };
+    }
+
+    if (res.status === 400 || res.status === 401) {
+      return {
+        ok: false,
+        grantedScopes: [],
+        missingScopes: [...requiredScopes],
+        reason: 'invalid_token',
+      };
+    }
+  } catch {
+    // Fall through to lightweight Drive API verification when tokeninfo is unreachable.
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+
+  try {
+    const driveRes = await fetchFn('https://www.googleapis.com/drive/v3/about?fields=user', {
+      headers: { Authorization: `Bearer ${trimmed}` },
+    });
+    if (driveRes.ok) {
+      return {
+        ok: true,
+        grantedScopes: [...requiredScopes],
+        missingScopes: [],
+      };
+    }
+    if (driveRes.status === 403) {
+      return {
+        ok: false,
+        grantedScopes: [],
+        missingScopes: [...requiredScopes],
+        reason: 'insufficient_scope',
+      };
+    }
+    if (driveRes.status === 401) {
+      return {
+        ok: false,
+        grantedScopes: [],
+        missingScopes: [...requiredScopes],
+        reason: 'invalid_token',
+      };
+    }
+  } catch {
+    // Allow token when offline/transient network interruption prevents live verification.
+  }
+
+  return {
+    ok: true,
+    grantedScopes: [...requiredScopes],
+    missingScopes: [],
+    reason: 'network_skipped',
+  };
+}
+
+let nativeRestorePromise: Promise<string | null> | null = null;
+
 async function ensureNativeAndroidGoogleInitialized(): Promise<void> {
   const mobileOptions = buildPlatformGoogleSignInOptions({
     platform: 'mobile-android',
@@ -1019,63 +1531,94 @@ async function ensureNativeAndroidGoogleInitialized(): Promise<void> {
   return nativeAndroidGoogleInitPromise;
 }
 
-async function tryRestoreNativeAndroidSession(auth: Auth): Promise<void> {
+async function tryRestoreNativeAndroidSession(auth: Auth): Promise<string | null> {
   const persistedMeta = readPersistedSessionMeta('mobile-android');
   // Never probe native credentials on boot if user is signed out and has no persisted mobile session.
   if (!auth.currentUser && !persistedMeta) {
-    return;
+    return null;
   }
 
-  try {
-    await ensureNativeAndroidGoogleInitialized();
-    const mobileOptions = buildPlatformGoogleSignInOptions({
-      platform: 'mobile-android',
-      preferSilentAuthorizedAccount: true,
-    }) as MobileAndroidGoogleSignInOptions;
+  if (nativeRestorePromise) {
+    return nativeRestorePromise;
+  }
 
-    // IMPORTANT: Call SocialLogin.refresh() BEFORE getAuthorizationCode().
-    // In GoogleProvider.java, calling getAuthorizationCode() with an expired 1-hour ID token invokes rawLogout()
-    // and wipes Android SharedPreferences + Credential Manager state; refresh() silently renews tokens instead.
-    await SocialLogin.refresh({
-      provider: 'google',
-      options: {
-        scopes: mobileOptions.scopes,
-        style: mobileOptions.style,
-        filterByAuthorizedAccounts: mobileOptions.filterByAuthorizedAccounts,
-        autoSelectEnabled: mobileOptions.autoSelectEnabled,
-      },
-    });
+  const restoreTask = (async (): Promise<string | null> => {
+    try {
+      await ensureNativeAndroidGoogleInitialized();
+      const mobileOptions = buildPlatformGoogleSignInOptions({
+        platform: 'mobile-android',
+        preferSilentAuthorizedAccount: true,
+      }) as MobileAndroidGoogleSignInOptions;
 
-    const authCode = await SocialLogin.getAuthorizationCode({ provider: 'google' });
-    const restoredAccessToken =
-      typeof authCode?.accessToken === 'string' && authCode.accessToken.trim()
-        ? authCode.accessToken.trim()
-        : null;
-    const restoredIdToken =
-      typeof authCode?.jwt === 'string' && authCode.jwt.trim() ? authCode.jwt.trim() : null;
+      // IMPORTANT: Call SocialLogin.refresh() BEFORE getAuthorizationCode().
+      // In GoogleProvider.java, calling getAuthorizationCode() with an expired 1-hour ID token invokes rawLogout()
+      // and wipes Android SharedPreferences + Credential Manager state; refresh() silently renews tokens instead.
+      await Promise.race([
+        SocialLogin.refresh({
+          provider: 'google',
+          options: {
+            scopes: mobileOptions.scopes,
+            style: mobileOptions.style,
+            filterByAuthorizedAccounts: mobileOptions.filterByAuthorizedAccounts,
+            autoSelectEnabled: mobileOptions.autoSelectEnabled,
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Native Android session refresh timeout')), 8000)
+        ),
+      ]);
 
-    if (!auth.currentUser && restoredIdToken) {
-      try {
-        const recovered = await signInWithCredential(
-          auth,
-          GoogleAuthProvider.credential(restoredIdToken, restoredAccessToken)
-        );
-        writePersistedSessionMeta(recovered.user);
-      } catch {
-        // Keep existing Firebase state if stored native ID token cannot be exchanged silently.
+      const authCode = await SocialLogin.getAuthorizationCode({ provider: 'google' });
+      const restoredAccessToken =
+        typeof authCode?.accessToken === 'string' && authCode.accessToken.trim()
+          ? authCode.accessToken.trim()
+          : null;
+      const restoredIdToken =
+        typeof authCode?.jwt === 'string' && authCode.jwt.trim() ? authCode.jwt.trim() : null;
+
+      let verifiedAccessToken = restoredAccessToken;
+      if (restoredAccessToken) {
+        const verification = await verifyGoogleDriveAccessToken(restoredAccessToken);
+        if (!verification.ok) {
+          verifiedAccessToken = null;
+          if (verification.reason === 'insufficient_scope') {
+            needsDriveConsentPrompt = true;
+          }
+        }
       }
-    }
 
-    if (restoredAccessToken) {
-      cachedAccessToken = restoredAccessToken;
-      if (auth.currentUser) {
+      if (verifiedAccessToken) {
+        cachedAccessToken = verifiedAccessToken;
+      }
+
+      if (!auth.currentUser && restoredIdToken) {
+        try {
+          const recovered = await signInWithCredential(
+            auth,
+            GoogleAuthProvider.credential(restoredIdToken, verifiedAccessToken)
+          );
+          writePersistedSessionMeta(recovered.user);
+        } catch {
+          // Keep existing Firebase state if stored native ID token cannot be exchanged silently.
+        }
+      }
+
+      if (verifiedAccessToken && auth.currentUser) {
         writePersistedSessionMeta(auth.currentUser);
         notifyTokenListeners(auth.currentUser, cachedAccessToken);
       }
+
+      return verifiedAccessToken;
+    } catch {
+      // Silent startup check: never show interactive UI or break Firebase persisted login on boot.
+      return null;
+    } finally {
+      nativeRestorePromise = null;
     }
-  } catch {
-    // Silent startup check: never show interactive UI or break Firebase persisted login on boot.
-  }
+  })();
+
+  nativeRestorePromise = restoreTask;
+  return restoreTask;
 }
 
 async function signInWithNativeAndroidGoogle(
@@ -1093,7 +1636,21 @@ async function signInWithNativeAndroidGoogle(
     preferSilentAuthorizedAccount: false,
   }) as MobileAndroidGoogleSignInOptions;
 
+  const invokeStandardNativeLogin = async (forceRefreshToken: boolean) => {
+    return (await SocialLogin.login({
+      provider: 'google',
+      options: {
+        scopes: standardMobileOptions.scopes,
+        style: standardMobileOptions.style,
+        filterByAuthorizedAccounts: standardMobileOptions.filterByAuthorizedAccounts,
+        forcePrompt: forceRefreshToken ? true : standardMobileOptions.forcePrompt,
+        forceRefreshToken,
+      },
+    })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+  };
+
   let loginResponse: { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+  let usedForceRefreshToken = shouldForceConsent;
   try {
     if (existingUser && !options.forceSelectAccount && !shouldForceConsent) {
       const silentMobileOptions = buildPlatformGoogleSignInOptions({
@@ -1114,48 +1671,33 @@ async function signInWithNativeAndroidGoogle(
         })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
       } catch (silentErr: unknown) {
         if (isNativeAndroidAuthCancellation(silentErr)) {
+          recordGoogleAuthError('android-native', silentErr);
           return null;
         }
         // Fallback to standard native Android Google account picker if no auto-selectable credential matched.
-        loginResponse = (await SocialLogin.login({
-          provider: 'google',
-          options: {
-            scopes: standardMobileOptions.scopes,
-            style: standardMobileOptions.style,
-            filterByAuthorizedAccounts: standardMobileOptions.filterByAuthorizedAccounts,
-            forcePrompt: false,
-          },
-        })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+        loginResponse = await invokeStandardNativeLogin(false);
       }
     } else {
-      loginResponse = (await SocialLogin.login({
-        provider: 'google',
-        options: {
-          scopes: standardMobileOptions.scopes,
-          style: standardMobileOptions.style,
-          filterByAuthorizedAccounts: standardMobileOptions.filterByAuthorizedAccounts,
-          forcePrompt: standardMobileOptions.forcePrompt,
-          forceRefreshToken: shouldForceConsent,
-        },
-      })) as { provider: 'google'; result: GoogleLoginResponseOnline | { responseType: 'offline' } };
+      loginResponse = await invokeStandardNativeLogin(shouldForceConsent);
     }
   } catch (nativeErr: unknown) {
     if (isNativeAndroidAuthCancellation(nativeErr)) {
+      recordGoogleAuthError('android-native', nativeErr);
       return null;
     }
     recordGoogleAuthError('android-native', nativeErr);
     throw nativeErr;
   }
 
-  const rawResult = loginResponse?.result;
+  let rawResult = loginResponse?.result;
   if (!rawResult || rawResult.responseType !== 'online') {
     const err = new Error('안드로이드 Google 네이티브 로그인 응답 형식이 올바르지 않습니다.');
     recordGoogleAuthError('android-native', err);
     throw err;
   }
 
-  const idToken = typeof rawResult.idToken === 'string' && rawResult.idToken.trim() ? rawResult.idToken.trim() : null;
-  const accessToken =
+  let idToken = typeof rawResult.idToken === 'string' && rawResult.idToken.trim() ? rawResult.idToken.trim() : null;
+  let accessToken =
     typeof rawResult.accessToken?.token === 'string' && rawResult.accessToken.token.trim()
       ? rawResult.accessToken.token.trim()
       : null;
@@ -1174,12 +1716,63 @@ async function signInWithNativeAndroidGoogle(
     throw err;
   }
 
-  const credentialResult = await signInWithCredential(
-    auth,
-    GoogleAuthProvider.credential(idToken, accessToken)
-  );
-  const signedInUser = credentialResult.user;
+  // Verify that Google Drive scopes were actually granted on the issued Android OAuth token.
+  let tokenCheck = await verifyGoogleDriveAccessToken(accessToken);
+  if (!tokenCheck.ok && tokenCheck.reason === 'insufficient_scope' && !usedForceRefreshToken) {
+    usedForceRefreshToken = true;
+    try {
+      const retryResponse = await invokeStandardNativeLogin(true);
+      const retryResult = retryResponse?.result;
+      if (retryResult && retryResult.responseType === 'online') {
+        const retryIdToken =
+          typeof retryResult.idToken === 'string' && retryResult.idToken.trim() ? retryResult.idToken.trim() : null;
+        const retryAccessToken =
+          typeof retryResult.accessToken?.token === 'string' && retryResult.accessToken.token.trim()
+            ? retryResult.accessToken.token.trim()
+            : null;
+        if (retryIdToken && retryAccessToken) {
+          idToken = retryIdToken;
+          accessToken = retryAccessToken;
+          tokenCheck = await verifyGoogleDriveAccessToken(accessToken);
+        }
+      }
+    } catch (retryErr: unknown) {
+      if (isNativeAndroidAuthCancellation(retryErr)) {
+        recordGoogleAuthError('android-native', retryErr);
+        return null;
+      }
+      recordGoogleAuthError('android-native', retryErr);
+      throw retryErr;
+    }
+  }
+
+  if (!tokenCheck.ok) {
+    needsDriveConsentPrompt = true;
+    const errMessage =
+      tokenCheck.reason === 'insufficient_scope'
+        ? `Google 계정은 선택되었지만 Google Drive 접근 권한이 승인되지 않았습니다. 권한 동의 화면에서 Google Drive 항목을 모두 허용해 주세요. (${tokenCheck.missingScopes.join(', ')}) [ACCESS_TOKEN_SCOPE_INSUFFICIENT]`
+        : '발급된 Google Drive 액세스 토큰이 유효하지 않습니다. 다시 로그인해 주세요. [invalid_token]';
+    const err = new Error(errMessage);
+    recordGoogleAuthError('android-native', err);
+    throw err;
+  }
+
+  // Assign cachedAccessToken before signInWithCredential so onIdTokenChanged sees the valid Drive token immediately.
+  const previousToken = cachedAccessToken;
   cachedAccessToken = accessToken;
+  let credentialResult;
+  try {
+    credentialResult = await signInWithCredential(
+      auth,
+      GoogleAuthProvider.credential(idToken, accessToken)
+    );
+  } catch (credErr: unknown) {
+    cachedAccessToken = previousToken;
+    recordGoogleAuthError('android-native', credErr);
+    throw credErr;
+  }
+
+  const signedInUser = credentialResult.user;
   needsDriveConsentPrompt = false;
   authSessionResolved = true;
   writePersistedSessionMeta(signedInUser);
@@ -1551,6 +2144,15 @@ export const googleSignIn = async (
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
+  if (cachedAccessToken) {
+    return cachedAccessToken;
+  }
+  if (getGoogleAuthMode() === 'android-native' && !isSigningIn && !needsDriveConsentPrompt) {
+    const auth = getFirebaseAuth();
+    if (auth?.currentUser) {
+      return await tryRestoreNativeAndroidSession(auth);
+    }
+  }
   return cachedAccessToken;
 };
 

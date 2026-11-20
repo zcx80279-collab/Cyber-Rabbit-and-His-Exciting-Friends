@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
+  analyzeGoogleOAuthRedirectAndWebView,
   buildGoogleProviderParameters,
   buildPlatformGoogleSignInOptions,
   classifyPopupAuthError,
@@ -26,9 +27,11 @@ import {
   isSameOriginAuthPopupWindow,
   isUnrecoverableAuthError,
   markDrivePermissionDenied,
+  probeFirebaseAuthHandlerReachability,
   readPersistedSessionMeta,
   shouldUseRedirectAuth,
   tryCloseAuthWindow,
+  verifyGoogleDriveAccessToken,
 } from '../src/utils/googleIdentity.ts';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -484,4 +487,158 @@ test('persistent login helpers prevent login flicker, skip account chooser for a
   assert.match(formatGoogleAuthError(new Error('Error 403: access_denied')), /테스트 사용자/);
   assert.match(formatGoogleAuthError(new Error('Account reauth failed')), /Credential Manager/);
   assert.match(formatGoogleAuthError(new Error('Authorization failed')), /인가 처리 중 오류/);
+  assert.match(
+    formatGoogleAuthError(Object.assign(new Error('Invalid credential'), { code: 'auth/invalid-credential' })),
+    /auth\/invalid-credential/
+  );
+});
+
+test('verifyGoogleDriveAccessToken verifies granted Drive scopes and rejects insufficient or invalid tokens', async () => {
+  const emptyRes = await verifyGoogleDriveAccessToken('');
+  assert.equal(emptyRes.ok, false);
+  assert.equal(emptyRes.reason, 'invalid_token');
+
+  const validTokenRes = await verifyGoogleDriveAccessToken(
+    'valid-drive-token',
+    GOOGLE_DRIVE_SCOPES,
+    (async () =>
+      new Response(
+        JSON.stringify({
+          scope: [
+            'openid',
+            'https://www.googleapis.com/auth/userinfo.email',
+            'https://www.googleapis.com/auth/drive.file',
+            'https://www.googleapis.com/auth/drive.appdata',
+            'https://www.googleapis.com/auth/drive.readonly',
+          ].join(' '),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch
+  );
+  assert.equal(validTokenRes.ok, true);
+  assert.deepEqual(validTokenRes.missingScopes, []);
+
+  const missingScopeRes = await verifyGoogleDriveAccessToken(
+    'profile-only-token',
+    GOOGLE_DRIVE_SCOPES,
+    (async () =>
+      new Response(
+        JSON.stringify({
+          scope: 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch
+  );
+  assert.equal(missingScopeRes.ok, false);
+  assert.equal(missingScopeRes.reason, 'insufficient_scope');
+  assert.deepEqual(missingScopeRes.missingScopes, [...GOOGLE_DRIVE_SCOPES]);
+
+  const invalidTokenRes = await verifyGoogleDriveAccessToken(
+    'expired-token',
+    GOOGLE_DRIVE_SCOPES,
+    (async () => new Response(JSON.stringify({ error_description: 'Invalid Value' }), { status: 400 })) as typeof fetch
+  );
+  assert.equal(invalidTokenRes.ok, false);
+  assert.equal(invalidTokenRes.reason, 'invalid_token');
+});
+
+test('analyzeGoogleOAuthRedirectAndWebView validates exact GCP redirect URI matching and Android WebView domain recognition', async () => {
+  const capRaw = await fs.readFile(path.join(rootDir, 'capacitor.config.json'), 'utf8');
+  const capacitorConfig = JSON.parse(capRaw);
+
+  // 1. Exact match + current workspace capacitor.config.json passes WebView recognition
+  const matchedAnalysis = analyzeGoogleOAuthRedirectAndWebView({
+    registeredRedirectUris: [
+      'https://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler',
+    ],
+    capacitorConfig,
+    mode: 'android-native',
+  });
+  assert.equal(matchedAnalysis.redirectUriFormatValid, true);
+  assert.equal(matchedAnalysis.gcpRegisteredUrisProvided, true);
+  assert.equal(matchedAnalysis.exactRedirectUriMatch, true);
+  assert.equal(
+    matchedAnalysis.matchedRegisteredUri,
+    'https://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler'
+  );
+  assert.equal(matchedAnalysis.webViewRecognition.webviewOrigin, 'https://localhost');
+  assert.equal(matchedAnalysis.webViewRecognition.isHttpOrHttpsOrigin, true);
+  assert.equal(matchedAnalysis.webViewRecognition.redirectDomainInAllowNavigation, true);
+  assert.deepEqual(matchedAnalysis.webViewRecognition.requiredGoogleDomainsMissing, []);
+  assert.equal(matchedAnalysis.webViewRecognition.userAgentStripsWvToken, true);
+  assert.equal(matchedAnalysis.webViewRecognition.isRecognizableInAndroidWebView, true);
+  assert.deepEqual(matchedAnalysis.errors, []);
+
+  // 2. Detects common GCP redirect URI mismatches (trailing slash, .web.app host, HTTP scheme, missing path)
+  const mismatchedAnalysis = analyzeGoogleOAuthRedirectAndWebView({
+    registeredRedirectUris: [
+      'https://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler/',
+      'https://gen-lang-client-0476966009.web.app/__/auth/handler',
+      'http://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler',
+      'https://gen-lang-client-0476966009.firebaseapp.com',
+    ],
+    capacitorConfig,
+    mode: 'popup',
+  });
+  assert.equal(mismatchedAnalysis.exactRedirectUriMatch, false);
+  assert.equal(mismatchedAnalysis.uriComparisons[0]?.diffReasons.includes('trailing_slash_mismatch'), true);
+  assert.equal(
+    mismatchedAnalysis.uriComparisons[1]?.diffReasons.some((r) => r.startsWith('host_mismatch')),
+    true
+  );
+  assert.equal(
+    mismatchedAnalysis.uriComparisons[2]?.diffReasons.some((r) => r.startsWith('scheme_mismatch')),
+    true
+  );
+  assert.equal(
+    mismatchedAnalysis.uriComparisons[3]?.diffReasons.some((r) => r.startsWith('path_mismatch')),
+    true
+  );
+
+  // 3. Detects incompatible Android WebView settings (custom capacitor:// scheme, missing allowNavigation, "; wv)" UA)
+  const brokenWebViewAnalysis = analyzeGoogleOAuthRedirectAndWebView({
+    capacitorConfig: {
+      appId: 'com.cyberrabbit.os',
+      server: {
+        androidScheme: 'capacitor',
+        allowNavigation: ['accounts.google.com'],
+      },
+      android: {
+        overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; K; wv) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+      },
+    },
+    mode: 'popup',
+  });
+  assert.equal(brokenWebViewAnalysis.webViewRecognition.isHttpOrHttpsOrigin, false);
+  assert.equal(brokenWebViewAnalysis.webViewRecognition.redirectDomainInAllowNavigation, false);
+  assert.deepEqual(brokenWebViewAnalysis.webViewRecognition.requiredGoogleDomainsMissing, [
+    'apis.google.com',
+    'oauth2.googleapis.com',
+  ]);
+  assert.equal(brokenWebViewAnalysis.webViewRecognition.userAgentStripsWvToken, false);
+  assert.equal(brokenWebViewAnalysis.webViewRecognition.isRecognizableInAndroidWebView, false);
+  assert.ok(brokenWebViewAnalysis.errors.length >= 1);
+});
+
+test('probeFirebaseAuthHandlerReachability reports HTTP availability cleanly', async () => {
+  const okProbe = await probeFirebaseAuthHandlerReachability(
+    EXPECTED_OAUTH_REDIRECT_URI,
+    (async (input) =>
+      new Response('<html>Firebase Auth Handler</html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })) as typeof fetch
+  );
+  assert.equal(okProbe.reachable, true);
+  assert.equal(okProbe.status, 200);
+  assert.equal(okProbe.url, EXPECTED_OAUTH_REDIRECT_URI);
+  assert.equal(okProbe.error, null);
+
+  const failedProbe = await probeFirebaseAuthHandlerReachability(
+    EXPECTED_OAUTH_REDIRECT_URI,
+    (async () => new Response('Not Found', { status: 404 })) as typeof fetch
+  );
+  assert.equal(failedProbe.reachable, false);
+  assert.equal(failedProbe.status, 404);
+  assert.equal(failedProbe.error, 'HTTP 404');
 });
