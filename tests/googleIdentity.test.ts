@@ -13,6 +13,7 @@ import {
   consumeRedirectFeedback,
   EXPECTED_FIREBASE_AUTH_DOMAIN,
   EXPECTED_OAUTH_REDIRECT_URI,
+  GOOGLE_DRIVE_CLIENT_ID,
   formatGoogleAuthError,
   getGoogleAuthDiagnostics,
   getGoogleAuthMode,
@@ -26,6 +27,7 @@ import {
   isNativeAndroidAuthCancellation,
   isSameOriginAuthPopupWindow,
   isUnrecoverableAuthError,
+  logGoogleAuthAndroidWebViewConsoleDiagnostics,
   markDrivePermissionDenied,
   probeFirebaseAuthHandlerReachability,
   readPersistedSessionMeta,
@@ -642,3 +644,33 @@ test('probeFirebaseAuthHandlerReachability reports HTTP availability cleanly', a
   assert.equal(failedProbe.status, 404);
   assert.equal(failedProbe.error, 'HTTP 404');
 });
+
+test('GOOGLE_DRIVE_CLIENT_ID and logGoogleAuthAndroidWebViewConsoleDiagnostics run successfully in Android WebView environment', () => {
+  assert.equal(
+    GOOGLE_DRIVE_CLIENT_ID,
+    '374362719845-le9gf9ru26vf1akii03559fm359atmlm.apps.googleusercontent.com'
+  );
+  assert.equal(
+    EXPECTED_OAUTH_REDIRECT_URI,
+    'https://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler'
+  );
+
+  let logged = false;
+  const prevConsoleGroup = console.groupCollapsed;
+  const prevConsoleLog = console.log;
+  const prevConsoleGroupEnd = console.groupEnd;
+
+  console.groupCollapsed = () => { logged = true; };
+  console.log = () => { logged = true; };
+  console.groupEnd = () => {};
+
+  try {
+    logGoogleAuthAndroidWebViewConsoleDiagnostics();
+    assert.equal(logged, true);
+  } finally {
+    console.groupCollapsed = prevConsoleGroup;
+    console.log = prevConsoleLog;
+    console.groupEnd = prevConsoleGroupEnd;
+  }
+});
+

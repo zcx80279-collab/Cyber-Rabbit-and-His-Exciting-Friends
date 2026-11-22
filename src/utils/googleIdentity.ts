@@ -72,6 +72,89 @@ export const EXPECTED_OAUTH_REDIRECT_URI = EXPECTED_FIREBASE_AUTH_DOMAIN
   ? `https://${EXPECTED_FIREBASE_AUTH_DOMAIN}/__/auth/handler`
   : null;
 
+export const GOOGLE_DRIVE_CLIENT_ID = firebaseConfig.oAuthClientId;
+
+export function logGoogleAuthAndroidWebViewConsoleDiagnostics(): void {
+  if (typeof console === 'undefined') return;
+  const runtime = getGoogleAuthRuntime();
+  const isAndroidWebView = isCapacitorNativeAndroid() || runtime === 'capacitor-android';
+  
+  const clientId = GOOGLE_DRIVE_CLIENT_ID;
+  const expectedClientId = '374362719845-le9gf9ru26vf1akii03559fm359atmlm.apps.googleusercontent.com';
+  const computedRedirectUri = EXPECTED_OAUTH_REDIRECT_URI;
+  const expectedRedirectUri = 'https://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler';
+  const authDomain = firebaseConfig.authDomain;
+
+  const analysis = analyzeGoogleOAuthRedirectAndWebView({
+    mode: getGoogleAuthMode(),
+  });
+
+  const groupLabel = '[CyberRabbitOS] Google Drive OAuth Android WebView Diagnostics';
+  if (typeof console.groupCollapsed === 'function') {
+    console.groupCollapsed(groupLabel);
+  } else {
+    console.log(`=== ${groupLabel} ===`);
+  }
+
+  console.log('Runtime Environment:', {
+    runtime,
+    platform: getGoogleAuthPlatform(runtime),
+    mode: getGoogleAuthMode(),
+    isAndroidWebView,
+    origin: typeof window !== 'undefined' ? window.location.origin : '',
+  });
+
+  console.log('OAuth Client ID Comparison:', {
+    GOOGLE_DRIVE_CLIENT_ID: clientId,
+    expected_GCP_Client_ID: expectedClientId,
+    matches: clientId === expectedClientId,
+  });
+
+  console.log('Redirect URI Comparison:', {
+    computed_Redirect_URI: computedRedirectUri,
+    expected_GCP_Redirect_URI: expectedRedirectUri,
+    matches: computedRedirectUri === expectedRedirectUri,
+    formatValid: analysis.redirectUriFormatValid,
+  });
+
+  console.log('WebView Domain & Navigation Recognition:', {
+    authDomain,
+    authDomainMatches: analysis.authDomainMatches,
+    webViewOrigin: analysis.webViewRecognition.webviewOrigin,
+    isHttpOrHttpsOrigin: analysis.webViewRecognition.isHttpOrHttpsOrigin,
+    redirectDomainInAllowNavigation: analysis.webViewRecognition.redirectDomainInAllowNavigation,
+    requiredGoogleDomainsMissing: analysis.webViewRecognition.requiredGoogleDomainsMissing,
+    userAgentStripsWvToken: analysis.webViewRecognition.userAgentStripsWvToken,
+    isRecognizableInAndroidWebView: analysis.webViewRecognition.isRecognizableInAndroidWebView,
+  });
+
+  if (analysis.errors.length > 0) {
+    console.error('[CyberRabbitOS] OAuth Configuration Errors:', analysis.errors);
+  }
+  if (analysis.warnings.length > 0) {
+    console.warn('[CyberRabbitOS] OAuth Configuration Warnings:', analysis.warnings);
+  }
+
+  if (typeof console.groupEnd === 'function') {
+    console.groupEnd();
+  }
+}
+
+export const runGoogleAuthDiagnostics = logGoogleAuthAndroidWebViewConsoleDiagnostics;
+
+if (typeof window !== 'undefined') {
+  (window as unknown as { cyberRabbitAuthDiagnostics?: { run: typeof logGoogleAuthAndroidWebViewConsoleDiagnostics } }).cyberRabbitAuthDiagnostics = {
+    run: logGoogleAuthAndroidWebViewConsoleDiagnostics,
+  };
+  if (isCapacitorNativeAndroid()) {
+    try {
+      logGoogleAuthAndroidWebViewConsoleDiagnostics();
+    } catch {
+      // Ignore diagnostic logging failures on cold start.
+    }
+  }
+}
+
 export type GoogleAuthStatus = 'checking' | 'signed-in' | 'signed-out';
 
 export interface GoogleAuthStateSnapshot {

@@ -90,6 +90,7 @@ import {
 import {
   ensureRedirectProcessed,
   getAccessToken,
+  runGoogleAuthDiagnostics,
   subscribeGoogleAuthToken,
 } from './utils/googleIdentity';
 
@@ -206,6 +207,18 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+
+    if (
+      import.meta.env.DEV ||
+      (typeof window !== 'undefined' &&
+        window.localStorage?.getItem?.('cyber_rabbit_debug_auth') === 'true')
+    ) {
+      try {
+        runGoogleAuthDiagnostics();
+      } catch {
+        // Ignore diagnostic errors
+      }
+    }
 
     const autoLoadDiaryCalendar = async (token: string | null) => {
       if (!active || !token) return;
