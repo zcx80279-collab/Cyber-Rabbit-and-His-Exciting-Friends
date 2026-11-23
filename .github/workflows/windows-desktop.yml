@@ -37,6 +37,7 @@ jobs:
       - name: Build Windows desktop installer (EXE)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          GOOGLE_DESKTOP_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_OAUTH_CLIENT_ID }}
         run: |
           npm run desktop:prepare
           npx electron-builder --config electron-builder.yml --win --publish never

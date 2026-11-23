@@ -1,6 +1,7 @@
 import {
   detectGoogleAuthDriver,
   type GoogleAccountProfile,
+  type GoogleAuthErrorCode,
   type GoogleAuthPlatformDriver,
   type GoogleAuthPlatformKind,
   type GoogleConnectionStatus,
@@ -20,6 +21,8 @@ export interface GoogleAuthState {
   isBusy: boolean;
   busyAction: GoogleAuthBusyAction;
   lastError: string | null;
+  lastErrorCode: GoogleAuthErrorCode | null;
+  returnFailed: boolean;
   lastNotice: string | null;
   setupGuideHint?: string;
 }
@@ -48,6 +51,8 @@ export class GoogleAuthManager {
       isBusy: false,
       busyAction: null,
       lastError: null,
+      lastErrorCode: null,
+      returnFailed: false,
       lastNotice: null,
     };
   }
@@ -133,12 +138,34 @@ export class GoogleAuthManager {
       isBusy: true,
       busyAction: 'signin',
       lastError: null,
+      lastErrorCode: null,
+      returnFailed: false,
       lastNotice: null,
       status: this.state.account ? this.state.status : 'connecting',
     });
 
     try {
       const res = await this.driver.signIn();
+      if (res.returnFailed || res.errorCode === 'APP_RETURN_FAILED') {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          clientConfigured: res.clientConfigured,
+          status: res.account ? (res.needsReauth ? 'reauth-required' : 'connected') : 'error',
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: res.needsReauth,
+          lastError:
+            res.lastError ||
+            'Google 인증 완료 후 앱으로 자동 복귀하지 못했어요. 다시 로그인 버튼을 눌러 시도해 주세요.',
+          lastErrorCode: 'APP_RETURN_FAILED',
+          returnFailed: true,
+          lastNotice: null,
+          setupGuideHint: res.setupGuideHint,
+        });
+        return false;
+      }
+
       if (res.canceled) {
         this.setState({
           isBusy: false,
@@ -149,6 +176,8 @@ export class GoogleAuthManager {
           driveAccess: res.driveAccess,
           needsReauth: res.needsReauth,
           lastError: null,
+          lastErrorCode: 'CANCELED',
+          returnFailed: false,
           lastNotice: res.lastError || 'Google 로그인이 취소되었어요.',
           setupGuideHint: res.setupGuideHint,
         });
@@ -165,6 +194,8 @@ export class GoogleAuthManager {
           driveAccess: res.driveAccess,
           needsReauth: res.needsReauth,
           lastError: res.lastError || 'Google 계정을 연결하지 못했어요.',
+          lastErrorCode: res.errorCode ?? 'AUTH_FAILED',
+          returnFailed: false,
           setupGuideHint: res.setupGuideHint,
         });
         return false;
@@ -179,6 +210,8 @@ export class GoogleAuthManager {
         driveAccess: res.driveAccess,
         needsReauth: res.needsReauth,
         lastError: null,
+        lastErrorCode: null,
+        returnFailed: false,
         lastNotice: `Google 계정「${res.account?.email || res.account?.displayName || '연결됨'}」과 Drive 접근 권한을 확인했어요.`,
         setupGuideHint: res.setupGuideHint,
       });
@@ -189,6 +222,8 @@ export class GoogleAuthManager {
         busyAction: null,
         status: this.state.account ? this.state.status : 'error',
         lastError: err?.message || 'Google 로그인 중 오류가 발생했어요.',
+        lastErrorCode: 'AUTH_FAILED',
+        returnFailed: false,
       });
       return false;
     }
@@ -206,11 +241,30 @@ export class GoogleAuthManager {
       isBusy: true,
       busyAction: 'verify-drive',
       lastError: null,
+      lastErrorCode: null,
+      returnFailed: false,
       lastNotice: null,
     });
 
     try {
       const res = await this.driver.verifyDriveAccess();
+      if (res.returnFailed || res.errorCode === 'APP_RETURN_FAILED') {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          status: res.account ? 'reauth-required' : 'error',
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: true,
+          lastError:
+            res.lastError ||
+            'Drive 권한 승인 화면에서 앱으로 정상 복귀하지 못했어요. 다시 시도해 주세요.',
+          lastErrorCode: 'APP_RETURN_FAILED',
+          returnFailed: true,
+        });
+        return false;
+      }
+
       if (res.canceled) {
         this.setState({
           isBusy: false,
@@ -219,6 +273,8 @@ export class GoogleAuthManager {
           account: res.account,
           driveAccess: res.driveAccess,
           needsReauth: res.needsReauth,
+          lastErrorCode: 'CANCELED',
+          returnFailed: false,
           lastNotice: res.lastError || 'Drive 권한 재확인이 취소되었어요.',
         });
         return false;
@@ -234,6 +290,8 @@ export class GoogleAuthManager {
           driveAccess: res.driveAccess,
           needsReauth: res.needsReauth,
           lastError: res.lastError || 'Google Drive 접근 권한을 확인하지 못했어요.',
+          lastErrorCode: res.errorCode ?? 'AUTH_FAILED',
+          returnFailed: false,
         });
         return false;
       }
@@ -247,6 +305,8 @@ export class GoogleAuthManager {
         driveAccess: res.driveAccess,
         needsReauth: false,
         lastError: null,
+        lastErrorCode: null,
+        returnFailed: false,
         lastNotice: 'Google Drive API 접근 권한이 정상 확인되었어요.',
       });
       return true;
@@ -256,6 +316,8 @@ export class GoogleAuthManager {
         busyAction: null,
         status: this.state.account ? 'reauth-required' : 'error',
         lastError: err?.message || 'Google Drive 권한 확인 중 오류가 발생했어요.',
+        lastErrorCode: 'AUTH_FAILED',
+        returnFailed: false,
       });
       return false;
     }
@@ -267,6 +329,8 @@ export class GoogleAuthManager {
       isBusy: true,
       busyAction: 'disconnect',
       lastError: null,
+      lastErrorCode: null,
+      returnFailed: false,
       lastNotice: null,
     });
 
@@ -281,6 +345,8 @@ export class GoogleAuthManager {
         driveAccess: null,
         needsReauth: false,
         lastError: null,
+        lastErrorCode: null,
+        returnFailed: false,
         lastNotice: 'Google 계정 연결을 해제했어요. 기기 내 백업 데이터는 그대로 유지됩니다.',
         setupGuideHint: res.setupGuideHint,
       });
@@ -290,6 +356,8 @@ export class GoogleAuthManager {
         isBusy: false,
         busyAction: null,
         lastError: err?.message || 'Google 연결 해제 중 오류가 발생했어요.',
+        lastErrorCode: 'AUTH_FAILED',
+        returnFailed: false,
       });
       return false;
     }

@@ -81,6 +81,16 @@ interface CyberRabbitDesktopLocalBackupBridge {
 interface CyberRabbitDesktopGoogleAuthSnapshot {
   ok?: boolean;
   canceled?: boolean;
+  returnFailed?: boolean;
+  errorCode?:
+    | 'CANCELED'
+    | 'APP_RETURN_FAILED'
+    | 'DEVELOPER_ERROR'
+    | 'PLAY_SERVICES_UNAVAILABLE'
+    | 'NETWORK_ERROR'
+    | 'TOKEN_EXPIRED'
+    | 'CLIENT_SECRET_REQUIRED'
+    | 'AUTH_FAILED';
   platform: 'windows-electron';
   clientConfigured: boolean;
   status: 'disconnected' | 'connecting' | 'connected' | 'reauth-required' | 'not-configured' | 'error';
@@ -102,6 +112,10 @@ interface CyberRabbitDesktopGoogleAuthSnapshot {
   lastError: string | null;
   needsReauth: boolean;
   setupGuideHint?: string;
+  vaultToken?: {
+    accessToken: string;
+    expiresAt: number;
+  };
 }
 
 interface CyberRabbitDesktopGoogleAuthBridge {

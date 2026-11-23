@@ -12,14 +12,25 @@ import {
   GOOGLE_DRIVE_SCOPES,
 } from '../src/utils/googleAuthPlatform.ts';
 import { GoogleAuthManager } from '../src/utils/googleAuthManager.ts';
+import {
+  createGoogleAuthTokenVault,
+  type EncryptedVaultKeyRecord,
+  type EncryptedVaultTokenRecord,
+  type VaultBackingStore,
+} from '../src/utils/googleAuthTokenVault.ts';
 import { shouldExcludeLocalStorageKey } from '../src/utils/localBackupSchema.ts';
 import {
+  generateAndroidGoogleAuthResourcesXml,
   patchAndroidBuildGradle,
   patchMainActivityJava,
 } from '../scripts/configure-android-manifest.mjs';
 
 const require = createRequire(import.meta.url);
-const { createDesktopGoogleAuth } = require('../desktop/googleAuth.cjs');
+const {
+  createDesktopGoogleAuth,
+  bringWindowToForeground,
+  parseTokenExchangeError,
+} = require('../desktop/googleAuth.cjs');
 
 test('Web Firebase driver connects, keeps accessToken in memory only, handles restart re-auth and disconnect', async () => {
   let memToken: string | null = null;
@@ -446,7 +457,7 @@ test('Android native GoogleAuth driver and GoogleAuthManager manage full lifecyc
   assert.equal(shouldExcludeLocalStorageKey('omnis_theme'), false);
 });
 
-test('Android patchers register GoogleAuthPlugin and play-services-auth idempotently', () => {
+test('Android patchers register GoogleAuthPlugin, Credential Manager deps, and web client ID resource idempotently', () => {
   const sampleMainActivity = [
     'package com.cyberrabbit.os;',
     '',
@@ -475,6 +486,582 @@ test('Android patchers register GoogleAuthPlugin and play-services-auth idempote
   ].join('\n');
 
   const patchedGradle = patchAndroidBuildGradle(sampleGradle);
-  assert.ok(patchedGradle.includes("com.google.android.gms:play-services-auth:21.3.0"));
+  assert.ok(patchedGradle.includes('com.google.android.gms:play-services-auth:21.3.0'));
+  assert.ok(patchedGradle.includes('androidx.credentials:credentials:1.3.0'));
+  assert.ok(patchedGradle.includes('androidx.credentials:credentials-play-services-auth:1.3.0'));
+  assert.ok(patchedGradle.includes('com.google.android.libraries.identity.googleid:googleid:1.1.1'));
   assert.equal(patchAndroidBuildGradle(patchedGradle), patchedGradle);
+
+  const xml = generateAndroidGoogleAuthResourcesXml('374362719845-test.apps.googleusercontent.com');
+  assert.ok(xml.includes('name="cyberrabbit_google_web_client_id"'));
+  assert.ok(xml.includes('374362719845-test.apps.googleusercontent.com'));
 });
+
+test('Windows Electron auto-return brings window to foreground, serves auto-close callback HTML, handles cancellation and refresh', async () => {
+  const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'cyberrabbit-desktop-gauth-ux-'));
+  const prevClientId = process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+  process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = 'desktop-client-ux.apps.googleusercontent.com';
+
+  const winEvents: string[] = [];
+  let alwaysOnTop = false;
+  const mockWindow = {
+    isDestroyed: () => false,
+    isMinimized: () => true,
+    isVisible: () => false,
+    isAlwaysOnTop: () => alwaysOnTop,
+    restore: () => winEvents.push('restore'),
+    show: () => winEvents.push('show'),
+    moveTop: () => winEvents.push('moveTop'),
+    focus: () => winEvents.push('focus'),
+    setAlwaysOnTop: (flag: boolean, level?: string) => {
+      alwaysOnTop = flag;
+      winEvents.push(`alwaysOnTop:${flag}:${level || ''}`);
+    },
+  };
+
+  // Verify Windows foreground focus pulse restores alwaysOnTop cleanly
+  bringWindowToForeground(mockWindow, 'win32');
+  assert.ok(winEvents.includes('restore'));
+  assert.ok(winEvents.includes('show'));
+  assert.ok(winEvents.includes('alwaysOnTop:true:screen-saver'));
+  assert.ok(winEvents.includes('focus'));
+  await new Promise((r) => setTimeout(r, 240));
+  assert.equal(alwaysOnTop, false);
+
+  // Verify token exchange diagnostic for Google Desktop client_secret error
+  const secretErr = parseTokenExchangeError(400, {
+    error: 'invalid_request',
+    error_description: 'client_secret is missing.',
+  });
+  assert.equal(secretErr.errorCode, 'CLIENT_SECRET_REQUIRED');
+  assert.match(secretErr.message, /GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET/);
+
+  let callbackHtml = '';
+  let callbackStatus = 0;
+  let callbackCacheControl = '';
+  let simulateCancel = true;
+  let callbackPromise: Promise<void> = Promise.resolve();
+
+  const mockSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => Buffer.from(`enc:${Buffer.from(plain, 'utf8').toString('base64')}`, 'utf8'),
+    decryptString: (buf: Buffer) => Buffer.from(buf.toString('utf8').slice(4), 'base64').toString('utf8'),
+  };
+
+  const mockShell = {
+    openExternal: async (url: string) => {
+      const parsed = new URL(url);
+      const redirectUri = parsed.searchParams.get('redirect_uri')!;
+      const state = parsed.searchParams.get('state')!;
+      callbackPromise = new Promise<void>((resolve, reject) => {
+        setTimeout(async () => {
+          try {
+            const target = simulateCancel
+              ? `${redirectUri}?error=access_denied&state=${encodeURIComponent(state)}`
+              : `${redirectUri}?code=ok-code&state=${encodeURIComponent(state)}`;
+            const resp = await fetch(target);
+            callbackStatus = resp.status;
+            callbackCacheControl = resp.headers.get('cache-control') || '';
+            callbackHtml = await resp.text();
+            resolve();
+          } catch (err) {
+            reject(err);
+          }
+        }, 20);
+      });
+    },
+  };
+
+  let refreshCalled = false;
+  const mockNet = {
+    fetch: async (url: string, init?: any) => {
+      const sUrl = String(url);
+      if (sUrl === 'https://oauth2.googleapis.com/token') {
+        const body = String(init?.body || '');
+        if (body.includes('grant_type=refresh_token')) {
+          refreshCalled = true;
+          return new Response(
+            JSON.stringify({ access_token: 'ya29.renewed', expires_in: 3600 }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: 'ya29.short-lived',
+            refresh_token: '1//persisted-refresh',
+            expires_in: 1, // expires immediately so restart triggers refresh_token
+          }),
+          { status: 200 }
+        );
+      }
+      if (sUrl.includes('/drive/v3/about')) {
+        return new Response(
+          JSON.stringify({ user: { emailAddress: 'auto@gmail.com', displayName: 'Auto Return' } }),
+          { status: 200 }
+        );
+      }
+      if (sUrl.includes('/drive/v3/files')) {
+        return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      }
+      if (sUrl.includes('/oauth2/v3/userinfo')) {
+        return new Response(JSON.stringify({ email: 'auto@gmail.com', name: 'Auto Return' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${sUrl}`);
+    },
+  };
+
+  try {
+    const auth = createDesktopGoogleAuth({
+      app: { getPath: () => tempUserData },
+      shell: mockShell,
+      ipcMain: { handle: () => {} },
+      safeStorage: mockSafeStorage,
+      net: mockNet,
+      getWindow: () => mockWindow,
+      isAuthorized: () => true,
+      platform: 'win32',
+    });
+
+    // 1. User cancels in browser -> callback HTML delivered cleanly, canceled=true
+    const cancelRes = await auth.signIn();
+    await callbackPromise;
+    assert.equal(cancelRes.ok, false);
+    assert.equal(cancelRes.canceled, true);
+    assert.equal(cancelRes.errorCode, 'CANCELED');
+    assert.equal(callbackStatus, 200);
+    assert.ok(callbackHtml.includes('window.close()'));
+    assert.match(callbackCacheControl, /no-store/);
+
+    // 2. User completes login -> full HTML delivered + window focused + short-lived token stored
+    simulateCancel = false;
+    winEvents.length = 0;
+    const okRes = await auth.signIn();
+    await callbackPromise;
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.status, 'connected');
+    assert.ok(callbackHtml.includes('Google 계정 연결 완료'));
+    assert.ok(callbackHtml.includes('window.close()'));
+    assert.ok(winEvents.includes('focus'));
+
+    // 3. Restart after token expiry -> automatically refreshes using refresh_token
+    const restarted = createDesktopGoogleAuth({
+      app: { getPath: () => tempUserData },
+      shell: mockShell,
+      ipcMain: { handle: () => {} },
+      safeStorage: mockSafeStorage,
+      net: mockNet,
+      getWindow: () => mockWindow,
+      isAuthorized: () => true,
+      platform: 'win32',
+    });
+    const statusAfterRestart = await restarted.getStatus({ verifyDrive: true });
+    assert.equal(refreshCalled, true);
+    assert.equal(statusAfterRestart.status, 'connected');
+    assert.equal(statusAfterRestart.account?.email, 'auto@gmail.com');
+  } finally {
+    if (prevClientId === undefined) delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    else process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = prevClientId;
+    fs.rmSync(tempUserData, { recursive: true, force: true });
+  }
+});
+
+test('GoogleAuthManager distinguishes Android cancellation, auth failure, and app-return failure cleanly', async () => {
+  let mode: 'cancel' | 'dev-error' | 'return-fail' = 'cancel';
+  let cancelCalled = false;
+
+  const driver = createAndroidGoogleAuthDriver({
+    getStatus: async () => ({
+      ok: true,
+      platform: 'android-native',
+      clientConfigured: true,
+      status: 'disconnected',
+      account: null,
+      driveAccess: null,
+      lastError: null,
+      needsReauth: false,
+    }),
+    signIn: async () => {
+      if (mode === 'cancel') {
+        return {
+          ok: false,
+          canceled: true,
+          errorCode: 'CANCELED',
+          platform: 'android-native',
+          clientConfigured: true,
+          status: 'disconnected',
+          account: null,
+          driveAccess: null,
+          lastError: 'Google 로그인이 취소되었어요.',
+          needsReauth: false,
+        };
+      }
+      if (mode === 'dev-error') {
+        return {
+          ok: false,
+          canceled: false,
+          errorCode: 'DEVELOPER_ERROR',
+          platform: 'android-native',
+          clientConfigured: true,
+          status: 'error',
+          account: null,
+          driveAccess: null,
+          lastError: 'SHA-1 불일치 (DEVELOPER_ERROR 10)',
+          needsReauth: false,
+        };
+      }
+      return {
+        ok: false,
+        canceled: false,
+        returnFailed: true,
+        errorCode: 'APP_RETURN_FAILED',
+        platform: 'android-native',
+        clientConfigured: true,
+        status: 'error',
+        account: null,
+        driveAccess: null,
+        lastError: 'Google 인증 화면에서 앱으로 정상 복귀하지 못했어요.',
+        needsReauth: false,
+      };
+    },
+    verifyDriveAccess: async () => ({
+      ok: false,
+      returnFailed: true,
+      errorCode: 'APP_RETURN_FAILED',
+      platform: 'android-native',
+      clientConfigured: true,
+      status: 'error',
+      account: null,
+      driveAccess: null,
+      lastError: 'Drive 권한 승인 후 앱 복귀 실패',
+      needsReauth: true,
+    }),
+    disconnect: async () => ({
+      ok: true,
+      platform: 'android-native',
+      clientConfigured: true,
+      status: 'disconnected',
+      account: null,
+      driveAccess: null,
+      lastError: null,
+      needsReauth: false,
+    }),
+    cancelSignIn: async () => {
+      cancelCalled = true;
+      return { canceled: true };
+    },
+  });
+
+  const manager = new GoogleAuthManager({ driver });
+  await manager.initialize();
+
+  // 1. Cancellation -> notice, no error, returnFailed=false
+  mode = 'cancel';
+  assert.equal(await manager.signIn(), false);
+  assert.equal(manager.getState().lastError, null);
+  assert.equal(manager.getState().lastErrorCode, 'CANCELED');
+  assert.equal(manager.getState().returnFailed, false);
+  assert.match(manager.getState().lastNotice || '', /취소/);
+
+  // 2. Auth failure -> error, DEVELOPER_ERROR, returnFailed=false
+  mode = 'dev-error';
+  assert.equal(await manager.signIn(), false);
+  assert.equal(manager.getState().status, 'error');
+  assert.equal(manager.getState().lastErrorCode, 'DEVELOPER_ERROR');
+  assert.equal(manager.getState().returnFailed, false);
+
+  // 3. App-return failure -> error, APP_RETURN_FAILED, returnFailed=true
+  mode = 'return-fail';
+  assert.equal(await manager.signIn(), false);
+  assert.equal(manager.getState().status, 'error');
+  assert.equal(manager.getState().lastErrorCode, 'APP_RETURN_FAILED');
+  assert.equal(manager.getState().returnFailed, true);
+
+  // 4. cancelSignIn delegates to Android native plugin
+  await manager.cancelSignIn();
+  assert.equal(cancelCalled, true);
+});
+
+function createMemoryVaultBackingStore() {
+  const keys = new Map<string, EncryptedVaultKeyRecord>();
+  const tokens = new Map<string, EncryptedVaultTokenRecord>();
+  const store: VaultBackingStore = {
+    getKey: async (id) => keys.get(id) ?? null,
+    putKey: async (rec) => {
+      keys.set(rec.id, rec);
+    },
+    deleteKey: async (id) => {
+      keys.delete(id);
+    },
+    getToken: async (id) => tokens.get(id) ?? null,
+    putToken: async (rec) => {
+      tokens.set(rec.id, rec);
+    },
+    deleteToken: async (id) => {
+      tokens.delete(id);
+    },
+    clearAll: async () => {
+      keys.clear();
+      tokens.clear();
+    },
+  };
+  return { store, keys, tokens };
+}
+
+test('Encrypted IndexedDB token vault seals tokens with non-extractable AES-GCM-256 key, detects tampering, and expires cleanly', async () => {
+  const { store, keys, tokens } = createMemoryVaultBackingStore();
+  const vault = createGoogleAuthTokenVault({ backingStore: store });
+  assert.equal(vault.isSupported(), true);
+
+  const expiresAt = Date.now() + 45 * 60 * 1000;
+  const saved = await vault.saveToken({
+    platform: 'android-native',
+    accessToken: 'ya29.super-secret-android-token',
+    expiresAt,
+    account: { email: 'rabbit@gmail.com', displayName: 'Cyber Rabbit' },
+    driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+    savedAt: new Date().toISOString(),
+  });
+  assert.equal(saved, true);
+
+  // Verify CryptoKey is strictly non-extractable
+  const masterKeyRec = [...keys.values()][0];
+  assert.ok(masterKeyRec);
+  assert.equal(masterKeyRec.key.extractable, false);
+  await assert.rejects(() => globalThis.crypto.subtle.exportKey('raw', masterKeyRec.key));
+
+  // Verify persisted record contains ciphertext only (no plaintext token or email)
+  const storedCipherRec = tokens.get('google_auth_token:android-native')!;
+  assert.ok(storedCipherRec);
+  assert.equal(storedCipherRec.algorithm, 'AES-GCM');
+  assert.equal(storedCipherRec.iv.byteLength, 12);
+  const cipherAsText = Buffer.from(storedCipherRec.ciphertext).toString('utf8');
+  assert.equal(cipherAsText.includes('ya29.super-secret-android-token'), false);
+  assert.equal(cipherAsText.includes('rabbit@gmail.com'), false);
+
+  // Simulate app restart with a fresh vault instance backed by the same persisted store
+  const restartedVault = createGoogleAuthTokenVault({ backingStore: store });
+  const restored = await restartedVault.readToken('android-native');
+  assert.equal(restored.status, 'valid');
+  assert.equal(restored.payload?.accessToken, 'ya29.super-secret-android-token');
+  assert.equal(restored.payload?.account.email, 'rabbit@gmail.com');
+
+  // Reading past expiry strips token and deletes stale ciphertext automatically
+  const expiredRead = await restartedVault.readToken('android-native', expiresAt + 1000);
+  assert.equal(expiredRead.status, 'expired');
+  assert.equal(expiredRead.payload?.accessToken, '');
+  assert.equal(tokens.has('google_auth_token:android-native'), false);
+
+  // Save again and tamper 1 byte -> AES-GCM authentication tag must reject & auto-wipe
+  await restartedVault.saveToken({
+    platform: 'windows-electron',
+    accessToken: 'ya29.win-token',
+    expiresAt,
+    account: { email: 'win@gmail.com', displayName: 'Win Rabbit' },
+    driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+    savedAt: new Date().toISOString(),
+  });
+  const winCipherRec = tokens.get('google_auth_token:windows-electron')!;
+  winCipherRec.ciphertext[0] ^= 0xff;
+  const tampered = await restartedVault.readToken('windows-electron');
+  assert.equal(tampered.status, 'corrupted');
+  assert.equal(tampered.payload, null);
+  assert.equal(tokens.has('google_auth_token:windows-electron'), false);
+
+  // wipeAll clears both keys and tokens
+  await restartedVault.wipeAll();
+  assert.equal(keys.size, 0);
+  assert.equal(tokens.size, 0);
+});
+
+test('Windows Electron and Android drivers persist encrypted IndexedDB tokens, strip raw tokens from UI state, hydrate on restart, and wipe on disconnect', async () => {
+  const { store, keys, tokens } = createMemoryVaultBackingStore();
+  const vault = createGoogleAuthTokenVault({ backingStore: store });
+  const futureExp = Date.now() + 50 * 60 * 1000;
+
+  // --- Android native flow ---
+  let androidPlayServicesOffline = false;
+  let hydratedAndroidToken: { accessToken: string; expiresAt: number } | null = null;
+  let driveStatus = 200;
+
+  const mockFetch: typeof fetch = async (input: any) => {
+    const url = String(input);
+    if (driveStatus !== 200) {
+      return new Response(JSON.stringify({ error: { message: 'Invalid Credentials' } }), { status: driveStatus });
+    }
+    if (url.includes('/drive/v3/about')) {
+      return new Response(
+        JSON.stringify({ user: { emailAddress: 'droid@gmail.com', displayName: 'Droid Rabbit' } }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ files: [] }), { status: 200 });
+  };
+
+  const androidDriver = createAndroidGoogleAuthDriver(
+    {
+      signIn: async () => ({
+        ok: true,
+        platform: 'android-native',
+        clientConfigured: true,
+        status: 'connected',
+        account: { email: 'droid@gmail.com', displayName: 'Droid Rabbit' },
+        driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+        lastError: null,
+        needsReauth: false,
+        vaultToken: { accessToken: 'ya29.android-vault-token', expiresAt: futureExp },
+      }),
+      getStatus: async () =>
+        androidPlayServicesOffline
+          ? {
+              ok: true,
+              platform: 'android-native',
+              clientConfigured: true,
+              status: 'reauth-required',
+              account: { email: 'droid@gmail.com', displayName: 'Droid Rabbit' },
+              driveAccess: null,
+              lastError: 'Google Play 서비스를 확인할 수 없어 재인증이 필요해요.',
+              needsReauth: true,
+              errorCode: 'PLAY_SERVICES_UNAVAILABLE',
+            }
+          : {
+              ok: true,
+              platform: 'android-native',
+              clientConfigured: true,
+              status: 'connected',
+              account: { email: 'droid@gmail.com', displayName: 'Droid Rabbit' },
+              driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+              lastError: null,
+              needsReauth: false,
+              vaultToken: { accessToken: 'ya29.android-vault-token', expiresAt: futureExp },
+            },
+      verifyDriveAccess: async () => ({
+        ok: true,
+        platform: 'android-native',
+        clientConfigured: true,
+        status: 'connected',
+        account: { email: 'droid@gmail.com', displayName: 'Droid Rabbit' },
+        driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+        lastError: null,
+        needsReauth: false,
+        vaultToken: { accessToken: 'ya29.android-vault-token', expiresAt: futureExp },
+      }),
+      disconnect: async () => ({
+        ok: true,
+        platform: 'android-native',
+        clientConfigured: true,
+        status: 'disconnected',
+        account: null,
+        driveAccess: null,
+        lastError: null,
+        needsReauth: false,
+      }),
+      hydrateToken: async (tok) => {
+        hydratedAndroidToken = tok;
+        return { hydrated: true };
+      },
+    },
+    { vault, fetchFn: mockFetch }
+  );
+
+  // 1. Sign in seals token in encrypted vault and strips vaultToken from public UI snapshot
+  const signInRes = await androidDriver.signIn();
+  assert.equal(signInRes.ok, true);
+  assert.equal('vaultToken' in signInRes, false);
+  assert.equal(tokens.has('google_auth_token:android-native'), true);
+
+  // 2. Restart while Play Services is transiently unavailable -> restores from encrypted IndexedDB & hydrates native memory
+  androidPlayServicesOffline = true;
+  const restoredStatus = await androidDriver.getStatus({ verifyDrive: true });
+  assert.equal(restoredStatus.status, 'connected');
+  assert.equal(restoredStatus.account?.email, 'droid@gmail.com');
+  assert.equal(restoredStatus.driveAccess?.verified, true);
+  assert.equal(hydratedAndroidToken?.accessToken, 'ya29.android-vault-token');
+
+  // 3. If Drive API returns 401 on restored token -> wipes vault token and marks reauth-required
+  driveStatus = 401;
+  const expiredDriveCheck = await androidDriver.getStatus({ verifyDrive: true });
+  assert.equal(expiredDriveCheck.status, 'reauth-required');
+  assert.equal(expiredDriveCheck.needsReauth, true);
+  assert.equal(tokens.has('google_auth_token:android-native'), false);
+
+  // --- Windows Electron flow ---
+  driveStatus = 200;
+  let electronOffline = false;
+  const electronDriver = createElectronGoogleAuthDriver(
+    {
+      signIn: async () => ({
+        ok: true,
+        platform: 'windows-electron',
+        clientConfigured: true,
+        status: 'connected',
+        account: { email: 'win@gmail.com', displayName: 'Win Rabbit' },
+        driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+        lastError: null,
+        needsReauth: false,
+        vaultToken: { accessToken: 'ya29.win-vault-token', expiresAt: futureExp },
+      }),
+      getStatus: async () =>
+        electronOffline
+          ? {
+              platform: 'windows-electron',
+              clientConfigured: true,
+              status: 'reauth-required',
+              account: { email: 'win@gmail.com', displayName: 'Win Rabbit' },
+              driveAccess: null,
+              lastError: '네트워크 오류',
+              needsReauth: true,
+              errorCode: 'NETWORK_ERROR',
+            }
+          : {
+              platform: 'windows-electron',
+              clientConfigured: true,
+              status: 'connected',
+              account: { email: 'win@gmail.com', displayName: 'Win Rabbit' },
+              driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+              lastError: null,
+              needsReauth: false,
+              vaultToken: { accessToken: 'ya29.win-vault-token', expiresAt: futureExp },
+            },
+      verifyDriveAccess: async () => ({
+        ok: true,
+        platform: 'windows-electron',
+        clientConfigured: true,
+        status: 'connected',
+        account: { email: 'win@gmail.com', displayName: 'Win Rabbit' },
+        driveAccess: { verified: true, scopeSummary: 'drive.file (앱 전용 백업 파일 접근)' },
+        lastError: null,
+        needsReauth: false,
+        vaultToken: { accessToken: 'ya29.win-vault-token', expiresAt: futureExp },
+      }),
+      disconnect: async () => ({
+        ok: true,
+        platform: 'windows-electron',
+        clientConfigured: true,
+        status: 'disconnected',
+        account: null,
+        driveAccess: null,
+        lastError: null,
+        needsReauth: false,
+      }),
+      cancelSignIn: async () => ({ canceled: true }),
+    },
+    { vault, fetchFn: mockFetch }
+  );
+
+  const winSignIn = await electronDriver.signIn();
+  assert.equal(winSignIn.ok, true);
+  assert.equal('vaultToken' in winSignIn, false);
+  assert.equal(tokens.has('google_auth_token:windows-electron'), true);
+
+  electronOffline = true;
+  const winRestored = await electronDriver.getStatus({ verifyDrive: false });
+  assert.equal(winRestored.status, 'connected');
+  assert.equal(winRestored.account?.email, 'win@gmail.com');
+
+  // 4. Disconnect wipes encrypted IndexedDB vault (keys & tokens)
+  await electronDriver.disconnect();
+  assert.equal(keys.size, 0);
+  assert.equal(tokens.size, 0);
+});
+
+

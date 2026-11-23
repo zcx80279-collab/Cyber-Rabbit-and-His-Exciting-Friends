@@ -14,6 +14,14 @@ await cp(path.join(root, 'dist'), path.join(stage, 'dist'), { recursive: true })
 for (const file of ['main.cjs', 'preload.cjs', 'localBackup.cjs', 'googleAuth.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
+const desktopClientId = String(process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID || '').trim();
+if (desktopClientId && !desktopClientId.startsWith('MY_')) {
+  await writeFile(
+    path.join(stage, 'desktop/google-oauth-config.json'),
+    JSON.stringify({ desktopClientId }, null, 2) + '\n',
+    'utf8'
+  );
+}
 const icon = await sharp(path.join(root, 'public/assets/aistudio/icon_2cff82d2.png'))
   .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
   .png()

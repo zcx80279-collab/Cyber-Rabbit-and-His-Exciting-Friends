@@ -12,6 +12,11 @@ import {
   type UserCredential,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  getGoogleAuthTokenVault,
+  type GoogleAuthTokenVault,
+  type SecureVaultPlatform,
+} from './googleAuthTokenVault';
 
 export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -48,6 +53,16 @@ export interface GoogleDriveAccessInfo {
   error?: string;
 }
 
+export type GoogleAuthErrorCode =
+  | 'CANCELED'
+  | 'APP_RETURN_FAILED'
+  | 'DEVELOPER_ERROR'
+  | 'PLAY_SERVICES_UNAVAILABLE'
+  | 'NETWORK_ERROR'
+  | 'TOKEN_EXPIRED'
+  | 'CLIENT_SECRET_REQUIRED'
+  | 'AUTH_FAILED';
+
 export interface GoogleAuthSnapshot {
   platform: GoogleAuthPlatformKind;
   clientConfigured: boolean;
@@ -56,6 +71,8 @@ export interface GoogleAuthSnapshot {
   driveAccess: GoogleDriveAccessInfo | null;
   lastError: string | null;
   needsReauth: boolean;
+  errorCode?: GoogleAuthErrorCode;
+  returnFailed?: boolean;
   setupGuideHint?: string;
 }
 
@@ -74,11 +91,22 @@ export interface GoogleAuthPlatformDriver {
   subscribeExternalState?: (listener: (snapshot: GoogleAuthSnapshot) => void) => () => void;
 }
 
+export interface VaultTokenEnvelope {
+  accessToken: string;
+  expiresAt: number;
+}
+
+type RawNativeAuthPayload = GoogleAuthActionResult & {
+  vaultToken?: VaultTokenEnvelope;
+};
+
 interface CapacitorGoogleAuthPlugin {
-  getStatus(options?: { verifyDrive?: boolean }): Promise<GoogleAuthActionResult>;
-  signIn(): Promise<GoogleAuthActionResult>;
-  verifyDriveAccess(): Promise<GoogleAuthActionResult>;
-  disconnect(): Promise<GoogleAuthActionResult>;
+  getStatus(options?: { verifyDrive?: boolean }): Promise<RawNativeAuthPayload>;
+  signIn(): Promise<RawNativeAuthPayload>;
+  verifyDriveAccess(): Promise<RawNativeAuthPayload>;
+  disconnect(): Promise<RawNativeAuthPayload>;
+  cancelSignIn?(): Promise<{ canceled: boolean }>;
+  hydrateToken?(options: { accessToken: string; expiresAt: number }): Promise<{ hydrated: boolean }>;
 }
 
 const AndroidGoogleAuth = registerPlugin<CapacitorGoogleAuthPlugin>('GoogleAuth');
@@ -540,34 +568,213 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
   };
 }
 
+function stripVaultToken<T extends { vaultToken?: VaultTokenEnvelope }>(
+  raw: T
+): Omit<T, 'vaultToken'> {
+  const { vaultToken: _omit, ...publicPayload } = raw;
+  return publicPayload;
+}
+
+async function syncVaultFromNativeResponse(
+  vault: GoogleAuthTokenVault,
+  platform: SecureVaultPlatform,
+  raw: {
+    status: GoogleConnectionStatus;
+    account: GoogleAccountProfile | null;
+    driveAccess: GoogleDriveAccessInfo | null;
+    needsReauth: boolean;
+    vaultToken?: VaultTokenEnvelope;
+  }
+): Promise<void> {
+  if (
+    raw.status === 'connected' &&
+    !raw.needsReauth &&
+    raw.account?.email &&
+    raw.vaultToken?.accessToken &&
+    Number.isFinite(raw.vaultToken.expiresAt)
+  ) {
+    await vault.saveToken({
+      platform,
+      accessToken: raw.vaultToken.accessToken,
+      expiresAt: raw.vaultToken.expiresAt,
+      account: raw.account,
+      driveAccess: raw.driveAccess,
+      savedAt: new Date().toISOString(),
+    });
+  } else if (raw.status === 'disconnected') {
+    await vault.clearToken(platform);
+  }
+}
+
+async function tryRestoreFromEncryptedVault(options: {
+  vault: GoogleAuthTokenVault;
+  platform: SecureVaultPlatform;
+  verifyDrive: boolean;
+  fetchFn: typeof fetch;
+  onHydrateNative?: (token: VaultTokenEnvelope) => Promise<void>;
+}): Promise<GoogleAuthActionResult | null> {
+  const { vault, platform, verifyDrive, fetchFn, onHydrateNative } = options;
+  const cached = await vault.readToken(platform);
+  if (cached.status !== 'valid' || !cached.payload) {
+    return null;
+  }
+
+  const { accessToken, expiresAt, account, driveAccess } = cached.payload;
+  if (onHydrateNative) {
+    await onHydrateNative({ accessToken, expiresAt }).catch(() => {});
+  }
+
+  if (!verifyDrive) {
+    return {
+      ok: true,
+      platform,
+      clientConfigured: true,
+      status: 'connected',
+      account,
+      driveAccess,
+      lastError: null,
+      needsReauth: false,
+    };
+  }
+
+  const checked = await verifyGoogleDriveApiWithToken(accessToken, fetchFn);
+  if (!checked.ok) {
+    if (checked.tokenExpired) {
+      await vault.clearToken(platform);
+      return {
+        ok: false,
+        platform,
+        clientConfigured: true,
+        status: 'reauth-required',
+        account,
+        driveAccess: {
+          verified: false,
+          scopeSummary: GOOGLE_DRIVE_SCOPE_SUMMARY,
+          error: checked.error,
+        },
+        lastError: checked.error,
+        needsReauth: true,
+        errorCode: 'TOKEN_EXPIRED',
+      };
+    }
+    // Network error while offline: keep encrypted vault token intact and surface status clearly
+    return {
+      ok: false,
+      platform,
+      clientConfigured: true,
+      status: 'connected',
+      account,
+      driveAccess,
+      lastError: checked.error,
+      needsReauth: false,
+      errorCode: 'NETWORK_ERROR',
+    };
+  }
+
+  const mergedAccount: GoogleAccountProfile = {
+    email: account.email || checked.accountHint?.email || '',
+    displayName: account.displayName || checked.accountHint?.displayName || 'Google 사용자',
+    photoUrl: account.photoUrl || checked.accountHint?.photoUrl,
+  };
+  await vault.saveToken({
+    platform,
+    accessToken,
+    expiresAt,
+    account: mergedAccount,
+    driveAccess: checked.driveAccess,
+    savedAt: new Date().toISOString(),
+  });
+
+  return {
+    ok: true,
+    platform,
+    clientConfigured: true,
+    status: 'connected',
+    account: mergedAccount,
+    driveAccess: checked.driveAccess,
+    lastError: null,
+    needsReauth: false,
+  };
+}
+
+export interface NativeDriverVaultDeps {
+  vault?: GoogleAuthTokenVault;
+  fetchFn?: typeof fetch;
+}
+
 export function createElectronGoogleAuthDriver(
-  bridge: NonNullable<Window['cyberRabbitDesktop']>['googleAuth'] = window.cyberRabbitDesktop?.googleAuth
+  bridge: NonNullable<Window['cyberRabbitDesktop']>['googleAuth'] = window.cyberRabbitDesktop?.googleAuth,
+  deps: NativeDriverVaultDeps = {}
 ): GoogleAuthPlatformDriver {
   if (!bridge) {
     throw new Error('Windows 데스크톱 Google OAuth 브리지를 사용할 수 없어요.');
   }
+  const vault = deps.vault ?? getGoogleAuthTokenVault();
+  const fetchFn = deps.fetchFn ?? fetch;
+
   return {
     kind: 'windows-electron',
-    getStatus: (options) => bridge.getStatus(options),
+    getStatus: async (options) => {
+      const verifyDrive = Boolean(options?.verifyDrive);
+      try {
+        const raw = await bridge.getStatus(options);
+        if (raw.status === 'connected' && !raw.needsReauth) {
+          await syncVaultFromNativeResponse(vault, 'windows-electron', raw);
+          return stripVaultToken(raw);
+        }
+        if (raw.status === 'disconnected' || raw.status === 'not-configured') {
+          await vault.clearToken('windows-electron');
+          return stripVaultToken(raw);
+        }
+        // Transient native error or offline startup -> fall back to encrypted IndexedDB vault if valid & unexpired
+        const restored = await tryRestoreFromEncryptedVault({
+          vault,
+          platform: 'windows-electron',
+          verifyDrive,
+          fetchFn,
+        });
+        if (restored) {
+          return restored;
+        }
+        return stripVaultToken(raw);
+      } catch (err: any) {
+        const restored = await tryRestoreFromEncryptedVault({
+          vault,
+          platform: 'windows-electron',
+          verifyDrive,
+          fetchFn,
+        });
+        if (restored) {
+          return restored;
+        }
+        throw err;
+      }
+    },
     signIn: async () => {
-      const res = await bridge.signIn();
+      const raw = await bridge.signIn();
+      await syncVaultFromNativeResponse(vault, 'windows-electron', raw);
+      const clean = stripVaultToken(raw);
       return {
-        ok: Boolean(res.ok ?? (res.status === 'connected')),
-        ...res,
+        ok: Boolean(clean.ok ?? (clean.status === 'connected')),
+        ...clean,
       };
     },
     verifyDriveAccess: async () => {
-      const res = await bridge.verifyDriveAccess();
+      const raw = await bridge.verifyDriveAccess();
+      await syncVaultFromNativeResponse(vault, 'windows-electron', raw);
+      const clean = stripVaultToken(raw);
       return {
-        ok: Boolean(res.ok ?? (res.status === 'connected' && res.driveAccess?.verified)),
-        ...res,
+        ok: Boolean(clean.ok ?? (clean.status === 'connected' && clean.driveAccess?.verified)),
+        ...clean,
       };
     },
     disconnect: async () => {
-      const res = await bridge.disconnect();
+      await vault.wipeAll();
+      const raw = await bridge.disconnect();
+      const clean = stripVaultToken(raw);
       return {
-        ok: Boolean(res.ok ?? true),
-        ...res,
+        ok: Boolean(clean.ok ?? true),
+        ...clean,
       };
     },
     cancelPendingSignIn: async () => {
@@ -577,14 +784,79 @@ export function createElectronGoogleAuthDriver(
 }
 
 export function createAndroidGoogleAuthDriver(
-  plugin: CapacitorGoogleAuthPlugin = AndroidGoogleAuth
+  plugin: CapacitorGoogleAuthPlugin = AndroidGoogleAuth,
+  deps: NativeDriverVaultDeps = {}
 ): GoogleAuthPlatformDriver {
+  const vault = deps.vault ?? getGoogleAuthTokenVault();
+  const fetchFn = deps.fetchFn ?? fetch;
+
+  const hydrateNative = async (token: VaultTokenEnvelope) => {
+    if (typeof plugin.hydrateToken === 'function') {
+      await plugin.hydrateToken(token).catch(() => {});
+    }
+  };
+
   return {
     kind: 'android-native',
-    getStatus: (options) => plugin.getStatus(options),
-    signIn: () => plugin.signIn(),
-    verifyDriveAccess: () => plugin.verifyDriveAccess(),
-    disconnect: () => plugin.disconnect(),
+    getStatus: async (options) => {
+      const verifyDrive = Boolean(options?.verifyDrive);
+      try {
+        const raw = await plugin.getStatus(options);
+        if (raw.status === 'connected' && !raw.needsReauth) {
+          await syncVaultFromNativeResponse(vault, 'android-native', raw);
+          return stripVaultToken(raw);
+        }
+        if (raw.status === 'disconnected' || raw.status === 'not-configured') {
+          await vault.clearToken('android-native');
+          return stripVaultToken(raw);
+        }
+        // On Android restart when Play Services is transiently unavailable or slow, restore valid
+        // unexpired encrypted token from CyberRabbitSecureAuthDB and re-hydrate native memory.
+        const restored = await tryRestoreFromEncryptedVault({
+          vault,
+          platform: 'android-native',
+          verifyDrive,
+          fetchFn,
+          onHydrateNative: hydrateNative,
+        });
+        if (restored) {
+          return restored;
+        }
+        return stripVaultToken(raw);
+      } catch (err: any) {
+        const restored = await tryRestoreFromEncryptedVault({
+          vault,
+          platform: 'android-native',
+          verifyDrive,
+          fetchFn,
+          onHydrateNative: hydrateNative,
+        });
+        if (restored) {
+          return restored;
+        }
+        throw err;
+      }
+    },
+    signIn: async () => {
+      const raw = await plugin.signIn();
+      await syncVaultFromNativeResponse(vault, 'android-native', raw);
+      return stripVaultToken(raw);
+    },
+    verifyDriveAccess: async () => {
+      const raw = await plugin.verifyDriveAccess();
+      await syncVaultFromNativeResponse(vault, 'android-native', raw);
+      return stripVaultToken(raw);
+    },
+    disconnect: async () => {
+      await vault.wipeAll();
+      const raw = await plugin.disconnect();
+      return stripVaultToken(raw);
+    },
+    cancelPendingSignIn: async () => {
+      if (typeof plugin.cancelSignIn === 'function') {
+        await plugin.cancelSignIn().catch(() => {});
+      }
+    },
   };
 }
 
@@ -604,6 +876,6 @@ export function detectGoogleAuthDriver(): GoogleAuthPlatformDriver {
 
 export function getGoogleAuthPlatformLabel(kind: GoogleAuthPlatformKind): string {
   if (kind === 'windows-electron') return 'Windows (시스템 브라우저 OAuth + PKCE)';
-  if (kind === 'android-native') return 'Android (Google Play 네이티브 인증)';
+  if (kind === 'android-native') return 'Android (Credential Manager · Play 네이티브 인증)';
   return '웹 미리보기 (Firebase Google OAuth)';
 }

@@ -1,11 +1,15 @@
 package com.cyberrabbit.os;
 
+import android.accounts.Account;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentSender;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -13,6 +17,20 @@ import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.ClearCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.GetCredentialUnsupportedException;
+import androidx.credentials.exceptions.NoCredentialException;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -26,6 +44,9 @@ import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -36,6 +57,7 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -52,8 +74,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Native Android Google OAuth & Drive access verification plugin using
- * Google Play Services Identity AuthorizationClient + AndroidKeyStore encryption.
+ * Native Android Google Sign-In & Drive access verification plugin.
+ *
+ * Uses official Android Jetpack Credential Manager (GetSignInWithGoogleOption)
+ * for mobile-game-style native bottom-sheet account selection, followed by
+ * Google Play Services Identity AuthorizationClient (bound to the selected account)
+ * for Drive API scope (drive.file) access. Never embeds Google login in a WebView,
+ * automatically returns directly to MainActivity, and persists encrypted account
+ * state with AndroidKeyStore (AES/GCM/NoPadding).
  */
 @CapacitorPlugin(name = "GoogleAuth")
 public class GoogleAuthPlugin extends Plugin {
@@ -63,6 +91,8 @@ public class GoogleAuthPlugin extends Plugin {
     private static final String KEYSTORE_ALIAS = "cyberrabbit_google_auth_aes_key";
     private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
     private static final String AES_MODE = "AES/GCM/NoPadding";
+    private static final String GOOGLE_ACCOUNT_TYPE = "com.google";
+
     private static final String SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
     private static final String SCOPE_EMAIL = "https://www.googleapis.com/auth/userinfo.email";
     private static final String SCOPE_PROFILE = "https://www.googleapis.com/auth/userinfo.profile";
@@ -75,12 +105,26 @@ public class GoogleAuthPlugin extends Plugin {
     private static final String USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
     private static final String REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 
+    private static final long RETURN_WATCHDOG_DELAY_MS = 1800L;
+    private static final long MIN_RESOLUTION_ELAPSED_MS = 250L;
+
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final SecureRandom secureRandom = new SecureRandom();
     private final Object pendingLock = new Object();
 
     private ActivityResultLauncher<IntentSenderRequest> authLauncher;
     private PluginCall pendingAuthCall = null;
+    private JSONObject pendingAccountHint = null;
+    private CancellationSignal activeCancellationSignal = null;
+    private boolean waitingForActivityResult = false;
+    private long resolutionLaunchedAtMs = 0L;
+    private Runnable resumeWatchdogRunnable = null;
+
+    private static final long ACCESS_TOKEN_DEFAULT_TTL_MS = 55L * 60L * 1000L;
+
     private volatile String cachedAccessToken = null;
+    private volatile long cachedTokenExpiresAtMs = 0L;
 
     @Override
     public void load() {
@@ -94,17 +138,89 @@ public class GoogleAuthPlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        synchronized (pendingLock) {
+            if (
+                pendingAuthCall != null
+                    && waitingForActivityResult
+                    && (System.currentTimeMillis() - resolutionLaunchedAtMs) >= MIN_RESOLUTION_ELAPSED_MS
+            ) {
+                cancelResumeWatchdogLocked();
+                resumeWatchdogRunnable = () -> {
+                    PluginCall stalledCall;
+                    synchronized (pendingLock) {
+                        if (!waitingForActivityResult || pendingAuthCall == null) {
+                            return;
+                        }
+                        stalledCall = pendingAuthCall;
+                        clearPendingStateLocked();
+                    }
+                    resolveReturnFailure(
+                        stalledCall,
+                        "Google 인증 화면에서 앱으로 정상 복귀하지 못했어요. 다시 로그인 버튼을 눌러 시도해 주세요."
+                    );
+                };
+                mainHandler.postDelayed(resumeWatchdogRunnable, RETURN_WATCHDOG_DELAY_MS);
+            }
+        }
+    }
+
+    @Override
     protected void handleOnDestroy() {
         cachedAccessToken = null;
         synchronized (pendingLock) {
-            pendingAuthCall = null;
+            clearPendingStateLocked();
         }
         ioExecutor.shutdownNow();
         super.handleOnDestroy();
     }
 
+    private void cancelResumeWatchdogLocked() {
+        if (resumeWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(resumeWatchdogRunnable);
+            resumeWatchdogRunnable = null;
+        }
+    }
+
+    private void clearPendingStateLocked() {
+        cancelResumeWatchdogLocked();
+        if (activeCancellationSignal != null) {
+            try {
+                activeCancellationSignal.cancel();
+            } catch (Exception ignored) {}
+            activeCancellationSignal = null;
+        }
+        pendingAuthCall = null;
+        pendingAccountHint = null;
+        waitingForActivityResult = false;
+        resolutionLaunchedAtMs = 0L;
+    }
+
     private SharedPreferences getPrefs() {
         return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private String readConfiguredWebClientId() {
+        Context ctx = getContext();
+        if (ctx == null) return "";
+        int resId = ctx.getResources().getIdentifier(
+            "cyberrabbit_google_web_client_id",
+            "string",
+            ctx.getPackageName()
+        );
+        if (resId == 0) return "";
+        String value = ctx.getString(resId);
+        if (value == null) return "";
+        value = value.trim();
+        if (value.isEmpty() || value.startsWith("MY_")) return "";
+        return value;
+    }
+
+    private String generateNonce() {
+        byte[] bytes = new byte[24];
+        secureRandom.nextBytes(bytes);
+        return Base64.encodeToString(bytes, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
     }
 
     private SecretKey getOrCreateSecretKey() throws Exception {
@@ -190,10 +306,13 @@ public class GoogleAuthPlugin extends Plugin {
         );
     }
 
-    private AuthorizationRequest buildAuthorizationRequest() {
-        return AuthorizationRequest.builder()
-            .setRequestedScopes(requestedScopes())
-            .build();
+    private AuthorizationRequest buildAuthorizationRequest(String accountEmail) {
+        AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
+            .setRequestedScopes(requestedScopes());
+        if (accountEmail != null && !accountEmail.trim().isEmpty()) {
+            builder.setAccount(new Account(accountEmail.trim(), GOOGLE_ACCOUNT_TYPE));
+        }
+        return builder.build();
     }
 
     private boolean isPlayServicesAvailable() {
@@ -205,6 +324,8 @@ public class GoogleAuthPlugin extends Plugin {
     private JSObject buildSnapshot(
         boolean ok,
         boolean canceled,
+        boolean returnFailed,
+        String errorCode,
         String status,
         JSONObject accountJson,
         JSONObject driveAccessJson,
@@ -214,6 +335,8 @@ public class GoogleAuthPlugin extends Plugin {
         JSObject out = new JSObject();
         out.put("ok", ok);
         if (canceled) out.put("canceled", true);
+        if (returnFailed) out.put("returnFailed", true);
+        if (errorCode != null && !errorCode.isEmpty()) out.put("errorCode", errorCode);
         out.put("platform", "android-native");
         out.put("clientConfigured", true);
         out.put("status", status);
@@ -250,7 +373,76 @@ public class GoogleAuthPlugin extends Plugin {
             out.put("driveAccess", JSONObject.NULL);
         }
 
+        if ("connected".equals(status) && !needsReauth) {
+            String token = cachedAccessToken;
+            long expiresAt = cachedTokenExpiresAtMs;
+            if (token != null && !token.isEmpty() && expiresAt > System.currentTimeMillis() + 60_000L) {
+                JSObject vaultToken = new JSObject();
+                vaultToken.put("accessToken", token);
+                vaultToken.put("expiresAt", expiresAt);
+                out.put("vaultToken", vaultToken);
+            }
+        }
+
         return out;
+    }
+
+    private void resolveOnMain(PluginCall call, JSObject payload) {
+        if (call == null) return;
+        mainHandler.post(() -> call.resolve(payload));
+    }
+
+    private void resolveCanceled(PluginCall call, String message) {
+        JSONObject prev = readEncryptedState();
+        JSONObject prevAccount = prev != null ? prev.optJSONObject("account") : null;
+        JSONObject prevDrive = prev != null ? prev.optJSONObject("driveAccess") : null;
+        String prevStatus = prevAccount != null ? "reauth-required" : "disconnected";
+        resolveOnMain(
+            call,
+            buildSnapshot(
+                false,
+                true,
+                false,
+                "CANCELED",
+                prevStatus,
+                prevAccount,
+                prevDrive,
+                message != null ? message : "Google 로그인이 취소되었어요.",
+                prevAccount != null
+            )
+        );
+    }
+
+    private void resolveReturnFailure(PluginCall call, String message) {
+        JSONObject prev = readEncryptedState();
+        JSONObject prevAccount = prev != null ? prev.optJSONObject("account") : null;
+        JSONObject prevDrive = prev != null ? prev.optJSONObject("driveAccess") : null;
+        String prevStatus = prevAccount != null ? "reauth-required" : "error";
+        resolveOnMain(
+            call,
+            buildSnapshot(
+                false,
+                false,
+                true,
+                "APP_RETURN_FAILED",
+                prevStatus,
+                prevAccount,
+                prevDrive,
+                message,
+                prevAccount != null
+            )
+        );
+    }
+
+    private String mapApiExceptionCode(ApiException ex) {
+        int code = ex.getStatusCode();
+        if (code == CommonStatusCodes.CANCELED || code == 12501) return "CANCELED";
+        if (code == CommonStatusCodes.DEVELOPER_ERROR) return "DEVELOPER_ERROR";
+        if (code == CommonStatusCodes.NETWORK_ERROR) return "NETWORK_ERROR";
+        if (code == CommonStatusCodes.SIGN_IN_REQUIRED || code == CommonStatusCodes.RESOLUTION_REQUIRED) {
+            return "TOKEN_EXPIRED";
+        }
+        return "AUTH_FAILED";
     }
 
     private String mapApiExceptionMessage(ApiException ex) {
@@ -259,7 +451,7 @@ public class GoogleAuthPlugin extends Plugin {
             return "Google 로그인이 취소되었어요.";
         }
         if (code == CommonStatusCodes.DEVELOPER_ERROR) {
-            return "Google Cloud Console에 Android 패키지(com.cyberrabbit.os)와 앱 서명 인증서 SHA-1이 등록되지 않았어요. (DEVELOPER_ERROR 10)";
+            return "Google Cloud Console에 Android 패키지(com.cyberrabbit.os)와 앱 서명 인증서 SHA-1이 일치하도록 등록되어 있는지 확인해 주세요. (DEVELOPER_ERROR 10)";
         }
         if (code == CommonStatusCodes.NETWORK_ERROR) {
             return "네트워크 연결 오류로 Google 인증을 완료하지 못했어요.";
@@ -343,25 +535,37 @@ public class GoogleAuthPlugin extends Plugin {
         return !msg.isEmpty() ? msg : "Google Drive API 확인 오류 (HTTP " + res.status + ")";
     }
 
-    private void verifyAndCompleteWithToken(PluginCall call, String accessToken) {
+    private void verifyAndCompleteWithToken(PluginCall call, String accessToken, JSONObject accountHint) {
         cachedAccessToken = accessToken;
+        if (cachedTokenExpiresAtMs <= System.currentTimeMillis() + 60_000L) {
+            cachedTokenExpiresAtMs = System.currentTimeMillis() + ACCESS_TOKEN_DEFAULT_TTL_MS;
+        }
         ioExecutor.execute(() -> {
             try {
                 HttpResult aboutRes = httpGetJson(DRIVE_ABOUT_URL, accessToken);
                 if (aboutRes.status < 200 || aboutRes.status >= 300 || aboutRes.json == null) {
                     boolean tokenExpired = aboutRes.status == 401 || aboutRes.status == 403;
-                    if (aboutRes.status == 401) cachedAccessToken = null;
+                    if (aboutRes.status == 401) {
+                        cachedAccessToken = null;
+                        cachedTokenExpiresAtMs = 0L;
+                    }
                     String msg = parseDriveHttpError(aboutRes);
+                    String errCode = aboutRes.status == 0 ? "NETWORK_ERROR" : (tokenExpired ? "TOKEN_EXPIRED" : "AUTH_FAILED");
                     JSONObject prev = readEncryptedState();
-                    JSONObject prevAccount = prev != null ? prev.optJSONObject("account") : null;
+                    JSONObject prevAccount = accountHint != null
+                        ? accountHint
+                        : (prev != null ? prev.optJSONObject("account") : null);
                     JSONObject driveErr = new JSONObject();
                     driveErr.put("verified", false);
                     driveErr.put("scopeSummary", SCOPE_SUMMARY);
                     driveErr.put("error", msg);
-                    call.resolve(
+                    resolveOnMain(
+                        call,
                         buildSnapshot(
                             false,
                             false,
+                            false,
+                            errCode,
                             tokenExpired && prevAccount != null ? "reauth-required" : "error",
                             prevAccount,
                             driveErr,
@@ -376,16 +580,22 @@ public class GoogleAuthPlugin extends Plugin {
                 if (filesRes.status < 200 || filesRes.status >= 300) {
                     boolean tokenExpired = filesRes.status == 401 || filesRes.status == 403;
                     String msg = parseDriveHttpError(filesRes);
+                    String errCode = filesRes.status == 0 ? "NETWORK_ERROR" : (tokenExpired ? "TOKEN_EXPIRED" : "AUTH_FAILED");
                     JSONObject prev = readEncryptedState();
-                    JSONObject prevAccount = prev != null ? prev.optJSONObject("account") : null;
+                    JSONObject prevAccount = accountHint != null
+                        ? accountHint
+                        : (prev != null ? prev.optJSONObject("account") : null);
                     JSONObject driveErr = new JSONObject();
                     driveErr.put("verified", false);
                     driveErr.put("scopeSummary", SCOPE_SUMMARY);
                     driveErr.put("error", msg);
-                    call.resolve(
+                    resolveOnMain(
+                        call,
                         buildSnapshot(
                             false,
                             false,
+                            false,
+                            errCode,
                             tokenExpired && prevAccount != null ? "reauth-required" : "error",
                             prevAccount,
                             driveErr,
@@ -404,15 +614,18 @@ public class GoogleAuthPlugin extends Plugin {
                 String email = "";
                 if (userInfo != null) email = userInfo.optString("email", "");
                 if (email.isEmpty() && driveUser != null) email = driveUser.optString("emailAddress", "");
+                if (email.isEmpty() && accountHint != null) email = accountHint.optString("email", "");
 
                 String displayName = "";
                 if (userInfo != null) displayName = userInfo.optString("name", "");
                 if (displayName.isEmpty() && driveUser != null) displayName = driveUser.optString("displayName", "");
+                if (displayName.isEmpty() && accountHint != null) displayName = accountHint.optString("displayName", "");
                 if (displayName.isEmpty()) displayName = email.contains("@") ? email.split("@")[0] : "Google 사용자";
 
                 String photoUrl = "";
                 if (userInfo != null) photoUrl = userInfo.optString("picture", "");
                 if (photoUrl.isEmpty() && driveUser != null) photoUrl = driveUser.optString("photoLink", "");
+                if (photoUrl.isEmpty() && accountHint != null) photoUrl = accountHint.optString("photoUrl", "");
 
                 JSONObject accountJson = new JSONObject();
                 accountJson.put("email", email);
@@ -440,14 +653,18 @@ public class GoogleAuthPlugin extends Plugin {
                 persisted.put("driveAccess", driveJson);
                 saveEncryptedState(persisted);
 
-                call.resolve(
-                    buildSnapshot(true, false, "connected", accountJson, driveJson, null, false)
+                resolveOnMain(
+                    call,
+                    buildSnapshot(true, false, false, null, "connected", accountJson, driveJson, null, false)
                 );
             } catch (Exception e) {
-                call.resolve(
+                resolveOnMain(
+                    call,
                     buildSnapshot(
                         false,
                         false,
+                        false,
+                        "AUTH_FAILED",
                         "error",
                         null,
                         null,
@@ -461,35 +678,24 @@ public class GoogleAuthPlugin extends Plugin {
 
     private void handleAuthResolutionResult(ActivityResult result) {
         PluginCall call;
+        JSONObject accountHint;
         synchronized (pendingLock) {
             call = pendingAuthCall;
-            pendingAuthCall = null;
+            accountHint = pendingAccountHint;
+            clearPendingStateLocked();
         }
         if (call == null) return;
 
         if (result.getResultCode() == Activity.RESULT_CANCELED) {
-            JSONObject prev = readEncryptedState();
-            JSONObject prevAccount = prev != null ? prev.optJSONObject("account") : null;
-            JSONObject prevDrive = prev != null ? prev.optJSONObject("driveAccess") : null;
-            String prevStatus = prevAccount != null ? "reauth-required" : "disconnected";
-            call.resolve(
-                buildSnapshot(
-                    false,
-                    true,
-                    prevStatus,
-                    prevAccount,
-                    prevDrive,
-                    "Google 로그인이 취소되었어요.",
-                    prevAccount != null
-                )
-            );
+            resolveCanceled(call, "Google 로그인이 취소되었어요.");
             return;
         }
 
         Intent data = result.getData();
         if (data == null || getActivity() == null) {
-            call.resolve(
-                buildSnapshot(false, false, "error", null, null, "Google 인증 응답 데이터를 받지 못했어요.", false)
+            resolveReturnFailure(
+                call,
+                "Google 인증 완료 후 앱으로 응답 데이터가 전달되지 않았어요. 다시 시도해 주세요."
             );
             return;
         }
@@ -499,33 +705,44 @@ public class GoogleAuthPlugin extends Plugin {
                 .getAuthorizationResultFromIntent(data);
             String accessToken = authResult.getAccessToken();
             if (accessToken == null || accessToken.isEmpty()) {
-                call.resolve(
-                    buildSnapshot(false, false, "error", null, null, "Google 액세스 토큰을 발급받지 못했어요.", false)
+                resolveOnMain(
+                    call,
+                    buildSnapshot(
+                        false,
+                        false,
+                        false,
+                        "AUTH_FAILED",
+                        "error",
+                        accountHint,
+                        null,
+                        "Google 액세스 토큰을 발급받지 못했어요.",
+                        false
+                    )
                 );
                 return;
             }
-            verifyAndCompleteWithToken(call, accessToken);
+            verifyAndCompleteWithToken(call, accessToken, accountHint);
         } catch (ApiException ex) {
-            boolean canceled = ex.getStatusCode() == CommonStatusCodes.CANCELED || ex.getStatusCode() == 12501;
+            String errCode = mapApiExceptionCode(ex);
             String msg = mapApiExceptionMessage(ex);
-            call.resolve(
-                buildSnapshot(
-                    false,
-                    canceled,
-                    canceled ? "disconnected" : "error",
-                    null,
-                    null,
-                    msg,
-                    false
-                )
+            if ("CANCELED".equals(errCode)) {
+                resolveCanceled(call, msg);
+                return;
+            }
+            resolveOnMain(
+                call,
+                buildSnapshot(false, false, false, errCode, "error", accountHint, null, msg, false)
             );
         } catch (Exception ex) {
-            call.resolve(
+            resolveOnMain(
+                call,
                 buildSnapshot(
                     false,
                     false,
+                    false,
+                    "AUTH_FAILED",
                     "error",
-                    null,
+                    accountHint,
                     null,
                     ex.getMessage() != null ? ex.getMessage() : "Google 인증 결과를 처리하지 못했어요.",
                     false
@@ -534,64 +751,83 @@ public class GoogleAuthPlugin extends Plugin {
         }
     }
 
-    private void startInteractiveAuthorization(PluginCall call) {
-        if (!isPlayServicesAvailable()) {
-            call.resolve(
+    private void launchDriveAuthorizationStep(PluginCall call, String accountEmail, JSONObject accountHint) {
+        Activity activity = getActivity();
+        if (activity == null || authLauncher == null) {
+            synchronized (pendingLock) {
+                clearPendingStateLocked();
+            }
+            resolveOnMain(
+                call,
                 buildSnapshot(
                     false,
                     false,
+                    false,
+                    "AUTH_FAILED",
                     "error",
+                    accountHint,
                     null,
-                    null,
-                    "이 기기에서 Google Play 서비스를 사용할 수 없거나 최신 버전으로 업데이트가 필요해요.",
+                    "Android 인증 런처를 초기화하지 못했어요.",
                     false
                 )
             );
             return;
         }
-        if (getActivity() == null || authLauncher == null) {
-            call.resolve(
-                buildSnapshot(false, false, "error", null, null, "Android 인증 런처를 초기화하지 못했어요.", false)
-            );
-            return;
-        }
+
         synchronized (pendingLock) {
-            if (pendingAuthCall != null) {
-                call.resolve(
-                    buildSnapshot(false, true, "disconnected", null, null, "이미 Google 로그인을 진행 중이에요.", false)
-                );
+            if (pendingAuthCall != call) {
+                // Canceled before Drive step began
                 return;
             }
-            pendingAuthCall = call;
+            pendingAccountHint = accountHint;
         }
 
-        Identity.getAuthorizationClient(getActivity())
-            .authorize(buildAuthorizationRequest())
+        Identity.getAuthorizationClient(activity)
+            .authorize(buildAuthorizationRequest(accountEmail))
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
                     PendingIntent pendingIntent = authResult.getPendingIntent();
                     if (pendingIntent == null) {
                         synchronized (pendingLock) {
-                            pendingAuthCall = null;
+                            clearPendingStateLocked();
                         }
-                        call.resolve(
-                            buildSnapshot(false, false, "error", null, null, "Google 인증 화면을 열지 못했어요.", false)
+                        resolveOnMain(
+                            call,
+                            buildSnapshot(
+                                false,
+                                false,
+                                false,
+                                "AUTH_FAILED",
+                                "error",
+                                accountHint,
+                                null,
+                                "Google 권한 승인 화면을 열지 못했어요.",
+                                false
+                            )
                         );
                         return;
                     }
                     try {
+                        synchronized (pendingLock) {
+                            if (pendingAuthCall != call) return;
+                            waitingForActivityResult = true;
+                            resolutionLaunchedAtMs = System.currentTimeMillis();
+                        }
                         IntentSenderRequest req = new IntentSenderRequest.Builder(pendingIntent.getIntentSender()).build();
                         authLauncher.launch(req);
                     } catch (Exception e) {
                         synchronized (pendingLock) {
-                            pendingAuthCall = null;
+                            clearPendingStateLocked();
                         }
-                        call.resolve(
+                        resolveOnMain(
+                            call,
                             buildSnapshot(
                                 false,
                                 false,
+                                false,
+                                "AUTH_FAILED",
                                 "error",
-                                null,
+                                accountHint,
                                 null,
                                 "Google 인증 화면을 시작하지 못했어요: " + e.getMessage(),
                                 false
@@ -602,58 +838,268 @@ public class GoogleAuthPlugin extends Plugin {
                 }
 
                 synchronized (pendingLock) {
-                    pendingAuthCall = null;
+                    if (pendingAuthCall != call) return;
+                    clearPendingStateLocked();
                 }
                 String accessToken = authResult.getAccessToken();
                 if (accessToken == null || accessToken.isEmpty()) {
-                    call.resolve(
-                        buildSnapshot(false, false, "error", null, null, "Google 액세스 토큰을 받지 못했어요.", false)
+                    resolveOnMain(
+                        call,
+                        buildSnapshot(
+                            false,
+                            false,
+                            false,
+                            "AUTH_FAILED",
+                            "error",
+                            accountHint,
+                            null,
+                            "Google 액세스 토큰을 받지 못했어요.",
+                            false
+                        )
                     );
                     return;
                 }
-                verifyAndCompleteWithToken(call, accessToken);
+                verifyAndCompleteWithToken(call, accessToken, accountHint);
             })
             .addOnFailureListener(err -> {
                 synchronized (pendingLock) {
-                    pendingAuthCall = null;
+                    if (pendingAuthCall != call) return;
+                    clearPendingStateLocked();
                 }
-                String msg = err instanceof ApiException
-                    ? mapApiExceptionMessage((ApiException) err)
-                    : (err.getMessage() != null ? err.getMessage() : "Google 로그인에 실패했어요.");
-                boolean canceled = err instanceof ApiException
-                    && (((ApiException) err).getStatusCode() == CommonStatusCodes.CANCELED
-                    || ((ApiException) err).getStatusCode() == 12501);
-                call.resolve(
+                if (err instanceof ApiException) {
+                    ApiException apiEx = (ApiException) err;
+                    String errCode = mapApiExceptionCode(apiEx);
+                    String msg = mapApiExceptionMessage(apiEx);
+                    if ("CANCELED".equals(errCode)) {
+                        resolveCanceled(call, msg);
+                        return;
+                    }
+                    resolveOnMain(
+                        call,
+                        buildSnapshot(false, false, false, errCode, "error", accountHint, null, msg, false)
+                    );
+                    return;
+                }
+                resolveOnMain(
+                    call,
                     buildSnapshot(
                         false,
-                        canceled,
-                        canceled ? "disconnected" : "error",
+                        false,
+                        false,
+                        "AUTH_FAILED",
+                        "error",
+                        accountHint,
                         null,
-                        null,
-                        msg,
+                        err.getMessage() != null ? err.getMessage() : "Google 로그인에 실패했어요.",
                         false
                     )
                 );
             });
     }
 
+    private void startInteractiveSignIn(PluginCall call, boolean preferCredentialManager, String preferredEmail) {
+        if (!isPlayServicesAvailable()) {
+            resolveOnMain(
+                call,
+                buildSnapshot(
+                    false,
+                    false,
+                    false,
+                    "PLAY_SERVICES_UNAVAILABLE",
+                    "error",
+                    null,
+                    null,
+                    "이 기기에서 Google Play 서비스를 사용할 수 없거나 최신 버전으로 업데이트가 필요해요.",
+                    false
+                )
+            );
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null || authLauncher == null) {
+            resolveOnMain(
+                call,
+                buildSnapshot(
+                    false,
+                    false,
+                    false,
+                    "AUTH_FAILED",
+                    "error",
+                    null,
+                    null,
+                    "Android 인증 런처를 초기화하지 못했어요.",
+                    false
+                )
+            );
+            return;
+        }
+
+        synchronized (pendingLock) {
+            if (pendingAuthCall != null) {
+                resolveOnMain(
+                    call,
+                    buildSnapshot(
+                        false,
+                        true,
+                        false,
+                        "CANCELED",
+                        "connecting",
+                        null,
+                        null,
+                        "이미 Google 로그인을 진행 중이에요.",
+                        false
+                    )
+                );
+                return;
+            }
+            pendingAuthCall = call;
+            pendingAccountHint = null;
+            waitingForActivityResult = false;
+            resolutionLaunchedAtMs = 0L;
+        }
+
+        String webClientId = readConfiguredWebClientId();
+        if (!preferCredentialManager || webClientId.isEmpty()) {
+            launchDriveAuthorizationStep(call, preferredEmail, null);
+            return;
+        }
+
+        try {
+            GetSignInWithGoogleOption signInOption = new GetSignInWithGoogleOption.Builder(webClientId)
+                .setNonce(generateNonce())
+                .build();
+
+            GetCredentialRequest credentialRequest = new GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build();
+
+            CancellationSignal signal = new CancellationSignal();
+            synchronized (pendingLock) {
+                if (pendingAuthCall != call) return;
+                activeCancellationSignal = signal;
+            }
+
+            CredentialManager credentialManager = CredentialManager.create(activity);
+            credentialManager.getCredentialAsync(
+                activity,
+                credentialRequest,
+                signal,
+                ContextCompat.getMainExecutor(activity),
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override
+                    public void onResult(@NonNull GetCredentialResponse response) {
+                        synchronized (pendingLock) {
+                            if (pendingAuthCall != call) return;
+                            activeCancellationSignal = null;
+                        }
+                        Credential credential = response.getCredential();
+                        if (
+                            credential instanceof CustomCredential
+                                && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())
+                        ) {
+                            try {
+                                GoogleIdTokenCredential idCred = GoogleIdTokenCredential.createFrom(credential.getData());
+                                String email = idCred.getId() != null ? idCred.getId().trim() : "";
+                                String displayName = idCred.getDisplayName() != null ? idCred.getDisplayName().trim() : "";
+                                Uri picUri = idCred.getProfilePictureUri();
+                                String photoUrl = picUri != null ? picUri.toString() : "";
+
+                                JSONObject hint = new JSONObject();
+                                if (!email.isEmpty()) hint.put("email", email);
+                                if (!displayName.isEmpty()) hint.put("displayName", displayName);
+                                if (!photoUrl.isEmpty()) hint.put("photoUrl", photoUrl);
+
+                                launchDriveAuthorizationStep(call, email, hint);
+                                return;
+                            } catch (GoogleIdTokenParsingException parseErr) {
+                                // Fall back to AuthorizationClient native account selector
+                                launchDriveAuthorizationStep(call, preferredEmail, null);
+                                return;
+                            } catch (Exception parseErr) {
+                                launchDriveAuthorizationStep(call, preferredEmail, null);
+                                return;
+                            }
+                        }
+                        launchDriveAuthorizationStep(call, preferredEmail, null);
+                    }
+
+                    @Override
+                    public void onError(@NonNull GetCredentialException e) {
+                        synchronized (pendingLock) {
+                            if (pendingAuthCall != call) return;
+                            activeCancellationSignal = null;
+                        }
+                        if (e instanceof GetCredentialCancellationException) {
+                            synchronized (pendingLock) {
+                                clearPendingStateLocked();
+                            }
+                            resolveCanceled(call, "Google 로그인이 취소되었어요.");
+                            return;
+                        }
+                        // On devices where Credential Manager is unsupported or has no provider/config,
+                        // fall back seamlessly to Play Services AuthorizationClient (still 100% native).
+                        if (e instanceof GetCredentialUnsupportedException || e instanceof NoCredentialException) {
+                            launchDriveAuthorizationStep(call, preferredEmail, null);
+                            return;
+                        }
+
+                        String rawMsg = e.getMessage() != null ? e.getMessage() : "";
+                        if (
+                            rawMsg.contains("DEVELOPER_ERROR")
+                                || rawMsg.contains("28444")
+                                || rawMsg.contains("Caller has been temporarily blocked")
+                        ) {
+                            synchronized (pendingLock) {
+                                clearPendingStateLocked();
+                            }
+                            resolveOnMain(
+                                call,
+                                buildSnapshot(
+                                    false,
+                                    false,
+                                    false,
+                                    "DEVELOPER_ERROR",
+                                    "error",
+                                    null,
+                                    null,
+                                    "Google Cloud Console의 Android OAuth 클라이언트(com.cyberrabbit.os)와 릴리스 서명 SHA-1 설정을 확인해 주세요.",
+                                    false
+                                )
+                            );
+                            return;
+                        }
+
+                        // Other transient Credential Manager issues fall back to Play Services AuthorizationClient
+                        launchDriveAuthorizationStep(call, preferredEmail, null);
+                    }
+                }
+            );
+        } catch (Throwable t) {
+            launchDriveAuthorizationStep(call, preferredEmail, null);
+        }
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
         JSONObject stored = readEncryptedState();
         if (stored == null || !stored.optBoolean("connected", false)) {
-            call.resolve(buildSnapshot(true, false, "disconnected", null, null, null, false));
+            resolveOnMain(call, buildSnapshot(true, false, false, null, "disconnected", null, null, null, false));
             return;
         }
 
         JSONObject storedAccount = stored.optJSONObject("account");
         JSONObject storedDrive = stored.optJSONObject("driveAccess");
+        String storedEmail = storedAccount != null ? storedAccount.optString("email", "") : "";
         boolean verifyDrive = call.getData() != null && call.getData().optBoolean("verifyDrive", false);
 
         if (!isPlayServicesAvailable() || getActivity() == null) {
-            call.resolve(
+            resolveOnMain(
+                call,
                 buildSnapshot(
                     true,
                     false,
+                    false,
+                    "PLAY_SERVICES_UNAVAILABLE",
                     "reauth-required",
                     storedAccount,
                     storedDrive,
@@ -665,20 +1111,24 @@ public class GoogleAuthPlugin extends Plugin {
         }
 
         Identity.getAuthorizationClient(getActivity())
-            .authorize(buildAuthorizationRequest())
+            .authorize(buildAuthorizationRequest(storedEmail))
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
                     cachedAccessToken = null;
+                    cachedTokenExpiresAtMs = 0L;
                     JSONObject driveNeedReauth = new JSONObject();
                     try {
                         driveNeedReauth.put("verified", false);
                         driveNeedReauth.put("scopeSummary", SCOPE_SUMMARY);
                         driveNeedReauth.put("error", "Google 권한 토큰이 만료되었거나 재확인이 필요해요.");
                     } catch (Exception ignored) {}
-                    call.resolve(
+                    resolveOnMain(
+                        call,
                         buildSnapshot(
                             true,
                             false,
+                            false,
+                            "TOKEN_EXPIRED",
                             "reauth-required",
                             storedAccount,
                             driveNeedReauth,
@@ -692,18 +1142,23 @@ public class GoogleAuthPlugin extends Plugin {
                 String token = authResult.getAccessToken();
                 if (token != null && !token.isEmpty()) {
                     cachedAccessToken = token;
+                    cachedTokenExpiresAtMs = System.currentTimeMillis() + ACCESS_TOKEN_DEFAULT_TTL_MS;
                     if (verifyDrive) {
-                        verifyAndCompleteWithToken(call, token);
+                        verifyAndCompleteWithToken(call, token, storedAccount);
                         return;
                     }
-                    call.resolve(
-                        buildSnapshot(true, false, "connected", storedAccount, storedDrive, null, false)
+                    resolveOnMain(
+                        call,
+                        buildSnapshot(true, false, false, null, "connected", storedAccount, storedDrive, null, false)
                     );
                 } else {
-                    call.resolve(
+                    resolveOnMain(
+                        call,
                         buildSnapshot(
                             true,
                             false,
+                            false,
+                            "TOKEN_EXPIRED",
                             "reauth-required",
                             storedAccount,
                             storedDrive,
@@ -714,35 +1169,101 @@ public class GoogleAuthPlugin extends Plugin {
                 }
             })
             .addOnFailureListener(err -> {
+                String errCode = err instanceof ApiException ? mapApiExceptionCode((ApiException) err) : "AUTH_FAILED";
                 String msg = err instanceof ApiException
                     ? mapApiExceptionMessage((ApiException) err)
                     : (err.getMessage() != null ? err.getMessage() : "Google 연결 상태를 확인하지 못했어요.");
-                call.resolve(
-                    buildSnapshot(true, false, "reauth-required", storedAccount, storedDrive, msg, true)
+                resolveOnMain(
+                    call,
+                    buildSnapshot(true, false, false, errCode, "reauth-required", storedAccount, storedDrive, msg, true)
                 );
             });
     }
 
     @PluginMethod
     public void signIn(PluginCall call) {
-        startInteractiveAuthorization(call);
+        startInteractiveSignIn(call, true, null);
     }
 
     @PluginMethod
     public void verifyDriveAccess(PluginCall call) {
         String token = cachedAccessToken;
+        JSONObject stored = readEncryptedState();
+        JSONObject storedAccount = stored != null ? stored.optJSONObject("account") : null;
+        String storedEmail = storedAccount != null ? storedAccount.optString("email", "") : "";
+
         if (token != null && !token.isEmpty()) {
-            verifyAndCompleteWithToken(call, token);
+            verifyAndCompleteWithToken(call, token, storedAccount);
             return;
         }
-        startInteractiveAuthorization(call);
+        startInteractiveSignIn(call, storedEmail.isEmpty(), storedEmail);
+    }
+
+    @PluginMethod
+    public void hydrateToken(PluginCall call) {
+        String accessToken = call.getString("accessToken", "");
+        Long expiresAt = call.getLong("expiresAt", 0L);
+        long exp = expiresAt != null ? expiresAt : 0L;
+        boolean hydrated = false;
+        if (accessToken != null && !accessToken.trim().isEmpty() && exp > System.currentTimeMillis() + 60_000L) {
+            cachedAccessToken = accessToken.trim();
+            cachedTokenExpiresAtMs = exp;
+            hydrated = true;
+        }
+        JSObject out = new JSObject();
+        out.put("hydrated", hydrated);
+        resolveOnMain(call, out);
+    }
+
+    @PluginMethod
+    public void cancelSignIn(PluginCall call) {
+        PluginCall activeCall;
+        synchronized (pendingLock) {
+            activeCall = pendingAuthCall;
+            clearPendingStateLocked();
+        }
+        if (activeCall != null) {
+            resolveCanceled(activeCall, "Google 로그인이 취소되었어요.");
+        }
+        JSObject out = new JSObject();
+        out.put("canceled", true);
+        resolveOnMain(call, out);
     }
 
     @PluginMethod
     public void disconnect(PluginCall call) {
+        PluginCall activeCall;
+        synchronized (pendingLock) {
+            activeCall = pendingAuthCall;
+            clearPendingStateLocked();
+        }
+        if (activeCall != null) {
+            resolveCanceled(activeCall, "연결 해제로 로그인 요청이 취소되었어요.");
+        }
+
         String token = cachedAccessToken;
         cachedAccessToken = null;
+        cachedTokenExpiresAtMs = 0L;
         clearEncryptedState();
+
+        Context ctx = getContext();
+        if (ctx != null) {
+            try {
+                CredentialManager.create(ctx).clearCredentialStateAsync(
+                    new ClearCredentialStateRequest(),
+                    null,
+                    ContextCompat.getMainExecutor(ctx),
+                    new CredentialManagerCallback<Void, ClearCredentialException>() {
+                        @Override
+                        public void onResult(Void result) {}
+
+                        @Override
+                        public void onError(@NonNull ClearCredentialException e) {}
+                    }
+                );
+            } catch (Throwable ignored) {}
+        }
+
         ioExecutor.execute(() -> {
             if (token != null && !token.isEmpty()) {
                 HttpURLConnection conn = null;
@@ -763,7 +1284,7 @@ public class GoogleAuthPlugin extends Plugin {
                     if (conn != null) conn.disconnect();
                 }
             }
-            call.resolve(buildSnapshot(true, false, "disconnected", null, null, null, false));
+            resolveOnMain(call, buildSnapshot(true, false, false, null, "disconnected", null, null, null, false));
         });
     }
 }

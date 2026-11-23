@@ -281,26 +281,73 @@ export function patchMainActivityJava(javaSource) {
   );
 }
 
+export const REQUIRED_GOOGLE_AUTH_GRADLE_DEPS = [
+  "implementation 'com.google.android.gms:play-services-auth:21.3.0'",
+  "implementation 'androidx.credentials:credentials:1.3.0'",
+  "implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'",
+  "implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'",
+];
+
 /**
  * Patches android/app/build.gradle idempotently to include play-services-auth
- * required by GoogleAuthPlugin.java (AuthorizationClient).
+ * and Jetpack Credential Manager + Google ID dependencies required by GoogleAuthPlugin.java.
  */
 export function patchAndroidBuildGradle(gradleSource) {
   if (typeof gradleSource !== 'string' || !gradleSource.includes('dependencies')) {
     throw new Error('유효한 android/app/build.gradle 형식이 아닙니다.');
   }
-  if (gradleSource.includes('com.google.android.gms:play-services-auth')) {
+  const missingDeps = REQUIRED_GOOGLE_AUTH_GRADLE_DEPS.filter((dep) => {
+    const match = dep.match(/'([^:]+:[^:]+):/);
+    const artifactKey = match ? match[1] : dep;
+    return !gradleSource.includes(artifactKey);
+  });
+  if (missingDeps.length === 0) {
     return gradleSource;
   }
-  return gradleSource.replace(
-    /dependencies\s*\{/,
-    "dependencies {\n    implementation 'com.google.android.gms:play-services-auth:21.3.0'"
-  );
+  const block = missingDeps.map((dep) => `    ${dep}`).join('\n');
+  return gradleSource.replace(/dependencies\s*\{/, `dependencies {\n${block}`);
+}
+
+function escapeXmlValue(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, "\\'");
+}
+
+/**
+ * Generates android/app/src/main/res/values/cyberrabbit_google_auth.xml containing
+ * the public Web OAuth Client ID for Credential Manager (GetSignInWithGoogleOption).
+ */
+export function generateAndroidGoogleAuthResourcesXml(webClientId) {
+  const safeId = escapeXmlValue(String(webClientId || '').trim());
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<resources>',
+    `    <string name="cyberrabbit_google_web_client_id" translatable="false">${safeId}</string>`,
+    '</resources>',
+    '',
+  ].join('\n');
+}
+
+async function resolveAndroidWebClientId(rootDir) {
+  const fromEnv = String(process.env.ANDROID_GOOGLE_WEB_CLIENT_ID || '').trim();
+  if (fromEnv && !fromEnv.startsWith('MY_')) return fromEnv;
+  try {
+    const firebaseCfgPath = path.join(rootDir, 'firebase-applet-config.json');
+    const parsed = JSON.parse(await readFile(firebaseCfgPath, 'utf8'));
+    const fromConfig = String(parsed?.oAuthClientId || '').trim();
+    if (fromConfig && !fromConfig.startsWith('MY_')) return fromConfig;
+  } catch {}
+  return '';
 }
 
 /**
  * Copies android-native/LocalBackupPlugin.java and android-native/GoogleAuthPlugin.java
- * into the Capacitor Android project, patches MainActivity.java, and updates build.gradle.
+ * into the Capacitor Android project, patches MainActivity.java, updates build.gradle,
+ * and writes res/values/cyberrabbit_google_auth.xml.
  */
 export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -310,6 +357,8 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
   const javaPkgDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'com', 'cyberrabbit', 'os');
   const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
   const buildGradlePath = path.join(androidDir, 'app', 'build.gradle');
+  const valuesDir = path.join(androidDir, 'app', 'src', 'main', 'res', 'values');
+  const googleAuthXmlPath = path.join(valuesDir, 'cyberrabbit_google_auth.xml');
   const pluginSrcPath = path.join(rootDir, 'android-native', 'LocalBackupPlugin.java');
   const pluginDestPath = path.join(javaPkgDir, 'LocalBackupPlugin.java');
   const googleAuthSrcPath = path.join(rootDir, 'android-native', 'GoogleAuthPlugin.java');
@@ -360,11 +409,27 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     }
   } catch {}
 
+  let resourcesUpdated = false;
+  try {
+    await access(valuesDir);
+    const webClientId = await resolveAndroidWebClientId(rootDir);
+    const nextXml = generateAndroidGoogleAuthResourcesXml(webClientId);
+    let existingXml = null;
+    try {
+      existingXml = await readFile(googleAuthXmlPath, 'utf8');
+    } catch {}
+    if (existingXml !== nextXml) {
+      await writeFile(googleAuthXmlPath, nextXml, 'utf8');
+      resourcesUpdated = true;
+    }
+  } catch {}
+
   return {
-    updated: pluginUpdated || activityUpdated || gradleUpdated,
+    updated: pluginUpdated || activityUpdated || gradleUpdated || resourcesUpdated,
     skipped: false,
     pluginPath: pluginDestPath,
     googleAuthPluginPath: googleAuthDestPath,
+    googleAuthXmlPath,
     mainActivityPath,
   };
 }

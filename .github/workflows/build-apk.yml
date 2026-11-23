@@ -37,6 +37,8 @@ jobs:
         run: npm run build
 
       - name: Install and initialize Capacitor Android
+        env:
+          ANDROID_GOOGLE_WEB_CLIENT_ID: ${{ secrets.ANDROID_GOOGLE_WEB_CLIENT_ID }}
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets @capacitor/app-launcher
           npx cap init "Cyber Rabbit OS" "com.cyberrabbit.os" --web-dir=dist || true

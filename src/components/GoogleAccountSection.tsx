@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Unlink,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
 import { getGoogleAuthPlatformLabel } from '../utils/googleAuthPlatform';
@@ -96,6 +97,10 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
   const manager = getGoogleAuthManager();
   const [state, setState] = useState<GoogleAuthState>(() => manager.getState());
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [showStatusModal, setShowStatusModal] = useState(false);
+
+  const prevBusyRef = useRef(state.isBusy);
+  const prevStatusRef = useRef(state.status);
 
   useEffect(() => {
     const unsub = manager.subscribe((next) => setState(next));
@@ -114,6 +119,19 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
       onNotice(state.lastNotice);
     }
   }, [state.lastNotice, onNotice]);
+
+  useEffect(() => {
+    // Automatically trigger modal when busy action starts (signin / verify-drive)
+    if (state.isBusy && !prevBusyRef.current) {
+      setShowStatusModal(true);
+    }
+    // Automatically trigger modal when successfully connected after being busy
+    if (!state.isBusy && prevBusyRef.current && state.status === 'connected') {
+      setShowStatusModal(true);
+    }
+    prevBusyRef.current = state.isBusy;
+    prevStatusRef.current = state.status;
+  }, [state.isBusy, state.status]);
 
   const isConnected = Boolean(state.account);
   const driveVerified = Boolean(state.driveAccess?.verified && !state.needsReauth);
@@ -268,14 +286,15 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
               </span>
             </button>
 
-            {state.busyAction === 'signin' && state.platform === 'windows-electron' && (
-              <button
-                type="button"
-                onClick={() => void manager.cancelSignIn()}
-              >
-                로그인 대기 취소
-              </button>
-            )}
+            {state.busyAction === 'signin' &&
+              (state.platform === 'windows-electron' || state.platform === 'android-native') && (
+                <button
+                  type="button"
+                  onClick={() => void manager.cancelSignIn()}
+                >
+                  로그인 대기 취소
+                </button>
+              )}
           </>
         ) : (
           <>
@@ -308,8 +327,18 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
         )}
       </div>
 
+      <div className="mt-2 flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowStatusModal(true)}
+          className="text-[10px] font-mono text-[#b085cd] hover:text-[#e5a2ff] underline cursor-pointer"
+        >
+          [ 연동 상태 알림 모달 보기 ]
+        </button>
+      </div>
+
       {state.lastNotice && !state.lastError && (
-        <div className="cyber-settings-update-status flex items-center gap-2" role="status">
+        <div className="cyber-settings-update-status flex items-center gap-2 mt-2" role="status">
           <CheckCircle2 size={14} className="shrink-0 text-[#00ff9d]" />
           <span>{state.lastNotice}</span>
         </div>
@@ -320,7 +349,173 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
           role="alert"
           className="mt-2.5 rounded border border-[#f8717188] bg-[#2a1019] px-3 py-2 text-[11px] leading-relaxed text-[#fecaca]"
         >
+          {state.returnFailed ? (
+            <strong className="mr-1 text-[#fda4af]">[앱 복귀 실패]</strong>
+          ) : null}
           {state.lastError}
+        </div>
+      )}
+
+      {/* Cyberpunk OS UI Themed Google Login / Integration Status Modal */}
+      {showStatusModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0a0612]/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Google 연동 상태 모달"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget && !state.isBusy) {
+              setShowStatusModal(false);
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#b16be0] bg-[#140d20] p-6 text-[#ead8f6] shadow-[0_0_35px_rgba(177,107,224,0.45)] relative animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between border-b border-[#b085cd44] pb-3 mb-4 font-mono text-xs text-[#e5a2ff]">
+              <span className="flex items-center gap-2">
+                <Cloud size={14} className="text-[#80e5ee]" />
+                CYBER_AUTH_DAEMON // OAUTH_LINK
+              </span>
+              {!state.isBusy && (
+                <button
+                  type="button"
+                  onClick={() => setShowStatusModal(false)}
+                  className="p-1 rounded text-[#a58cb9] hover:text-white hover:bg-[#2a163d]"
+                  aria-label="닫기"
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col items-center text-center py-4 space-y-4">
+              {state.isBusy ? (
+                <>
+                  <div className="relative flex items-center justify-center my-3">
+                    <div className="absolute w-16 h-16 rounded-full border-2 border-[#80e5ee]/20 animate-ping" />
+                    <Loader2 size={42} className="animate-spin text-[#80e5ee] drop-shadow-[0_0_12px_rgba(128,229,238,0.7)]" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-mono font-bold tracking-wider text-[#f7d9ff]">
+                      GOOGLE OAUTH // AUTHENTICATING
+                    </h4>
+                    <p className="text-xs text-[#b39bc6] leading-relaxed">
+                      {state.busyAction === 'signin'
+                        ? 'Google 로그인 및 자격 증명 교환을 진행 중입니다. 브라우저 또는 시스템 인증 창을 확인해 주세요.'
+                        : state.busyAction === 'verify-drive'
+                        ? 'Google Drive API 접근 권한과 스토리지 상태를 검증 중입니다...'
+                        : '시스템 보안 채널을 통해 인증 상태를 동기화하고 있습니다...'}
+                    </p>
+                  </div>
+
+                  {(state.platform === 'windows-electron' || state.platform === 'android-native') &&
+                    state.busyAction === 'signin' && (
+                      <button
+                        type="button"
+                        onClick={() => void manager.cancelSignIn()}
+                        className="mt-2 px-4 py-1.5 text-xs rounded border border-[#f59e0b88] bg-[#24180b] text-[#fde68a] hover:bg-[#3d260f]"
+                      >
+                        로그인 대기 취소
+                      </button>
+                    )}
+                </>
+              ) : isConnected && state.status === 'connected' ? (
+                <>
+                  <div className="relative flex items-center justify-center my-2">
+                    <div className="absolute w-16 h-16 rounded-full border border-[#00ff9d]/30 animate-pulse" />
+                    <div className="w-14 h-14 rounded-full bg-[#09241b] border border-[#00ff9d88] flex items-center justify-center text-[#00ff9d] shadow-[0_0_20px_rgba(0,255,157,0.4)]">
+                      <ShieldCheck size={28} />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-mono tracking-widest text-[#00ff9d]">
+                      [ SECURITY_LINK // SECURE_AUTH_V1 ]
+                    </div>
+                    <h3 className="text-xl font-mono font-bold tracking-wider text-[#00ff9d] drop-shadow-[0_0_12px_rgba(0,255,157,0.5)]">
+                      SYSTEM AUTHORIZED
+                    </h3>
+                    <p className="text-xs text-[#cbb4da] leading-relaxed">
+                      Google 계정 연동 및 Drive API 권한 검증이 성공적으로 완료되었습니다. 보안 토큰이 암호화 저장소에 안전하게 유지됩니다.
+                    </p>
+                  </div>
+
+                  {state.account && (
+                    <div className="w-full rounded border border-[#b085cd44] bg-[#0e0917] p-3 flex items-center gap-3 text-left">
+                      {state.account.photoUrl && !avatarFailed ? (
+                        <img
+                          src={state.account.photoUrl}
+                          alt=""
+                          className="w-9 h-9 rounded-full border border-[#c77efa88] object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-[#24133e] flex items-center justify-center text-[#e5a2ff] shrink-0">
+                          <UserCheck size={16} />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-[#f5e9ff] truncate">
+                          {state.account.displayName}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#9d80b3] truncate">
+                          {state.account.email}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowStatusModal(false)}
+                    className="w-full mt-3 py-2 px-4 rounded font-mono text-xs font-bold bg-[#09241b] border border-[#00ff9d88] text-[#00ff9d] hover:bg-[#0f382a] shadow-[0_0_10px_rgba(0,255,157,0.2)] cursor-pointer"
+                  >
+                    [ 확인 ]
+                  </button>
+                </>
+              ) : state.lastError ? (
+                <>
+                  <div className="w-14 h-14 rounded-full bg-[#2a1019] border border-[#f8717188] flex items-center justify-center text-[#fca5a5] shadow-[0_0_15px_rgba(248,113,113,0.3)]">
+                    <AlertTriangle size={26} />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-mono font-bold tracking-wide text-[#fecaca]">
+                      AUTHENTICATION ERROR
+                    </h4>
+                    <p className="text-xs text-[#fca5a5] leading-relaxed">
+                      {state.lastError}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowStatusModal(false)}
+                    className="w-full mt-3 py-2 px-4 rounded font-mono text-xs font-bold bg-[#2a1019] border border-[#f8717188] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer"
+                  >
+                    [ 닫기 ]
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="w-14 h-14 rounded-full bg-[#1b1027] border border-[#b085cd55] flex items-center justify-center text-[#e5a2ff]">
+                    <Cloud size={24} />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-mono font-bold text-[#f7d9ff]">
+                      GOOGLE OAUTH STATUS
+                    </h4>
+                    <p className="text-xs text-[#b39bc6]">
+                      현재 연결 상태: {getConnectionStatusLabel(state)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowStatusModal(false)}
+                    className="w-full mt-3 py-2 px-4 rounded font-mono text-xs font-bold bg-[#3c224e] border border-[#e5a2ff] text-[#fff0ff] hover:bg-[#50305e] cursor-pointer"
+                  >
+                    [ 확인 ]
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </section>

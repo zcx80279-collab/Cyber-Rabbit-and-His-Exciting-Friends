@@ -20,6 +20,18 @@ const GOOGLE_DRIVE_SCOPES = [
 ];
 
 const SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
+const CALLBACK_DRAIN_MS = 650;
+
+function readBundledDesktopClientId() {
+  try {
+    const configPath = path.join(__dirname, 'google-oauth-config.json');
+    if (!fs.existsSync(configPath)) return '';
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    return String(parsed?.desktopClientId || '').trim();
+  } catch {
+    return '';
+  }
+}
 
 function resolveDesktopOAuthConfig() {
   const clientId = String(
@@ -27,6 +39,7 @@ function resolveDesktopOAuthConfig() {
       process.env.GOOGLE_DRIVE_CLIENT_ID ||
       process.env.VITE_GOOGLE_DRIVE_CLIENT_ID ||
       process.env.GOOGLE_OAUTH_CLIENT_ID ||
+      readBundledDesktopClientId() ||
       ''
   ).trim();
   const clientSecret = String(
@@ -50,8 +63,26 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
-function renderCallbackHtml({ title, subtitle, success }) {
+function renderCallbackHtml({ title, subtitle, success, autoClose = true }) {
   const accent = success ? '#00ff9d' : '#f87171';
+  const hint = success
+    ? 'CyberRabbit OS 창으로 자동 전환되었습니다. 브라우저 정책으로 이 탭이 자동 종료되지 않은 경우 그대로 두거나 아래 버튼으로 닫아 주세요.'
+    : 'CyberRabbit OS 창에서 자세한 안내를 확인해 주세요.';
+  const closeScript = autoClose
+    ? `<script>
+  (function () {
+    function tryClose() {
+      try { window.open('', '_self'); } catch (e) {}
+      try { window.close(); } catch (e) {}
+    }
+    setTimeout(tryClose, 220);
+    setTimeout(tryClose, 900);
+    var btn = document.getElementById('close-tab-btn');
+    if (btn) btn.addEventListener('click', tryClose);
+  })();
+</script>`
+    : '';
+
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -61,11 +92,15 @@ function renderCallbackHtml({ title, subtitle, success }) {
 <style>
   body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
     background:#0d0718; color:#f4e9ff; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; padding:24px; }
-  .card { max-width:440px; width:100%; border:1px solid ${accent}; border-radius:12px;
+  .card { max-width:460px; width:100%; border:1px solid ${accent}; border-radius:12px;
     background:#170d29; padding:28px 24px; box-shadow:0 0 28px rgba(168,78,245,0.28); text-align:center; }
   .tag { font:11px/1.2 monospace; letter-spacing:.12em; color:${accent}; margin-bottom:10px; }
   h1 { margin:0 0 10px; font-size:18px; color:#fff; }
-  p { margin:0; font-size:13px; line-height:1.65; color:#cbb6e0; }
+  p { margin:0 0 10px; font-size:13px; line-height:1.65; color:#cbb6e0; }
+  .hint { font-size:11.5px; color:#9d83ba; margin-bottom:16px; }
+  button { border:1px solid ${accent}; background:transparent; color:${accent}; border-radius:8px;
+    padding:8px 18px; font-size:12px; font-weight:600; cursor:pointer; }
+  button:hover { background:rgba(255,255,255,0.06); }
 </style>
 </head>
 <body>
@@ -73,9 +108,30 @@ function renderCallbackHtml({ title, subtitle, success }) {
     <div class="tag">CYBERRABBIT OS // GOOGLE OAUTH</div>
     <h1>${escapeHtml(title)}</h1>
     <p>${escapeHtml(subtitle)}</p>
+    <p class="hint">${escapeHtml(hint)}</p>
+    <button id="close-tab-btn" type="button">이 탭 닫기</button>
   </div>
+  ${closeScript}
 </body>
 </html>`;
+}
+
+function sendCallbackHtml(res, statusCode, htmlOptions) {
+  const html = renderCallbackHtml(htmlOptions);
+  return new Promise((resolve) => {
+    try {
+      res.writeHead(statusCode, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Content-Security-Policy':
+          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+        Connection: 'close',
+      });
+      res.end(html, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
 }
 
 function constantTimeEquals(a, b) {
@@ -117,29 +173,71 @@ function createEncryptedSessionStore(safeStorage, userDataDir) {
   };
 }
 
+function parseTokenExchangeError(status, tokenJson) {
+  const errCode = String(tokenJson?.error || '').trim();
+  const errDesc = String(tokenJson?.error_description || '').trim();
+  const combined = `${errCode} ${errDesc}`;
+
+  if (/client_secret is missing/i.test(combined)) {
+    return {
+      errorCode: 'CLIENT_SECRET_REQUIRED',
+      message:
+        'Google 데스크톱 OAuth 토큰 교환에 클라이언트 보안 비밀번호가 필요합니다. 실행 환경 변수 GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET 설정을 확인해 주세요.',
+    };
+  }
+  if (errCode === 'invalid_client' || /unauthorized_client/i.test(combined)) {
+    return {
+      errorCode: 'AUTH_FAILED',
+      message:
+        'Google OAuth 클라이언트 설정이 일치하지 않습니다. GOOGLE_DESKTOP_OAUTH_CLIENT_ID(데스크톱 앱 유형) 및 보안 설정을 확인해 주세요.',
+    };
+  }
+  if (errCode === 'redirect_uri_mismatch') {
+    return {
+      errorCode: 'AUTH_FAILED',
+      message:
+        '리디렉션 URI가 허용되지 않았습니다. Google Cloud Console에서 "데스크톱 앱" 유형 OAuth 클라이언트 ID를 사용하고 있는지 확인해 주세요.',
+    };
+  }
+  if (errCode === 'invalid_grant') {
+    return {
+      errorCode: 'TOKEN_EXPIRED',
+      message: '인증 코드가 만료되었거나 이미 사용되었습니다. 다시 로그인해 주세요.',
+    };
+  }
+  return {
+    errorCode: 'AUTH_FAILED',
+    message: `Google 인증 토큰 발급 실패: ${errDesc || errCode || `HTTP ${status}`}`,
+  };
+}
+
 function parseDriveApiError(status, bodyJson, fallbackText) {
   const reason = bodyJson?.error?.errors?.[0]?.reason || '';
   const apiMessage = bodyJson?.error?.message || fallbackText || '';
   if (status === 401) {
     return {
       tokenExpired: true,
+      errorCode: 'TOKEN_EXPIRED',
       message: 'Google 인증 토큰이 만료되었거나 취소되었어요. 다시 연결해 주세요.',
     };
   }
   if (status === 403 && /accessNotConfigured|API has not been used/i.test(`${reason} ${apiMessage}`)) {
     return {
       tokenExpired: false,
+      errorCode: 'AUTH_FAILED',
       message: 'Google Cloud Console에서 Google Drive API가 활성화되어 있지 않아요.',
     };
   }
   if (status === 403) {
     return {
       tokenExpired: true,
+      errorCode: 'TOKEN_EXPIRED',
       message: 'Google Drive 접근 권한(drive.file)이 부여되지 않았어요. 다시 로그인해 권한을 허용해 주세요.',
     };
   }
   return {
     tokenExpired: false,
+    errorCode: 'AUTH_FAILED',
     message: apiMessage || `Google Drive API 확인 중 오류가 발생했어요. (HTTP ${status})`,
   };
 }
@@ -204,7 +302,17 @@ async function verifyGoogleDriveWithAccessToken(fetchFn, accessToken) {
   };
 }
 
-function buildPublicSnapshot({ clientConfigured, status, account, driveAccess, lastError, needsReauth }) {
+function buildPublicSnapshot({
+  clientConfigured,
+  status,
+  account,
+  driveAccess,
+  lastError,
+  needsReauth,
+  errorCode,
+  returnFailed,
+  vaultToken,
+}) {
   return {
     platform: 'windows-electron',
     clientConfigured,
@@ -213,35 +321,91 @@ function buildPublicSnapshot({ clientConfigured, status, account, driveAccess, l
     driveAccess: driveAccess || null,
     lastError: lastError || null,
     needsReauth: Boolean(needsReauth),
+    ...(errorCode ? { errorCode } : {}),
+    ...(returnFailed ? { returnFailed: true } : {}),
+    ...(vaultToken && vaultToken.accessToken && Number.isFinite(vaultToken.expiresAt)
+      ? {
+          vaultToken: {
+            accessToken: vaultToken.accessToken,
+            expiresAt: vaultToken.expiresAt,
+          },
+        }
+      : {}),
     setupGuideHint: clientConfigured
       ? undefined
       : 'Windows 데스크톱 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았습니다.',
   };
 }
 
-function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWindow, isAuthorized }) {
+function bringWindowToForeground(win, platform = process.platform) {
+  if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) return;
+  try {
+    if (typeof win.isMinimized === 'function' && win.isMinimized()) {
+      win.restore?.();
+    }
+    if (typeof win.isVisible !== 'function' || !win.isVisible()) {
+      win.show?.();
+    }
+    // Windows 10/11 LockSetForegroundWindow prevents plain focus() from raising Electron above Chrome/Edge.
+    // A brief alwaysOnTop pulse reliably returns CyberRabbit OS to the front automatically.
+    if (platform === 'win32' && typeof win.setAlwaysOnTop === 'function') {
+      const wasAlwaysOnTop =
+        typeof win.isAlwaysOnTop === 'function' ? Boolean(win.isAlwaysOnTop()) : false;
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.moveTop?.();
+      win.focus?.();
+      const timer = setTimeout(() => {
+        try {
+          if (typeof win.isDestroyed !== 'function' || !win.isDestroyed()) {
+            win.setAlwaysOnTop(wasAlwaysOnTop);
+            win.focus?.();
+          }
+        } catch {}
+      }, 180);
+      timer.unref?.();
+    } else {
+      win.moveTop?.();
+      win.focus?.();
+    }
+  } catch {}
+}
+
+function createDesktopGoogleAuth({
+  app,
+  shell,
+  ipcMain,
+  safeStorage,
+  net,
+  getWindow,
+  isAuthorized,
+  platform = process.platform,
+}) {
   const store = createEncryptedSessionStore(safeStorage, app.getPath('userData'));
   const fetchFn = (...args) => net.fetch(...args);
 
   let activeFlow = null;
 
   function focusMainWindow() {
-    const win = getWindow?.();
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-    }
+    bringWindowToForeground(getWindow?.(), platform);
   }
 
-  function cleanupActiveFlow() {
+  function cleanupActiveFlow({ gracefulDrain = false } = {}) {
     if (!activeFlow) return;
     const flow = activeFlow;
     activeFlow = null;
     if (flow.timeoutId) clearTimeout(flow.timeoutId);
     try {
       flow.server.close();
-      flow.server.closeAllConnections?.();
+      if (gracefulDrain) {
+        const drainTimer = setTimeout(() => {
+          try {
+            flow.server.closeAllConnections?.();
+          } catch {}
+        }, CALLBACK_DRAIN_MS);
+        drainTimer.unref?.();
+      } else {
+        flow.server.closeAllConnections?.();
+      }
     } catch {}
   }
 
@@ -334,6 +498,10 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
         driveAccess: record.driveAccess || null,
         lastError: null,
         needsReauth: false,
+        vaultToken: {
+          accessToken: record.accessToken,
+          expiresAt: record.expiresAt,
+        },
       });
     }
 
@@ -358,6 +526,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           driveAccess: downgraded.driveAccess,
           lastError: msg,
           needsReauth: true,
+          errorCode: 'TOKEN_EXPIRED',
         });
       }
 
@@ -369,6 +538,10 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           driveAccess: refreshed.record.driveAccess || null,
           lastError: null,
           needsReauth: false,
+          vaultToken: {
+            accessToken: refreshed.accessToken,
+            expiresAt: refreshed.record.expiresAt,
+          },
         });
       }
 
@@ -394,6 +567,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           driveAccess: nextDrive,
           lastError: verified.message,
           needsReauth: Boolean(verified.tokenExpired),
+          errorCode: verified.errorCode,
         });
       }
 
@@ -411,6 +585,10 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
         driveAccess: nextRecord.driveAccess,
         lastError: null,
         needsReauth: false,
+        vaultToken: {
+          accessToken: nextRecord.accessToken,
+          expiresAt: nextRecord.expiresAt,
+        },
       });
     } catch (err) {
       return buildPublicSnapshot({
@@ -420,6 +598,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
         driveAccess: record.driveAccess || null,
         lastError: err?.message || 'Google 연결 상태를 확인하지 못했어요.',
         needsReauth: Boolean(record.needsReauth),
+        errorCode: 'NETWORK_ERROR',
       });
     }
   }
@@ -437,6 +616,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           lastError:
             'Windows 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았어요. Google Cloud Console 안내를 확인해 주세요.',
           needsReauth: false,
+          errorCode: 'AUTH_FAILED',
         }),
       };
     }
@@ -452,23 +632,28 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           driveAccess: null,
           lastError: msg,
           needsReauth: false,
+          errorCode: 'AUTH_FAILED',
         }),
       };
     }
 
     if (activeFlow) {
-      activeFlow.finish({
-        ok: false,
-        canceled: true,
-        ...buildPublicSnapshot({
-          clientConfigured: true,
-          status: 'disconnected',
-          account: null,
-          driveAccess: null,
-          lastError: '이전 Google 로그인 요청이 취소되었어요.',
-          needsReauth: false,
-        }),
-      });
+      activeFlow.finish(
+        {
+          ok: false,
+          canceled: true,
+          ...buildPublicSnapshot({
+            clientConfigured: true,
+            status: 'disconnected',
+            account: null,
+            driveAccess: null,
+            lastError: '이전 Google 로그인 요청이 취소되었어요.',
+            needsReauth: false,
+            errorCode: 'CANCELED',
+          }),
+        },
+        { gracefulDrain: false }
+      );
     }
 
     const state = crypto.randomBytes(24).toString('base64url');
@@ -477,10 +662,10 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
 
     return new Promise((resolve) => {
       let settled = false;
-      const finish = (payload) => {
+      const finish = (payload, opts = {}) => {
         if (settled) return;
         settled = true;
-        cleanupActiveFlow();
+        cleanupActiveFlow({ gracefulDrain: Boolean(opts.gracefulDrain) });
         focusMainWindow();
         resolve(payload);
       };
@@ -489,8 +674,14 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
         try {
           const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
           if (reqUrl.pathname !== '/oauth2/callback') {
-            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
             res.end('Not found');
+            return;
+          }
+
+          if (req.method !== 'GET') {
+            res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+            res.end('Method not allowed');
             return;
           }
 
@@ -499,63 +690,69 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           const code = reqUrl.searchParams.get('code');
 
           if (!constantTimeEquals(returnedState, state)) {
-            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackHtml({
-                title: '인증 상태 검증 실패',
-                subtitle: '보안 상태 값이 일치하지 않아 로그인을 중단했습니다. 앱에서 다시 시도해 주세요.',
-                success: false,
-              })
-            );
-            finish({
-              ok: false,
-              ...(await getStatus({ verifyDrive: false })),
-              lastError: '보안 상태(state) 검증에 실패해 로그인을 중단했어요.',
-              status: 'error',
+            await sendCallbackHtml(res, 400, {
+              title: '인증 상태 검증 실패',
+              subtitle: '보안 상태 값이 일치하지 않아 로그인을 중단했습니다. 앱에서 다시 시도해 주세요.',
+              success: false,
             });
+            finish(
+              {
+                ok: false,
+                ...(await getStatus({ verifyDrive: false })),
+                lastError: '보안 상태(state) 검증에 실패해 로그인을 중단했어요.',
+                status: 'error',
+                errorCode: 'AUTH_FAILED',
+              },
+              { gracefulDrain: true }
+            );
             return;
           }
 
+          // Immediately pull CyberRabbit OS back to the foreground as soon as valid OAuth callback arrives.
+          focusMainWindow();
+
           if (errorParam) {
             const isCanceled = errorParam === 'access_denied';
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackHtml({
-                title: isCanceled ? 'Google 로그인 취소됨' : 'Google 로그인 오류',
-                subtitle: isCanceled
-                  ? '사용자가 로그인 또는 권한 동의를 취소했습니다. 이 탭을 닫고 CyberRabbit OS로 돌아가세요.'
-                  : `인증 중 오류가 발생했습니다 (${errorParam}). 이 탭을 닫고 앱에서 다시 시도해 주세요.`,
-                success: false,
-              })
-            );
-            const current = await getStatus({ verifyDrive: false });
-            finish({
-              ok: false,
-              canceled: isCanceled,
-              ...current,
-              lastError: isCanceled
-                ? 'Google 로그인이 취소되었어요.'
-                : `Google 로그인 오류: ${errorParam}`,
+            await sendCallbackHtml(res, 200, {
+              title: isCanceled ? 'Google 로그인 취소됨' : 'Google 로그인 오류',
+              subtitle: isCanceled
+                ? '사용자가 로그인 또는 권한 동의를 취소했습니다.'
+                : `인증 중 오류가 발생했습니다 (${errorParam}).`,
+              success: false,
             });
+            const current = await getStatus({ verifyDrive: false });
+            finish(
+              {
+                ok: false,
+                canceled: isCanceled,
+                ...current,
+                errorCode: isCanceled ? 'CANCELED' : 'AUTH_FAILED',
+                lastError: isCanceled
+                  ? 'Google 로그인이 취소되었어요.'
+                  : `Google 로그인 오류: ${errorParam}`,
+              },
+              { gracefulDrain: true }
+            );
             return;
           }
 
           if (!code) {
-            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackHtml({
-                title: '인증 코드 누락',
-                subtitle: 'Google에서 인증 코드를 받지 못했습니다. 앱에서 다시 시도해 주세요.',
-                success: false,
-              })
-            );
-            const current = await getStatus({ verifyDrive: false });
-            finish({
-              ok: false,
-              ...current,
-              lastError: 'Google 인증 코드를 받지 못했어요.',
-              status: 'error',
+            await sendCallbackHtml(res, 400, {
+              title: '인증 코드 누락',
+              subtitle: 'Google에서 인증 코드를 받지 못했습니다. 앱에서 다시 시도해 주세요.',
+              success: false,
             });
+            const current = await getStatus({ verifyDrive: false });
+            finish(
+              {
+                ok: false,
+                ...current,
+                lastError: 'Google 인증 코드를 받지 못했어요.',
+                status: 'error',
+                errorCode: 'AUTH_FAILED',
+              },
+              { gracefulDrain: true }
+            );
             return;
           }
 
@@ -581,53 +778,52 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           const tokenJson = await tokenRes.json().catch(() => ({}));
 
           if (!tokenRes.ok || !tokenJson.access_token) {
-            const errMsg =
-              tokenJson?.error_description ||
-              tokenJson?.error ||
-              `토큰 교환 실패 (HTTP ${tokenRes.status})`;
-            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackHtml({
-                title: 'Google 인증 완료 실패',
-                subtitle: '토큰을 발급받지 못했습니다. 앱에서 오류 안내를 확인해 주세요.',
-                success: false,
-              })
-            );
-            const current = await getStatus({ verifyDrive: false });
-            finish({
-              ok: false,
-              ...current,
-              status: 'error',
-              lastError: `Google 인증 토큰 발급 실패: ${errMsg}`,
+            const parsedTokenErr = parseTokenExchangeError(tokenRes.status, tokenJson);
+            await sendCallbackHtml(res, 400, {
+              title: 'Google 인증 완료 실패',
+              subtitle: '토큰을 발급받지 못했습니다. CyberRabbit OS 창에서 상세 안내를 확인해 주세요.',
+              success: false,
             });
+            const current = await getStatus({ verifyDrive: false });
+            finish(
+              {
+                ok: false,
+                ...current,
+                status: 'error',
+                errorCode: parsedTokenErr.errorCode,
+                lastError: parsedTokenErr.message,
+              },
+              { gracefulDrain: true }
+            );
             return;
           }
 
           const verified = await verifyGoogleDriveWithAccessToken(fetchFn, tokenJson.access_token);
           if (!verified.ok) {
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackHtml({
-                title: 'Google Drive 권한 확인 필요',
-                subtitle: '로그인은 완료되었지만 Drive 권한 확인에 실패했습니다. 앱에서 상세 안내를 확인해 주세요.',
-                success: false,
-              })
-            );
-            finish({
-              ok: false,
-              ...buildPublicSnapshot({
-                clientConfigured: true,
-                status: 'error',
-                account: null,
-                driveAccess: {
-                  verified: false,
-                  scopeSummary: SCOPE_SUMMARY,
-                  error: verified.message,
-                },
-                lastError: verified.message,
-                needsReauth: Boolean(verified.tokenExpired),
-              }),
+            await sendCallbackHtml(res, 200, {
+              title: 'Google Drive 권한 확인 필요',
+              subtitle: '로그인은 완료되었지만 Drive 권한 확인에 실패했습니다. CyberRabbit OS에서 안내를 확인해 주세요.',
+              success: false,
             });
+            finish(
+              {
+                ok: false,
+                ...buildPublicSnapshot({
+                  clientConfigured: true,
+                  status: 'error',
+                  account: null,
+                  driveAccess: {
+                    verified: false,
+                    scopeSummary: SCOPE_SUMMARY,
+                    error: verified.message,
+                  },
+                  lastError: verified.message,
+                  needsReauth: Boolean(verified.tokenExpired),
+                  errorCode: verified.errorCode,
+                }),
+              },
+              { gracefulDrain: true }
+            );
             return;
           }
 
@@ -643,48 +839,51 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           };
           store.write(record);
 
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(
-            renderCallbackHtml({
-              title: 'Google 계정 연결 완료',
-              subtitle: `${verified.account.email || verified.account.displayName} 계정이 연결되었어요. 이 창을 닫고 CyberRabbit OS로 돌아가세요.`,
-              success: true,
-            })
-          );
+          await sendCallbackHtml(res, 200, {
+            title: 'Google 계정 연결 완료',
+            subtitle: `${verified.account.email || verified.account.displayName} 계정이 연결되었습니다.`,
+            success: true,
+          });
 
-          finish({
-            ok: true,
-            ...buildPublicSnapshot({
-              clientConfigured: true,
-              status: 'connected',
-              account: verified.account,
-              driveAccess: verified.driveAccess,
-              lastError: null,
-              needsReauth: false,
-            }),
-          });
+          finish(
+            {
+              ok: true,
+              ...buildPublicSnapshot({
+                clientConfigured: true,
+                status: 'connected',
+                account: verified.account,
+                driveAccess: verified.driveAccess,
+                lastError: null,
+                needsReauth: false,
+                vaultToken: {
+                  accessToken: record.accessToken,
+                  expiresAt: record.expiresAt,
+                },
+              }),
+            },
+            { gracefulDrain: true }
+          );
         } catch (err) {
-          try {
-            res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackHtml({
-                title: '연결 처리 중 오류',
-                subtitle: '창을 닫고 CyberRabbit OS에서 다시 시도해 주세요.',
-                success: false,
-              })
-            );
-          } catch {}
-          finish({
-            ok: false,
-            ...buildPublicSnapshot({
-              clientConfigured: true,
-              status: 'error',
-              account: null,
-              driveAccess: null,
-              lastError: err?.message || 'Google 로그인 처리 중 오류가 발생했어요.',
-              needsReauth: false,
-            }),
+          await sendCallbackHtml(res, 500, {
+            title: '연결 처리 중 오류',
+            subtitle: 'CyberRabbit OS에서 다시 시도해 주세요.',
+            success: false,
           });
+          finish(
+            {
+              ok: false,
+              ...buildPublicSnapshot({
+                clientConfigured: true,
+                status: 'error',
+                account: null,
+                driveAccess: null,
+                lastError: err?.message || 'Google 로그인 처리 중 오류가 발생했어요.',
+                needsReauth: false,
+                errorCode: 'AUTH_FAILED',
+              }),
+            },
+            { gracefulDrain: true }
+          );
         }
       });
 
@@ -698,6 +897,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
             driveAccess: null,
             lastError: `로컬 OAuth 수신 포트를 열지 못했어요: ${err.message}`,
             needsReauth: false,
+            errorCode: 'AUTH_FAILED',
           }),
         });
       });
@@ -722,8 +922,11 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
           finish({
             ok: false,
             canceled: true,
+            returnFailed: true,
             ...current,
-            lastError: '로그인 대기 시간이 만료되어 취소되었어요. 다시 시도해 주세요.',
+            errorCode: 'APP_RETURN_FAILED',
+            lastError:
+              '브라우저 인증 응답이 시간 내에 앱으로 돌아오지 않아 대기 상태를 종료했어요. 브라우저를 닫았거나 방화벽이 로컬 콜백을 차단했을 수 있어요.',
           });
         }, 3 * 60 * 1000);
         timeoutId.unref?.();
@@ -742,6 +945,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
               driveAccess: null,
               lastError: `기본 브라우저를 열지 못했어요: ${err?.message || String(err)}`,
               needsReauth: false,
+              errorCode: 'AUTH_FAILED',
             }),
           });
         }
@@ -836,6 +1040,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
         ok: false,
         canceled: true,
         ...current,
+        errorCode: 'CANCELED',
         lastError: 'Google 로그인이 취소되었어요.',
       });
     }
@@ -846,7 +1051,7 @@ function createDesktopGoogleAuth({ app, shell, ipcMain, safeStorage, net, getWin
     getStatus,
     signIn,
     disconnect,
-    dispose: cleanupActiveFlow,
+    dispose: () => cleanupActiveFlow({ gracefulDrain: false }),
   };
 }
 
@@ -855,4 +1060,7 @@ module.exports = {
   verifyGoogleDriveWithAccessToken,
   constantTimeEquals,
   resolveDesktopOAuthConfig,
+  bringWindowToForeground,
+  renderCallbackHtml,
+  parseTokenExchangeError,
 };
