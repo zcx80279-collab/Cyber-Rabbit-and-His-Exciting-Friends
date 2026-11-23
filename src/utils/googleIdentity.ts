@@ -23,6 +23,7 @@ import {
   type GoogleLoginResponseOnline,
 } from '@capgo/capacitor-social-login';
 import firebaseConfig from '../../firebase-applet-config.json';
+import capacitorConfig from '../../capacitor.config.json';
 
 declare global {
   interface Window {
@@ -86,6 +87,8 @@ export function logGoogleAuthAndroidWebViewConsoleDiagnostics(): void {
   const authDomain = firebaseConfig.authDomain;
 
   const analysis = analyzeGoogleOAuthRedirectAndWebView({
+    capacitorConfig,
+    runtimeOrigin: typeof window !== 'undefined' ? window.location.origin : null,
     mode: getGoogleAuthMode(),
   });
 
