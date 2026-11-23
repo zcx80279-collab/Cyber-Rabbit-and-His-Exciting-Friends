@@ -2065,6 +2065,14 @@ export default function App() {
         {windows.convenience?.isOpen && (
           <ConvenienceWindow
             onOpenShortcut={openConvenienceShortcut}
+            folders={folders}
+            onOpenFolder={(folderId) => {
+              const matched = folders.find((f) => f.id === folderId);
+              if (!matched) return;
+              setCurrentFolderId(matched.id);
+              setActiveFolder(matched.name);
+              openWindow(matched.id);
+            }}
           />
         )}
         {windows.creative_ai?.isOpen && <CreativeAiWindow />}

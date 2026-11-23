@@ -1,5 +1,36 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {BookOpen, Box, Calendar, ChevronLeft, ChevronRight, FileText, Folder, Globe, HardDrive, Image, MessageCircle, Monitor, Pencil, Play, Settings, Smartphone, Sparkles, X} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowUp,
+  BookOpen,
+  Box,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  File as FileIcon,
+  FilePlus,
+  FileText,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  Globe,
+  HardDrive,
+  Image,
+  Link2,
+  MessageCircle,
+  Monitor,
+  Pencil,
+  Play,
+  RefreshCw,
+  Settings,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import {useWindowManager, createDefaultFolderWindowState} from '../context/WindowManagerContext';
 import {useDraggableWindow} from '../hooks/useDraggableWindow';
 import {useResizableWindow} from '../hooks/useResizableWindow';
@@ -28,8 +59,186 @@ import {
   readDiaryEntriesSync,
   saveConvenienceShortcuts,
 } from '../utils/diaryStorage';
+import {
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  subscribeGoogleDriveAuth,
+  type GoogleDriveAuthStateSnapshot,
+} from '../utils/googleDriveAuth';
+import {
+  AndroidDevicePermissionError,
+  type ConvenienceBrowserItem,
+  ConvenienceDriveError,
+  type ConvenienceLocation,
+  type ConvenienceRegisteredFile,
+  DEFAULT_VAULT_LOCATION_ID,
+  addFilesToVault,
+  checkHandlePermission,
+  createAndroidDeviceSubfolder,
+  createDeviceSubfolder,
+  createDriveFolder,
+  createVaultSubfolder,
+  deleteAndroidDeviceEntry,
+  deleteConvenienceHandle,
+  deleteDeviceEntry,
+  deleteVaultEntry,
+  formatFileTypeAndDate,
+  getLocationDropdownLabel,
+  hydrateConvenienceFileStorage,
+  isAndroidDeviceFolderRuntime,
+  isUsableDirectoryHandle,
+  listAndroidDeviceDirectoryItems,
+  listDeviceDirectoryItems,
+  listDriveFolderItems,
+  listVaultItems,
+  moveAndroidDeviceFile,
+  moveDeviceFileToSubfolder,
+  moveDriveItem,
+  moveVaultEntry,
+  openConvenienceBrowserItem,
+  pickAndroidDeviceFolder,
+  readActiveLocationIdSync,
+  readConvenienceFilesSync,
+  readConvenienceHandle,
+  readConvenienceLocationsSync,
+  releaseAndroidDeviceFolderPermission,
+  renameAndroidDeviceEntry,
+  renameDeviceEntry,
+  renameDriveItem,
+  renameVaultEntry,
+  saveActiveLocationId,
+  saveConvenienceHandle,
+  saveConvenienceLocations,
+  supportsDirectoryPicker,
+  supportsOpenFilePicker,
+  trashDriveItem,
+  uploadFilesToDriveFolder,
+  writeFilesToAndroidDeviceDirectory,
+  writeFilesToDeviceDirectory,
+} from '../utils/convenienceFiles';
+import type {FolderType} from '../utils/idbStorage';
 
-const CONVENIENCE_STYLES_V4 = ".convenience-window.conv-reference{position:fixed;display:flex;flex-direction:column;overflow:visible;color:#f8e9ff;z-index:100;container:conv-window / size;min-width:min(300px,calc(100vw - 12px));min-height:min(280px,calc(100dvh - 68px));border:1px solid #cb7efa;border-radius:9px;background:#12082b;box-shadow:0 0 22px #9c4bf655;isolation:isolate;font-family:'Noto Sans KR',system-ui,sans-serif;}\n.conv-ambient-bg{position:absolute;inset:0;border-radius:8px;overflow:hidden;pointer-events:none;z-index:0;background:radial-gradient(ellipse at 86% 18%,rgba(255,112,216,0.38),transparent 46%),radial-gradient(ellipse at 18% 24%,rgba(46,224,255,0.24),transparent 48%),radial-gradient(ellipse at 54% 66%,rgba(164,74,255,0.34),transparent 56%),linear-gradient(180deg,#160c38 0%,#25124f 38%,#34165e 70%,#170b30 100%);}\n.conv-cityscape{position:absolute;left:0;right:0;top:48px;bottom:0;width:100%;height:calc(100% - 48px);opacity:.96;}\n.conv-sakura-glow{position:absolute;top:42px;right:-24px;width:320px;height:240px;border-radius:50%;background:radial-gradient(circle,rgba(255,134,224,0.36),rgba(196,82,238,0.16) 55%,transparent 76%);filter:blur(22px);}\n.conv-sakura-glow-left{position:absolute;bottom:32px;left:-36px;width:280px;height:210px;border-radius:50%;background:radial-gradient(circle,rgba(56,226,255,0.22),rgba(168,78,242,0.12) 55%,transparent 76%);filter:blur(22px);}\n.conv-fg-petals{position:absolute;inset:0;border-radius:8px;overflow:hidden;pointer-events:none;z-index:3;}\n.conv-petal{position:absolute;top:-20px;border-radius:84% 14% 80% 18% / 78% 18% 84% 14%;background:linear-gradient(135deg,#ffe9f8 0%,#ff8ae2 52%,#e445f5 100%);box-shadow:0 0 10px rgba(255,116,220,0.78),0 0 4px rgba(255,214,244,0.65);will-change:transform,opacity;animation:convPetalDrift var(--petal-d,16s) linear var(--petal-delay,0s) infinite;}\n.conv-petal.conv-petal-fg{background:linear-gradient(135deg,#fff0fa 0%,#ff9ce6 56%,#ea5af7 100%);box-shadow:0 0 12px rgba(255,126,224,0.72);}\n@keyframes convPetalDrift{0%{transform:translate3d(0,-24px,0) rotate(0deg);opacity:0;}10%{opacity:var(--petal-o,0.78);}50%{transform:translate3d(var(--petal-x,36px),340px,0) rotate(calc(var(--petal-r,160deg) * 0.5));opacity:var(--petal-o,0.78);}88%{opacity:var(--petal-o,0.62);}100%{transform:translate3d(calc(var(--petal-x,36px) * 1.45),780px,0) rotate(var(--petal-r,160deg));opacity:0;}}\n@media (prefers-reduced-motion:reduce){.conv-petal{animation:none;top:auto;opacity:.45;}}\n.conv-reference button{cursor:pointer;}.conv-reference button:disabled{cursor:default;opacity:.42;}.conv-reference button:focus-visible,.conv-reference input:focus-visible,.conv-reference select:focus-visible{outline:2px solid #7be7ff;outline-offset:2px;}\n.conv-reference svg{flex-shrink:0;}.conv-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}\n.conv-art-header{position:relative;z-index:1;height:clamp(48px,6.6cqw,138px);flex-shrink:0;overflow:hidden;border-radius:8px 8px 0 0;cursor:grab;touch-action:none;user-select:none;border-bottom:1px solid #7a49a8;background:#0d091b;}\n.conv-art-header>img{position:absolute;left:0;top:-5.53cqw;max-width:none;width:100%;pointer-events:none;user-select:none;}\n.conv-art-header nav{position:absolute;right:0;top:0;z-index:48;height:auto;min-height:0;width:auto;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:5px;background:transparent;border:0;border-radius:0;padding:8px 10px 4px;}\n.conv-art-header nav .cyber-window-controls-group .cyber-window-control{background:rgba(16,8,28,0.52);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid rgba(232,145,248,0.58);color:#f7d5ee;box-shadow:0 2px 8px rgba(8,3,18,0.45),0 0 7px rgba(217,70,239,0.22),inset 0 0 5px rgba(235,161,236,0.14);}\n.conv-art-header nav .cyber-window-controls-group .cyber-window-control:hover{background:rgba(61,29,79,0.72);border-color:#f598ff;color:#ffffff;box-shadow:0 0 10px rgba(235,161,236,0.45),inset 0 0 7px rgba(244,114,182,0.25);}\n.conv-art-header nav .cyber-window-controls-group .cyber-window-control.cyber-window-close{border-color:rgba(232,145,248,0.58);color:#f7d5ee;}\n.conv-art-header nav .cyber-window-controls-group .cyber-window-control.cyber-window-close:hover{background:rgba(154,40,88,0.82);border-color:#ff8fb5;color:#ffffff;box-shadow:0 0 10px rgba(255,143,181,0.5),inset 0 0 7px rgba(255,143,181,0.25);}\n.conv-reference-body{position:relative;z-index:1;flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1.28fr) minmax(0,1.22fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'programs calendar' 'tablet calendar';gap:clamp(8px,1.2cqw,14px);padding:clamp(8px,1.4cqw,14px) clamp(10px,1.6cqw,18px) 8px;background:transparent;}\n.conv-reference .conv-panel{position:relative;min-width:0;min-height:0;padding:clamp(8px,1.2cqw,13px);border:1px solid rgba(176,105,235,0.86);border-radius:4px 15px 4px 15px;background:linear-gradient(125deg,rgba(22,13,44,0.56),rgba(13,10,30,0.54) 70%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:inset 0 0 0 1px rgba(190,136,236,0.22),0 4px 18px rgba(8,4,20,0.34),0 0 10px rgba(142,68,214,0.2);}\n.conv-reference .conv-panel:before,.conv-reference .conv-panel:after{content:'';position:absolute;width:34px;height:3px;border-radius:6px;pointer-events:none;}.conv-reference .conv-panel:before{top:0;left:11px;background:linear-gradient(90deg,#e880f1,#923aff);box-shadow:0 0 10px #b651f5;}.conv-reference .conv-panel:after{right:12px;bottom:0;background:#0de1f0;box-shadow:0 0 10px #24cfff;}\n.conv-reference .conv-panel h2{margin:0;display:flex;align-items:center;gap:7px;color:#fbf2ff;font-size:clamp(12px,1.25cqw,20px);font-weight:750;line-height:1.35;text-shadow:0 1px 4px rgba(8,3,20,0.88);}.conv-reference .conv-panel h2 svg{width:18px;height:18px;color:#dab8f8;filter:drop-shadow(0 0 4px rgba(182,110,245,0.5));}\n.conv-reference .conv-programs{grid-area:programs;display:flex;flex-direction:column;gap:clamp(6px,1.1cqh,14px);}\n.conv-reference .conv-pc-grid{flex:1;min-height:66px;height:auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,1cqw,10px);}\n.conv-shortcut{position:relative;border:1px solid rgba(35,202,230,0.84);border-radius:4px 13px 4px 13px;box-shadow:inset 0 0 15px rgba(35,179,210,0.16),0 0 13px rgba(22,189,213,0.16);background:linear-gradient(130deg,rgba(12,38,60,0.52),rgba(14,20,44,0.55) 70%);min-height:62px;overflow:hidden;}\n.conv-shortcut-open{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:#f7f2ff;width:100%;height:100%;min-height:62px;padding:8px 6px;border:0;background:transparent;text-shadow:0 1px 5px rgba(5,3,18,0.92);}.conv-shortcut-open:hover{background:#48dff924;}.conv-shortcut-open>svg{width:clamp(22px,2.8cqw,50px);height:clamp(22px,2.8cqw,50px);color:#6ef0ff;filter:drop-shadow(0 0 10px rgba(5,214,255,0.75));}.conv-shortcut-open strong{font-size:clamp(11px,1.1cqw,18px);max-width:95%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n.conv-shortcut-sub{font:500 9.5px 'JetBrains Mono',monospace;color:#dfb9ff;opacity:.88;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2;}\n.conv-edit{position:absolute;top:4px;right:4px;width:26px;height:26px;display:grid;place-items:center;border:1px solid #27839b88;border-radius:5px;color:#d6daef;background:rgba(10,24,40,0.68);}.conv-edit svg{width:13px;height:13px;}.conv-edit:hover{color:white;background:#337a8f;}\n.conv-reference .conv-calendar{grid-area:calendar;container:conv-cal / size;display:flex;flex-direction:column;gap:clamp(4px,1.2cqh,9px);overflow:hidden;min-width:0;min-height:0;}\n.conv-reference .conv-month{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0;flex-shrink:0;}.conv-month-nav{display:inline-flex;align-items:center;gap:2px;min-width:0;}.conv-reference .conv-month h2{margin:0;font-size:clamp(12px,3.2cqw,19px);white-space:nowrap;}.conv-reference .conv-month-nav button{border:0;background:transparent;color:#efd2ff;padding:4px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;}.conv-reference .conv-month-nav button:hover{background:rgba(199,126,250,0.18);}.conv-month-nav svg{width:15px;height:15px;}\n.conv-reference .conv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:clamp(16px,4cqh,22px) repeat(var(--conv-weeks,6),minmax(0,1fr));gap:clamp(2px,0.7cqh,5px) clamp(2px,0.7cqw,5px);flex:1 1 0%;min-height:0;margin:0;text-align:center;}\n.conv-reference .conv-days>b{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;font-size:clamp(10px,2.3cqw,13px);font-weight:700;color:#e9d6ff;text-shadow:0 1px 4px rgba(6,3,18,0.92);}\n.conv-reference .conv-days>button{min-width:0;min-height:0;width:100%;height:100%;font-size:clamp(10.5px,2.5cqw,15px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.05;color:#f7f0ff;text-shadow:0 1px 4px rgba(6,3,18,0.92);border:1px solid transparent;background:transparent;padding:2px;border-radius:6px;overflow:hidden;transition:border-color .15s,background .15s;}\n.conv-reference .conv-days [data-weekday='0']{color:#ff84c8;}.conv-reference .conv-days [data-weekday='6']{color:#4ae0ff;}\n.conv-reference .conv-days [data-today='true']{color:white;background:linear-gradient(120deg,#a544f0,#8a27dc);border-color:#edc8ff;box-shadow:0 0 10px #af51f777;font-weight:800;}\n.conv-reference .conv-days [aria-pressed='true']:not([data-today='true']){color:#7deaff;border-color:#04bedc;background:rgba(7,55,75,0.75);}\n.conv-reference .conv-days button:not(:disabled):hover{border-color:#c06dec;background:rgba(164,86,238,0.16);}\n.conv-day-top{display:flex;align-items:center;justify-content:center;gap:3px;width:100%;min-width:0;flex-shrink:0;}.conv-day-num{font-weight:650;line-height:1.1;}\n.conv-day-count{display:none;align-items:center;justify-content:center;font:700 9px/1 'JetBrains Mono',monospace;padding:1px 4px;border-radius:999px;background:rgba(72,229,255,0.18);border:1px solid rgba(72,229,255,0.42);color:#97f0ff;flex-shrink:0;}\n.conv-day-dots{display:inline-flex;align-items:center;justify-content:center;gap:2px;height:4px;flex-shrink:0;}.conv-day-dots i{display:block;width:4px;height:4px;border-radius:50%;}.conv-day-dots i.is-schedule{background:#48e5ff;box-shadow:0 0 4px #48e5ff;}.conv-day-dots i.is-diary{background:#ff8ae2;box-shadow:0 0 4px #ff8ae2;}.conv-day-dots i.is-other{background:#c88bff;box-shadow:0 0 4px #c88bff;}\n.conv-day-items{display:none;flex-direction:column;gap:2px;width:100%;min-width:0;flex:1;min-height:0;overflow:hidden;}\n.conv-day-chip{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:clamp(8.5px,1.85cqw,10.5px);line-height:1.25;padding:1px 4px;border-radius:3px;background:rgba(72,229,255,0.14);border-left:2px solid #48e5ff;color:#eef9ff;}\n.conv-calendar-preview{display:flex;flex-direction:column;gap:4px;padding:6px 8px;border:1px solid rgba(192,110,245,0.48);border-radius:4px 10px 4px 10px;background:rgba(14,8,34,0.68);flex:0 1 auto;min-height:50px;max-height:clamp(62px,24cqh,210px);overflow:hidden;}\n.conv-preview-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;color:#e7cfff;flex-shrink:0;}.conv-preview-head strong{color:#7deaff;font-weight:700;white-space:nowrap;}\n.conv-preview-list{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;flex:1;min-height:0;overflow-y:auto;align-content:start;padding-right:2px;}\n.conv-preview-item{display:flex;align-items:center;gap:5px;font-size:clamp(10px,2cqw,11.5px);line-height:1.3;color:#f5ebff;padding:1px 0;width:100%;min-width:0;}\n.conv-preview-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}.conv-preview-time{color:#8be9ff;font-family:'JetBrains Mono',monospace;font-size:9px;flex-shrink:0;}.conv-preview-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.conv-preview-title.is-done{text-decoration:line-through;opacity:.62;}\n.conv-preview-empty{font-size:10px;color:#bba3dc;margin:0;line-height:1.35;}\n.conv-reference .conv-tablet{grid-area:tablet;display:flex;flex-direction:column;gap:clamp(6px,1.1cqh,12px);}.conv-reference .conv-tablet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(6px,1cqw,10px);flex:1;height:auto;min-height:66px;}.conv-tablet .conv-shortcut{border-color:rgba(212,102,232,0.85);background:linear-gradient(130deg,rgba(62,18,74,0.52),rgba(32,14,48,0.55));box-shadow:inset 0 0 20px rgba(221,104,239,0.12),0 0 10px rgba(202,76,204,0.2);}.conv-tablet .conv-shortcut-open>svg{color:#f5b4ff;filter:drop-shadow(0 0 9px rgba(239,86,247,0.65));}.conv-tablet .conv-edit{border-color:#9a50b988;background:rgba(40,17,50,0.72);}\n.conv-launch-toast{position:absolute;left:18px;right:18px;bottom:38px;z-index:95;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:8px;border:1px solid #48e5ff;background:rgba(14,9,34,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f3f9ff;font-size:11.5px;line-height:1.45;box-shadow:0 6px 22px rgba(4,2,14,0.68),0 0 14px rgba(72,229,255,0.28);}\n.conv-launch-toast.is-warn{border-color:#ff84c8;box-shadow:0 6px 22px rgba(4,2,14,0.68),0 0 14px rgba(255,132,200,0.28);}\n.conv-launch-toast button{display:grid;place-items:center;width:24px;height:24px;border:1px solid rgba(214,180,252,0.38);border-radius:5px;background:rgba(38,18,62,0.7);color:#f4e6ff;flex-shrink:0;}\n.conv-launch-toast button svg{width:13px;height:13px;}\n.conv-notice{position:relative;z-index:1;min-height:28px;flex-shrink:0;max-height:52px;overflow:hidden;display:flex;align-items:center;padding:6px 18px 11px;border-top:0;border-radius:0 0 8px 8px;background:rgba(12,6,26,0.42);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#cabae6;font-size:10px;line-height:1.45;white-space:nowrap;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(6,3,18,0.9);}\n.conv-dialog-backdrop{position:absolute;inset:0;border-radius:8px;background:#03010acb;z-index:100;display:flex;align-items:center;justify-content:center;padding:15px;}.conv-dialog{display:flex;flex-direction:column;gap:12px;background:#160d24;color:#efdff9;border:1px solid #c779ea;border-radius:10px;box-shadow:0 0 25px #c055e344;padding:20px;width:460px;max-width:100%;max-height:100%;overflow:auto;font-size:12px;}.conv-dialog h2{font-size:16px;margin:0;display:flex;align-items:center;gap:7px;}.conv-dialog label{display:flex;flex-direction:column;gap:5px;}.conv-dialog input:not([type='radio']):not([type='checkbox']),.conv-dialog select{border:1px solid #8a58ac;background:#0c0817;color:#f8e6ff;padding:8px 10px;border-radius:5px;min-width:0;}.conv-dialog input.conv-mono-input{font-family:'JetBrains Mono',monospace;font-size:11.5px;}.conv-dialog p{color:#bba3d2;line-height:1.55;margin:0;font-size:11px;}.conv-dialog .conv-pkg-hint{color:#7be7ff;font-size:11px;line-height:1.45;margin:-4px 0 0;}.conv-mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:3px;border-radius:7px;background:#0d0719;border:1px solid #59337a;}.conv-mode-tab{padding:6px 10px;border:1px solid transparent;border-radius:5px;background:transparent;color:#cbb4e4;font-size:11.5px;font-weight:600;}.conv-mode-tab.is-active{background:linear-gradient(125deg,#5a258c,#3a1866);border-color:#d888f8;color:#ffffff;box-shadow:0 0 10px rgba(216,136,248,0.28);}\n.conv-preset-block{display:flex;flex-direction:column;gap:7px;}.conv-preset-block>span{font-size:11px;color:#d6b8f2;font-weight:600;}.conv-preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:198px;overflow:auto;padding-right:2px;}.conv-preset-btn{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #6e3e96;border-radius:6px;background:#211136;color:#f4e6ff;text-align:left;transition:background .15s,border-color .15s,box-shadow .15s;min-width:0;}.conv-preset-btn svg{width:15px;height:15px;color:#e7a8ff;flex-shrink:0;}.conv-preset-btn span{display:flex;flex-direction:column;min-width:0;gap:1px;}.conv-preset-btn strong{font-size:11.5px;font-weight:700;color:#fbf2ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.conv-preset-btn small{font:500 9.5px 'JetBrains Mono',monospace;color:#bda2dc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.conv-preset-btn.is-featured{border-color:#eb7af5;background:linear-gradient(125deg,#33134f,#221138);}.conv-preset-btn.is-featured svg{color:#79eeff;}.conv-preset-btn:hover{background:#381c59;border-color:#df94ff;}.conv-preset-btn.is-active{background:linear-gradient(125deg,#5e2791,#3c1b6e);border-color:#7be7ff;color:#ffffff;box-shadow:0 0 10px rgba(123,231,255,0.35);}.conv-preset-btn.is-active small{color:#9cefff;}.conv-dialog .conv-form-error{color:#ff9bb7;line-height:1.45;}.conv-dialog-actions{display:flex;justify-content:flex-end;gap:8px;}.conv-dialog-actions button{padding:8px 17px;background:#321447;color:#f9e5ff;border:1px solid #9e58c5;border-radius:5px;}.conv-dialog-actions button[type='submit']{background:#773393;}\n@container conv-cal (min-width:300px) and (min-height:320px){.conv-day-count{display:inline-flex;}}\n@container conv-cal (min-width:390px) and (min-height:390px){.conv-reference .conv-days>button:not(:disabled){align-items:stretch;justify-content:flex-start;padding:clamp(3px,0.8cqh,5px) clamp(3px,0.9cqw,6px);border-color:rgba(168,108,238,0.24);background:rgba(16,9,38,0.44);}.conv-day-top{justify-content:space-between;}.conv-day-dots{justify-content:flex-start;}.conv-day-items{display:flex;}}\n@container conv-cal (min-width:440px) and (min-height:311px){.conv-preview-list{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:10px;}}\n@container conv-cal (min-width:420px) and (max-height:310px){.conv-reference .conv-calendar{display:grid;grid-template-columns:minmax(220px,1.4fr) minmax(150px,0.9fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:'month month' 'days preview';column-gap:10px;row-gap:6px;}.conv-reference .conv-month{grid-area:month;}.conv-reference .conv-days{grid-area:days;}.conv-calendar-preview{grid-area:preview;max-height:none;height:100%;}}\n@container conv-window (max-height:500px){.conv-art-header{height:46px;}.conv-reference-body{gap:8px;padding:8px 12px 6px;}.conv-reference .conv-panel{padding:8px 10px;}.conv-shortcut,.conv-shortcut-open{min-height:52px;padding:6px 4px;gap:3px;}.conv-notice{min-height:24px;padding:4px 12px 6px;}}\n@container conv-window (max-width:720px){.conv-reference-body{grid-template-columns:1fr;grid-template-rows:auto minmax(230px,1fr) auto;grid-template-areas:'programs' 'calendar' 'tablet';gap:10px;padding:10px 12px 8px;}.conv-reference .conv-panel h2{font-size:12px;}.conv-shortcut-open strong{font-size:12px;}.conv-shortcut-open>svg{width:clamp(24px,4.5cqw,34px);height:clamp(24px,4.5cqw,34px);}}\n@container conv-window (max-width:450px){.conv-reference-body{grid-template-columns:1fr;grid-template-rows:auto minmax(240px,1fr) auto;grid-template-areas:'programs' 'calendar' 'tablet';}.conv-reference .conv-pc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}.conv-shortcut-open{min-height:58px;gap:4px;padding:6px;}.conv-shortcut{min-height:58px;}.conv-art-header>img{height:130px;object-fit:cover;object-position:left center;top:-15px;width:630px;}.conv-art-header nav{height:auto;padding:6px 8px;}.conv-notice{font-size:10px;}.conv-preset-grid{grid-template-columns:1fr;}}\n";
+const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed;display:flex;flex-direction:column;overflow:visible;color:#f8e9ff;z-index:100;container:conv-window / size;min-width:min(300px,calc(100vw - 12px));min-height:min(280px,calc(100dvh - 68px));border:1px solid #cb7efa;border-radius:9px;background:#12082b;box-shadow:0 0 22px #9c4bf655;isolation:isolate;font-family:'Noto Sans KR',system-ui,sans-serif;}
+.conv-ambient-bg{position:absolute;inset:0;border-radius:8px;overflow:hidden;pointer-events:none;z-index:0;background:radial-gradient(ellipse at 86% 18%,rgba(255,112,216,0.38),transparent 46%),radial-gradient(ellipse at 18% 24%,rgba(46,224,255,0.24),transparent 48%),radial-gradient(ellipse at 54% 66%,rgba(164,74,255,0.34),transparent 56%),linear-gradient(180deg,#160c38 0%,#25124f 38%,#34165e 70%,#170b30 100%);}
+.conv-cityscape{position:absolute;left:0;right:0;top:48px;bottom:0;width:100%;height:calc(100% - 48px);opacity:.96;}
+.conv-sakura-glow{position:absolute;top:42px;right:-24px;width:320px;height:240px;border-radius:50%;background:radial-gradient(circle,rgba(255,134,224,0.36),rgba(196,82,238,0.16) 55%,transparent 76%);filter:blur(22px);}
+.conv-sakura-glow-left{position:absolute;bottom:32px;left:-36px;width:280px;height:210px;border-radius:50%;background:radial-gradient(circle,rgba(56,226,255,0.22),rgba(168,78,242,0.12) 55%,transparent 76%);filter:blur(22px);}
+.conv-fg-petals{position:absolute;inset:0;border-radius:8px;overflow:hidden;pointer-events:none;z-index:3;}
+.conv-petal{position:absolute;top:-20px;border-radius:84% 14% 80% 18% / 78% 18% 84% 14%;background:linear-gradient(135deg,#ffe9f8 0%,#ff8ae2 52%,#e445f5 100%);box-shadow:0 0 10px rgba(255,116,220,0.78),0 0 4px rgba(255,214,244,0.65);will-change:transform,opacity;animation:convPetalDrift var(--petal-d,16s) linear var(--petal-delay,0s) infinite;}
+.conv-petal.conv-petal-fg{background:linear-gradient(135deg,#fff0fa 0%,#ff9ce6 56%,#ea5af7 100%);box-shadow:0 0 12px rgba(255,126,224,0.72);}
+@keyframes convPetalDrift{0%{transform:translate3d(0,-24px,0) rotate(0deg);opacity:0;}10%{opacity:var(--petal-o,0.78);}50%{transform:translate3d(var(--petal-x,36px),340px,0) rotate(calc(var(--petal-r,160deg) * 0.5));opacity:var(--petal-o,0.78);}88%{opacity:var(--petal-o,0.62);}100%{transform:translate3d(calc(var(--petal-x,36px) * 1.45),780px,0) rotate(var(--petal-r,160deg));opacity:0;}}
+@keyframes convSpin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
+@media (prefers-reduced-motion:reduce){.conv-petal{animation:none;top:auto;opacity:.45;}}
+.conv-reference button{cursor:pointer;}.conv-reference button:disabled{cursor:default;opacity:.42;}.conv-reference button:focus-visible,.conv-reference input:focus-visible,.conv-reference select:focus-visible{outline:2px solid #7be7ff;outline-offset:2px;}
+.conv-reference svg{flex-shrink:0;}.conv-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+.conv-art-header{position:relative;z-index:1;height:clamp(48px,6.6cqw,138px);flex-shrink:0;overflow:hidden;border-radius:8px 8px 0 0;cursor:grab;touch-action:none;user-select:none;border-bottom:1px solid #7a49a8;background:#0d091b;}
+.conv-art-header>img{position:absolute;left:0;top:-5.53cqw;max-width:none;width:100%;pointer-events:none;user-select:none;}
+.conv-art-header nav{position:absolute;right:0;top:0;z-index:48;height:auto;min-height:0;width:auto;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:5px;background:transparent;border:0;border-radius:0;padding:8px 10px 4px;}
+.conv-art-header nav .cyber-window-controls-group .cyber-window-control{background:rgba(16,8,28,0.52);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid rgba(232,145,248,0.58);color:#f7d5ee;box-shadow:0 2px 8px rgba(8,3,18,0.45),0 0 7px rgba(217,70,239,0.22),inset 0 0 5px rgba(235,161,236,0.14);}
+.conv-art-header nav .cyber-window-controls-group .cyber-window-control:hover{background:rgba(61,29,79,0.72);border-color:#f598ff;color:#ffffff;box-shadow:0 0 10px rgba(235,161,236,0.45),inset 0 0 7px rgba(244,114,182,0.25);}
+.conv-art-header nav .cyber-window-controls-group .cyber-window-control.cyber-window-close{border-color:rgba(232,145,248,0.58);color:#f7d5ee;}
+.conv-art-header nav .cyber-window-controls-group .cyber-window-control.cyber-window-close:hover{background:rgba(154,40,88,0.82);border-color:#ff8fb5;color:#ffffff;box-shadow:0 0 10px rgba(255,143,181,0.5),inset 0 0 7px rgba(255,143,181,0.25);}
+.conv-reference-body{position:relative;z-index:1;flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,0.88fr) minmax(0,1.38fr) minmax(0,1.02fr);grid-template-rows:minmax(106px,0.72fr) minmax(112px,0.92fr) minmax(114px,0.80fr);grid-template-areas:'programs programs calendar' 'drop files calendar' 'drop files tablet';gap:clamp(8px,1.1cqw,13px);padding:clamp(8px,1.3cqw,13px) clamp(10px,1.5cqw,17px) 8px;background:transparent;}
+.conv-reference .conv-panel{position:relative;min-width:0;min-height:0;padding:clamp(8px,1.1cqw,12px);border:1px solid rgba(176,105,235,0.86);border-radius:4px 15px 4px 15px;background:linear-gradient(125deg,rgba(22,13,44,0.56),rgba(13,10,30,0.54) 70%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:inset 0 0 0 1px rgba(190,136,236,0.22),0 4px 18px rgba(8,4,20,0.34),0 0 10px rgba(142,68,214,0.2);}
+.conv-reference .conv-panel:before,.conv-reference .conv-panel:after{content:'';position:absolute;width:34px;height:3px;border-radius:6px;pointer-events:none;}.conv-reference .conv-panel:before{top:0;left:11px;background:linear-gradient(90deg,#e880f1,#923aff);box-shadow:0 0 10px #b651f5;}.conv-reference .conv-panel:after{right:12px;bottom:0;background:#0de1f0;box-shadow:0 0 10px #24cfff;}
+.conv-reference .conv-panel h2{margin:0;display:flex;align-items:center;gap:7px;color:#fbf2ff;font-size:clamp(12px,1.15cqw,17px);font-weight:750;line-height:1.3;text-shadow:0 1px 4px rgba(8,3,20,0.88);}.conv-reference .conv-panel h2 svg{width:17px;height:17px;color:#dab8f8;filter:drop-shadow(0 0 4px rgba(182,110,245,0.5));}
+.conv-reference .conv-programs{grid-area:programs;display:flex;flex-direction:column;gap:clamp(6px,0.9cqh,11px);}
+.conv-reference .conv-pc-grid{flex:1;min-height:60px;height:auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,0.9cqw,10px);}
+.conv-shortcut{position:relative;border:1px solid rgba(35,202,230,0.84);border-radius:4px 13px 4px 13px;box-shadow:inset 0 0 15px rgba(35,179,210,0.16),0 0 13px rgba(22,189,213,0.16);background:linear-gradient(130deg,rgba(12,38,60,0.52),rgba(14,20,44,0.55) 70%);min-height:58px;overflow:hidden;}
+.conv-shortcut-open{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:#f7f2ff;width:100%;height:100%;min-height:58px;padding:7px 6px;border:0;background:transparent;text-shadow:0 1px 5px rgba(5,3,18,0.92);}.conv-shortcut-open:hover{background:#48dff924;}.conv-shortcut-open>svg{width:clamp(22px,2.4cqw,38px);height:clamp(22px,2.4cqw,38px);color:#6ef0ff;filter:drop-shadow(0 0 10px rgba(5,214,255,0.75));}.conv-shortcut-open strong{font-size:clamp(11px,1.02cqw,15px);max-width:95%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-shortcut-sub{font:500 9.5px 'JetBrains Mono',monospace;color:#dfb9ff;opacity:.88;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2;}
+.conv-edit{position:absolute;top:4px;right:4px;width:24px;height:24px;display:grid;place-items:center;border:1px solid #27839b88;border-radius:5px;color:#d6daef;background:rgba(10,24,40,0.68);}.conv-edit svg{width:12px;height:12px;}.conv-edit:hover{color:white;background:#337a8f;}
+.conv-reference .conv-drop{grid-area:drop;display:flex;flex-direction:column;border-color:rgba(36,207,242,0.88);box-shadow:inset 0 0 0 1px rgba(48,218,248,0.22),0 4px 18px rgba(8,4,20,0.34),0 0 12px rgba(24,195,232,0.22);}
+.conv-reference .conv-drop:before{background:linear-gradient(90deg,#25e2ff,#4a8dff);box-shadow:0 0 10px #25e2ff;}
+.conv-drop-zone{position:relative;flex:1;min-height:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px 12px 46px;border:1.5px dashed rgba(56,214,244,0.52);border-radius:6px 12px 6px 12px;background:radial-gradient(ellipse at 50% 42%,rgba(15,62,92,0.44),rgba(10,18,40,0.52) 72%);color:#f3f9ff;text-align:center;transition:border-color .16s,background .16s,box-shadow .16s;cursor:pointer;}
+.conv-drop-zone:hover,.conv-drop-zone.is-dragover{border-color:#69f0ff;background:radial-gradient(ellipse at 50% 42%,rgba(22,96,134,0.58),rgba(14,24,52,0.62) 72%);box-shadow:inset 0 0 22px rgba(56,226,255,0.24),0 0 14px rgba(56,226,255,0.24);}
+.conv-drop-icon{width:clamp(34px,3.2cqw,48px);height:clamp(34px,3.2cqw,48px);color:#4ee6ff;filter:drop-shadow(0 0 12px rgba(45,224,255,0.75));}
+.conv-drop-zone h3{margin:2px 0 0;font-size:clamp(14px,1.4cqw,20px);font-weight:800;color:#ffffff;text-shadow:0 1px 6px rgba(5,12,28,0.92);}
+.conv-drop-zone p{margin:0;max-width:210px;font-size:clamp(10.5px,0.95cqw,12.5px);line-height:1.45;color:#cde4f8;}
+.conv-drop-target{position:absolute;left:10px;right:10px;bottom:9px;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;pointer-events:none;}
+.conv-drop-target small{font-size:9.5px;color:#9cc2df;line-height:1.25;}
+.conv-drop-target strong{font-size:10.5px;color:#e7f6ff;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-reference .conv-files{grid-area:files;display:flex;flex-direction:column;gap:7px;overflow:hidden;}
+.conv-files-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;}
+.conv-icon-btn{width:28px;height:28px;display:grid;place-items:center;border:1px solid rgba(176,115,235,0.58);border-radius:6px;background:rgba(24,13,46,0.72);color:#e9d3ff;transition:background .15s,border-color .15s;}
+.conv-icon-btn:hover{background:rgba(66,28,108,0.82);border-color:#e2a2ff;color:#ffffff;}
+.conv-icon-btn svg{width:14px;height:14px;}
+.conv-icon-btn.is-spinning svg{animation:convSpin 1s linear infinite;}
+.conv-file-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex-shrink:0;}
+.conv-action-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid rgba(174,114,232,0.58);border-radius:6px;background:rgba(28,14,52,0.76);color:#f2e4ff;font-size:11px;font-weight:600;line-height:1.2;transition:background .15s,border-color .15s,box-shadow .15s;}
+.conv-action-btn svg{width:13px;height:13px;color:#d9a6ff;}
+.conv-action-btn:hover{background:rgba(72,30,118,0.84);border-color:#e89eff;color:#ffffff;box-shadow:0 0 9px rgba(212,118,255,0.28);}
+.conv-action-btn.is-connected{border-color:rgba(64,226,255,0.78);background:rgba(12,48,68,0.76);color:#dffaff;}
+.conv-action-btn.is-connected svg{color:#62eeff;}
+.conv-file-hint{margin:0;font-size:10px;line-height:1.35;color:#bfa6de;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-dropdown-row{display:flex;align-items:center;gap:5px;flex-shrink:0;}
+.conv-location-select{flex:1;min-width:0;height:31px;padding:0 10px;border:1px solid rgba(164,108,228,0.68);border-radius:6px;background:rgba(14,8,30,0.88);color:#f7edff;font-size:11.5px;font-weight:600;}
+.conv-location-select option,.conv-location-select optgroup{background:#150a2a;color:#f5e9ff;}
+.conv-file-subbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex-shrink:0;}
+.conv-sub-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:25px;padding:0 8px;border:1px solid rgba(154,104,218,0.48);border-radius:5px;background:rgba(22,12,42,0.76);color:#e7d4fb;font-size:10.5px;font-weight:600;}
+.conv-sub-btn svg{width:12px;height:12px;}
+.conv-sub-btn:hover:not(:disabled){background:rgba(64,28,104,0.82);border-color:#de98ff;color:#fff;}
+.conv-sub-btn.is-accent{border-color:rgba(62,226,255,0.78);background:rgba(12,52,74,0.82);color:#9bf3ff;}
+.conv-registered-select{flex:1;min-width:130px;height:26px;padding:0 8px;border:1px solid rgba(72,202,235,0.62);border-radius:5px;background:rgba(10,16,38,0.92);color:#dcf8ff;font-size:11px;font-weight:600;}
+.conv-registered-select option,.conv-registered-select optgroup{background:#120a26;color:#f3eaff;}
+.conv-path-crumb{font-size:10px;color:#8be9ff;font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0;}
+.conv-file-table{flex:1;min-height:92px;display:flex;flex-direction:column;border-top:1px solid rgba(164,108,228,0.34);overflow:hidden;}
+.conv-file-table-head{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(78px,0.85fr) auto;gap:6px;padding:6px 4px;border-bottom:1px solid rgba(164,108,228,0.28);font-size:10.5px;font-weight:700;color:#cbb5e8;flex-shrink:0;}
+.conv-file-table-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:3px 0;}
+.conv-file-row{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(78px,0.85fr) auto;gap:6px;align-items:center;padding:5px 4px;border-radius:5px;border:1px solid transparent;transition:background .14s,border-color .14s;}
+.conv-file-row:hover{background:rgba(146,84,232,0.16);border-color:rgba(186,124,248,0.32);}
+.conv-file-row.is-highlighted{background:rgba(46,216,255,0.16);border-color:rgba(76,228,255,0.58);}
+.conv-file-name-btn{display:flex;align-items:center;gap:6px;min-width:0;border:0;background:transparent;color:#f7f0ff;text-align:left;padding:0;font-size:11.5px;}
+.conv-file-name-btn svg{width:14px;height:14px;color:#73eaff;}
+.conv-file-name-btn.is-folder svg{color:#f2a8ff;}
+.conv-file-name-btn span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-file-meta{font-size:10px;color:#b8a0d6;font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-file-row-actions{display:inline-flex;align-items:center;gap:3px;}
+.conv-row-btn{width:22px;height:22px;display:grid;place-items:center;border:1px solid rgba(154,104,218,0.42);border-radius:4px;background:rgba(20,10,38,0.72);color:#e4d0fa;}
+.conv-row-btn svg{width:11.5px;height:11.5px;}
+.conv-row-btn:hover{background:rgba(70,30,112,0.88);border-color:#e69eff;color:#fff;}
+.conv-row-btn.is-danger:hover{background:rgba(140,28,68,0.88);border-color:#ff8cb8;color:#fff;}
+.conv-file-empty{flex:1;min-height:82px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:12px 8px;text-align:center;color:#c9b4e6;}
+.conv-file-empty svg{width:24px;height:24px;color:#9d82c6;opacity:.85;margin-bottom:2px;}
+.conv-file-empty strong{font-size:11.5px;font-weight:700;color:#ebdcff;}
+.conv-file-empty small{font-size:10px;line-height:1.4;color:#aa93cb;}
+.conv-reference .conv-calendar{grid-area:calendar;container:conv-cal / size;display:flex;flex-direction:column;gap:clamp(4px,1cqh,8px);overflow:hidden;min-width:0;min-height:0;}
+.conv-reference .conv-month{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0;flex-shrink:0;}.conv-month-nav{display:inline-flex;align-items:center;gap:2px;min-width:0;width:100%;justify-content:space-between;}.conv-reference .conv-month h2{margin:0;font-size:clamp(12px,3.2cqw,18px);white-space:nowrap;}.conv-reference .conv-month-nav button{border:0;background:transparent;color:#efd2ff;padding:4px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;}.conv-reference .conv-month-nav button:hover{background:rgba(199,126,250,0.18);}.conv-month-nav svg{width:15px;height:15px;}
+.conv-reference .conv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:clamp(15px,4cqh,20px) repeat(var(--conv-weeks,6),minmax(0,1fr));gap:clamp(2px,0.6cqh,4px) clamp(2px,0.6cqw,4px);flex:1 1 0%;min-height:0;margin:0;text-align:center;}
+.conv-reference .conv-days>b{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;font-size:clamp(9.5px,2.3cqw,12px);font-weight:700;color:#e9d6ff;text-shadow:0 1px 4px rgba(6,3,18,0.92);}
+.conv-reference .conv-days>button{min-width:0;min-height:0;width:100%;height:100%;font-size:clamp(10px,2.4cqw,14px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1.05;color:#f7f0ff;text-shadow:0 1px 4px rgba(6,3,18,0.92);border:1px solid transparent;background:transparent;padding:2px;border-radius:6px;overflow:hidden;transition:border-color .15s,background .15s;}
+.conv-reference .conv-days [data-weekday='0']{color:#ff84c8;}.conv-reference .conv-days [data-weekday='6']{color:#4ae0ff;}
+.conv-reference .conv-days [data-today='true']{color:white;background:linear-gradient(120deg,#a544f0,#8a27dc);border-color:#edc8ff;box-shadow:0 0 10px #af51f777;font-weight:800;}
+.conv-reference .conv-days [aria-pressed='true']:not([data-today='true']){color:#7deaff;border-color:#04bedc;background:rgba(7,55,75,0.75);}
+.conv-reference .conv-days button:not(:disabled):hover{border-color:#c06dec;background:rgba(164,86,238,0.16);}
+.conv-day-top{display:flex;align-items:center;justify-content:center;gap:3px;width:100%;min-width:0;flex-shrink:0;}.conv-day-num{font-weight:650;line-height:1.1;}
+.conv-day-count{display:none;align-items:center;justify-content:center;font:700 9px/1 'JetBrains Mono',monospace;padding:1px 4px;border-radius:999px;background:rgba(72,229,255,0.18);border:1px solid rgba(72,229,255,0.42);color:#97f0ff;flex-shrink:0;}
+.conv-day-dots{display:inline-flex;align-items:center;justify-content:center;gap:2px;height:4px;flex-shrink:0;}.conv-day-dots i{display:block;width:4px;height:4px;border-radius:50%;}.conv-day-dots i.is-schedule{background:#48e5ff;box-shadow:0 0 4px #48e5ff;}.conv-day-dots i.is-diary{background:#ff8ae2;box-shadow:0 0 4px #ff8ae2;}.conv-day-dots i.is-other{background:#c88bff;box-shadow:0 0 4px #c88bff;}
+.conv-day-items{display:none;flex-direction:column;gap:2px;width:100%;min-width:0;flex:1;min-height:0;overflow:hidden;}
+.conv-day-chip{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:clamp(8.5px,1.85cqw,10.5px);line-height:1.25;padding:1px 4px;border-radius:3px;background:rgba(72,229,255,0.14);border-left:2px solid #48e5ff;color:#eef9ff;}
+.conv-calendar-preview{display:flex;flex-direction:column;gap:3px;padding:5px 7px;border:1px solid rgba(192,110,245,0.48);border-radius:4px 10px 4px 10px;background:rgba(14,8,34,0.68);flex:0 1 auto;min-height:42px;max-height:clamp(54px,24cqh,160px);overflow:hidden;}
+.conv-preview-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;color:#e7cfff;flex-shrink:0;}.conv-preview-head strong{color:#7deaff;font-weight:700;white-space:nowrap;}
+.conv-preview-list{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;flex:1;min-height:0;overflow-y:auto;align-content:start;padding-right:2px;}
+.conv-preview-item{display:flex;align-items:center;gap:5px;font-size:clamp(9.5px,2cqw,11px);line-height:1.3;color:#f5ebff;padding:1px 0;width:100%;min-width:0;}
+.conv-preview-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}.conv-preview-time{color:#8be9ff;font-family:'JetBrains Mono',monospace;font-size:9px;flex-shrink:0;}.conv-preview-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.conv-preview-title.is-done{text-decoration:line-through;opacity:.62;}
+.conv-preview-empty{font-size:9.5px;color:#bba3dc;margin:0;line-height:1.3;}
+.conv-reference .conv-tablet{grid-area:tablet;display:flex;flex-direction:column;gap:clamp(5px,0.9cqh,10px);}.conv-reference .conv-tablet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(6px,0.9cqw,10px);flex:1;height:auto;min-height:60px;}.conv-tablet .conv-shortcut{border-color:rgba(212,102,232,0.85);background:linear-gradient(130deg,rgba(62,18,74,0.52),rgba(32,14,48,0.55));box-shadow:inset 0 0 20px rgba(221,104,239,0.12),0 0 10px rgba(202,76,204,0.2);}.conv-tablet .conv-shortcut-open>svg{color:#f5b4ff;filter:drop-shadow(0 0 9px rgba(239,86,247,0.65));}.conv-tablet .conv-edit{border-color:#9a50b988;background:rgba(40,17,50,0.72);}
+.conv-launch-toast{position:absolute;left:18px;right:18px;bottom:38px;z-index:95;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:8px;border:1px solid #48e5ff;background:rgba(14,9,34,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f3f9ff;font-size:11.5px;line-height:1.45;box-shadow:0 6px 22px rgba(4,2,14,0.68),0 0 14px rgba(72,229,255,0.28);}
+.conv-launch-toast.is-warn{border-color:#ff84c8;box-shadow:0 6px 22px rgba(4,2,14,0.68),0 0 14px rgba(255,132,200,0.28);}
+.conv-launch-toast button{display:grid;place-items:center;width:24px;height:24px;border:1px solid rgba(214,180,252,0.38);border-radius:5px;background:rgba(38,18,62,0.7);color:#f4e6ff;flex-shrink:0;}
+.conv-launch-toast button svg{width:13px;height:13px;}
+.conv-notice{position:relative;z-index:1;min-height:28px;flex-shrink:0;max-height:52px;overflow:hidden;display:flex;align-items:center;padding:6px 18px 11px;border-top:0;border-radius:0 0 8px 8px;background:rgba(12,6,26,0.42);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#cabae6;font-size:10px;line-height:1.45;white-space:nowrap;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(6,3,18,0.9);}
+.conv-dialog-backdrop{position:absolute;inset:0;border-radius:8px;background:#03010acb;z-index:100;display:flex;align-items:center;justify-content:center;padding:15px;}.conv-dialog{display:flex;flex-direction:column;gap:12px;background:#160d24;color:#efdff9;border:1px solid #c779ea;border-radius:10px;box-shadow:0 0 25px #c055e344;padding:20px;width:460px;max-width:100%;max-height:100%;overflow:auto;font-size:12px;}.conv-dialog h2{font-size:16px;margin:0;display:flex;align-items:center;gap:7px;}.conv-dialog label{display:flex;flex-direction:column;gap:5px;}.conv-dialog label.conv-check-inline{flex-direction:row;align-items:center;gap:8px;font-size:11.5px;color:#e5d2fb;cursor:pointer;}.conv-dialog input:not([type='radio']):not([type='checkbox']),.conv-dialog select{border:1px solid #8a58ac;background:#0c0817;color:#f8e6ff;padding:8px 10px;border-radius:5px;min-width:0;}.conv-dialog input.conv-mono-input{font-family:'JetBrains Mono',monospace;font-size:11.5px;}.conv-dialog p{color:#bba3d2;line-height:1.55;margin:0;font-size:11px;}.conv-dialog .conv-pkg-hint{color:#7be7ff;font-size:11px;line-height:1.45;margin:-4px 0 0;}.conv-mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:3px;border-radius:7px;background:#0d0719;border:1px solid #59337a;}.conv-mode-tab{padding:6px 10px;border:1px solid transparent;border-radius:5px;background:transparent;color:#cbb4e4;font-size:11.5px;font-weight:600;}.conv-mode-tab.is-active{background:linear-gradient(125deg,#5a258c,#3a1866);border-color:#d888f8;color:#ffffff;box-shadow:0 0 10px rgba(216,136,248,0.28);}
+.conv-preset-block{display:flex;flex-direction:column;gap:7px;}.conv-preset-block>span{font-size:11px;color:#d6b8f2;font-weight:600;}.conv-preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:198px;overflow:auto;padding-right:2px;}.conv-preset-btn{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #6e3e96;border-radius:6px;background:#211136;color:#f4e6ff;text-align:left;transition:background .15s,border-color .15s,box-shadow .15s;min-width:0;}.conv-preset-btn svg{width:15px;height:15px;color:#e7a8ff;flex-shrink:0;}.conv-preset-btn span{display:flex;flex-direction:column;min-width:0;gap:1px;}.conv-preset-btn strong{font-size:11.5px;font-weight:700;color:#fbf2ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.conv-preset-btn small{font:500 9.5px 'JetBrains Mono',monospace;color:#bda2dc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.conv-preset-btn.is-featured{border-color:#eb7af5;background:linear-gradient(125deg,#33134f,#221138);}.conv-preset-btn.is-featured svg{color:#79eeff;}.conv-preset-btn:hover{background:#381c59;border-color:#df94ff;}.conv-preset-btn.is-active{background:linear-gradient(125deg,#5e2791,#3c1b6e);border-color:#7be7ff;color:#ffffff;box-shadow:0 0 10px rgba(123,231,255,0.35);}.conv-preset-btn.is-active small{color:#9cefff;}.conv-dialog .conv-form-error{color:#ff9bb7;line-height:1.45;}.conv-dialog-actions{display:flex;justify-content:flex-end;gap:8px;}.conv-dialog-actions button{padding:8px 17px;background:#321447;color:#f9e5ff;border:1px solid #9e58c5;border-radius:5px;}.conv-dialog-actions button[type='submit']{background:#773393;}.conv-dialog-actions button.is-danger{background:#8b224a;border-color:#ff7eaa;}
+@container conv-cal (min-width:300px) and (min-height:320px){.conv-day-count{display:inline-flex;}}
+@container conv-cal (min-width:390px) and (min-height:390px){.conv-reference .conv-days>button:not(:disabled){align-items:stretch;justify-content:flex-start;padding:clamp(3px,0.8cqh,5px) clamp(3px,0.9cqw,6px);border-color:rgba(168,108,238,0.24);background:rgba(16,9,38,0.44);}.conv-day-top{justify-content:space-between;}.conv-day-dots{justify-content:flex-start;}.conv-day-items{display:flex;}}
+@container conv-cal (min-width:440px) and (min-height:311px){.conv-preview-list{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:10px;}}
+@container conv-cal (min-width:420px) and (max-height:310px){.conv-reference .conv-calendar{display:grid;grid-template-columns:minmax(220px,1.4fr) minmax(150px,0.9fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:'month month' 'days preview';column-gap:10px;row-gap:6px;}.conv-reference .conv-month{grid-area:month;}.conv-reference .conv-days{grid-area:days;}.conv-calendar-preview{grid-area:preview;max-height:none;height:100%;}}
+@container conv-window (max-height:520px){.conv-art-header{height:46px;}.conv-reference-body{gap:7px;padding:7px 11px 6px;}.conv-reference .conv-panel{padding:7px 9px;}.conv-shortcut,.conv-shortcut-open{min-height:50px;padding:5px 4px;gap:3px;}.conv-notice{min-height:24px;padding:4px 12px 6px;}}
+@container conv-window (max-width:860px){.conv-reference-body{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:auto minmax(240px,1fr) minmax(240px,auto);grid-template-areas:'programs programs' 'drop files' 'calendar tablet';gap:10px;padding:10px 12px 8px;}.conv-reference .conv-panel h2{font-size:12.5px;}.conv-shortcut-open strong{font-size:12px;}.conv-shortcut-open>svg{width:clamp(22px,3.8cqw,32px);height:clamp(22px,3.8cqw,32px);}}
+@container conv-window (max-width:580px){.conv-reference-body{grid-template-columns:1fr;grid-template-rows:auto auto minmax(260px,auto) minmax(240px,auto) auto;grid-template-areas:'programs' 'drop' 'files' 'calendar' 'tablet';}.conv-reference .conv-pc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}.conv-shortcut-open{min-height:56px;gap:4px;padding:6px;}.conv-shortcut{min-height:56px;}.conv-art-header>img{height:130px;object-fit:cover;object-position:left center;top:-15px;width:630px;}.conv-art-header nav{height:auto;padding:6px 8px;}.conv-notice{font-size:10px;}.conv-preset-grid{grid-template-columns:1fr;}.conv-registered-select{max-width:100%;margin-left:0;}}
+`;
 
 const SAKURA_PETALS = [
   {left:'5%',w:13,h:8,d:'17s',delay:'-2s',x:'34px',r:'165deg',o:'0.82'},
@@ -66,6 +275,33 @@ const DEFAULT_PC = DEFAULT_CONVENIENCE_PC;
 const DEFAULT_TABLET = DEFAULT_CONVENIENCE_TABLET;
 const APP_TARGETS = APP_SHORTCUT_TARGETS;
 
+interface PathSegmentEntry {
+  id: string;
+  name: string;
+}
+
+type ConvenienceDialog =
+  | null
+  | {kind:'shortcut';group:'pc'|'tablet';index:number}
+  | {kind:'new-folder'}
+  | {kind:'rename-item';item:ConvenienceBrowserItem}
+  | {kind:'move-item';item:ConvenienceBrowserItem}
+  | {kind:'delete-item';item:ConvenienceBrowserItem}
+  | {kind:'remove-location';location:ConvenienceLocation};
+
+export interface ConvenienceOsFolder {
+  id: string;
+  name: string;
+  category: string;
+  type: FolderType;
+}
+
+type ResolvedConvenienceLocation = ConvenienceLocation & {
+  isOsFolder?: boolean;
+  osCategory?: string;
+  osFolderType?: FolderType;
+};
+
 function renderPresetIcon(iconKey: TabletPresetIconKey) {
   switch (iconKey) {
     case 'diary': return <BookOpen />;
@@ -91,16 +327,35 @@ function renderTabletShortcutIcon(target: string, index: number) {
   return index === 0 ? <Smartphone /> : <Folder />;
 }
 
+function renderBrowserItemIcon(item: ConvenienceBrowserItem) {
+  if (item.kind === 'folder') return <Folder />;
+  if (item.mimeType.startsWith('image/')) return <Image />;
+  if (
+    item.mimeType.startsWith('text/') ||
+    item.mimeType === 'application/pdf' ||
+    /\.(txt|md|json|pdf|docx?|hwp)$/i.test(item.name)
+  ) {
+    return <FileText />;
+  }
+  return <FileIcon />;
+}
+
 export function ConvenienceWindow({
   onOpenShortcut,
+  folders=[],
+  onOpenFolder,
 }:{
   onOpenShortcut:(id:string)=>void;
+  folders?:ConvenienceOsFolder[];
+  onOpenFolder?:(folderId:string)=>void;
 }) {
   const ref=useRef<HTMLElement|null>(null);
   const {windows,bringToFront,getZIndex}=useWindowManager();
   const state=windows.convenience||createDefaultFolderWindowState('convenience','편의성');
   const drag=useDraggableWindow('convenience',ref);
   const resize=useResizableWindow('convenience',ref,{width:300,height:280});
+
+  // Calendar & Shortcuts state
   const [month,setMonth]=useState(()=>{const now=new Date();return new Date(now.getFullYear(),now.getMonth(),1);});
   const [selected,setSelected]=useState(()=>getTodayDateKey());
   const [diaryEntries,setDiaryEntries]=useState<DiaryEntry[]>(()=>readDiaryEntriesSync());
@@ -109,17 +364,77 @@ export function ConvenienceWindow({
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
 
-  type ConvenienceDialog = null | {kind:'shortcut';group:'pc'|'tablet';index:number};
+  // File & Folder Designation / Dropdown state
+  const [locations,setLocations]=useState<ConvenienceLocation[]>(()=>readConvenienceLocationsSync());
+  const [registeredFiles,setRegisteredFiles]=useState<ConvenienceRegisteredFile[]>(()=>readConvenienceFilesSync());
+  const [activeLocationId,setActiveLocationId]=useState<string>(()=>{
+    const saved=readActiveLocationIdSync();
+    return saved||readConvenienceLocationsSync()[0]?.id||DEFAULT_VAULT_LOCATION_ID;
+  });
+  const [pathStack,setPathStack]=useState<PathSegmentEntry[]>([]);
+  const [browserItems,setBrowserItems]=useState<ConvenienceBrowserItem[]>([]);
+  const [filesLoading,setFilesLoading]=useState(false);
+  const [deviceNeedsPermission,setDeviceNeedsPermission]=useState(false);
+  const [isDragOver,setIsDragOver]=useState(false);
+  const [highlightedItemId,setHighlightedItemId]=useState<string|null>(null);
+  const [driveAuth,setDriveAuth]=useState<GoogleDriveAuthStateSnapshot>({
+    user:null,
+    account:null,
+    hasValidToken:false,
+    platform:'web-firebase',
+  });
 
+  // Dialog states
   const [dialog,setDialog]=useState<ConvenienceDialog>(null);
   const [formName,setFormName]=useState('');
   const [formTarget,setFormTarget]=useState('');
   const [shortcutMode,setShortcutMode]=useState<'external'|'os'>('external');
+  const [moveDestination,setMoveDestination]=useState('');
   const [nameTouched,setNameTouched]=useState(false);
   const [formError,setFormError]=useState('');
   const [launchToast,setLaunchToast]=useState<null|{tone:'info'|'warn';text:string}>(null);
+
   const toastTimerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const dialogRef=useRef<HTMLFormElement>(null);
+  const dropInputRef=useRef<HTMLInputElement>(null);
+  const designateInputRef=useRef<HTMLInputElement>(null);
+  const deviceFallbackInputRef=useRef<HTMLInputElement>(null);
+  const deviceHandlesRef=useRef<Map<string,FileSystemDirectoryHandle>>(new Map());
+  const loadSeqRef=useRef(0);
+
+  // Synced OS folders from App.tsx data structure
+  const osFolderLocations=useMemo<ResolvedConvenienceLocation[]>(
+    ()=>folders.map(folder=>({
+      id:folder.id,
+      kind:'vault',
+      name:folder.name,
+      createdAt:'',
+      isOsFolder:true,
+      osCategory:folder.category,
+      osFolderType:folder.type,
+    })),
+    [folders]
+  );
+
+  // Ensure Drive root is available when authenticated even without manual folder registration
+  const effectiveLocations=useMemo<ResolvedConvenienceLocation[]>(()=>{
+    const base:ResolvedConvenienceLocation[]=[...locations];
+    if(driveAuth.hasValidToken&&!base.some(l=>l.kind==='drive')){
+      base.push({
+        id:'drive-root',
+        kind:'drive',
+        name:'내 드라이브',
+        driveFolderId:'root',
+        createdAt:'',
+      });
+    }
+    return [...base,...osFolderLocations];
+  },[locations,driveAuth.hasValidToken,osFolderLocations]);
+
+  const activeLocation=useMemo<ResolvedConvenienceLocation|null>(
+    ()=>effectiveLocations.find(l=>l.id===activeLocationId)||effectiveLocations[0]||null,
+    [effectiveLocations,activeLocationId]
+  );
 
   const days=useMemo(()=>{const first=month.getDay();const total=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();return Array.from({length:Math.ceil((first+total)/7)*7},(_,i)=>i>=first&&i<first+total?i-first+1:0);},[month]);
   const weekCount=Math.max(4,Math.ceil(days.length/7));
@@ -127,29 +442,605 @@ export function ConvenienceWindow({
   const monthSummary=useMemo(()=>getMonthScheduleSummary(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
   const selectedEntries=useMemo(()=>getEntriesForDate(diaryEntries,selectedDateKey),[diaryEntries,selectedDateKey]);
 
-  const showLaunchToast=(text:string,tone:'info'|'warn'='info')=>{
+  const showLaunchToast=useCallback((text:string,tone:'info'|'warn'='info')=>{
     if(toastTimerRef.current)clearTimeout(toastTimerRef.current);
     setLaunchToast({tone,text});
     toastTimerRef.current=setTimeout(()=>setLaunchToast(null),4500);
-  };
+  },[]);
+
   useEffect(()=>()=>{
     if(toastTimerRef.current)clearTimeout(toastTimerRef.current);
   },[]);
 
+  // Subscribe to Google Drive Auth (reusing existing OAuth without triggering popups)
+  useEffect(()=>{
+    const unsubInit=initAuth();
+    const unsubState=subscribeGoogleDriveAuth(snap=>{
+      setDriveAuth(snap);
+    });
+    return()=>{
+      unsubState();
+      unsubInit();
+    };
+  },[]);
+
+  // Hydrate convenience file/folder storage (including legacy desktop_drop_directory)
+  useEffect(()=>{
+    let active=true;
+    void hydrateConvenienceFileStorage().then(hydrated=>{
+      if(!active)return;
+      setLocations(hydrated.locations);
+      setRegisteredFiles(hydrated.files);
+      setActiveLocationId(prev=>{
+        if(hydrated.locations.some(l=>l.id===prev)||folders.some(f=>f.id===prev)){
+          return prev;
+        }
+        return hydrated.activeLocationId;
+      });
+    });
+    return()=>{active=false;};
+  },[folders]);
+
+  // Sync diary & convenience shortcuts/files across windows/restores
   useEffect(()=>{
     const syncDiary=()=>{setDiaryEntries(readDiaryEntriesSync());};
-    const syncConv=()=>{setPc(readConvenienceShortcutsSync('pc',DEFAULT_PC));setTablet(readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));};
+    const syncConv=()=>{
+      setPc(readConvenienceShortcutsSync('pc',DEFAULT_PC));
+      setTablet(readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
+      const nextLocs=readConvenienceLocationsSync();
+      setLocations(nextLocs);
+      setRegisteredFiles(readConvenienceFilesSync());
+      setActiveLocationId(prev=>{
+        if(nextLocs.some(l=>l.id===prev)||folders.some(f=>f.id===prev)){
+          return prev;
+        }
+        return nextLocs[0]?.id||DEFAULT_VAULT_LOCATION_ID;
+      });
+    };
     window.addEventListener('omnis-diary-updated',syncDiary);
     window.addEventListener('omnis-convenience-updated',syncConv);
     return()=>{
       window.removeEventListener('omnis-diary-updated',syncDiary);
       window.removeEventListener('omnis-convenience-updated',syncConv);
     };
+  },[folders]);
+
+  // Resolve active device directory handle
+  const getDeviceHandle=useCallback(async(loc:ConvenienceLocation):Promise<FileSystemDirectoryHandle|null>=>{
+    if(loc.kind!=='device'||!loc.handleKey)return null;
+    const cached=deviceHandlesRef.current.get(loc.handleKey);
+    if(cached&&isUsableDirectoryHandle(cached))return cached;
+    const stored=await readConvenienceHandle(loc.handleKey);
+    if(stored&&isUsableDirectoryHandle(stored)){
+      deviceHandlesRef.current.set(loc.handleKey,stored);
+      return stored;
+    }
+    return null;
   },[]);
 
-  useEffect(()=>{if(!dialog)return;setFormError('');const previous=document.activeElement as HTMLElement|null;dialogRef.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])')?.focus();const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setDialog(null);};window.addEventListener('keydown',escape);return()=>{window.removeEventListener('keydown',escape);previous?.focus();};},[dialog]);
+  // Load items for the currently selected location & pathStack
+  const refreshCurrentLocation=useCallback(async(options?:{
+    locationOverride?:ConvenienceLocation|null;
+    pathOverride?:PathSegmentEntry[];
+    vaultFilesOverride?:ConvenienceRegisteredFile[];
+    requestPermission?:boolean;
+    silentNotice?:boolean;
+  })=>{
+    const loc=options?.locationOverride!==undefined?options.locationOverride:activeLocation;
+    const stack=options?.pathOverride!==undefined?options.pathOverride:pathStack;
+    const vaultSource=options?.vaultFilesOverride!==undefined?options.vaultFilesOverride:registeredFiles;
+    const seq=++loadSeqRef.current;
+
+    if(!loc){
+      setBrowserItems([]);
+      setDeviceNeedsPermission(false);
+      return;
+    }
+
+    setFilesLoading(true);
+    setDeviceNeedsPermission(false);
+    try {
+      if(loc.kind==='vault'){
+        const items=listVaultItems(vaultSource,loc.id,stack.map(s=>s.name));
+        if(seq===loadSeqRef.current){
+          setBrowserItems(items);
+        }
+        return;
+      }
+
+      if(loc.kind==='device'){
+        // Native Android SAF DocumentTree internal folder
+        if(loc.treeUri){
+          try {
+            const items=await listAndroidDeviceDirectoryItems(loc.treeUri,stack.map(s=>s.name));
+            if(seq===loadSeqRef.current){
+              setBrowserItems(items);
+              setDeviceNeedsPermission(false);
+            }
+          }catch(androidErr:any){
+            if(seq===loadSeqRef.current){
+              setBrowserItems([]);
+              if(androidErr instanceof AndroidDevicePermissionError){
+                setDeviceNeedsPermission(true);
+              }
+              if(!options?.silentNotice){
+                setNotice(androidErr?.message||'핸드폰 내부 폴더를 불러오지 못했어요.');
+              }
+            }
+          }
+          return;
+        }
+        // Fallback IndexedDB device folder (non-Chromium web)
+        if(!loc.handleKey){
+          const items=listVaultItems(vaultSource,loc.id,stack.map(s=>s.name));
+          if(seq===loadSeqRef.current){
+            setBrowserItems(items);
+          }
+          return;
+        }
+        const handle=await getDeviceHandle(loc);
+        if(!handle){
+          if(seq===loadSeqRef.current){
+            setBrowserItems([]);
+            setDeviceNeedsPermission(true);
+            if(!options?.silentNotice){
+              setNotice('기기 폴더 접근 권한이 필요해요. 「기기 폴더 연결」을 눌러 다시 선택해 주세요.');
+            }
+          }
+          return;
+        }
+        const perm=await checkHandlePermission(handle,'readwrite',Boolean(options?.requestPermission));
+        if(perm!=='granted'){
+          if(seq===loadSeqRef.current){
+            setBrowserItems([]);
+            setDeviceNeedsPermission(true);
+            if(!options?.silentNotice){
+              setNotice('기기 폴더 접근 권한이 필요해요. 「권한 허용」 또는 「기기 폴더 연결」을 눌러 주세요.');
+            }
+          }
+          return;
+        }
+        const items=await listDeviceDirectoryItems(handle,stack.map(s=>s.name));
+        if(seq===loadSeqRef.current){
+          setBrowserItems(items);
+          setDeviceNeedsPermission(false);
+        }
+        return;
+      }
+
+      // Google Drive folder
+      const token=await getAccessToken();
+      if(!token){
+        if(seq===loadSeqRef.current){
+          setBrowserItems([]);
+          if(!options?.silentNotice){
+            setNotice('Google Drive 폴더를 보려면 「Drive 연결」을 눌러 계정을 연결해 주세요.');
+          }
+        }
+        return;
+      }
+
+      const targetFolderId=stack.length>0?stack[stack.length-1].id:(loc.driveFolderId||'root');
+      const items=await listDriveFolderItems(token,targetFolderId);
+      if(seq===loadSeqRef.current){
+        setBrowserItems(items);
+      }
+    }catch(error:any){
+      if(seq===loadSeqRef.current){
+        setBrowserItems([]);
+        if(error instanceof ConvenienceDriveError&&(error.status===403||error.status===404)){
+          setNotice('이 Drive 폴더는 현재 앱 권한으로 조회할 수 없어요. Drive 연결 권한을 확인해 주세요.');
+        }else{
+          setNotice(error?.message||'파일 목록을 불러오지 못했어요.');
+        }
+      }
+    }finally{
+      if(seq===loadSeqRef.current){
+        setFilesLoading(false);
+      }
+    }
+  },[activeLocation,getDeviceHandle,pathStack,registeredFiles]);
+
+  // Reload whenever active location, pathStack, or Drive auth token changes while window is open
+  useEffect(()=>{
+    if(!state.isOpen||state.isMinimized)return;
+    void refreshCurrentLocation({silentNotice:false});
+  },[state.isOpen,state.isMinimized,activeLocationId,pathStack,driveAuth.hasValidToken,refreshCurrentLocation]);
+
+  useEffect(()=>{
+    if(!dialog)return;
+    setFormError('');
+    const previous=document.activeElement as HTMLElement|null;
+    dialogRef.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])')?.focus();
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setDialog(null);};
+    window.addEventListener('keydown',escape);
+    return()=>{window.removeEventListener('keydown',escape);previous?.focus();};
+  },[dialog]);
+
+  // Registered & current folder file lists for visual dropdown component
+  const locationNameMap=useMemo(()=>{
+    const map=new Map<string,string>();
+    for(const loc of effectiveLocations){
+      map.set(loc.id,loc.isOsFolder?`OS · ${loc.name}`:loc.name);
+    }
+    return map;
+  },[effectiveLocations]);
+
+  const currentFolderDropdownFiles=useMemo(
+    ()=>browserItems.filter(item=>item.kind==='file'),
+    [browserItems]
+  );
+
+  const allRegisteredDropdownFiles=useMemo(
+    ()=>registeredFiles
+      .filter(f=>f.kind==='file')
+      .map(f=>({
+        record:f,
+        folderLabel:locationNameMap.get(f.locationId)||'등록 파일 보관함',
+        displayName:f.folderPath?`${f.folderPath}/${f.name}`:f.name,
+      })),
+    [registeredFiles,locationNameMap]
+  );
+
+  const dropdownSummaryCount=useMemo(()=>{
+    if(activeLocation?.kind==='device'||activeLocation?.kind==='drive'){
+      return currentFolderDropdownFiles.length+allRegisteredDropdownFiles.length;
+    }
+    return Math.max(currentFolderDropdownFiles.length,allRegisteredDropdownFiles.length);
+  },[activeLocation,currentFolderDropdownFiles.length,allRegisteredDropdownFiles.length]);
+
+  const allVaultDesignatedCount=useMemo(
+    ()=>registeredFiles.filter(f=>f.locationId===DEFAULT_VAULT_LOCATION_ID&&f.kind==='file').length,
+    [registeredFiles]
+  );
+
   if(!state.isOpen||state.isMinimized)return null;
   const now=new Date();
+
+  const handleSelectLocation=(nextId:string)=>{
+    setActiveLocationId(nextId);
+    saveActiveLocationId(nextId);
+    setPathStack([]);
+    setHighlightedItemId(null);
+    const matched=effectiveLocations.find(l=>l.id===nextId);
+    if(matched){
+      const label=matched.isOsFolder?`OS 폴더 · ${matched.name}`:matched.kind==='device'?`기기 폴더 · ${matched.name}`:matched.kind==='drive'?`Drive · ${matched.name}`:matched.name;
+      showLaunchToast(`[시스템 전환] "${label}" 공간을 열었습니다.`, 'info');
+      setNotice(`"${label}" (으)로 이동했어요.`);
+    }
+  };
+
+  const handleConnectDrive=async()=>{
+    if(busy)return;
+    setBusy(true);
+    try {
+      const session=await googleSignIn();
+      if(!session?.accessToken){
+        throw new Error('Google Drive 연결이 완료되지 않았어요.');
+      }
+      setNotice(`Google Drive 연결됨 (${session.account?.email||'연결 완료'})`);
+      await refreshCurrentLocation({silentNotice:true});
+    }catch(error:any){
+      setNotice(error?.message||'Google Drive 연결에 실패했어요.');
+      showLaunchToast(error?.message||'Google Drive 연결에 실패했어요.','warn');
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const handleConnectDeviceFolder=async()=>{
+    if(busy)return;
+    // 1. Native Android phone/tablet internal storage via Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE)
+    if(isAndroidDeviceFolderRuntime()){
+      setBusy(true);
+      try {
+        const picked=await pickAndroidDeviceFolder();
+        if(picked.canceled||!picked.treeUri)return;
+        const folderName=picked.name||'내부 폴더';
+        const existingSame=locations.find(l=>l.kind==='device'&&l.treeUri===picked.treeUri);
+        const nextLoc:ConvenienceLocation=existingSame
+          ? {...existingSame,name:folderName}
+          : {
+              id:`device-android-${Date.now()}`,
+              kind:'device',
+              name:folderName,
+              treeUri:picked.treeUri,
+              createdAt:new Date().toISOString(),
+            };
+        const nextList=existingSame
+          ? locations.map(l=>l.id===existingSame.id?nextLoc:l)
+          : [nextLoc,...locations];
+        const saved=await saveConvenienceLocations(nextList);
+        setLocations(saved);
+        setActiveLocationId(nextLoc.id);
+        saveActiveLocationId(nextLoc.id);
+        setPathStack([]);
+        setDeviceNeedsPermission(false);
+        setNotice(`핸드폰 내부 폴더 「${nextLoc.name}」을(를) 연결했어요.`);
+        await refreshCurrentLocation({locationOverride:nextLoc,pathOverride:[],silentNotice:true});
+      }catch(error:any){
+        setNotice(error?.message||'핸드폰 내부 폴더를 연결하지 못했어요.');
+        showLaunchToast(error?.message||'핸드폰 내부 폴더를 연결하지 못했어요.','warn');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 2. Web browsers without File System Access API fallback
+    if(!supportsDirectoryPicker()){
+      deviceFallbackInputRef.current?.click();
+      return;
+    }
+
+    // 3. Desktop Chromium / Electron File System Access API
+    setBusy(true);
+    try {
+      const dirHandle=await (window as any).showDirectoryPicker({mode:'readwrite'}) as FileSystemDirectoryHandle;
+      const existingSame=locations.find(l=>l.kind==='device'&&l.name===dirHandle.name&&l.handleKey);
+      const handleKey=existingSame?.handleKey||`device-dir-${Date.now()}`;
+      await saveConvenienceHandle(handleKey,dirHandle);
+      deviceHandlesRef.current.set(handleKey,dirHandle);
+
+      const nextLoc:ConvenienceLocation=existingSame
+        ? {...existingSame,name:dirHandle.name}
+        : {
+            id:`device-${Date.now()}`,
+            kind:'device',
+            name:dirHandle.name||'새 폴더',
+            handleKey,
+            createdAt:new Date().toISOString(),
+          };
+      const nextList=existingSame
+        ? locations.map(l=>l.id===existingSame.id?nextLoc:l)
+        : [nextLoc,...locations];
+      const saved=await saveConvenienceLocations(nextList);
+      setLocations(saved);
+      setActiveLocationId(nextLoc.id);
+      saveActiveLocationId(nextLoc.id);
+      setPathStack([]);
+      setDeviceNeedsPermission(false);
+      setNotice(`기기 폴더 「${nextLoc.name}」을(를) 연결했어요.`);
+      await refreshCurrentLocation({locationOverride:nextLoc,pathOverride:[],requestPermission:true,silentNotice:true});
+    }catch(error:any){
+      if(error?.name==='AbortError')return;
+      setNotice(error?.message||'기기 폴더를 연결하지 못했어요.');
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const handleDeviceFallbackFilesSelected=async(e:React.ChangeEvent<HTMLInputElement>)=>{
+    const fileList=Array.from(e.target.files||[]);
+    e.target.value='';
+    if(fileList.length===0)return;
+    setBusy(true);
+    try {
+      const firstRel=(fileList[0] as any).webkitRelativePath as string|undefined;
+      const folderName=firstRel&&firstRel.includes('/')?firstRel.split('/')[0]:`기기 폴더 ${new Date().toLocaleDateString('ko-KR')}`;
+      const newLoc:ConvenienceLocation={
+        id:`device-local-${Date.now()}`,
+        kind:'device',
+        name:folderName,
+        createdAt:new Date().toISOString(),
+      };
+      const savedLocs=await saveConvenienceLocations([newLoc,...locations]);
+      const savedFiles=await addFilesToVault({
+        existingFiles:registeredFiles,
+        locationId:newLoc.id,
+        pathSegments:[],
+        files:fileList,
+      });
+      setLocations(savedLocs);
+      setRegisteredFiles(savedFiles);
+      setActiveLocationId(newLoc.id);
+      saveActiveLocationId(newLoc.id);
+      setPathStack([]);
+      setNotice(`「${folderName}」 폴더에 파일 ${fileList.length}개를 등록했어요.`);
+      await refreshCurrentLocation({locationOverride:newLoc,pathOverride:[],vaultFilesOverride:savedFiles,silentNotice:true});
+    }catch(error:any){
+      setNotice(error?.message||'기기 폴더 파일을 불러오지 못했어요.');
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const handleDesignateFiles=async()=>{
+    if(busy)return;
+    if(supportsOpenFilePicker()){
+      setBusy(true);
+      try {
+        const pickedHandles=await (window as any).showOpenFilePicker({multiple:true}) as FileSystemFileHandle[];
+        if(!pickedHandles||pickedHandles.length===0)return;
+        const pickedFiles:File[]=[];
+        for(const h of pickedHandles){
+          pickedFiles.push(await h.getFile());
+        }
+        const canRegisterInActive=activeLocation?.kind==='vault';
+        const targetLocId=canRegisterInActive&&activeLocation?activeLocation.id:DEFAULT_VAULT_LOCATION_ID;
+        const targetPath=canRegisterInActive?pathStack:[];
+        const savedFiles=await addFilesToVault({
+          existingFiles:registeredFiles,
+          locationId:targetLocId,
+          pathSegments:targetPath.map(s=>s.name),
+          files:pickedFiles,
+          handles:pickedHandles,
+        });
+        setRegisteredFiles(savedFiles);
+        if(activeLocationId!==targetLocId){
+          setActiveLocationId(targetLocId);
+          saveActiveLocationId(targetLocId);
+          setPathStack([]);
+        }
+        const targetLoc=effectiveLocations.find(l=>l.id===targetLocId)||null;
+        setNotice(`파일 ${pickedFiles.length}개를 등록했어요.`);
+        await refreshCurrentLocation({
+          locationOverride:targetLoc,
+          pathOverride:activeLocationId===targetLocId?targetPath:[],
+          vaultFilesOverride:savedFiles,
+          silentNotice:true,
+        });
+      }catch(error:any){
+        if(error?.name==='AbortError')return;
+        setNotice(error?.message||'파일 등록 중 오류가 발생했어요.');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+    designateInputRef.current?.click();
+  };
+
+  const handleUploadFiles=async(files:File[],options?:{forceVault?:boolean})=>{
+    if(files.length===0||busy)return;
+    const targetForVault=activeLocation?.kind==='vault'?activeLocation:(effectiveLocations.find(l=>l.id===DEFAULT_VAULT_LOCATION_ID)||activeLocation);
+    const loc=options?.forceVault?targetForVault:activeLocation;
+    if(!loc)return;
+
+    setBusy(true);
+    try {
+      if(loc.kind==='vault'||(loc.kind==='device'&&!loc.handleKey&&!loc.treeUri)){
+        const targetPath=options?.forceVault&&activeLocation?.kind!=='vault'?[]:pathStack;
+        const savedFiles=await addFilesToVault({
+          existingFiles:registeredFiles,
+          locationId:loc.id,
+          pathSegments:targetPath.map(s=>s.name),
+          files,
+        });
+        setRegisteredFiles(savedFiles);
+        if(activeLocationId!==loc.id){
+          setActiveLocationId(loc.id);
+          saveActiveLocationId(loc.id);
+          setPathStack([]);
+        }
+        setNotice(`「${loc.name}」에 파일 ${files.length}개를 등록했어요.`);
+        await refreshCurrentLocation({
+          locationOverride:loc,
+          pathOverride:targetPath,
+          vaultFilesOverride:savedFiles,
+          silentNotice:true,
+        });
+        return;
+      }
+
+      if(loc.kind==='device'&&loc.treeUri){
+        const count=await writeFilesToAndroidDeviceDirectory(loc.treeUri,pathStack.map(s=>s.name),files);
+        setNotice(`핸드폰 내부 폴더 「${loc.name}」에 파일 ${count}개를 저장했어요.`);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      if(loc.kind==='device'){
+        const handle=await getDeviceHandle(loc);
+        if(!handle){
+          setDeviceNeedsPermission(true);
+          throw new Error('기기 폴더 접근 권한이 필요해요. 「기기 폴더 연결」을 눌러 다시 선택해 주세요.');
+        }
+        const perm=await checkHandlePermission(handle,'readwrite',true);
+        if(perm!=='granted'){
+          setDeviceNeedsPermission(true);
+          throw new Error('기기 폴더 쓰기 권한이 허용되지 않았어요.');
+        }
+        const count=await writeFilesToDeviceDirectory(handle,pathStack.map(s=>s.name),files);
+        setNotice(`기기 폴더 「${loc.name}」에 파일 ${count}개를 저장했어요.`);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      // Google Drive upload
+      let token=await getAccessToken();
+      if(!token){
+        const session=await googleSignIn();
+        token=session?.accessToken||null;
+      }
+      if(!token){
+        throw new Error('Google Drive에 업로드하려면 먼저 계정을 연결해 주세요.');
+      }
+      const targetFolderId=pathStack.length>0?pathStack[pathStack.length-1].id:(loc.driveFolderId||'root');
+      const count=await uploadFilesToDriveFolder(token,targetFolderId,files);
+      setNotice(`Drive 폴더 「${loc.name}」에 파일 ${count}개를 업로드했어요.`);
+      await refreshCurrentLocation({silentNotice:true});
+    }catch(error:any){
+      setNotice(error?.message||'파일 업로드에 실패했어요.');
+      showLaunchToast(error?.message||'파일 업로드에 실패했어요.','warn');
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const handleOpenItem=async(item:ConvenienceBrowserItem)=>{
+    if(item.kind==='folder'){
+      setPathStack(prev=>[...prev,{id:item.refId,name:item.name}]);
+      setHighlightedItemId(null);
+      return;
+    }
+    try {
+      const msg=await openConvenienceBrowserItem(item);
+      setNotice(msg);
+    }catch(error:any){
+      setNotice(error?.message||'파일을 열지 못했어요.');
+      showLaunchToast(error?.message||'파일을 열지 못했어요.','warn');
+    }
+  };
+
+  const handleQuickDropdownPick=(rawSelection:string)=>{
+    if(!rawSelection)return;
+    if(rawSelection.startsWith('cur::')){
+      const itemId=rawSelection.slice(5);
+      const found=currentFolderDropdownFiles.find(item=>item.id===itemId);
+      if(!found)return;
+      setHighlightedItemId(found.id);
+      void handleOpenItem(found);
+      return;
+    }
+    if(rawSelection.startsWith('reg::')){
+      const fileId=rawSelection.slice(5);
+      const entry=registeredFiles.find(f=>f.id===fileId&&f.kind==='file');
+      if(!entry)return;
+      const targetStack=entry.folderPath
+        ? entry.folderPath.split('/').filter(Boolean).map(seg=>({id:seg,name:seg}))
+        : [];
+      const targetLoc=effectiveLocations.find(l=>l.id===entry.locationId)||null;
+      if(targetLoc&&activeLocationId!==entry.locationId){
+        setActiveLocationId(entry.locationId);
+        saveActiveLocationId(entry.locationId);
+      }
+      setPathStack(targetStack);
+      setHighlightedItemId(entry.id);
+      const browserItem:ConvenienceBrowserItem={
+        id:entry.id,
+        name:entry.name,
+        kind:'file',
+        mimeType:entry.mimeType,
+        size:entry.size,
+        modifiedAt:entry.modifiedAt,
+        source:'vault',
+        refId:entry.id,
+        webViewLink:entry.webViewLink,
+        vaultRecord:entry,
+      };
+      void handleOpenItem(browserItem);
+    }
+  };
+
+  const openNewFolderDialog=()=>{
+    setFormName('');
+    setFormError('');
+    setDialog({kind:'new-folder'});
+  };
+
+  const openRenameDialog=(item:ConvenienceBrowserItem)=>{
+    setFormName(item.name);
+    setFormError('');
+    setDialog({kind:'rename-item',item});
+  };
+
+  const openMoveDialog=(item:ConvenienceBrowserItem)=>{
+    setMoveDestination('');
+    setFormError('');
+    setDialog({kind:'move-item',item});
+  };
+
   const editShortcut=(group:'pc'|'tablet',index:number)=>{
     const item=(group==='pc'?pc:tablet)[index];
     const isOs=APP_TARGETS.some(a=>a.id===item.target);
@@ -160,6 +1051,7 @@ export function ConvenienceWindow({
     setNameTouched(false);
     setDialog({kind:'shortcut',group,index});
   };
+
   const openShortcut=async(item:Shortcut,group:'pc'|'tablet',index:number)=>{
     if(!item.target.trim()){editShortcut(group,index);return;}
     const outcome=await launchTabletOrPcShortcut({
@@ -175,27 +1067,251 @@ export function ConvenienceWindow({
     }
   };
 
+  const moveOptions=useMemo(()=>{
+    if(!dialog||dialog.kind!=='move-item'||!activeLocation)return [];
+    const options:Array<{value:string;label:string}>=[];
+    if(activeLocation.kind==='device'){
+      if(pathStack.length>0){
+        options.push({value:'..',label:'↑ 상위 폴더'});
+      }
+      for(const entry of browserItems){
+        if(entry.kind==='folder'&&entry.name!==dialog.item.name){
+          options.push({value:entry.name,label:`하위 폴더 · ${entry.name}`});
+        }
+      }
+      return options;
+    }
+    if(activeLocation.kind==='drive'){
+      if(pathStack.length>0){
+        const parentId=pathStack.length>=2?pathStack[pathStack.length-2].id:(activeLocation.driveFolderId||'root');
+        options.push({value:parentId,label:'↑ 상위 폴더'});
+      }
+      for(const entry of browserItems){
+        if(entry.kind==='folder'&&entry.refId!==dialog.item.refId){
+          options.push({value:entry.refId,label:`하위 폴더 · ${entry.name}`});
+        }
+      }
+      for(const loc of locations){
+        if(loc.kind==='drive'&&loc.driveFolderId&&loc.id!==activeLocation.id){
+          options.push({value:loc.driveFolderId,label:`Drive · ${loc.name}`});
+        }
+      }
+      return options;
+    }
+    // Vault & OS folder move options: other vault/OS/fallback locations + subfolders
+    for(const loc of effectiveLocations){
+      if(loc.kind==='vault'||(loc.kind==='device'&&!loc.handleKey&&!loc.treeUri)){
+        const label=loc.isOsFolder?`OS · ${loc.name}`:getLocationDropdownLabel(loc);
+        options.push({value:`${loc.id}::`,label:`${label} (최상위)`});
+        const subfolders=registeredFiles.filter(f=>f.locationId===loc.id&&f.kind==='folder');
+        for(const sf of subfolders){
+          const fullPath=sf.folderPath?`${sf.folderPath}/${sf.name}`:sf.name;
+          options.push({value:`${loc.id}::${fullPath}`,label:`${label} / ${fullPath}`});
+        }
+      }
+    }
+    return options;
+  },[dialog,activeLocation,pathStack,browserItems,locations,effectiveLocations,registeredFiles]);
+
   const submit=async(e:React.FormEvent)=>{
     e.preventDefault();
     if(!dialog||busy)return;
     setFormError('');
     setBusy(true);
     try {
-      const trimmedTarget=formTarget.trim();
-      if(!formName.trim()||!isValidShortcutTarget(trimmedTarget)){
+      if(dialog.kind==='shortcut'){
+        const trimmedTarget=formTarget.trim();
+        if(!formName.trim()||!isValidShortcutTarget(trimmedTarget)){
+          const classified=classifyShortcutTarget(trimmedTarget);
+          throw new Error(classified.kind==='invalid'&&classified.reason?classified.reason:'이름과 유효한 패키지명(com.xxx.xxx)·딥링크·웹 주소를 입력해 주세요.');
+        }
         const classified=classifyShortcutTarget(trimmedTarget);
-        throw new Error(classified.kind==='invalid'&&classified.reason?classified.reason:'이름과 유효한 패키지명(com.xxx.xxx)·딥링크·웹 주소를 입력해 주세요.');
+        const normalizedTarget=classified.kind==='android-package'?classified.packageName:trimmedTarget;
+        const list=[...(dialog.group==='pc'?pc:tablet)];
+        list[dialog.index]={name:formName.trim(),target:normalizedTarget};
+        const saved=await saveConvenienceShortcuts(dialog.group,list);
+        (dialog.group==='pc'?setPc:setTablet)(saved);
+        setNotice(`「${formName.trim()}」 바로가기를 저장했어요.`);
+        setDialog(null);
+        return;
       }
-      const classified=classifyShortcutTarget(trimmedTarget);
-      const normalizedTarget=classified.kind==='android-package'?classified.packageName:trimmedTarget;
-      const list=[...(dialog.group==='pc'?pc:tablet)];
-      list[dialog.index]={name:formName.trim(),target:normalizedTarget};
-      const saved=await saveConvenienceShortcuts(dialog.group,list);
-      (dialog.group==='pc'?setPc:setTablet)(saved);
-      setNotice(`「${formName.trim()}」 바로가기를 저장했어요.`);
-      setDialog(null);
+
+      if(dialog.kind==='new-folder'&&activeLocation){
+        const name=formName.trim();
+        if(!name)throw new Error('새 폴더 이름을 입력해 주세요.');
+        if(activeLocation.kind==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+          const saved=await createVaultSubfolder(registeredFiles,activeLocation.id,pathStack.map(s=>s.name),name);
+          setRegisteredFiles(saved);
+          setNotice(`「${name}」 폴더를 만들었어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({vaultFilesOverride:saved,silentNotice:true});
+          return;
+        }
+        if(activeLocation.kind==='device'&&activeLocation.treeUri){
+          await createAndroidDeviceSubfolder(activeLocation.treeUri,pathStack.map(s=>s.name),name);
+          setNotice(`핸드폰 내부 폴더에 「${name}」을(를) 만들었어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(activeLocation.kind==='device'){
+          const handle=await getDeviceHandle(activeLocation);
+          if(!handle)throw new Error('기기 폴더 접근 권한이 필요해요.');
+          const perm=await checkHandlePermission(handle,'readwrite',true);
+          if(perm!=='granted')throw new Error('기기 폴더 쓰기 권한이 필요해요.');
+          await createDeviceSubfolder(handle,pathStack.map(s=>s.name),name);
+          setNotice(`기기 폴더에 「${name}」을(를) 만들었어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        let token=await getAccessToken();
+        if(!token){
+          const session=await googleSignIn();
+          token=session?.accessToken||null;
+        }
+        if(!token)throw new Error('Google Drive에 연결한 뒤 폴더를 만들 수 있어요.');
+        const parentId=pathStack.length>0?pathStack[pathStack.length-1].id:(activeLocation.driveFolderId||'root');
+        await createDriveFolder(token,parentId,name);
+        setNotice(`Drive에 「${name}」 폴더를 만들었어요.`);
+        setDialog(null);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      if(dialog.kind==='rename-item'&&activeLocation){
+        const newName=formName.trim();
+        if(!newName)throw new Error('새 이름을 입력해 주세요.');
+        const target=dialog.item;
+        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+          const saved=await renameVaultEntry(registeredFiles,target.refId,newName);
+          setRegisteredFiles(saved);
+          setNotice(`이름을 「${newName}」(으)로 변경했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({vaultFilesOverride:saved,silentNotice:true});
+          return;
+        }
+        if(target.source==='device'&&activeLocation.treeUri){
+          await renameAndroidDeviceEntry(activeLocation.treeUri,target.androidDocId||target.refId,newName);
+          setNotice(`이름을 「${newName}」(으)로 변경했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(target.source==='device'){
+          const handle=await getDeviceHandle(activeLocation);
+          if(!handle)throw new Error('기기 폴더 접근 권한이 필요해요.');
+          await renameDeviceEntry(handle,pathStack.map(s=>s.name),target,newName);
+          setNotice(`이름을 「${newName}」(으)로 변경했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        const token=await getAccessToken();
+        if(!token)throw new Error('Google Drive 인증이 필요해요.');
+        await renameDriveItem(token,target.refId,newName);
+        setNotice(`Drive 항목 이름을 「${newName}」(으)로 변경했어요.`);
+        setDialog(null);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      if(dialog.kind==='move-item'&&activeLocation){
+        const dest=moveDestination||moveOptions[0]?.value||'';
+        if(!dest)throw new Error('이동할 대상 폴더를 선택해 주세요.');
+        const target=dialog.item;
+        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+          const [destLocId,destPath='']=dest.split('::');
+          const saved=await moveVaultEntry(registeredFiles,target.refId,destLocId,destPath);
+          setRegisteredFiles(saved);
+          setNotice(`「${target.name}」을(를) 이동했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({vaultFilesOverride:saved,silentNotice:true});
+          return;
+        }
+        if(target.source==='device'&&activeLocation.treeUri){
+          await moveAndroidDeviceFile(activeLocation.treeUri,pathStack.map(s=>s.name),target,dest);
+          setNotice(`「${target.name}」을(를) 이동했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(target.source==='device'){
+          const handle=await getDeviceHandle(activeLocation);
+          if(!handle)throw new Error('기기 폴더 접근 권한이 필요해요.');
+          await moveDeviceFileToSubfolder(handle,pathStack.map(s=>s.name),target.name,dest);
+          setNotice(`「${target.name}」을(를) 이동했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        const token=await getAccessToken();
+        if(!token)throw new Error('Google Drive 인증이 필요해요.');
+        const currentParentId=pathStack.length>0?pathStack[pathStack.length-1].id:(activeLocation.driveFolderId||'root');
+        await moveDriveItem(token,target.refId,currentParentId,dest);
+        setNotice(`「${target.name}」을(를) 이동했어요.`);
+        setDialog(null);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      if(dialog.kind==='delete-item'&&activeLocation){
+        const target=dialog.item;
+        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+          const saved=await deleteVaultEntry(registeredFiles,target.refId);
+          setRegisteredFiles(saved);
+          setNotice(`「${target.name}」을(를) 삭제했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({vaultFilesOverride:saved,silentNotice:true});
+          return;
+        }
+        if(target.source==='device'&&activeLocation.treeUri){
+          await deleteAndroidDeviceEntry(activeLocation.treeUri,target.androidDocId||target.refId);
+          setNotice(`핸드폰 내부 폴더에서 「${target.name}」을(를) 삭제했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(target.source==='device'){
+          const handle=await getDeviceHandle(activeLocation);
+          if(!handle)throw new Error('기기 폴더 접근 권한이 필요해요.');
+          await deleteDeviceEntry(handle,pathStack.map(s=>s.name),target.name,target.kind==='folder');
+          setNotice(`기기 폴더에서 「${target.name}」을(를) 삭제했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        const token=await getAccessToken();
+        if(!token)throw new Error('Google Drive 인증이 필요해요.');
+        await trashDriveItem(token,target.refId);
+        setNotice(`「${target.name}」을(를) Google Drive 휴지통으로 이동했어요.`);
+        setDialog(null);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      if(dialog.kind==='remove-location'){
+        const targetLoc=dialog.location;
+        if(targetLoc.handleKey){
+          await deleteConvenienceHandle(targetLoc.handleKey);
+          deviceHandlesRef.current.delete(targetLoc.handleKey);
+        }
+        if(targetLoc.treeUri){
+          await releaseAndroidDeviceFolderPermission(targetLoc.treeUri);
+        }
+        const nextLocs=locations.filter(l=>l.id!==targetLoc.id);
+        const saved=await saveConvenienceLocations(nextLocs);
+        setLocations(saved);
+        const fallbackId=saved[0]?.id||osFolderLocations[0]?.id||DEFAULT_VAULT_LOCATION_ID;
+        setActiveLocationId(fallbackId);
+        saveActiveLocationId(fallbackId);
+        setPathStack([]);
+        setNotice(`「${targetLoc.name}」 폴더 연결을 해제했어요.`);
+        setDialog(null);
+        return;
+      }
     }catch(error:any){
-      setFormError(error.message||'작업을 완료하지 못했어요.');
+      setFormError(error?.message||'작업을 완료하지 못했어요.');
     }finally{
       setBusy(false);
     }
@@ -203,8 +1319,49 @@ export function ConvenienceWindow({
 
   const iconComponents=[Monitor,Folder,Box,Settings];
   const topPos = state.position.y || 12;
+  const activeLocationLabel=activeLocation
+    ? (activeLocation.isOsFolder?`OS · ${activeLocation.name}`:getLocationDropdownLabel(activeLocation))
+    : '지정 파일 · 등록 파일 보관함';
+  const currentSubpathLabel=pathStack.length>0?` / ${pathStack.map(s=>s.name).join(' / ')}`:'';
+  const deviceLocations=effectiveLocations.filter(l=>l.kind==='device');
+  const driveLocations=effectiveLocations.filter(l=>l.kind==='drive');
+  const vaultLocations=effectiveLocations.filter(l=>l.kind==='vault'&&!l.isOsFolder);
+
   return <section ref={ref} data-window-id="convenience" data-feature-version="1116-FIX06" role="dialog" aria-label="편의성" onPointerDownCapture={()=>bringToFront('convenience')} className="convenience-window conv-reference" style={{...drag.windowStyle,left:state.isMaximized?6:state.position.x||'max(8px, calc((100vw - 1180px) / 2))',top:state.isMaximized?6:topPos,width:state.isMaximized?'auto':state.size.width,height:state.isMaximized?'auto':state.size.height,maxWidth:state.isMaximized?'none':'calc(100vw - 12px)',maxHeight:state.isMaximized?'none':'calc(100dvh - 60px)',right:state.isMaximized?6:undefined,bottom:state.isMaximized?'calc(58px + env(safe-area-inset-bottom, 0px))':undefined,zIndex:getZIndex('convenience')}}>
     <style data-cyber-feature-style="convenience-v4">{CONVENIENCE_STYLES_V4}</style>
+    <input
+      ref={dropInputRef}
+      type="file"
+      multiple
+      className="conv-sr-only"
+      aria-label="파일 드롭 업로드 선택"
+      onChange={e=>{
+        const picked=Array.from(e.target.files||[]);
+        e.target.value='';
+        void handleUploadFiles(picked);
+      }}
+    />
+    <input
+      ref={designateInputRef}
+      type="file"
+      multiple
+      className="conv-sr-only"
+      aria-label="등록할 파일 선택"
+      onChange={e=>{
+        const picked=Array.from(e.target.files||[]);
+        e.target.value='';
+        void handleUploadFiles(picked,{forceVault:activeLocation?.kind!=='vault'});
+      }}
+    />
+    <input
+      ref={deviceFallbackInputRef}
+      type="file"
+      multiple
+      {...({webkitdirectory:'',directory:''} as any)}
+      className="conv-sr-only"
+      aria-label="기기 폴더 선택"
+      onChange={handleDeviceFallbackFilesSelected}
+    />
     <div className="conv-ambient-bg" aria-hidden="true">
       <div className="conv-sakura-glow" />
       <div className="conv-sakura-glow-left" />
@@ -303,6 +1460,311 @@ export function ConvenienceWindow({
     <header {...drag.titleBarProps} className={`conv-art-header ${drag.titleBarProps.className || ''}`}><img src="/assets/aistudio/Screenshot_20261116-182053_17554013.png" alt="" draggable={false}/><h1 className="conv-sr-only">편의성 · Cyber Rabbit OS</h1><nav aria-label="편의성 창 제어" data-no-drag="true" onPointerDown={e=>e.stopPropagation()} onMouseDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()}><CyberWindowControls windowId="convenience" windowLabel="편의성"/></nav></header>
     <div className="conv-reference-body">
       <section className="conv-panel conv-programs"><h2><Monitor/> 프로그램 바로가기</h2><div className="conv-pc-grid">{pc.map((item,i)=>{const Icon=iconComponents[i];return <div className="conv-shortcut" key={i}><button type="button" className="conv-shortcut-open" onClick={()=>{void openShortcut(item,'pc',i);}}><Icon/><strong>{item.name}</strong></button><button type="button" className="conv-edit" aria-label={`${item.name} 편집`} onClick={()=>editShortcut('pc',i)}><Pencil/></button></div>;})}</div></section>
+
+      <section className="conv-panel conv-drop" aria-label="파일 드롭">
+        <div
+          role="button"
+          tabIndex={0}
+          className={`conv-drop-zone${isDragOver?' is-dragover':''}`}
+          onClick={()=>dropInputRef.current?.click()}
+          onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();dropInputRef.current?.click();}}}
+          onDragEnter={e=>{e.preventDefault();e.stopPropagation();setIsDragOver(true);}}
+          onDragOver={e=>{e.preventDefault();e.stopPropagation();setIsDragOver(true);}}
+          onDragLeave={e=>{e.preventDefault();e.stopPropagation();if(!e.currentTarget.contains(e.relatedTarget as Node|null))setIsDragOver(false);}}
+          onDrop={e=>{
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragOver(false);
+            const dropped=Array.from(e.dataTransfer?.files||[]);
+            void handleUploadFiles(dropped);
+          }}
+        >
+          <UploadCloud className="conv-drop-icon" />
+          <h3>파일 드롭</h3>
+          <p>여기에 파일을 드래그하거나 클릭하여 업로드하세요.</p>
+          <div className="conv-drop-target">
+            <small>저장 위치 (파일 보기와 동일)</small>
+            <strong>{activeLocationLabel}{currentSubpathLabel}</strong>
+          </div>
+        </div>
+      </section>
+
+      <section className="conv-panel conv-files" aria-label="저장한 파일 보기 & 관리">
+        <div className="conv-files-head">
+          <h2><Folder/> 저장한 파일 보기 &amp; 관리</h2>
+          <button
+            type="button"
+            className={`conv-icon-btn${filesLoading?' is-spinning':''}`}
+            aria-label="파일 목록 새로고침"
+            disabled={filesLoading}
+            onClick={()=>{void refreshCurrentLocation({silentNotice:false});}}
+          >
+            <RefreshCw />
+          </button>
+        </div>
+
+        <div className="conv-file-actions">
+          <button
+            type="button"
+            className={`conv-action-btn${driveAuth.hasValidToken?' is-connected':''}`}
+            disabled={busy}
+            onClick={()=>{void handleConnectDrive();}}
+          >
+            <Link2 />
+            <span>{driveAuth.hasValidToken?'Drive 연결됨':'Drive 연결'}</span>
+          </button>
+          <button
+            type="button"
+            className="conv-action-btn"
+            disabled={busy}
+            onClick={()=>{void handleConnectDeviceFolder();}}
+          >
+            <HardDrive />
+            <span>기기 폴더 연결</span>
+          </button>
+          <button
+            type="button"
+            className="conv-action-btn"
+            disabled={busy}
+            onClick={()=>{void handleDesignateFiles();}}
+          >
+            <FilePlus />
+            <span>파일 등록하기</span>
+          </button>
+        </div>
+
+        <p className="conv-file-hint">
+          {driveAuth.hasValidToken&&driveAuth.account?.email
+            ? `Drive 연결됨 (${driveAuth.account.email}) · 드롭다운에서 OS 폴더, 기기 내부 폴더, 등록 파일을 확인하세요.`
+            : '기기 내부 폴더 연결 및 OS 폴더·등록 파일 목록을 드롭다운에서 바로 선택할 수 있어요.'}
+        </p>
+
+        <div className="conv-dropdown-row">
+          <select
+            className="conv-location-select"
+            aria-label="폴더 및 저장 위치 선택"
+            value={activeLocation?.id||DEFAULT_VAULT_LOCATION_ID}
+            onChange={e=>handleSelectLocation(e.target.value)}
+          >
+            {osFolderLocations.length>0&&(
+              <optgroup label="OS 폴더 (사이버토끼OS)">
+                {osFolderLocations.map(loc=>{
+                  const count=registeredFiles.filter(f=>f.locationId===loc.id&&f.kind==='file').length;
+                  return (
+                    <option key={loc.id} value={loc.id}>
+                      {`OS · ${loc.name}${count>0?` (${count})`:''}`}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            )}
+            {deviceLocations.length>0&&(
+              <optgroup label="기기 내부 폴더">
+                {deviceLocations.map(loc=>(
+                  <option key={loc.id} value={loc.id}>{getLocationDropdownLabel(loc)}</option>
+                ))}
+              </optgroup>
+            )}
+            {driveLocations.length>0&&(
+              <optgroup label="Google Drive 폴더">
+                {driveLocations.map(loc=>(
+                  <option key={loc.id} value={loc.id}>{getLocationDropdownLabel(loc)}</option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="등록 파일 보관함">
+              {vaultLocations.map(loc=>(
+                <option key={loc.id} value={loc.id}>
+                  {getLocationDropdownLabel(loc)}
+                  {loc.id===DEFAULT_VAULT_LOCATION_ID&&allVaultDesignatedCount>0?` (${allVaultDesignatedCount})`:''}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          {activeLocation?.isOsFolder&&onOpenFolder&&(
+            <button
+              type="button"
+              className="conv-icon-btn"
+              title={`${activeLocation.name} 창 열기`}
+              aria-label={`${activeLocation.name} 창 열기`}
+              onClick={()=>onOpenFolder(activeLocation.id)}
+            >
+              <FolderOpen />
+            </button>
+          )}
+          {activeLocation&&!activeLocation.isOsFolder&&activeLocation.id!==DEFAULT_VAULT_LOCATION_ID&&activeLocation.id!=='drive-root'&&(
+            <button
+              type="button"
+              className="conv-icon-btn"
+              title="선택한 폴더 연결 해제"
+              aria-label="선택한 폴더 연결 해제"
+              onClick={()=>setDialog({kind:'remove-location',location:activeLocation})}
+            >
+              <Trash2 />
+            </button>
+          )}
+        </div>
+
+        <div className="conv-file-subbar">
+          <button
+            type="button"
+            className="conv-sub-btn"
+            aria-label="상위 폴더로 이동"
+            disabled={pathStack.length===0||filesLoading}
+            onClick={()=>setPathStack(prev=>prev.slice(0,-1))}
+          >
+            <ArrowUp />
+          </button>
+          <button
+            type="button"
+            className="conv-sub-btn"
+            disabled={busy||filesLoading||deviceNeedsPermission}
+            onClick={openNewFolderDialog}
+          >
+            <span>새 폴더</span>
+          </button>
+          {deviceNeedsPermission&&activeLocation?.kind==='device'&&(
+            <button
+              type="button"
+              className="conv-sub-btn is-accent"
+              disabled={busy}
+              onClick={()=>{void refreshCurrentLocation({requestPermission:true,silentNotice:false});}}
+            >
+              <span>권한 허용</span>
+            </button>
+          )}
+          <select
+            className="conv-registered-select"
+            aria-label="등록 파일 목록 확인"
+            value={
+              highlightedItemId&&currentFolderDropdownFiles.some(item=>item.id===highlightedItemId)
+                ? `cur::${highlightedItemId}`
+                : highlightedItemId&&allRegisteredDropdownFiles.some(entry=>entry.record.id===highlightedItemId)
+                  ? `reg::${highlightedItemId}`
+                  : ''
+            }
+            onChange={e=>{
+              handleQuickDropdownPick(e.target.value);
+            }}
+          >
+            <option value="">
+              등록 파일 목록 ({dropdownSummaryCount})
+            </option>
+            {currentFolderDropdownFiles.length>0&&(
+              <optgroup label={`현재 폴더 파일 (${currentFolderDropdownFiles.length})`}>
+                {currentFolderDropdownFiles.map(file=>(
+                  <option key={`cur-${file.id}`} value={`cur::${file.id}`}>
+                    {file.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {allRegisteredDropdownFiles.length>0&&(
+              <optgroup label={`전체 등록 파일 (${allRegisteredDropdownFiles.length})`}>
+                {allRegisteredDropdownFiles.map(({record,folderLabel,displayName})=>(
+                  <option key={`reg-${record.id}`} value={`reg::${record.id}`}>
+                    {`[${folderLabel}] ${displayName}`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+
+        {pathStack.length>0&&(
+          <div className="conv-path-crumb" title={pathStack.map(s=>s.name).join(' / ')}>
+            / {pathStack.map(s=>s.name).join(' / ')}
+          </div>
+        )}
+
+        <div className="conv-file-table">
+          <div className="conv-file-table-head">
+            <span>파일명</span>
+            <span>유형 / 수정일</span>
+            <span>관리</span>
+          </div>
+          <div className="conv-file-table-body">
+            {browserItems.length>0?(
+              browserItems.map(item=>(
+                <div
+                  key={item.id}
+                  className={`conv-file-row${highlightedItemId===item.id?' is-highlighted':''}`}
+                >
+                  <button
+                    type="button"
+                    className={`conv-file-name-btn${item.kind==='folder'?' is-folder':''}`}
+                    title={item.name}
+                    onClick={()=>{void handleOpenItem(item);}}
+                  >
+                    {renderBrowserItemIcon(item)}
+                    <span>{item.name}</span>
+                  </button>
+                  <span className="conv-file-meta" title={formatFileTypeAndDate(item)}>
+                    {formatFileTypeAndDate(item)}
+                  </span>
+                  <div className="conv-file-row-actions">
+                    <button
+                      type="button"
+                      className="conv-row-btn"
+                      title={item.kind==='folder'?'폴더 열기':item.source==='drive'?'Drive에서 열기':'파일 다운로드'}
+                      aria-label={`${item.name} 열기`}
+                      onClick={()=>{void handleOpenItem(item);}}
+                    >
+                      {item.kind==='folder'?<FolderOpen/>:item.source==='drive'?<ExternalLink/>:<Download/>}
+                    </button>
+                    <button
+                      type="button"
+                      className="conv-row-btn"
+                      title="이름 변경"
+                      aria-label={`${item.name} 이름 변경`}
+                      onClick={()=>openRenameDialog(item)}
+                    >
+                      <Pencil />
+                    </button>
+                    {item.kind==='file'&&(
+                      <button
+                        type="button"
+                        className="conv-row-btn"
+                        title="이동"
+                        aria-label={`${item.name} 이동`}
+                        onClick={()=>openMoveDialog(item)}
+                      >
+                        <FolderInput />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="conv-row-btn is-danger"
+                      title={item.source==='drive'?'휴지통으로 이동':'삭제'}
+                      aria-label={`${item.name} 삭제`}
+                      onClick={()=>setDialog({kind:'delete-item',item})}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                </div>
+              ))
+            ):(
+              <div className="conv-file-empty">
+                <Folder />
+                <strong>
+                  {filesLoading
+                    ? '파일 목록을 불러오는 중이에요…'
+                    : deviceNeedsPermission
+                      ? '기기 폴더 접근 권한이 필요해요.'
+                      : '이 폴더에는 파일이 없어요.'}
+                </strong>
+                <small>
+                  {deviceNeedsPermission
+                    ? '「권한 허용」 또는 「기기 폴더 연결」을 눌러 다시 선택해 주세요.'
+                    : 'Drive 파일은 Google Drive에서 열고, 기기 파일은 다운로드로 열어요.'}
+                </small>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
       <section className="conv-panel conv-calendar">
         <div className="conv-month">
           <div className="conv-month-nav">
@@ -333,6 +1795,7 @@ export function ConvenienceWindow({
           {selectedEntries.length>0?<div className="conv-preview-list">{selectedEntries.map(entry=><div key={entry.id} className="conv-preview-item"><span className="conv-preview-dot" style={{backgroundColor:DIARY_CATEGORY_META[entry.category].dotColor}}/>{entry.time&&<span className="conv-preview-time">{entry.time}</span>}<span className={`conv-preview-title${entry.completed?' is-done':''}`}>{entry.title}</span></div>)}</div>:<p className="conv-preview-empty">등록된 일정·다이어리가 없어요.</p>}
         </div>
       </section>
+
       <section className="conv-panel conv-tablet">
         <h2><Smartphone/> 태블릿용 바로가기</h2>
         <div className="conv-tablet-grid">
@@ -351,19 +1814,21 @@ export function ConvenienceWindow({
         </div>
       </section>
     </div>
+
     {launchToast&&(
       <div className={`conv-launch-toast${launchToast.tone==='warn'?' is-warn':''}`} role="status">
         <span>{launchToast.text}</span>
         <button type="button" aria-label="안내 닫기" onClick={()=>setLaunchToast(null)}><X/></button>
       </div>
     )}
-    <footer className="conv-notice" role="status">{notice||'편의성 · 프로그램 및 태블릿 바로가기'}</footer>
+    <footer className="conv-notice" role="status">{notice||'편의성 · 프로그램 바로가기 · 파일 드롭 & 관리 · 달력'}</footer>
     <div className="conv-fg-petals" aria-hidden="true">
       {FG_SAKURA_PETALS.map((p,i)=><span key={i} className="conv-petal conv-petal-fg" style={{left:p.left,width:p.w,height:p.h,'--petal-d':p.d,'--petal-delay':p.delay,'--petal-x':p.x,'--petal-r':p.r,'--petal-o':p.o} as React.CSSProperties} />)}
     </div>
+
     {dialog&&(()=>{
-      const classifiedTarget=classifyShortcutTarget(formTarget);
-      const matchedPreset=findMatchingTabletPreset(formTarget);
+      const classifiedTarget=dialog.kind==='shortcut'?classifyShortcutTarget(formTarget):null;
+      const matchedPreset=dialog.kind==='shortcut'?findMatchingTabletPreset(formTarget):null;
       return (
         <div className="conv-dialog-backdrop">
           <form
@@ -381,126 +1846,215 @@ export function ConvenienceWindow({
               else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
             }}
           >
-            <h2 id="conv-dialog-title">
-              {dialog.group==='tablet'?'태블릿 앱 바로가기 설정':'프로그램 바로가기 편집'}
-            </h2>
-            <div className="conv-mode-tabs" role="tablist" aria-label="바로가기 실행 방식">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={shortcutMode==='external'}
-                className={`conv-mode-tab${shortcutMode==='external'?' is-active':''}`}
-                onClick={()=>{
-                  setShortcutMode('external');
-                  if(APP_TARGETS.some(a=>a.id===formTarget))setFormTarget('');
-                  setFormError('');
-                }}
-              >
-                {dialog.group==='tablet'?'설치된 앱 / 딥링크':'외부 앱 / 웹 주소'}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={shortcutMode==='os'}
-                className={`conv-mode-tab${shortcutMode==='os'?' is-active':''}`}
-                onClick={()=>{
-                  setShortcutMode('os');
-                  if(!APP_TARGETS.some(a=>a.id===formTarget))setFormTarget(APP_TARGETS[0].id);
-                  setFormError('');
-                }}
-              >
-                OS 내부 창 열기
-              </button>
-            </div>
-            {shortcutMode==='external'&&(
-              <div className="conv-preset-block">
-                <span>자주 쓰는 앱 프리셋 (클릭하여 선택)</span>
-                <div className="conv-preset-grid">
-                  {TABLET_APP_PRESETS.map(preset=>{
-                    const active=matchedPreset?.id===preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className={`conv-preset-btn${preset.featured?' is-featured':''}${active?' is-active':''}`}
-                        onClick={()=>{
-                          setFormTarget(preset.packageName);
-                          if(!nameTouched){
-                            setFormName(preset.label);
-                          }
-                          setFormError('');
-                        }}
-                      >
-                        {renderPresetIcon(preset.iconKey)}
-                        <span>
-                          <strong>{preset.label}</strong>
-                          <small>{preset.packageName}</small>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            <label>
-              이름
-              <input
-                value={formName}
-                required
-                maxLength={120}
-                onChange={e=>{
-                  setFormName(e.target.value);
-                  setNameTouched(true);
-                }}
-              />
-            </label>
-            {shortcutMode==='os'?(
-              <label>
-                실행할 OS 창
-                <select
-                  value={APP_TARGETS.some(a=>a.id===formTarget)?formTarget:APP_TARGETS[0].id}
-                  onChange={e=>setFormTarget(e.target.value)}
-                >
-                  {APP_TARGETS.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-              </label>
-            ):(
+            {dialog.kind==='shortcut'&&(
               <>
+                <h2 id="conv-dialog-title">
+                  {dialog.group==='tablet'?'태블릿 앱 바로가기 설정':'프로그램 바로가기 편집'}
+                </h2>
+                <div className="conv-mode-tabs" role="tablist" aria-label="바로가기 실행 방식">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shortcutMode==='external'}
+                    className={`conv-mode-tab${shortcutMode==='external'?' is-active':''}`}
+                    onClick={()=>{
+                      setShortcutMode('external');
+                      if(APP_TARGETS.some(a=>a.id===formTarget))setFormTarget('');
+                      setFormError('');
+                    }}
+                  >
+                    {dialog.group==='tablet'?'설치된 앱 / 딥링크':'외부 앱 / 웹 주소'}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shortcutMode==='os'}
+                    className={`conv-mode-tab${shortcutMode==='os'?' is-active':''}`}
+                    onClick={()=>{
+                      setShortcutMode('os');
+                      if(!APP_TARGETS.some(a=>a.id===formTarget))setFormTarget(APP_TARGETS[0].id);
+                      setFormError('');
+                    }}
+                  >
+                    OS 내부 창 열기
+                  </button>
+                </div>
+                {shortcutMode==='external'&&(
+                  <div className="conv-preset-block">
+                    <span>자주 쓰는 앱 프리셋 (클릭하여 선택)</span>
+                    <div className="conv-preset-grid">
+                      {TABLET_APP_PRESETS.map(preset=>{
+                        const active=matchedPreset?.id===preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`conv-preset-btn${preset.featured?' is-featured':''}${active?' is-active':''}`}
+                            onClick={()=>{
+                              setFormTarget(preset.packageName);
+                              if(!nameTouched){
+                                setFormName(preset.label);
+                              }
+                              setFormError('');
+                            }}
+                          >
+                            {renderPresetIcon(preset.iconKey)}
+                            <span>
+                              <strong>{preset.label}</strong>
+                              <small>{preset.packageName}</small>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <label>
-                  앱 패키지명 (com.xxx.xxx) 또는 딥링크 / 웹 URL
+                  이름
                   <input
-                    className="conv-mono-input"
-                    value={formTarget}
-                    placeholder="예: com.cyberrabbit.diary, com.kakao.talk, youtube://"
+                    value={formName}
                     required
-                    onChange={e=>setFormTarget(e.target.value)}
+                    maxLength={120}
+                    onChange={e=>{
+                      setFormName(e.target.value);
+                      setNameTouched(true);
+                    }}
                   />
                 </label>
-                {classifiedTarget.kind==='android-package'&&(
-                  <p className="conv-pkg-hint">
-                    패키지 실행 대상: <b>{classifiedTarget.packageName}</b> (Android에서 설치된 앱 즉시 실행)
-                  </p>
+                {shortcutMode==='os'?(
+                  <label>
+                    실행할 OS 창
+                    <select
+                      value={APP_TARGETS.some(a=>a.id===formTarget)?formTarget:APP_TARGETS[0].id}
+                      onChange={e=>setFormTarget(e.target.value)}
+                    >
+                      {APP_TARGETS.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </label>
+                ):(
+                  <>
+                    <label>
+                      앱 패키지명 (com.xxx.xxx) 또는 딥링크 / 웹 URL
+                      <input
+                        className="conv-mono-input"
+                        value={formTarget}
+                        placeholder="예: com.cyberrabbit.diary, com.kakao.talk, youtube://"
+                        required
+                        onChange={e=>setFormTarget(e.target.value)}
+                      />
+                    </label>
+                    {classifiedTarget?.kind==='android-package'&&(
+                      <p className="conv-pkg-hint">
+                        패키지 실행 대상: <b>{classifiedTarget.packageName}</b> (Android에서 설치된 앱 즉시 실행)
+                      </p>
+                    )}
+                    {classifiedTarget?.kind==='deep-link'&&(
+                      <p className="conv-pkg-hint">
+                        딥링크 실행 대상: <b>{classifiedTarget.url}</b>
+                      </p>
+                    )}
+                    {classifiedTarget?.kind==='web-url'&&(
+                      <p className="conv-pkg-hint">
+                        웹 주소 열기: <b>{classifiedTarget.url}</b>
+                      </p>
+                    )}
+                    <p>
+                      Android 태블릿(APK)에서는 Capacitor AppLauncher로 설치된 앱을 바로 실행하며, 웹 브라우저 테스트 시에는 안내 메시지가 표시됩니다.
+                    </p>
+                  </>
                 )}
-                {classifiedTarget.kind==='deep-link'&&(
-                  <p className="conv-pkg-hint">
-                    딥링크 실행 대상: <b>{classifiedTarget.url}</b>
-                  </p>
+              </>
+            )}
+
+            {dialog.kind==='new-folder'&&(
+              <>
+                <h2 id="conv-dialog-title"><FolderPlus size={18}/> 새 폴더 만들기</h2>
+                <label>
+                  폴더 이름
+                  <input
+                    value={formName}
+                    required
+                    maxLength={120}
+                    placeholder="새 폴더 이름 입력"
+                    onChange={e=>setFormName(e.target.value)}
+                  />
+                </label>
+                <p>현재 선택된 위치 ({activeLocationLabel}{currentSubpathLabel}) 안에 하위 폴더를 만들어요.</p>
+              </>
+            )}
+
+            {dialog.kind==='rename-item'&&(
+              <>
+                <h2 id="conv-dialog-title"><Pencil size={18}/> 이름 변경</h2>
+                <label>
+                  새 이름
+                  <input
+                    value={formName}
+                    required
+                    maxLength={240}
+                    onChange={e=>setFormName(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+
+            {dialog.kind==='move-item'&&(
+              <>
+                <h2 id="conv-dialog-title"><FolderInput size={18}/> 파일 이동</h2>
+                <p>「{dialog.item.name}」을(를) 이동할 대상 폴더를 선택해 주세요.</p>
+                {moveOptions.length>0?(
+                  <label>
+                    이동할 폴더
+                    <select
+                      value={moveDestination||moveOptions[0].value}
+                      onChange={e=>setMoveDestination(e.target.value)}
+                    >
+                      {moveOptions.map(opt=>(
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                ):(
+                  <p className="conv-form-error">이동할 수 있는 다른 폴더가 없어요. 「새 폴더」로 먼저 폴더를 만들어 주세요.</p>
                 )}
-                {classifiedTarget.kind==='web-url'&&(
-                  <p className="conv-pkg-hint">
-                    웹 주소 열기: <b>{classifiedTarget.url}</b>
-                  </p>
-                )}
+              </>
+            )}
+
+            {dialog.kind==='delete-item'&&(
+              <>
+                <h2 id="conv-dialog-title"><Trash2 size={18}/> {dialog.item.source==='drive'?'휴지통으로 이동':'항목 삭제'}</h2>
                 <p>
-                  Android 태블릿(APK)에서는 Capacitor AppLauncher로 설치된 앱을 바로 실행하며, 웹 브라우저 테스트 시에는 안내 메시지가 표시됩니다.
+                  「{dialog.item.name}」을(를) {dialog.item.source==='drive'?'Google Drive 휴지통으로 이동할까요?':'삭제할까요? 이 작업은 되돌릴 수 없어요.'}
                 </p>
               </>
             )}
+
+            {dialog.kind==='remove-location'&&(
+              <>
+                <h2 id="conv-dialog-title"><Trash2 size={18}/> 폴더 등록 해제</h2>
+                <p>
+                  「{dialog.location.name}」을(를) 드롭다운 목록에서 제거할까요? 실제 기기나 Google Drive의 원본 파일은 삭제되지 않아요.
+                </p>
+              </>
+            )}
+
             {formError&&<p role="alert" className="conv-form-error">{formError}</p>}
             <div className="conv-dialog-actions">
               <button type="button" disabled={busy} onClick={()=>setDialog(null)}>취소</button>
-              <button type="submit" disabled={busy}>
-                {busy?'처리 중…':'저장'}
+              <button
+                type="submit"
+                disabled={busy||(dialog.kind==='move-item'&&moveOptions.length===0)}
+                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'?'is-danger':undefined}
+              >
+                {busy
+                  ? '처리 중…'
+                  : dialog.kind==='delete-item'
+                    ? (dialog.item.source==='drive'?'휴지통 이동':'삭제')
+                    : dialog.kind==='remove-location'
+                      ? '등록 해제'
+                      : dialog.kind==='move-item'
+                        ? '이동'
+                        : '저장'}
               </button>
             </div>
           </form>

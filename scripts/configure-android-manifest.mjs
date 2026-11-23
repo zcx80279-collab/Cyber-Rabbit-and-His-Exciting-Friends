@@ -235,6 +235,9 @@ export function patchMainActivityJava(javaSource) {
   if (!next.includes('registerPlugin(GoogleAuthPlugin.class)')) {
     missingRegistrations.push('registerPlugin(GoogleAuthPlugin.class);');
   }
+  if (!next.includes('registerPlugin(DeviceFolderPlugin.class)')) {
+    missingRegistrations.push('registerPlugin(DeviceFolderPlugin.class);');
+  }
 
   if (missingRegistrations.length === 0) {
     return next;
@@ -374,6 +377,8 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
   const pluginDestPath = path.join(javaPkgDir, 'LocalBackupPlugin.java');
   const googleAuthSrcPath = path.join(rootDir, 'android-native', 'GoogleAuthPlugin.java');
   const googleAuthDestPath = path.join(javaPkgDir, 'GoogleAuthPlugin.java');
+  const deviceFolderSrcPath = path.join(rootDir, 'android-native', 'DeviceFolderPlugin.java');
+  const deviceFolderDestPath = path.join(javaPkgDir, 'DeviceFolderPlugin.java');
 
   try {
     await access(mainActivityPath);
@@ -386,6 +391,7 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
   for (const [src, dest] of [
     [pluginSrcPath, pluginDestPath],
     [googleAuthSrcPath, googleAuthDestPath],
+    [deviceFolderSrcPath, deviceFolderDestPath],
   ]) {
     try {
       await access(src);
@@ -440,6 +446,7 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     skipped: false,
     pluginPath: pluginDestPath,
     googleAuthPluginPath: googleAuthDestPath,
+    deviceFolderPluginPath: deviceFolderDestPath,
     googleAuthXmlPath,
     mainActivityPath,
   };
