@@ -1205,5 +1205,48 @@ test('Windows Electron OAuth config reads userData JSON, strips quotes, broadcas
   }
 });
 
+test('Android GoogleAuthPlugin prevents double AuthorizationClient launch, inspects RESULT_CANCELED intents, and filters false CredentialManager cancellations', () => {
+  const javaSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'android-native/GoogleAuthPlugin.java'),
+    'utf8'
+  );
+
+  // 1. CredentialManager onResult must return immediately after launching Drive auth with selected account
+  // so it never falls through to launch a second conflicting AuthorizationClient request.
+  const onResultMatch = javaSrc.match(
+    /public void onResult\(@NonNull GetCredentialResponse response\)[\s\S]*?public void onError\(/
+  );
+  assert.ok(onResultMatch, 'Expected CredentialManager onResult block');
+  const onResultBody = onResultMatch[0];
+  assert.match(
+    onResultBody,
+    /launchDriveAuthorizationStep\(call,\s*attemptId,\s*email,\s*hint,\s*true\);\s*return;/
+  );
+
+  // 2. Single-launch guards prevent duplicate authorize() or authLauncher.launch() calls per sign-in attempt
+  assert.ok(javaSrc.includes('private boolean driveAuthStarted = false;'));
+  assert.ok(javaSrc.includes('private boolean resolutionLaunched = false;'));
+  assert.match(javaSrc, /if\s*\(pendingAuthCall != call \|\| activeAuthAttemptId != attemptId \|\| driveAuthStarted\)/);
+  assert.match(javaSrc, /if\s*\(pendingAuthCall != call \|\| activeAuthAttemptId != attemptId \|\| resolutionLaunched\)/);
+
+  // 3. handleAuthResolutionResult must unpack Intent data via getAuthorizationResultFromIntent(data)
+  // BEFORE falling back to RESULT_CANCELED cancellation handling.
+  const handleResMatch = javaSrc.match(
+    /private void handleAuthResolutionResult\(ActivityResult result\)[\s\S]*?private void launchDriveAuthorizationStep\(/
+  );
+  assert.ok(handleResMatch, 'Expected handleAuthResolutionResult method');
+  const handleResBody = handleResMatch[0];
+  const inspectDataIdx = handleResBody.indexOf('getAuthorizationResultFromIntent(data)');
+  const fallbackCancelIdx = handleResBody.indexOf('if (result.getResultCode() == Activity.RESULT_CANCELED)');
+  assert.ok(inspectDataIdx > 0, 'Must call getAuthorizationResultFromIntent(data)');
+  assert.ok(fallbackCancelIdx > inspectDataIdx, 'Must inspect Intent data before treating RESULT_CANCELED as user cancel');
+
+  // 4. CredentialManager onError must filter Play Services internal reauth/blocked/developer errors
+  // wrapped inside GetCredentialCancellationException and fall back to AuthorizationClient.
+  assert.ok(javaSrc.includes('isExplicitUserCredentialCancellation(e)'));
+  assert.ok(javaSrc.includes('lower.contains("reauth")'));
+  assert.ok(javaSrc.includes('STATUS_SIGN_IN_FAILED = 12500'));
+});
+
 
 
