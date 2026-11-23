@@ -124,6 +124,7 @@ interface CyberRabbitDesktopGoogleAuthBridge {
   verifyDriveAccess: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
   disconnect: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
   cancelSignIn: () => Promise<{ canceled: boolean }>;
+  onStateChanged?: (listener: (snapshot: CyberRabbitDesktopGoogleAuthSnapshot) => void) => () => void;
 }
 
 interface CyberRabbitDesktopBridge {

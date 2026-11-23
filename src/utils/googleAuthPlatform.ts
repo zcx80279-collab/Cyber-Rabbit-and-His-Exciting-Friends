@@ -780,6 +780,12 @@ export function createElectronGoogleAuthDriver(
     cancelPendingSignIn: async () => {
       await bridge.cancelSignIn().catch(() => {});
     },
+    subscribeExternalState: (listener) => {
+      if (typeof bridge.onStateChanged !== 'function') return () => {};
+      return bridge.onStateChanged((raw) => {
+        listener(stripVaultToken(raw));
+      });
+    },
   };
 }
 
@@ -860,9 +866,50 @@ export function createAndroidGoogleAuthDriver(
   };
 }
 
+function isElectronDesktopRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.cyberRabbitDesktop?.isDesktop) return true;
+  try {
+    return typeof navigator !== 'undefined' && /\bElectron\b/i.test(navigator.userAgent || '');
+  } catch {
+    return false;
+  }
+}
+
+function createUnavailableElectronGoogleAuthDriver(): GoogleAuthPlatformDriver {
+  const hint =
+    'Windows 데스크톱 Google OAuth 브리지(preload)가 초기화되지 않아 시스템 브라우저 인증을 시작할 수 없어요. 앱을 최신 버전으로 다시 실행해 주세요.';
+  const snapshot: GoogleAuthSnapshot = {
+    platform: 'windows-electron',
+    clientConfigured: false,
+    status: 'error',
+    account: null,
+    driveAccess: null,
+    lastError: hint,
+    needsReauth: false,
+    errorCode: 'AUTH_FAILED',
+    setupGuideHint: hint,
+  };
+  return {
+    kind: 'windows-electron',
+    getStatus: async () => snapshot,
+    signIn: async () => ({ ok: false, ...snapshot }),
+    verifyDriveAccess: async () => ({ ok: false, ...snapshot }),
+    disconnect: async () => ({
+      ok: true,
+      ...snapshot,
+      status: 'disconnected',
+      lastError: null,
+    }),
+  };
+}
+
 export function detectGoogleAuthDriver(): GoogleAuthPlatformDriver {
   if (typeof window !== 'undefined' && window.cyberRabbitDesktop?.googleAuth) {
     return createElectronGoogleAuthDriver(window.cyberRabbitDesktop.googleAuth);
+  }
+  if (isElectronDesktopRuntime()) {
+    return createUnavailableElectronGoogleAuthDriver();
   }
   try {
     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {

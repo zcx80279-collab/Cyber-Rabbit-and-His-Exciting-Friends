@@ -9,6 +9,7 @@ import {
   createAndroidGoogleAuthDriver,
   createElectronGoogleAuthDriver,
   createWebFirebaseDriver,
+  detectGoogleAuthDriver,
   GOOGLE_DRIVE_SCOPES,
 } from '../src/utils/googleAuthPlatform.ts';
 import { GoogleAuthManager } from '../src/utils/googleAuthManager.ts';
@@ -30,6 +31,7 @@ const {
   createDesktopGoogleAuth,
   bringWindowToForeground,
   parseTokenExchangeError,
+  resolveDesktopOAuthConfig,
 } = require('../desktop/googleAuth.cjs');
 
 test('Web Firebase driver connects, keeps accessToken in memory only, handles restart re-auth and disconnect', async () => {
@@ -1063,5 +1065,145 @@ test('Windows Electron and Android drivers persist encrypted IndexedDB tokens, s
   assert.equal(keys.size, 0);
   assert.equal(tokens.size, 0);
 });
+
+test('Windows Electron OAuth config reads userData JSON, strips quotes, broadcasts state without tokens, and blocks web fallback in Electron', async () => {
+  const prevDesktopId = process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+  const prevDriveId = process.env.GOOGLE_DRIVE_CLIENT_ID;
+  const prevViteId = process.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+  const prevOAuthId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+  const prevSecret = process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET;
+  const prevWindow = (globalThis as any).window;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cyberrabbit-win-oauth-cfg-'));
+
+  try {
+    delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    delete process.env.GOOGLE_DRIVE_CLIENT_ID;
+    delete process.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+    delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+    delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET;
+
+    // 1. Quotes around env var are stripped cleanly
+    process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = '  "quoted-desktop-client.apps.googleusercontent.com"  ';
+    const quotedCfg = resolveDesktopOAuthConfig(tmpDir);
+    assert.equal(quotedCfg.configured, true);
+    assert.equal(quotedCfg.clientId, 'quoted-desktop-client.apps.googleusercontent.com');
+
+    // 2. Falls back to userData/google-oauth-config.json when env vars are unset (never reads clientSecret from file)
+    delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    fs.writeFileSync(
+      path.join(tmpDir, 'google-oauth-config.json'),
+      JSON.stringify({
+        desktopClientId: 'userdata-desktop-client.apps.googleusercontent.com',
+        clientSecret: 'should-never-be-read-from-json',
+      }),
+      'utf8'
+    );
+    const fileCfg = resolveDesktopOAuthConfig(tmpDir);
+    assert.equal(fileCfg.configured, true);
+    assert.equal(fileCfg.clientId, 'userdata-desktop-client.apps.googleusercontent.com');
+    assert.equal(fileCfg.clientSecret, '');
+
+    // 3. Loopback signIn opens Google auth URL in system browser and broadcasts sanitized state (no vaultToken)
+    const broadcasted: Array<{ channel: string; payload: any }> = [];
+    let openedUrl = '';
+    let callbackPromise: Promise<Response> | null = null;
+    const handlers = new Map<string, (...args: any[]) => any>();
+
+    const auth = createDesktopGoogleAuth({
+      app: { getPath: () => tmpDir },
+      shell: {
+        openExternal: async (url: string) => {
+          openedUrl = url;
+          const parsed = new URL(url);
+          const redirectUri = parsed.searchParams.get('redirect_uri')!;
+          const state = parsed.searchParams.get('state')!;
+          callbackPromise = fetch(`${redirectUri}?code=test-auth-code&state=${encodeURIComponent(state)}`);
+        },
+      },
+      ipcMain: {
+        handle: (channel: string, fn: any) => handlers.set(channel, fn),
+      },
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        encryptString: (s: string) => Buffer.from(s, 'utf8'),
+        decryptString: (b: Buffer) => b.toString('utf8'),
+      },
+      net: {
+        fetch: async (url: string) => {
+          if (url.includes('oauth2.googleapis.com/token')) {
+            return new Response(
+              JSON.stringify({ access_token: 'ya29.win-broadcast-token', refresh_token: '1//win-rt', expires_in: 3600 }),
+              { status: 200 }
+            );
+          }
+          if (url.includes('/drive/v3/about')) {
+            return new Response(
+              JSON.stringify({ user: { emailAddress: 'win-user@gmail.com', displayName: 'Win User' } }),
+              { status: 200 }
+            );
+          }
+          if (url.includes('/drive/v3/files')) {
+            return new Response(JSON.stringify({ files: [] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ email: 'win-user@gmail.com', name: 'Win User' }), { status: 200 });
+        },
+      },
+      getWindow: () => ({
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        isVisible: () => true,
+        moveTop: () => {},
+        focus: () => {},
+        webContents: {
+          send: (channel: string, payload: any) => broadcasted.push({ channel, payload }),
+        },
+      }),
+      isAuthorized: () => true,
+      platform: 'win32',
+    });
+
+    const signInResult = await auth.signIn();
+    if (callbackPromise) await callbackPromise;
+
+    assert.equal(signInResult.ok, true);
+    assert.equal(signInResult.status, 'connected');
+    assert.equal(openedUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'), true);
+    assert.equal(new URL(openedUrl).searchParams.get('client_id'), 'userdata-desktop-client.apps.googleusercontent.com');
+    assert.equal(broadcasted.length, 1);
+    assert.equal(broadcasted[0].channel, 'magicrabbit-google-auth-state-changed');
+    assert.equal(broadcasted[0].payload.status, 'connected');
+    assert.equal('vaultToken' in broadcasted[0].payload, false);
+
+    await auth.disconnect();
+    assert.equal(broadcasted.length, 2);
+    assert.equal(broadcasted[1].payload.status, 'disconnected');
+
+    // 4. Inside Electron without googleAuth bridge, detectGoogleAuthDriver MUST NOT fall back to web-firebase popup
+    (globalThis as any).window = {
+      cyberRabbitDesktop: { isDesktop: true, platform: 'win32', version: '1.0.1' },
+    };
+    const unavailableDriver = detectGoogleAuthDriver();
+    assert.equal(unavailableDriver.kind, 'windows-electron');
+    const unavailableStatus = await unavailableDriver.getStatus();
+    assert.equal(unavailableStatus.status, 'error');
+    assert.equal(unavailableStatus.clientConfigured, false);
+    assert.ok(unavailableStatus.lastError);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDesktopId === undefined) delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    else process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = prevDesktopId;
+    if (prevDriveId === undefined) delete process.env.GOOGLE_DRIVE_CLIENT_ID;
+    else process.env.GOOGLE_DRIVE_CLIENT_ID = prevDriveId;
+    if (prevViteId === undefined) delete process.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+    else process.env.VITE_GOOGLE_DRIVE_CLIENT_ID = prevViteId;
+    if (prevOAuthId === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+    else process.env.GOOGLE_OAUTH_CLIENT_ID = prevOAuthId;
+    if (prevSecret === undefined) delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET;
+    else process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET = prevSecret;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 

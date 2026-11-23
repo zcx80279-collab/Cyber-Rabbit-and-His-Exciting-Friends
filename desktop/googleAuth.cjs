@@ -22,31 +22,60 @@ const GOOGLE_DRIVE_SCOPES = [
 const SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
 const CALLBACK_DRAIN_MS = 650;
 
-function readBundledDesktopClientId() {
+function normalizeConfigValue(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+function readClientIdFromJsonFile(configPath) {
   try {
-    const configPath = path.join(__dirname, 'google-oauth-config.json');
-    if (!fs.existsSync(configPath)) return '';
+    if (!configPath || !fs.existsSync(configPath)) return '';
     const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    return String(parsed?.desktopClientId || '').trim();
+    return normalizeConfigValue(
+      parsed?.desktopClientId ||
+        parsed?.GOOGLE_DESKTOP_OAUTH_CLIENT_ID ||
+        parsed?.clientId ||
+        ''
+    );
   } catch {
     return '';
   }
 }
 
-function resolveDesktopOAuthConfig() {
-  const clientId = String(
+function readBundledDesktopClientId(userDataDir) {
+  const candidates = [];
+  if (userDataDir) {
+    candidates.push(path.join(userDataDir, 'google-oauth-config.json'));
+  }
+  candidates.push(path.join(__dirname, 'google-oauth-config.json'));
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidates.push(path.join(process.resourcesPath, 'google-oauth-config.json'));
+  }
+  for (const candidate of candidates) {
+    const found = readClientIdFromJsonFile(candidate);
+    if (found && !found.startsWith('MY_')) {
+      return found;
+    }
+  }
+  return '';
+}
+
+function resolveDesktopOAuthConfig(userDataDir) {
+  const clientId = normalizeConfigValue(
     process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID ||
       process.env.GOOGLE_DRIVE_CLIENT_ID ||
       process.env.VITE_GOOGLE_DRIVE_CLIENT_ID ||
       process.env.GOOGLE_OAUTH_CLIENT_ID ||
-      readBundledDesktopClientId() ||
+      readBundledDesktopClientId(userDataDir) ||
       ''
-  ).trim();
-  const clientSecret = String(
+  );
+  const clientSecret = normalizeConfigValue(
     process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET ||
       process.env.GOOGLE_OAUTH_CLIENT_SECRET ||
       ''
-  ).trim();
+  );
   return {
     clientId,
     clientSecret,
@@ -333,7 +362,7 @@ function buildPublicSnapshot({
       : {}),
     setupGuideHint: clientConfigured
       ? undefined
-      : 'Windows 데스크톱 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았습니다.',
+      : 'Windows 데스크톱 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았습니다. 환경 변수 또는 앱 데이터 폴더(google-oauth-config.json)에 "데스크톱 앱" 유형 클라이언트 ID를 설정해 주세요.',
   };
 }
 
@@ -380,13 +409,24 @@ function createDesktopGoogleAuth({
   isAuthorized,
   platform = process.platform,
 }) {
-  const store = createEncryptedSessionStore(safeStorage, app.getPath('userData'));
+  const userDataDir = app.getPath('userData');
+  const store = createEncryptedSessionStore(safeStorage, userDataDir);
   const fetchFn = (...args) => net.fetch(...args);
 
   let activeFlow = null;
 
   function focusMainWindow() {
     bringWindowToForeground(getWindow?.(), platform);
+  }
+
+  function broadcastPublicState(snapshot) {
+    try {
+      const win = getWindow?.();
+      if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) return;
+      if (typeof win.webContents?.send !== 'function') return;
+      const { vaultToken: _omit, ok: _omitOk, canceled: _omitCanceled, ...publicState } = snapshot || {};
+      win.webContents.send('magicrabbit-google-auth-state-changed', publicState);
+    } catch {}
   }
 
   function cleanupActiveFlow({ gracefulDrain = false } = {}) {
@@ -410,7 +450,7 @@ function createDesktopGoogleAuth({
   }
 
   async function refreshAccessTokenIfNeeded(sessionRecord) {
-    const cfg = resolveDesktopOAuthConfig();
+    const cfg = resolveDesktopOAuthConfig(userDataDir);
     if (!cfg.configured) {
       throw new Error('Windows Google OAuth 클라이언트 ID가 설정되어 있지 않아요.');
     }
@@ -466,7 +506,7 @@ function createDesktopGoogleAuth({
   }
 
   async function getStatus({ verifyDrive = false } = {}) {
-    const cfg = resolveDesktopOAuthConfig();
+    const cfg = resolveDesktopOAuthConfig(userDataDir);
     if (!cfg.configured) {
       return buildPublicSnapshot({
         clientConfigured: false,
@@ -604,7 +644,7 @@ function createDesktopGoogleAuth({
   }
 
   async function signIn() {
-    const cfg = resolveDesktopOAuthConfig();
+    const cfg = resolveDesktopOAuthConfig(userDataDir);
     if (!cfg.configured) {
       return {
         ok: false,
@@ -845,24 +885,23 @@ function createDesktopGoogleAuth({
             success: true,
           });
 
-          finish(
-            {
-              ok: true,
-              ...buildPublicSnapshot({
-                clientConfigured: true,
-                status: 'connected',
-                account: verified.account,
-                driveAccess: verified.driveAccess,
-                lastError: null,
-                needsReauth: false,
-                vaultToken: {
-                  accessToken: record.accessToken,
-                  expiresAt: record.expiresAt,
-                },
-              }),
-            },
-            { gracefulDrain: true }
-          );
+          const successPayload = {
+            ok: true,
+            ...buildPublicSnapshot({
+              clientConfigured: true,
+              status: 'connected',
+              account: verified.account,
+              driveAccess: verified.driveAccess,
+              lastError: null,
+              needsReauth: false,
+              vaultToken: {
+                accessToken: record.accessToken,
+                expiresAt: record.expiresAt,
+              },
+            }),
+          };
+          broadcastPublicState(successPayload);
+          finish(successPayload, { gracefulDrain: true });
         } catch (err) {
           await sendCallbackHtml(res, 500, {
             title: '연결 처리 중 오류',
@@ -904,6 +943,21 @@ function createDesktopGoogleAuth({
 
       server.listen(0, '127.0.0.1', async () => {
         const addr = server.address();
+        if (!addr || typeof addr === 'string' || !addr.port) {
+          finish({
+            ok: false,
+            ...buildPublicSnapshot({
+              clientConfigured: true,
+              status: 'error',
+              account: null,
+              driveAccess: null,
+              lastError: '로컬 OAuth 수신 포트를 확인하지 못했어요.',
+              needsReauth: false,
+              errorCode: 'AUTH_FAILED',
+            }),
+          });
+          return;
+        }
         const redirectUri = `http://127.0.0.1:${addr.port}/oauth2/callback`;
         const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
         authUrl.searchParams.set('client_id', cfg.clientId);
@@ -916,6 +970,22 @@ function createDesktopGoogleAuth({
         authUrl.searchParams.set('access_type', 'offline');
         authUrl.searchParams.set('prompt', 'consent select_account');
         authUrl.searchParams.set('include_granted_scopes', 'true');
+
+        if (authUrl.protocol !== 'https:' || authUrl.hostname !== 'accounts.google.com') {
+          finish({
+            ok: false,
+            ...buildPublicSnapshot({
+              clientConfigured: true,
+              status: 'error',
+              account: null,
+              driveAccess: null,
+              lastError: '유효하지 않은 Google 인증 URL이 생성되어 로그인을 중단했어요.',
+              needsReauth: false,
+              errorCode: 'AUTH_FAILED',
+            }),
+          });
+          return;
+        }
 
         const timeoutId = setTimeout(async () => {
           const current = await getStatus({ verifyDrive: false });
@@ -972,8 +1042,8 @@ function createDesktopGoogleAuth({
       }
     }
 
-    const cfg = resolveDesktopOAuthConfig();
-    return {
+    const cfg = resolveDesktopOAuthConfig(userDataDir);
+    const disconnectedPayload = {
       ok: true,
       ...buildPublicSnapshot({
         clientConfigured: cfg.configured,
@@ -984,6 +1054,8 @@ function createDesktopGoogleAuth({
         needsReauth: false,
       }),
     };
+    broadcastPublicState(disconnectedPayload);
+    return disconnectedPayload;
   }
 
   ipcMain.handle('magicrabbit-google-auth-status', async (event, payload) => {

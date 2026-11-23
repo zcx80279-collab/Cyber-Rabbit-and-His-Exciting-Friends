@@ -78,5 +78,11 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       if (!result.ok) throw new Error(result.error);
       return result.value;
     },
+    onStateChanged: (listener) => {
+      if (typeof listener !== 'function') return () => {};
+      const handler = (_event, snapshot) => listener(snapshot);
+      ipcRenderer.on('magicrabbit-google-auth-state-changed', handler);
+      return () => ipcRenderer.removeListener('magicrabbit-google-auth-state-changed', handler);
+    },
   }),
 }));

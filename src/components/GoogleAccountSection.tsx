@@ -99,8 +99,7 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
 
-  const prevBusyRef = useRef(state.isBusy);
-  const prevStatusRef = useRef(state.status);
+  const prevBusyActionRef = useRef(state.busyAction);
 
   useEffect(() => {
     const unsub = manager.subscribe((next) => setState(next));
@@ -121,17 +120,21 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
   }, [state.lastNotice, onNotice]);
 
   useEffect(() => {
-    // Automatically trigger modal when busy action starts (signin / verify-drive)
-    if (state.isBusy && !prevBusyRef.current) {
+    const prevAction = prevBusyActionRef.current;
+    const isAuthModalAction =
+      state.busyAction === 'signin' || state.busyAction === 'verify-drive';
+    const wasAuthModalAction = prevAction === 'signin' || prevAction === 'verify-drive';
+
+    // Automatically open modal only for user-initiated sign-in / Drive verification (not background init)
+    if (isAuthModalAction && prevAction !== state.busyAction) {
       setShowStatusModal(true);
     }
-    // Automatically trigger modal when successfully connected after being busy
-    if (!state.isBusy && prevBusyRef.current && state.status === 'connected') {
+    // Keep modal open when sign-in / Drive verification finishes with connected state
+    if (!state.isBusy && wasAuthModalAction && state.status === 'connected') {
       setShowStatusModal(true);
     }
-    prevBusyRef.current = state.isBusy;
-    prevStatusRef.current = state.status;
-  }, [state.isBusy, state.status]);
+    prevBusyActionRef.current = state.busyAction;
+  }, [state.isBusy, state.busyAction, state.status]);
 
   const isConnected = Boolean(state.account);
   const driveVerified = Boolean(state.driveAccess?.verified && !state.needsReauth);
@@ -504,6 +507,16 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
                     <p className="text-xs text-[#b39bc6]">
                       현재 연결 상태: {getConnectionStatusLabel(state)}
                     </p>
+                    {!state.clientConfigured && state.setupGuideHint && (
+                      <p className="text-[11px] text-[#fde68a] leading-relaxed pt-1">
+                        {state.setupGuideHint}
+                      </p>
+                    )}
+                    {state.clientConfigured && state.lastNotice && (
+                      <p className="text-[11px] text-[#cbb4da] leading-relaxed pt-1">
+                        {state.lastNotice}
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"

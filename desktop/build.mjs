@@ -1,8 +1,16 @@
+import 'dotenv/config';
 import { build } from 'esbuild';
 import sharp from 'sharp';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+function normalizeClientId(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const stage = path.join(root, 'desktop-app');
@@ -14,13 +22,27 @@ await cp(path.join(root, 'dist'), path.join(stage, 'dist'), { recursive: true })
 for (const file of ['main.cjs', 'preload.cjs', 'localBackup.cjs', 'googleAuth.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
-const desktopClientId = String(process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID || '').trim();
+let existingDesktopClientId = '';
+try {
+  const existingCfg = JSON.parse(await readFile(path.join(root, 'desktop/google-oauth-config.json'), 'utf8'));
+  existingDesktopClientId = normalizeClientId(existingCfg?.desktopClientId || existingCfg?.clientId);
+} catch {}
+const desktopClientId = normalizeClientId(
+  process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID ||
+    process.env.GOOGLE_DRIVE_CLIENT_ID ||
+    process.env.VITE_GOOGLE_DRIVE_CLIENT_ID ||
+    process.env.GOOGLE_OAUTH_CLIENT_ID ||
+    existingDesktopClientId
+);
+const stagedOAuthConfigPath = path.join(stage, 'desktop/google-oauth-config.json');
 if (desktopClientId && !desktopClientId.startsWith('MY_')) {
   await writeFile(
-    path.join(stage, 'desktop/google-oauth-config.json'),
+    stagedOAuthConfigPath,
     JSON.stringify({ desktopClientId }, null, 2) + '\n',
     'utf8'
   );
+} else {
+  await rm(stagedOAuthConfigPath, { force: true });
 }
 const icon = await sharp(path.join(root, 'public/assets/aistudio/icon_2cff82d2.png'))
   .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
