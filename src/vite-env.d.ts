@@ -112,6 +112,10 @@ interface CyberRabbitDesktopGoogleAuthSnapshot {
   } | null;
   lastError: string | null;
   needsReauth: boolean;
+  configuredClientId?: string;
+  clientIdSource?: 'env' | 'user-file' | 'bundled' | 'none';
+  configFilePath?: string;
+  hasEnvClientIdOverride?: boolean;
   setupGuideHint?: string;
   diagnosticInfo?: {
     packageName?: string;
@@ -132,6 +136,8 @@ interface CyberRabbitDesktopGoogleAuthBridge {
   verifyDriveAccess: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
   disconnect: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
   cancelSignIn: () => Promise<{ canceled: boolean }>;
+  saveClientId?: (clientId: string) => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
+  clearClientId?: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
   onStateChanged?: (listener: (snapshot: CyberRabbitDesktopGoogleAuthSnapshot) => void) => () => void;
 }
 

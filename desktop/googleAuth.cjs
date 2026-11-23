@@ -22,11 +22,52 @@ const GOOGLE_DRIVE_SCOPES = [
 const SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
 const CALLBACK_DRAIN_MS = 650;
 
+const GOOGLE_DESKTOP_CLIENT_ID_PATTERN = /^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
+
 function normalizeConfigValue(raw) {
   return String(raw || '')
     .trim()
     .replace(/^['"]+|['"]+$/g, '')
     .trim();
+}
+
+function validateDesktopClientId(raw) {
+  const normalized = normalizeConfigValue(raw);
+  if (!normalized) {
+    return {
+      ok: false,
+      error: 'Google OAuth 클라이언트 ID를 입력해 주세요.',
+    };
+  }
+  if (/^GOCSPX-/i.test(normalized)) {
+    return {
+      ok: false,
+      error:
+        '클라이언트 보안 비밀번호(Client Secret)가 아니라 Google OAuth 클라이언트 ID(*.apps.googleusercontent.com)를 입력해 주세요.',
+    };
+  }
+  if (/^MY_/i.test(normalized)) {
+    return {
+      ok: false,
+      error: '예시 값이 아닌 실제 Google Cloud Console 데스크톱 OAuth 클라이언트 ID를 입력해 주세요.',
+    };
+  }
+  if (!GOOGLE_DESKTOP_CLIENT_ID_PATTERN.test(normalized)) {
+    return {
+      ok: false,
+      error:
+        '올바른 Google OAuth 클라이언트 ID 형식이 아니에요. Google Cloud Console에서 발급된 "숫자-문자열.apps.googleusercontent.com" 값을 입력해 주세요.',
+    };
+  }
+  return {
+    ok: true,
+    clientId: normalized,
+  };
+}
+
+function getUserOAuthConfigPath(userDataDir) {
+  if (!userDataDir) return '';
+  return path.join(userDataDir, 'google-oauth-config.json');
 }
 
 function readClientIdFromJsonFile(configPath) {
@@ -44,12 +85,61 @@ function readClientIdFromJsonFile(configPath) {
   }
 }
 
-function readBundledDesktopClientId(userDataDir) {
-  const candidates = [];
-  if (userDataDir) {
-    candidates.push(path.join(userDataDir, 'google-oauth-config.json'));
+function saveDesktopClientId(userDataDir, rawClientId) {
+  if (!userDataDir) {
+    return {
+      ok: false,
+      error: '앱 설정 저장 경로(userData)를 확인할 수 없어요.',
+    };
   }
-  candidates.push(path.join(__dirname, 'google-oauth-config.json'));
+  const validated = validateDesktopClientId(rawClientId);
+  if (!validated.ok) {
+    return validated;
+  }
+  const configPath = getUserOAuthConfigPath(userDataDir);
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const tempPath = `${configPath}.tmp`;
+  // Store ONLY the public OAuth Client ID — never write Client Secret or tokens to this file.
+  const payload = {
+    desktopClientId: validated.clientId,
+    updatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(tempPath, `${JSON.stringify(payload, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  fs.renameSync(tempPath, configPath);
+  return {
+    ok: true,
+    clientId: validated.clientId,
+    configFilePath: configPath,
+  };
+}
+
+function clearDesktopClientId(userDataDir) {
+  const configPath = getUserOAuthConfigPath(userDataDir);
+  if (!configPath) {
+    return { ok: true, removed: false, configFilePath: '' };
+  }
+  const existed = fs.existsSync(configPath);
+  try {
+    fs.rmSync(configPath, { force: true });
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || '저장된 OAuth 클라이언트 ID 설정 파일을 삭제하지 못했어요.',
+      configFilePath: configPath,
+    };
+  }
+  return {
+    ok: true,
+    removed: existed,
+    configFilePath: configPath,
+  };
+}
+
+function readBundledOnlyDesktopClientId() {
+  const candidates = [path.join(__dirname, 'google-oauth-config.json')];
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
     candidates.push(path.join(process.resourcesPath, 'google-oauth-config.json'));
   }
@@ -62,15 +152,36 @@ function readBundledDesktopClientId(userDataDir) {
   return '';
 }
 
+function readUserDesktopClientId(userDataDir) {
+  const configPath = getUserOAuthConfigPath(userDataDir);
+  const found = readClientIdFromJsonFile(configPath);
+  if (found && !found.startsWith('MY_')) {
+    return found;
+  }
+  return '';
+}
+
 function resolveDesktopOAuthConfig(userDataDir) {
-  const clientId = normalizeConfigValue(
+  const envClientIdRaw = normalizeConfigValue(
     process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID ||
       process.env.GOOGLE_DRIVE_CLIENT_ID ||
       process.env.VITE_GOOGLE_DRIVE_CLIENT_ID ||
       process.env.GOOGLE_OAUTH_CLIENT_ID ||
-      readBundledDesktopClientId(userDataDir) ||
       ''
   );
+  const envClientId = envClientIdRaw && !envClientIdRaw.startsWith('MY_') ? envClientIdRaw : '';
+  const userSavedClientId = readUserDesktopClientId(userDataDir);
+  const bundledClientId = readBundledOnlyDesktopClientId();
+
+  const clientId = envClientId || userSavedClientId || bundledClientId || '';
+  const source = envClientId
+    ? 'env'
+    : userSavedClientId
+    ? 'user-file'
+    : bundledClientId
+    ? 'bundled'
+    : 'none';
+
   const clientSecret = normalizeConfigValue(
     process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET ||
       process.env.GOOGLE_OAUTH_CLIENT_SECRET ||
@@ -80,7 +191,40 @@ function resolveDesktopOAuthConfig(userDataDir) {
     clientId,
     clientSecret,
     configured: clientId.length > 0 && !clientId.startsWith('MY_'),
+    source,
+    userSavedClientId,
+    hasEnvClientIdOverride: Boolean(envClientId && userSavedClientId && envClientId !== userSavedClientId),
+    configFilePath: getUserOAuthConfigPath(userDataDir),
   };
+}
+
+function isLikelyNetworkError(err) {
+  if (!err) return false;
+  const name = String(err?.name || '');
+  const code = String(err?.code || err?.cause?.code || '');
+  const message = String(err?.message || '');
+  if (name === 'AbortError' || name === 'TimeoutError') return true;
+  if (
+    /^(ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_TIMED_OUT|ERR_CONNECTION_REFUSED)$/i.test(
+      code
+    )
+  ) {
+    return true;
+  }
+  return /fetch failed|network|timeout|timed out|socket hang up|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN/i.test(
+    message
+  );
+}
+
+function hasGrantedDriveFileScope(rawScope) {
+  if (typeof rawScope !== 'string' || !rawScope.trim()) {
+    return true;
+  }
+  const scopes = rawScope.trim().split(/\s+/);
+  return (
+    scopes.includes('https://www.googleapis.com/auth/drive.file') ||
+    scopes.includes('https://www.googleapis.com/auth/drive')
+  );
 }
 
 function escapeHtml(text) {
@@ -341,6 +485,10 @@ function buildPublicSnapshot({
   errorCode,
   returnFailed,
   vaultToken,
+  configuredClientId,
+  clientIdSource,
+  configFilePath,
+  hasEnvClientIdOverride,
 }) {
   return {
     platform: 'windows-electron',
@@ -350,6 +498,10 @@ function buildPublicSnapshot({
     driveAccess: driveAccess || null,
     lastError: lastError || null,
     needsReauth: Boolean(needsReauth),
+    ...(configuredClientId ? { configuredClientId } : { configuredClientId: '' }),
+    ...(clientIdSource ? { clientIdSource } : {}),
+    ...(configFilePath ? { configFilePath } : {}),
+    ...(hasEnvClientIdOverride ? { hasEnvClientIdOverride: true } : {}),
     ...(errorCode ? { errorCode } : {}),
     ...(returnFailed ? { returnFailed: true } : {}),
     ...(vaultToken && vaultToken.accessToken && Number.isFinite(vaultToken.expiresAt)
@@ -362,7 +514,7 @@ function buildPublicSnapshot({
       : {}),
     setupGuideHint: clientConfigured
       ? undefined
-      : 'Windows 데스크톱 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았습니다. 환경 변수 또는 앱 데이터 폴더(google-oauth-config.json)에 "데스크톱 앱" 유형 클라이언트 ID를 설정해 주세요.',
+      : 'Windows 데스크톱 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았습니다. 아래 입력란에 Google Cloud Console의 기존 "데스크톱 앱" OAuth 클라이언트 ID를 등록하면 앱 재시작·업데이트 후에도 유지됩니다.',
   };
 }
 
@@ -505,10 +657,21 @@ function createDesktopGoogleAuth({
     };
   }
 
+  function getConfigMetadata(cfg) {
+    return {
+      configuredClientId: cfg.configured ? cfg.clientId : '',
+      clientIdSource: cfg.source,
+      configFilePath: cfg.configFilePath || undefined,
+      hasEnvClientIdOverride: Boolean(cfg.hasEnvClientIdOverride),
+    };
+  }
+
   async function getStatus({ verifyDrive = false } = {}) {
     const cfg = resolveDesktopOAuthConfig(userDataDir);
+    const configMeta = getConfigMetadata(cfg);
     if (!cfg.configured) {
       return buildPublicSnapshot({
+        ...configMeta,
         clientConfigured: false,
         status: 'not-configured',
         account: null,
@@ -521,6 +684,7 @@ function createDesktopGoogleAuth({
     const record = store.read();
     if (!record || !record.account?.email) {
       return buildPublicSnapshot({
+        ...configMeta,
         clientConfigured: true,
         status: 'disconnected',
         account: null,
@@ -532,6 +696,7 @@ function createDesktopGoogleAuth({
 
     if (!verifyDrive && record.accessToken && record.expiresAt && record.expiresAt - 60000 > Date.now()) {
       return buildPublicSnapshot({
+        ...configMeta,
         clientConfigured: true,
         status: 'connected',
         account: record.account,
@@ -547,7 +712,7 @@ function createDesktopGoogleAuth({
 
     try {
       const refreshed = await refreshAccessTokenIfNeeded(record);
-      if (refreshed.reauthRequired || !refreshed.accessToken) {
+      if (refreshed.reauthRequired) {
         const msg = refreshed.error || 'Google 인증이 만료되었어요. 다시 로그인해 주세요.';
         const downgraded = {
           account: record.account,
@@ -560,6 +725,7 @@ function createDesktopGoogleAuth({
         };
         store.write(downgraded);
         return buildPublicSnapshot({
+          ...configMeta,
           clientConfigured: true,
           status: 'reauth-required',
           account: record.account,
@@ -570,8 +736,26 @@ function createDesktopGoogleAuth({
         });
       }
 
+      if (!refreshed.accessToken) {
+        // Transient server/network failure during token refresh: preserve persisted refreshToken!
+        const transientMsg =
+          refreshed.error ||
+          '일시적인 네트워크 또는 Google 인증 서버 오류로 액세스 토큰을 갱신하지 못했어요. 잠시 후 다시 시도해 주세요.';
+        return buildPublicSnapshot({
+          ...configMeta,
+          clientConfigured: true,
+          status: 'error',
+          account: record.account,
+          driveAccess: record.driveAccess || null,
+          lastError: transientMsg,
+          needsReauth: false,
+          errorCode: 'NETWORK_ERROR',
+        });
+      }
+
       if (!verifyDrive) {
         return buildPublicSnapshot({
+          ...configMeta,
           clientConfigured: true,
           status: 'connected',
           account: refreshed.record.account,
@@ -601,6 +785,7 @@ function createDesktopGoogleAuth({
           });
         }
         return buildPublicSnapshot({
+          ...configMeta,
           clientConfigured: true,
           status: nextStatus,
           account: refreshed.record.account,
@@ -619,6 +804,7 @@ function createDesktopGoogleAuth({
       };
       store.write(nextRecord);
       return buildPublicSnapshot({
+        ...configMeta,
         clientConfigured: true,
         status: 'connected',
         account: nextRecord.account,
@@ -632,11 +818,14 @@ function createDesktopGoogleAuth({
       });
     } catch (err) {
       return buildPublicSnapshot({
+        ...configMeta,
         clientConfigured: true,
         status: record.needsReauth ? 'reauth-required' : 'connected',
         account: record.account,
         driveAccess: record.driveAccess || null,
-        lastError: err?.message || 'Google 연결 상태를 확인하지 못했어요.',
+        lastError: isLikelyNetworkError(err)
+          ? '네트워크 연결을 확인하지 못해 Google 인증 상태를 갱신하지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.'
+          : err?.message || 'Google 연결 상태를 확인하지 못했어요.',
         needsReauth: Boolean(record.needsReauth),
         errorCode: 'NETWORK_ERROR',
       });
@@ -645,16 +834,18 @@ function createDesktopGoogleAuth({
 
   async function signIn() {
     const cfg = resolveDesktopOAuthConfig(userDataDir);
+    const configMeta = getConfigMetadata(cfg);
     if (!cfg.configured) {
       return {
         ok: false,
         ...buildPublicSnapshot({
+          ...configMeta,
           clientConfigured: false,
           status: 'not-configured',
           account: null,
           driveAccess: null,
           lastError:
-            'Windows 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았어요. Google Cloud Console 안내를 확인해 주세요.',
+            'Windows 앱용 Google OAuth 클라이언트 ID(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되지 않았어요. 아래 입력란에 기존 데스크톱 OAuth 클라이언트 ID를 등록해 주세요.',
           needsReauth: false,
           errorCode: 'AUTH_FAILED',
         }),
@@ -666,6 +857,7 @@ function createDesktopGoogleAuth({
       return {
         ok: false,
         ...buildPublicSnapshot({
+          ...configMeta,
           clientConfigured: true,
           status: 'error',
           account: null,
@@ -838,6 +1030,37 @@ function createDesktopGoogleAuth({
             return;
           }
 
+          if (!hasGrantedDriveFileScope(tokenJson.scope)) {
+            const scopeMsg =
+              'Google Drive 백업에 필요한 접근 권한(drive.file)이 허용되지 않았어요. 다시 로그인해 Google Drive 권한을 체크해 주세요.';
+            await sendCallbackHtml(res, 200, {
+              title: 'Google Drive 권한 허용 필요',
+              subtitle: '백업 기능을 사용하려면 Google Drive 파일 접근 권한 동의가 필요합니다.',
+              success: false,
+            });
+            finish(
+              {
+                ok: false,
+                ...buildPublicSnapshot({
+                  ...configMeta,
+                  clientConfigured: true,
+                  status: 'reauth-required',
+                  account: null,
+                  driveAccess: {
+                    verified: false,
+                    scopeSummary: SCOPE_SUMMARY,
+                    error: scopeMsg,
+                  },
+                  lastError: scopeMsg,
+                  needsReauth: true,
+                  errorCode: 'AUTH_FAILED',
+                }),
+              },
+              { gracefulDrain: true }
+            );
+            return;
+          }
+
           const verified = await verifyGoogleDriveWithAccessToken(fetchFn, tokenJson.access_token);
           if (!verified.ok) {
             await sendCallbackHtml(res, 200, {
@@ -849,8 +1072,9 @@ function createDesktopGoogleAuth({
               {
                 ok: false,
                 ...buildPublicSnapshot({
+                  ...configMeta,
                   clientConfigured: true,
-                  status: 'error',
+                  status: verified.tokenExpired ? 'reauth-required' : 'error',
                   account: null,
                   driveAccess: {
                     verified: false,
@@ -888,6 +1112,7 @@ function createDesktopGoogleAuth({
           const successPayload = {
             ok: true,
             ...buildPublicSnapshot({
+              ...configMeta,
               clientConfigured: true,
               status: 'connected',
               account: verified.account,
@@ -903,22 +1128,29 @@ function createDesktopGoogleAuth({
           broadcastPublicState(successPayload);
           finish(successPayload, { gracefulDrain: true });
         } catch (err) {
+          const isNetErr = isLikelyNetworkError(err);
+          const errorMessage = isNetErr
+            ? '네트워크 오류로 Google 인증 서버에 연결하지 못했어요. 인터넷 연결과 방화벽 설정을 확인한 뒤 다시 시도해 주세요.'
+            : err?.message || 'Google 로그인 처리 중 오류가 발생했어요.';
           await sendCallbackHtml(res, 500, {
-            title: '연결 처리 중 오류',
-            subtitle: 'CyberRabbit OS에서 다시 시도해 주세요.',
+            title: isNetErr ? '네트워크 연결 오류' : '연결 처리 중 오류',
+            subtitle: isNetErr
+              ? 'Google 인증 서버와 통신하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.'
+              : 'CyberRabbit OS에서 다시 시도해 주세요.',
             success: false,
           });
           finish(
             {
               ok: false,
               ...buildPublicSnapshot({
+                ...configMeta,
                 clientConfigured: true,
                 status: 'error',
                 account: null,
                 driveAccess: null,
-                lastError: err?.message || 'Google 로그인 처리 중 오류가 발생했어요.',
+                lastError: errorMessage,
                 needsReauth: false,
-                errorCode: 'AUTH_FAILED',
+                errorCode: isNetErr ? 'NETWORK_ERROR' : 'AUTH_FAILED',
               }),
             },
             { gracefulDrain: true }
@@ -1046,6 +1278,7 @@ function createDesktopGoogleAuth({
     const disconnectedPayload = {
       ok: true,
       ...buildPublicSnapshot({
+        ...getConfigMetadata(cfg),
         clientConfigured: cfg.configured,
         status: cfg.configured ? 'disconnected' : 'not-configured',
         account: null,
@@ -1056,6 +1289,62 @@ function createDesktopGoogleAuth({
     };
     broadcastPublicState(disconnectedPayload);
     return disconnectedPayload;
+  }
+
+  async function saveClientId(rawClientId) {
+    const beforeCfg = resolveDesktopOAuthConfig(userDataDir);
+    const saved = saveDesktopClientId(userDataDir, rawClientId);
+    if (!saved.ok) {
+      const current = await getStatus({ verifyDrive: false });
+      return {
+        ok: false,
+        ...current,
+        lastError: saved.error,
+        errorCode: 'AUTH_FAILED',
+      };
+    }
+
+    const afterCfg = resolveDesktopOAuthConfig(userDataDir);
+    if (beforeCfg.clientId !== afterCfg.clientId) {
+      cleanupActiveFlow({ gracefulDrain: false });
+      store.clear();
+    }
+
+    const nextStatus = await getStatus({ verifyDrive: false });
+    const payload = {
+      ok: true,
+      ...nextStatus,
+    };
+    broadcastPublicState(payload);
+    return payload;
+  }
+
+  async function clearClientId() {
+    const beforeCfg = resolveDesktopOAuthConfig(userDataDir);
+    const cleared = clearDesktopClientId(userDataDir);
+    if (!cleared.ok) {
+      const current = await getStatus({ verifyDrive: false });
+      return {
+        ok: false,
+        ...current,
+        lastError: cleared.error,
+        errorCode: 'AUTH_FAILED',
+      };
+    }
+
+    const afterCfg = resolveDesktopOAuthConfig(userDataDir);
+    if (beforeCfg.clientId !== afterCfg.clientId || !afterCfg.configured) {
+      cleanupActiveFlow({ gracefulDrain: false });
+      store.clear();
+    }
+
+    const nextStatus = await getStatus({ verifyDrive: false });
+    const payload = {
+      ok: true,
+      ...nextStatus,
+    };
+    broadcastPublicState(payload);
+    return payload;
   }
 
   ipcMain.handle('magicrabbit-google-auth-status', async (event, payload) => {
@@ -1104,6 +1393,26 @@ function createDesktopGoogleAuth({
     }
   });
 
+  ipcMain.handle('magicrabbit-google-auth-save-config', async (event, payload) => {
+    if (!isAuthorized(event)) return { ok: false, error: '요청한 창을 확인할 수 없어요.' };
+    try {
+      const value = await saveClientId(payload?.clientId);
+      return { ok: true, value };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'OAuth 클라이언트 ID 저장에 실패했어요.' };
+    }
+  });
+
+  ipcMain.handle('magicrabbit-google-auth-clear-config', async (event) => {
+    if (!isAuthorized(event)) return { ok: false, error: '요청한 창을 확인할 수 없어요.' };
+    try {
+      const value = await clearClientId();
+      return { ok: true, value };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'OAuth 클라이언트 ID 초기화에 실패했어요.' };
+    }
+  });
+
   ipcMain.handle('magicrabbit-google-auth-cancel', async (event) => {
     if (!isAuthorized(event)) return { ok: false, error: '요청한 창을 확인할 수 없어요.' };
     if (activeFlow) {
@@ -1123,6 +1432,8 @@ function createDesktopGoogleAuth({
     getStatus,
     signIn,
     disconnect,
+    saveClientId,
+    clearClientId,
     dispose: () => cleanupActiveFlow({ gracefulDrain: false }),
   };
 }
@@ -1132,6 +1443,9 @@ module.exports = {
   verifyGoogleDriveWithAccessToken,
   constantTimeEquals,
   resolveDesktopOAuthConfig,
+  validateDesktopClientId,
+  saveDesktopClientId,
+  clearDesktopClientId,
   bringWindowToForeground,
   renderCallbackHtml,
   parseTokenExchangeError,

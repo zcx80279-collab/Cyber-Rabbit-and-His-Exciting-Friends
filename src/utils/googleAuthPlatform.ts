@@ -481,6 +481,8 @@ export interface GoogleAuthDiagnosticInfo {
   rawErrorMessage?: string;
 }
 
+export type GoogleOAuthClientIdSource = 'env' | 'user-file' | 'bundled' | 'none';
+
 export interface GoogleAuthSnapshot {
   platform: GoogleAuthPlatformKind;
   clientConfigured: boolean;
@@ -489,6 +491,10 @@ export interface GoogleAuthSnapshot {
   driveAccess: GoogleDriveAccessInfo | null;
   lastError: string | null;
   needsReauth: boolean;
+  configuredClientId?: string;
+  clientIdSource?: GoogleOAuthClientIdSource;
+  configFilePath?: string;
+  hasEnvClientIdOverride?: boolean;
   errorCode?: GoogleAuthErrorCode;
   returnFailed?: boolean;
   setupGuideHint?: string;
@@ -567,6 +573,8 @@ export interface GoogleAuthPlatformDriver {
   verifyDriveAccess: () => Promise<GoogleAuthActionResult>;
   disconnect: () => Promise<GoogleAuthActionResult>;
   cancelPendingSignIn?: () => Promise<void>;
+  saveDesktopClientId?: (clientId: string) => Promise<GoogleAuthActionResult>;
+  clearDesktopClientId?: () => Promise<GoogleAuthActionResult>;
   subscribeExternalState?: (listener: (snapshot: GoogleAuthSnapshot) => void) => () => void;
 }
 
@@ -1581,6 +1589,34 @@ export function createElectronGoogleAuthDriver(
     },
     cancelPendingSignIn: async () => {
       await bridge.cancelSignIn().catch(() => {});
+    },
+    saveDesktopClientId: async (clientId: string) => {
+      if (typeof bridge.saveClientId !== 'function') {
+        throw new Error('현재 앱 버전에서는 데스크톱 OAuth 클라이언트 ID 저장을 지원하지 않아요.');
+      }
+      const raw = await bridge.saveClientId(clientId);
+      if (raw.status === 'disconnected' || raw.status === 'not-configured') {
+        await vault.clearToken('windows-electron');
+      }
+      const clean = stripVaultToken(raw);
+      return {
+        ok: Boolean(clean.ok ?? clean.clientConfigured),
+        ...clean,
+      };
+    },
+    clearDesktopClientId: async () => {
+      if (typeof bridge.clearClientId !== 'function') {
+        throw new Error('현재 앱 버전에서는 데스크톱 OAuth 클라이언트 ID 초기화를 지원하지 않아요.');
+      }
+      const raw = await bridge.clearClientId();
+      if (raw.status !== 'connected') {
+        await vault.clearToken('windows-electron');
+      }
+      const clean = stripVaultToken(raw);
+      return {
+        ok: Boolean(clean.ok ?? true),
+        ...clean,
+      };
     },
     subscribeExternalState: (listener) => {
       if (typeof bridge.onStateChanged !== 'function') return () => {};

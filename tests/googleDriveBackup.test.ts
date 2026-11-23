@@ -545,5 +545,210 @@ test('runIndexedDbBackupTest logs backup and restore lifecycle without exposing 
   }
 });
 
+test('Google Drive backup preserves OS settings, custom UI, shortcuts, and app-link config while excluding secrets and rolling back on failure', async () => {
+  const liveLocal: Record<string, string> = {
+    omnis_theme: 'cyber-pink',
+    omnis_banner_image: 'custom-banner-ref',
+    omnis_zone_images: JSON.stringify({ home: 'img_zone_1' }),
+    omnis_media_slides: JSON.stringify([{ id: 's1', title: 'Rabbit Slide' }]),
+    cyberrabbit_desktop_layout_v1: JSON.stringify({ shortcuts: [{ id: 'app-diary', x: 0, y: 0 }] }),
+    omnis_convenience_links: JSON.stringify([{ id: 'lnk-1', label: 'Rabbit Hub', url: 'https://example.com' }]),
+    // Sensitive keys that must never enter backup payload
+    access_token: 'ya29.sensitive-access',
+    refresh_token: '1//sensitive-refresh',
+    client_secret: 'GOCSPX-sensitive-secret',
+    user_password: 'hunter2',
+    cyberrabbit_runtime_gemini_key: 'AIza-secret',
+    google_oauth_state: 'csrf-state',
+    cyberdiary_google_drive_backup_meta_v1: JSON.stringify({ autoBackupEnabled: true }),
+  };
+
+  let liveAppData: Record<string, unknown> = {
+    app_state: { theme: 'cyber-pink', rabbitMode: 'active' },
+  };
+  let liveBlobs: Record<string, Blob> = {
+    img_zone_1: new Blob([Buffer.from(SAMPLE_PNG_DATA_URL.split(',')[1], 'base64')], { type: 'image/png' }),
+  };
+
+  let failAppDataWrite = false;
+  const adapter: LocalBackupStorageAdapter = {
+    readLocalStorageEntries: () => ({ ...liveLocal }),
+    replaceLocalStorageUserEntries: (entries) => {
+      for (const k of Object.keys(liveLocal)) {
+        if (!k.includes('token') && !k.includes('secret') && !k.includes('password') && !k.includes('oauth') && k !== 'cyberrabbit_runtime_gemini_key' && k !== 'cyberdiary_google_drive_backup_meta_v1') {
+          delete liveLocal[k];
+        }
+      }
+      Object.assign(liveLocal, entries);
+    },
+    readAppDataEntries: async () => ({ ...liveAppData }),
+    replaceAppDataEntries: async (entries) => {
+      if (failAppDataWrite) {
+        throw new Error('Simulated IndexedDB write failure');
+      }
+      liveAppData = { ...entries };
+    },
+    readImageBlobs: async () => ({ ...liveBlobs }),
+    replaceImageBlobs: async (blobs) => {
+      liveBlobs = { ...blobs };
+    },
+  };
+
+  // 1. Collect payload & verify OS settings / UI / shortcuts included and all secrets excluded
+  const payload = await collectCyberDiaryBackupPayload({
+    appVersion: '1.0.2',
+    devicePlatform: 'windows',
+    adapter,
+  });
+
+  assert.equal(payload.data.localStorage.omnis_theme, 'cyber-pink');
+  assert.equal(payload.data.localStorage.omnis_banner_image, 'custom-banner-ref');
+  assert.ok(payload.data.localStorage.omnis_zone_images);
+  assert.ok(payload.data.localStorage.omnis_media_slides);
+  assert.ok(payload.data.localStorage.cyberrabbit_desktop_layout_v1);
+  assert.ok(payload.data.localStorage.omnis_convenience_links);
+
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes('ya29.sensitive-access'), false);
+  assert.equal(serialized.includes('1//sensitive-refresh'), false);
+  assert.equal(serialized.includes('GOCSPX-sensitive-secret'), false);
+  assert.equal(serialized.includes('hunter2'), false);
+  assert.equal(serialized.includes('AIza-secret'), false);
+  assert.equal('cyberdiary_google_drive_backup_meta_v1' in payload.data.localStorage, false);
+
+  // 2. Modify live data and force IndexedDB restore failure -> existing data must roll back untouched
+  liveLocal.omnis_theme = 'original-protected-theme';
+  liveAppData = { app_state: { theme: 'original-protected-theme' } };
+  failAppDataWrite = true;
+
+  const validated = validateCyberDiaryBackupJson(serialized);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) return;
+
+  await assert.rejects(
+    () => restoreCyberDiaryBackup(validated, { adapter }),
+    /Simulated IndexedDB write failure/
+  );
+  assert.equal(liveLocal.omnis_theme, 'original-protected-theme');
+  assert.deepEqual(liveAppData, { app_state: { theme: 'original-protected-theme' } });
+
+  // 3. When write succeeds, restore applies backup data cleanly
+  failAppDataWrite = false;
+  await restoreCyberDiaryBackup(validated, { adapter });
+  assert.equal(liveLocal.omnis_theme, 'cyber-pink');
+  assert.equal(liveLocal.omnis_banner_image, 'custom-banner-ref');
+  assert.deepEqual(liveAppData, { app_state: { theme: 'cyber-pink', rabbitMode: 'active' } });
+});
+
+test('GoogleDriveBackupManager checks overdue interval auto-backup silently without prompting login when disconnected', async () => {
+  const { GoogleDriveBackupManager, GOOGLE_DRIVE_BACKUP_SETTINGS_KEY } = await import('../src/utils/googleDriveBackupManager');
+
+  let uploadCount = 0;
+  let interactiveCalls = 0;
+  let silentToken: string | null = null;
+
+  // Simulate persisted settings from a prior session (autoBackup ON, daily interval, last backup 48h ago)
+  const memStore = new Map<string, string>();
+  const oldBackupIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  memStore.set(
+    GOOGLE_DRIVE_BACKUP_SETTINGS_KEY,
+    JSON.stringify({
+      autoBackupEnabled: true,
+      autoBackupInterval: 'daily',
+      lastBackupAt: oldBackupIso,
+      folderId: 'folder-auto',
+    })
+  );
+  const prevLocalStorage = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => memStore.get(k) ?? null,
+    setItem: (k: string, v: string) => memStore.set(k, String(v)),
+    removeItem: (k: string) => memStore.delete(k),
+    clear: () => memStore.clear(),
+    key: (i: number) => Array.from(memStore.keys())[i] ?? null,
+    get length() {
+      return memStore.size;
+    },
+  };
+
+  const adapter: LocalBackupStorageAdapter = {
+    readLocalStorageEntries: () => ({ omnis_theme: 'cyber' }),
+    replaceLocalStorageUserEntries: () => {},
+    readAppDataEntries: async () => ({ app_state: { ok: true } }),
+    replaceAppDataEntries: async () => {},
+    readImageBlobs: async () => ({}),
+    replaceImageBlobs: async () => {},
+  };
+
+  const manager = new GoogleDriveBackupManager({
+    storageAdapter: adapter,
+    appVersion: '1.0.2',
+    installGlobalObservers: false,
+    deps: {
+      initDriveAuth: () => () => {},
+      subscribeDriveAuth: () => () => {},
+      getAccountInfo: () => (silentToken ? { email: 'auto@rabbit.os', displayName: 'Auto Rabbit' } : null),
+      getSilentAccessToken: async () => silentToken,
+      ensureAccessToken: async (opts) => {
+        if (opts?.interactive) {
+          interactiveCalls += 1;
+          return 'ya29.interactive-should-not-run';
+        }
+        return silentToken;
+      },
+      signInWithGoogle: async () => {
+        interactiveCalls += 1;
+        throw new Error('Should not trigger interactive sign-in during overdue auto-backup');
+      },
+      logoutGoogle: async () => {},
+      invalidateToken: () => {},
+      ensureFolder: async () => 'folder-auto',
+      uploadMultipart: async ({ fileName, jsonContent }) => {
+        uploadCount += 1;
+        return {
+          id: `auto-file-${uploadCount}`,
+          name: fileName,
+          size: jsonContent.length,
+          createdTime: new Date().toISOString(),
+        };
+      },
+      listFiles: async () => ({ folderId: 'folder-auto', files: [] }),
+      downloadFile: async () => '{}',
+      deleteFile: async () => {},
+    },
+  });
+
+  try {
+    assert.equal(manager.getState().autoBackupEnabled, true);
+    assert.equal(manager.getState().autoBackupInterval, 'daily');
+    assert.equal(manager.isIntervalBackupDue(), true);
+
+    // 1. Disconnected / no silent token -> skips silently without opening login popup
+    const skipped = await manager.checkOverdueAutoBackup();
+    assert.equal(skipped, false);
+    assert.equal(uploadCount, 0);
+    assert.equal(interactiveCalls, 0);
+
+    // 2. With cached silent token -> performs overdue silent backup automatically
+    silentToken = 'ya29.silent-auto-token';
+    const ran = await manager.checkOverdueAutoBackup();
+    assert.equal(ran, true);
+    assert.equal(uploadCount, 1);
+    assert.equal(interactiveCalls, 0);
+    assert.equal(manager.isIntervalBackupDue(), false);
+
+    // 3. When auto-backup is turned OFF -> isIntervalBackupDue is false even far in the future
+    await manager.setAutoBackupEnabled(false);
+    assert.equal(manager.isIntervalBackupDue(Date.now() + 100 * 60 * 60 * 1000), false);
+  } finally {
+    manager.dispose();
+    if (prevLocalStorage === undefined) {
+      delete (globalThis as any).localStorage;
+    } else {
+      (globalThis as any).localStorage = prevLocalStorage;
+    }
+  }
+});
+
 
 

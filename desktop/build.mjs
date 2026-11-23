@@ -25,7 +25,11 @@ for (const file of ['main.cjs', 'preload.cjs', 'localBackup.cjs', 'googleAuth.cj
 let existingDesktopClientId = '';
 try {
   const existingCfg = JSON.parse(await readFile(path.join(root, 'desktop/google-oauth-config.json'), 'utf8'));
-  existingDesktopClientId = normalizeClientId(existingCfg?.desktopClientId || existingCfg?.clientId);
+  existingDesktopClientId = normalizeClientId(
+    existingCfg?.desktopClientId ||
+      existingCfg?.GOOGLE_DESKTOP_OAUTH_CLIENT_ID ||
+      existingCfg?.clientId
+  );
 } catch {}
 const desktopClientId = normalizeClientId(
   process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID ||

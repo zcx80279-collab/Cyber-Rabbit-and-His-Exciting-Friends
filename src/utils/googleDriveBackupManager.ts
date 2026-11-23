@@ -513,7 +513,11 @@ export class GoogleDriveBackupManager {
       this.cleanupFns.push(unsubAccountManager);
 
       // Silently check for an already-valid in-memory or encrypted-vault token (never shows a login popup).
-      void this.getCachedTokenSilently();
+      void this.getCachedTokenSilently().then((token) => {
+        if (token && !this.disposed) {
+          void this.checkOverdueAutoBackup();
+        }
+      });
 
       this.attachDataObservers();
     }
@@ -706,6 +710,36 @@ export class GoogleDriveBackupManager {
   }
 
   /**
+   * Returns true if an interval-based auto-backup (`daily`, `3days`, `weekly`) is enabled and due.
+   */
+  isIntervalBackupDue(nowMs: number = Date.now()): boolean {
+    if (!this.state.autoBackupEnabled || this.state.autoBackupInterval === 'idle-5min') {
+      return false;
+    }
+    if (!this.state.lastBackupAt) return true;
+    const lastTime = new Date(this.state.lastBackupAt).getTime();
+    if (Number.isNaN(lastTime)) return true;
+
+    let requiredMs = 24 * 60 * 60 * 1000;
+    if (this.state.autoBackupInterval === '3days') {
+      requiredMs = 3 * 24 * 60 * 60 * 1000;
+    } else if (this.state.autoBackupInterval === 'weekly') {
+      requiredMs = 7 * 24 * 60 * 60 * 1000;
+    }
+    return nowMs - lastTime >= requiredMs;
+  }
+
+  /**
+   * Silently executes an overdue interval-based auto-backup if enabled and a cached token is available.
+   * Never triggers an interactive login popup.
+   */
+  async checkOverdueAutoBackup(): Promise<boolean> {
+    if (this.disposed || this.state.isRestoring || this.state.isBusy) return false;
+    if (!this.isIntervalBackupDue()) return false;
+    return this.runAutoBackupIfAuthenticated();
+  }
+
+  /**
    * Triggered when diary/canvas/localStorage data changes.
    * If Auto Backup is ON, checks whether the configured interval (daily, 3days, weekly, idle-5min) has elapsed
    * since the last backup before scheduling or triggering a cloud upload.
@@ -718,25 +752,21 @@ export class GoogleDriveBackupManager {
     const isIdle5Min = this.state.autoBackupInterval === 'idle-5min';
 
     // For interval-based modes (daily, 3days, weekly), check if interval elapsed since last backup time
-    if (!isIdle5Min && this.state.lastBackupAt) {
-      const lastTime = new Date(this.state.lastBackupAt).getTime();
-      if (!Number.isNaN(lastTime)) {
-        const elapsedMs = Date.now() - lastTime;
-        let requiredMs = 24 * 60 * 60 * 1000; // daily default
-        if (this.state.autoBackupInterval === '3days') {
-          requiredMs = 3 * 24 * 60 * 60 * 1000;
-        } else if (this.state.autoBackupInterval === 'weekly') {
-          requiredMs = 7 * 24 * 60 * 60 * 1000;
-        }
-        if (elapsedMs < requiredMs) {
-          console.info('[GoogleDriveBackup] Auto-backup change detected but interval has not elapsed yet', {
-            interval: this.state.autoBackupInterval,
-            elapsedHours: Math.round(elapsedMs / (1000 * 60 * 60)),
-            requiredHours: Math.round(requiredMs / (1000 * 60 * 60)),
-          });
-          return;
-        }
-      }
+    if (!isIdle5Min && !this.isIntervalBackupDue()) {
+      const lastTime = this.state.lastBackupAt ? new Date(this.state.lastBackupAt).getTime() : 0;
+      const elapsedMs = Date.now() - lastTime;
+      const requiredMs =
+        this.state.autoBackupInterval === '3days'
+          ? 3 * 24 * 60 * 60 * 1000
+          : this.state.autoBackupInterval === 'weekly'
+          ? 7 * 24 * 60 * 60 * 1000
+          : 24 * 60 * 60 * 1000;
+      console.info('[GoogleDriveBackup] Auto-backup change detected but interval has not elapsed yet', {
+        interval: this.state.autoBackupInterval,
+        elapsedHours: Math.round(elapsedMs / (1000 * 60 * 60)),
+        requiredHours: Math.round(requiredMs / (1000 * 60 * 60)),
+      });
+      return;
     }
 
     if (this.debounceTimer) {

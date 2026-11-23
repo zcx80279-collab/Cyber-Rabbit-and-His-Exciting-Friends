@@ -42,6 +42,9 @@ const {
   bringWindowToForeground,
   parseTokenExchangeError,
   resolveDesktopOAuthConfig,
+  validateDesktopClientId,
+  saveDesktopClientId,
+  clearDesktopClientId,
 } = require('../desktop/googleAuth.cjs');
 
 test('Web Firebase driver connects, keeps accessToken in memory only, handles restart re-auth and disconnect', async () => {
@@ -1917,3 +1920,416 @@ test('GitHub Actions APK workflow uses consistent ANDROID_KEY_* secrets across k
   assert.equal(ymlSrc.includes('secrets.KEY_ALIAS'), false);
   assert.equal(ymlSrc.includes('secrets.KEY_PASSWORD'), false);
 });
+
+test('Windows Desktop OAuth Client ID validates strictly, saves without secrets/tokens, persists across restarts, and unlocks PKCE sign-in', async () => {
+  const prevDesktopId = process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+  const prevDriveId = process.env.GOOGLE_DRIVE_CLIENT_ID;
+  const prevViteId = process.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+  const prevOAuthId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+  const prevSecret = process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cyberrabbit-oauth-persist-'));
+
+  try {
+    delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    delete process.env.GOOGLE_DRIVE_CLIENT_ID;
+    delete process.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+    delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+    delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET;
+
+    // 1. Validation rejects empty, Client Secret (GOCSPX-), placeholder, and malformed values
+    assert.equal(validateDesktopClientId('').ok, false);
+    assert.equal(validateDesktopClientId('GOCSPX-my-super-secret-value').ok, false);
+    assert.match(validateDesktopClientId('GOCSPX-my-super-secret-value').error, /Client Secret/);
+    assert.equal(validateDesktopClientId('MY_CLIENT_ID.apps.googleusercontent.com').ok, false);
+    assert.equal(validateDesktopClientId('not-a-valid-client-id').ok, false);
+
+    const validClientId = '374362719845-desktop9recover1client2id.apps.googleusercontent.com';
+    const validCheck = validateDesktopClientId(`  "${validClientId}"  `);
+    assert.equal(validCheck.ok, true);
+    assert.equal(validCheck.clientId, validClientId);
+
+    const makeAuthInstance = () => {
+      let callbackPromise: Promise<Response> | null = null;
+      const broadcasted: Array<{ channel: string; payload: any }> = [];
+      const handlers = new Map<string, (...args: any[]) => any>();
+
+      const instance = createDesktopGoogleAuth({
+        app: { getPath: () => tmpDir },
+        shell: {
+          openExternal: async (url: string) => {
+            const parsed = new URL(url);
+            assert.equal(parsed.searchParams.get('client_id'), validClientId);
+            assert.equal(parsed.searchParams.get('code_challenge_method'), 'S256');
+            assert.ok(parsed.searchParams.get('code_challenge'));
+            const redirectUri = parsed.searchParams.get('redirect_uri')!;
+            const state = parsed.searchParams.get('state')!;
+            callbackPromise = fetch(`${redirectUri}?code=recovered-code&state=${encodeURIComponent(state)}`);
+          },
+        },
+        ipcMain: {
+          handle: (channel: string, fn: any) => handlers.set(channel, fn),
+        },
+        safeStorage: {
+          isEncryptionAvailable: () => true,
+          encryptString: (s: string) => Buffer.from(`enc:${s}`, 'utf8'),
+          decryptString: (b: Buffer) => b.toString('utf8').replace(/^enc:/, ''),
+        },
+        net: {
+          fetch: async (url: string) => {
+            if (url.includes('oauth2.googleapis.com/token')) {
+              return new Response(
+                JSON.stringify({
+                  access_token: 'ya29.recovered-desktop-token',
+                  refresh_token: '1//recovered-desktop-rt',
+                  expires_in: 3600,
+                  scope: 'openid email profile https://www.googleapis.com/auth/drive.file',
+                }),
+                { status: 200 }
+              );
+            }
+            if (url.includes('/drive/v3/about')) {
+              return new Response(
+                JSON.stringify({ user: { emailAddress: 'recovered@gmail.com', displayName: 'Rabbit Owner' } }),
+                { status: 200 }
+              );
+            }
+            if (url.includes('/drive/v3/files')) {
+              return new Response(JSON.stringify({ files: [] }), { status: 200 });
+            }
+            return new Response(JSON.stringify({ email: 'recovered@gmail.com', name: 'Rabbit Owner' }), { status: 200 });
+          },
+        },
+        getWindow: () => ({
+          isDestroyed: () => false,
+          webContents: {
+            send: (channel: string, payload: any) => broadcasted.push({ channel, payload }),
+          },
+        }),
+        isAuthorized: (event: any) => event?.authorized !== false,
+      });
+
+      return { instance, handlers, broadcasted, getCallbackPromise: () => callbackPromise };
+    };
+
+    // 2. Starts not-configured when no env var and no user config file exist, with IPC handlers registered & auth-guarded
+    const firstBoot = makeAuthInstance();
+    assert.equal(firstBoot.handlers.has('magicrabbit-google-auth-save-config'), true);
+    assert.equal(firstBoot.handlers.has('magicrabbit-google-auth-clear-config'), true);
+    const unauthSave = await firstBoot.handlers.get('magicrabbit-google-auth-save-config')!({ authorized: false }, validClientId);
+    assert.equal(unauthSave.ok, false);
+    const unauthClear = await firstBoot.handlers.get('magicrabbit-google-auth-clear-config')!({ authorized: false });
+    assert.equal(unauthClear.ok, false);
+
+    const beforeSave = await firstBoot.instance.getStatus({ verifyDrive: false });
+    assert.equal(beforeSave.clientConfigured, false);
+    assert.equal(beforeSave.status, 'not-configured');
+    assert.equal(beforeSave.clientIdSource, 'none');
+
+    // 3. Rejects Client Secret via saveClientId without creating file
+    const secretReject = await firstBoot.instance.saveClientId('GOCSPX-secret-should-fail');
+    assert.equal(secretReject.ok, false);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'google-oauth-config.json')), false);
+
+    // 4. Saves valid Client ID -> writes ONLY non-sensitive metadata and enables login
+    const saved = await firstBoot.instance.saveClientId(validClientId);
+    assert.equal(saved.ok, true);
+    assert.equal(saved.clientConfigured, true);
+    assert.equal(saved.status, 'disconnected');
+    assert.equal(saved.configuredClientId, validClientId);
+    assert.equal(saved.clientIdSource, 'user-file');
+
+    const rawConfigText = fs.readFileSync(path.join(tmpDir, 'google-oauth-config.json'), 'utf8');
+    const parsedConfig = JSON.parse(rawConfigText);
+    assert.equal(parsedConfig.desktopClientId, validClientId);
+    assert.equal('clientSecret' in parsedConfig, false);
+    assert.equal('accessToken' in parsedConfig, false);
+    assert.equal('refreshToken' in parsedConfig, false);
+
+    // 5. Sign in succeeds immediately with saved Client ID
+    const signedIn = await firstBoot.instance.signIn();
+    if (firstBoot.getCallbackPromise()) {
+      await firstBoot.getCallbackPromise();
+    }
+    assert.equal(signedIn.ok, true);
+    assert.equal(signedIn.status, 'connected');
+    assert.equal(signedIn.account?.email, 'recovered@gmail.com');
+
+    // 6. Simulate app restart with fresh createDesktopGoogleAuth instance on same userDataDir
+    const secondBoot = makeAuthInstance();
+    const afterRestart = await secondBoot.instance.getStatus({ verifyDrive: false });
+    assert.equal(afterRestart.clientConfigured, true);
+    assert.equal(afterRestart.configuredClientId, validClientId);
+    assert.equal(afterRestart.clientIdSource, 'user-file');
+    assert.equal(afterRestart.status, 'connected');
+    assert.equal(afterRestart.account?.email, 'recovered@gmail.com');
+
+    // 7. Clear saved Client ID removes file, clears session, and returns to not-configured
+    const cleared = await secondBoot.instance.clearClientId();
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.clientConfigured, false);
+    assert.equal(cleared.status, 'not-configured');
+    assert.equal(fs.existsSync(path.join(tmpDir, 'google-oauth-config.json')), false);
+
+    // Direct helper smoke check
+    const directSave = saveDesktopClientId(tmpDir, validClientId);
+    assert.equal(directSave.ok, true);
+    assert.equal(fs.existsSync(directSave.configFilePath), true);
+    const directClear = clearDesktopClientId(tmpDir);
+    assert.equal(directClear.ok, true);
+    assert.equal(fs.existsSync(directClear.configFilePath), false);
+  } finally {
+    if (prevDesktopId === undefined) delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    else process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = prevDesktopId;
+    if (prevDriveId === undefined) delete process.env.GOOGLE_DRIVE_CLIENT_ID;
+    else process.env.GOOGLE_DRIVE_CLIENT_ID = prevDriveId;
+    if (prevViteId === undefined) delete process.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+    else process.env.VITE_GOOGLE_DRIVE_CLIENT_ID = prevViteId;
+    if (prevOAuthId === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+    else process.env.GOOGLE_OAUTH_CLIENT_ID = prevOAuthId;
+    if (prevSecret === undefined) delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET;
+    else process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_SECRET = prevSecret;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Windows Desktop OAuth preserves encrypted refreshToken on transient 503 failure, wipes on invalid_grant, and rejects missing drive.file scope', async () => {
+  const prevDesktopId = process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cyberrabbit-oauth-errors-'));
+  const validClientId = '374362719845-errorhandlingclient.apps.googleusercontent.com';
+
+  try {
+    process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = validClientId;
+
+    // Seed an expired accessToken with valid encrypted refreshToken
+    const privateDir = path.join(tmpDir, 'private');
+    fs.mkdirSync(privateDir, { recursive: true });
+    const sessionFile = path.join(privateDir, 'google-auth-session.bin');
+    const seedSession = {
+      accessToken: 'ya29.expired-token',
+      refreshToken: '1//persisted-refresh-token',
+      expiresAt: Date.now() - 60_000,
+      account: { email: 'user@gmail.com', displayName: 'User' },
+      driveAccess: { verified: true, scopeSummary: 'drive.file' },
+    };
+    fs.writeFileSync(sessionFile, Buffer.from(JSON.stringify(seedSession), 'utf8'));
+
+    let tokenMode: '503' | '200' | 'invalid_grant' | 'missing_scope' | 'network_throw' = '503';
+    let callbackPromise: Promise<Response> | null = null;
+
+    const auth = createDesktopGoogleAuth({
+      app: { getPath: () => tmpDir },
+      shell: {
+        openExternal: async (url: string) => {
+          const parsed = new URL(url);
+          const redirectUri = parsed.searchParams.get('redirect_uri')!;
+          const state = parsed.searchParams.get('state')!;
+          callbackPromise = fetch(`${redirectUri}?code=scope-test-code&state=${encodeURIComponent(state)}`);
+        },
+      },
+      ipcMain: { handle: () => {} },
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        encryptString: (s: string) => Buffer.from(s, 'utf8'),
+        decryptString: (b: Buffer) => b.toString('utf8'),
+      },
+      net: {
+        fetch: async (url: string) => {
+          if (url.includes('oauth2.googleapis.com/token')) {
+            if (tokenMode === '503') {
+              return new Response(JSON.stringify({ error: 'temporarily_unavailable' }), { status: 503 });
+            }
+            if (tokenMode === '200') {
+              return new Response(
+                JSON.stringify({
+                  access_token: 'ya29.refreshed-after-503',
+                  expires_in: 3600,
+                  scope: 'openid email https://www.googleapis.com/auth/drive.file',
+                }),
+                { status: 200 }
+              );
+            }
+            if (tokenMode === 'invalid_grant') {
+              return new Response(
+                JSON.stringify({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }),
+                { status: 400 }
+              );
+            }
+            if (tokenMode === 'missing_scope') {
+              return new Response(
+                JSON.stringify({
+                  access_token: 'ya29.no-drive-scope',
+                  refresh_token: '1//no-drive-rt',
+                  expires_in: 3600,
+                  scope: 'openid email profile',
+                }),
+                { status: 200 }
+              );
+            }
+            throw new Error('ENOTFOUND oauth2.googleapis.com fetch failed');
+          }
+          if (url.includes('/drive/v3/about')) {
+            return new Response(JSON.stringify({ user: { emailAddress: 'user@gmail.com', displayName: 'User' } }), { status: 200 });
+          }
+          if (url.includes('/drive/v3/files')) {
+            return new Response(JSON.stringify({ files: [] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ email: 'user@gmail.com', name: 'User' }), { status: 200 });
+        },
+      },
+      getMainWindow: () => null,
+    });
+
+    // 1. Transient HTTP 503 must NOT wipe stored refreshToken
+    const transientRes = await auth.getStatus({ verifyDrive: false });
+    assert.equal(transientRes.status, 'error');
+    assert.equal(transientRes.needsReauth, false);
+    assert.equal(transientRes.errorCode, 'NETWORK_ERROR');
+    const savedAfter503 = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+    assert.equal(savedAfter503.refreshToken, '1//persisted-refresh-token');
+
+    // 2. Subsequent retry when Google returns 200 recovers seamlessly
+    tokenMode = '200';
+    const recoveredRes = await auth.getStatus({ verifyDrive: false });
+    assert.equal(recoveredRes.status, 'connected');
+    assert.equal(recoveredRes.needsReauth, false);
+    assert.equal(recoveredRes.account?.email, 'user@gmail.com');
+
+    // 3. Re-expire token and simulate revoked invalid_grant -> wipes refreshToken and requests reauth
+    fs.writeFileSync(sessionFile, Buffer.from(JSON.stringify(seedSession), 'utf8'));
+    tokenMode = 'invalid_grant';
+    const revokedRes = await auth.getStatus({ verifyDrive: false });
+    assert.equal(revokedRes.status, 'reauth-required');
+    assert.equal(revokedRes.needsReauth, true);
+    assert.equal(revokedRes.errorCode, 'TOKEN_EXPIRED');
+    const savedAfterRevoke = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+    assert.equal(savedAfterRevoke.refreshToken, undefined);
+
+    // 4. Sign-in where user unchecks drive.file scope -> returns reauth-required without persisting token
+    fs.rmSync(sessionFile, { force: true });
+    tokenMode = 'missing_scope';
+    const missingScopeRes = await auth.signIn();
+    if (callbackPromise) await callbackPromise;
+    assert.equal(missingScopeRes.ok, false);
+    assert.equal(missingScopeRes.status, 'reauth-required');
+    assert.equal(missingScopeRes.needsReauth, true);
+    assert.equal(missingScopeRes.errorCode, 'AUTH_FAILED');
+    assert.match(missingScopeRes.lastError || '', /drive\.file|권한/);
+    assert.equal(fs.existsSync(sessionFile), false);
+
+    // 5. Sign-in hitting network error -> returns NETWORK_ERROR
+    tokenMode = 'network_throw';
+    const netErrRes = await auth.signIn();
+    if (callbackPromise) await callbackPromise;
+    assert.equal(netErrRes.ok, false);
+    assert.equal(netErrRes.errorCode, 'NETWORK_ERROR');
+  } finally {
+    if (prevDesktopId === undefined) delete process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID;
+    else process.env.GOOGLE_DESKTOP_OAUTH_CLIENT_ID = prevDesktopId;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('GoogleAuthManager saveDesktopClientId validates Client Secret before IPC and propagates saved/cleared state', async () => {
+  let savedClientId = '';
+  const manager = new GoogleAuthManager({
+    driver: {
+      platform: 'windows-electron',
+      getStatus: async () => ({
+        ok: true,
+        platform: 'windows-electron',
+        clientConfigured: Boolean(savedClientId),
+        configuredClientId: savedClientId || undefined,
+        clientIdSource: savedClientId ? 'user-file' : 'none',
+        status: savedClientId ? 'disconnected' : 'not-configured',
+        account: null,
+        driveAccess: null,
+        lastError: null,
+        needsReauth: false,
+      }),
+      signIn: async () => ({
+        ok: false,
+        platform: 'windows-electron',
+        clientConfigured: Boolean(savedClientId),
+        status: 'disconnected',
+        account: null,
+        driveAccess: null,
+        lastError: null,
+        needsReauth: false,
+      }),
+      verifyDriveAccess: async () => ({
+        ok: false,
+        platform: 'windows-electron',
+        clientConfigured: Boolean(savedClientId),
+        status: 'disconnected',
+        account: null,
+        driveAccess: null,
+        lastError: null,
+        needsReauth: false,
+      }),
+      disconnect: async () => ({
+        ok: true,
+        platform: 'windows-electron',
+        clientConfigured: Boolean(savedClientId),
+        status: 'disconnected',
+        account: null,
+        driveAccess: null,
+        lastError: null,
+        needsReauth: false,
+      }),
+      saveDesktopClientId: async (clientId: string) => {
+        savedClientId = clientId;
+        return {
+          ok: true,
+          platform: 'windows-electron',
+          clientConfigured: true,
+          configuredClientId: savedClientId,
+          clientIdSource: 'user-file',
+          status: 'disconnected',
+          account: null,
+          driveAccess: null,
+          lastError: null,
+          needsReauth: false,
+        };
+      },
+      clearDesktopClientId: async () => {
+        savedClientId = '';
+        return {
+          ok: true,
+          platform: 'windows-electron',
+          clientConfigured: false,
+          clientIdSource: 'none',
+          status: 'not-configured',
+          account: null,
+          driveAccess: null,
+          lastError: null,
+          needsReauth: false,
+        };
+      },
+    },
+  });
+
+  try {
+    // Rejects Client Secret before calling driver
+    const badRes = await manager.saveDesktopClientId('GOCSPX-must-never-pass');
+    assert.equal(badRes, false);
+    assert.equal(savedClientId, '');
+    assert.match(manager.getState().lastError || '', /Client Secret/);
+
+    // Saves valid Desktop Client ID
+    const validId = '374362719845-manager0test1client.apps.googleusercontent.com';
+    const okRes = await manager.saveDesktopClientId(validId);
+    assert.equal(okRes, true);
+    assert.equal(manager.getState().clientConfigured, true);
+    assert.equal(manager.getState().configuredClientId, validId);
+    assert.equal(manager.getState().status, 'disconnected');
+
+    // Clears Desktop Client ID
+    const cleared = await manager.clearDesktopClientId();
+    assert.equal(cleared, true);
+    assert.equal(manager.getState().clientConfigured, false);
+    assert.equal(manager.getState().status, 'not-configured');
+  } finally {
+    manager.dispose();
+  }
+});
+

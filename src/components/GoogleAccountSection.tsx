@@ -5,8 +5,11 @@ import {
   CheckCircle2,
   Cloud,
   Copy,
+  KeyRound,
   Loader2,
   RefreshCw,
+  RotateCcw,
+  Save,
   ShieldAlert,
   ShieldCheck,
   Unlink,
@@ -14,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
-import { getGoogleAuthPlatformLabel } from '../utils/googleAuthPlatform';
+import {
+  getGoogleAuthPlatformLabel,
+  isValidGoogleOAuthClientId,
+  normalizeGoogleOAuthClientId,
+  type GoogleOAuthClientIdSource,
+} from '../utils/googleAuthPlatform';
 import { formatBytes } from '../utils/storageCleaner';
 
 function formatTimestamp(iso: string | undefined): string {
@@ -35,6 +43,7 @@ function getConnectionStatusLabel(state: GoogleAuthState): string {
   if (state.busyAction === 'signin') return 'Google 로그인 진행 중…';
   if (state.busyAction === 'verify-drive') return 'Drive 권한 확인 중…';
   if (state.busyAction === 'disconnect') return '연결 해제 중…';
+  if (state.busyAction === 'save-config') return 'OAuth 설정 저장 중…';
   switch (state.status) {
     case 'connected':
       return '계정 연결됨';
@@ -48,6 +57,19 @@ function getConnectionStatusLabel(state: GoogleAuthState): string {
       return '연결 오류';
     default:
       return '연결 안 됨';
+  }
+}
+
+function getClientIdSourceLabel(source?: GoogleOAuthClientIdSource): string {
+  switch (source) {
+    case 'user-file':
+      return '앱 설정 파일 (유지됨)';
+    case 'env':
+      return '시스템 환경 변수';
+    case 'bundled':
+      return '앱 기본 설정';
+    default:
+      return '미설정';
   }
 }
 
@@ -101,6 +123,11 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [copiedSha1, setCopiedSha1] = useState(false);
+  const [clientIdInput, setClientIdInput] = useState(() => manager.getState().configuredClientId || '');
+  const [clientIdValidationError, setClientIdValidationError] = useState<string | null>(null);
+  const [showDesktopConfigEditor, setShowDesktopConfigEditor] = useState<boolean>(
+    () => !manager.getState().clientConfigured
+  );
 
   const prevBusyActionRef = useRef(state.busyAction);
 
@@ -128,6 +155,17 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
   }, [state.account?.photoUrl]);
 
   useEffect(() => {
+    if (state.platform === 'windows-electron') {
+      if (!state.clientConfigured) {
+        setShowDesktopConfigEditor(true);
+      }
+      if (state.configuredClientId) {
+        setClientIdInput((prev) => (prev.trim() ? prev : state.configuredClientId || ''));
+      }
+    }
+  }, [state.platform, state.clientConfigured, state.configuredClientId]);
+
+  useEffect(() => {
     if (state.lastNotice && onNotice) {
       onNotice(state.lastNotice);
     }
@@ -150,8 +188,45 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
     prevBusyActionRef.current = state.busyAction;
   }, [state.isBusy, state.busyAction, state.status]);
 
+  const handleSaveDesktopClientId = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = clientIdInput.trim();
+    if (!trimmed) {
+      setClientIdValidationError('Google OAuth 클라이언트 ID를 입력해 주세요.');
+      return;
+    }
+    if (/^GOCSPX-/i.test(trimmed)) {
+      setClientIdValidationError(
+        'Client Secret(보안 비밀번호)은 입력하지 마세요. *.apps.googleusercontent.com 형식의 OAuth 클라이언트 ID만 입력해 주세요.'
+      );
+      return;
+    }
+    const normalized = normalizeGoogleOAuthClientId(trimmed);
+    if (!isValidGoogleOAuthClientId(normalized)) {
+      setClientIdValidationError(
+        '올바른 데스크톱 OAuth 클라이언트 ID 형식이 아니에요. (예: 1234567890-xxxx.apps.googleusercontent.com)'
+      );
+      return;
+    }
+    setClientIdValidationError(null);
+    const saved = await manager.saveDesktopClientId(normalized);
+    if (saved) {
+      setClientIdInput(normalized);
+      setShowDesktopConfigEditor(false);
+    }
+  };
+
+  const handleClearDesktopClientId = async () => {
+    setClientIdValidationError(null);
+    const cleared = await manager.clearDesktopClientId();
+    if (cleared) {
+      setClientIdInput('');
+    }
+  };
+
   const isConnected = Boolean(state.account);
   const driveVerified = Boolean(state.driveAccess?.verified && !state.needsReauth);
+  const isWindowsDesktop = state.platform === 'windows-electron';
 
   return (
     <section
@@ -162,11 +237,11 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
       <header>
         <Cloud size={18} />
         <h3>Google 계정 · Drive 연동</h3>
-        <small>GOOGLE OAUTH // PHASE 1</small>
+        <small>GOOGLE OAUTH // DRIVE SYNC</small>
       </header>
 
       <p>
-        Google 계정을 연결해 계정 정보와 Google Drive API 접근 권한을 확인합니다. (1단계에서는 계정 연결 상태와 Drive 권한만 확인하며 파일 업로드·자동 동기화는 수행하지 않고, 인증 토큰은 로컬 백업 JSON에 포함되지 않습니다.)
+        Google 계정을 연결해 계정 정보와 Google Drive API(drive.file) 접근 권한을 인증합니다. 연결이 완료되면 로컬 백업 탭의 Google Drive 백업·복원 기능을 바로 사용할 수 있으며, 인증 토큰과 보안 키는 백업 파일이나 일반 로그에 절대 포함되지 않습니다.
       </p>
 
       <div className="cyber-settings-version-grid">
@@ -262,9 +337,123 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
         >
           <AlertTriangle size={15} className="shrink-0 mt-0.5 text-[#fbbf24]" />
           <div>
-            <div className="font-bold">Google OAuth 외부 설정이 필요해요</div>
+            <div className="font-bold">Google OAuth 데스크톱 클라이언트 ID 설정이 필요해요</div>
             <div>{state.setupGuideHint}</div>
           </div>
+        </div>
+      )}
+
+      {isWindowsDesktop && (
+        <div
+          data-testid="desktop-oauth-client-config"
+          className="mb-2.5 rounded border border-[#b085cd44] bg-[#0e0917] p-3 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#e5a2ff]">
+              <KeyRound size={14} className="text-[#80e5ee]" />
+              <span>Windows 데스크톱 OAuth 클라이언트 ID</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span
+                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-mono border ${
+                  state.clientConfigured
+                    ? 'border-[#00ff9d55] bg-[#09241b] text-[#00ff9d]'
+                    : 'border-[#f59e0b66] bg-[#24180b] text-[#fde68a]'
+                }`}
+              >
+                {getClientIdSourceLabel(state.clientIdSource)}
+              </span>
+              {state.clientConfigured && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClientIdValidationError(null);
+                    setClientIdInput(state.configuredClientId || '');
+                    setShowDesktopConfigEditor((prev) => !prev);
+                  }}
+                  className="text-[10px] font-mono text-[#80e5ee] hover:text-[#d9f8fc] underline cursor-pointer"
+                >
+                  {showDesktopConfigEditor ? '접기' : '변경 · 확인'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {state.clientConfigured && !showDesktopConfigEditor && state.configuredClientId && (
+            <div className="text-[10.5px] font-mono text-[#cbb4da] break-all">
+              등록된 클라이언트 ID:{' '}
+              <span className="text-[#80e5ee]">{state.configuredClientId}</span>
+            </div>
+          )}
+
+          {(!state.clientConfigured || showDesktopConfigEditor) && (
+            <form onSubmit={(e) => void handleSaveDesktopClientId(e)} className="space-y-2">
+              <p className="text-[10.5px] leading-relaxed text-[#b39bc6]">
+                Google Cloud Console에 이미 생성된 <strong className="text-[#ead8f6]">데스크톱 앱</strong> OAuth 클라이언트 ID를 입력해 주세요. 저장된 ID는 앱 데이터 폴더(<code className="font-mono text-[#80e5ee]">google-oauth-config.json</code>)에 보관되어 앱 재시작·업데이트 후에도 유지되며, Client Secret이나 토큰은 저장하지 않습니다.
+              </p>
+
+              <label className="block space-y-1">
+                <span className="text-[10px] font-mono text-[#a58cb9]">
+                  GOOGLE_DESKTOP_OAUTH_CLIENT_ID (*.apps.googleusercontent.com)
+                </span>
+                <input
+                  type="text"
+                  data-testid="desktop-oauth-client-id-input"
+                  value={clientIdInput}
+                  onChange={(e) => {
+                    setClientIdInput(e.target.value);
+                    if (clientIdValidationError) setClientIdValidationError(null);
+                  }}
+                  placeholder="예: 1234567890-xxxxxxxx.apps.googleusercontent.com"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={state.isBusy}
+                  className="w-full rounded border border-[#b085cd66] bg-[#160d26] px-2.5 py-2 text-[11px] font-mono text-[#f5e9ff] placeholder:text-[#7c6591] focus:border-[#80e5ee] focus:outline-none disabled:opacity-50"
+                />
+              </label>
+
+              {clientIdValidationError && (
+                <div role="alert" className="text-[10.5px] text-[#fca5a5]">
+                  {clientIdValidationError}
+                </div>
+              )}
+
+              {state.hasEnvClientIdOverride && (
+                <div className="text-[10px] text-[#fde68a]">
+                  현재 OS 환경 변수(GOOGLE_DESKTOP_OAUTH_CLIENT_ID)가 설정되어 있어 앱 설정 파일보다 우선 적용되고 있습니다.
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="submit"
+                  data-testid="desktop-oauth-client-id-save"
+                  disabled={state.isBusy || !clientIdInput.trim()}
+                  className="inline-flex items-center gap-1.5 rounded border border-[#e5a2ff] bg-[#50305e] px-3 py-1.5 text-[11px] font-semibold text-[#fff0ff] hover:bg-[#643c75] disabled:opacity-40 cursor-pointer"
+                >
+                  {state.busyAction === 'save-config' ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Save size={13} />
+                  )}
+                  클라이언트 ID 저장
+                </button>
+
+                {(state.clientIdSource === 'user-file' || state.hasEnvClientIdOverride) && (
+                  <button
+                    type="button"
+                    data-testid="desktop-oauth-client-id-clear"
+                    disabled={state.isBusy}
+                    onClick={() => void handleClearDesktopClientId()}
+                    className="inline-flex items-center gap-1.5 rounded border border-[#b085cd55] bg-[#1e1230] px-2.5 py-1.5 text-[11px] text-[#cbb4da] hover:border-[#f8717188] hover:text-[#fecaca] disabled:opacity-40 cursor-pointer"
+                  >
+                    <RotateCcw size={12} />
+                    저장된 ID 초기화
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
         </div>
       )}
 

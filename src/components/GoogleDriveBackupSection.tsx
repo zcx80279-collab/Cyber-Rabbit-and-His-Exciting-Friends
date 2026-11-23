@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
 import {
   getGoogleDriveBackupManager,
   type GoogleDriveBackupState,
@@ -366,7 +367,9 @@ interface GoogleDriveBackupSectionProps {
 
 export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionProps) {
   const manager = getGoogleDriveBackupManager();
+  const authManager = getGoogleAuthManager();
   const [state, setState] = useState<GoogleDriveBackupState>(() => manager.getState());
+  const [authState, setAuthState] = useState<GoogleAuthState>(() => authManager.getState());
   const [showFileList, setShowFileList] = useState<boolean>(false);
 
   useEffect(() => {
@@ -375,10 +378,25 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
   }, [manager]);
 
   useEffect(() => {
+    const unsub = authManager.subscribe((next) => setAuthState(next));
+    if (!authManager.getState().initialized) {
+      void authManager.initialize({ verifyDrive: false });
+    }
+    return unsub;
+  }, [authManager]);
+
+  useEffect(() => {
     if (state.lastNotice && onNotice) {
       onNotice(state.lastNotice);
     }
   }, [state.lastNotice, onNotice]);
+
+  const isDesktopClientUnconfigured =
+    authState.platform === 'windows-electron' && !authState.clientConfigured;
+
+  const openGoogleSettingsSection = () => {
+    window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: 'google' }));
+  };
 
   const handleToggleFileList = async () => {
     const nextOpen = !showFileList;
@@ -435,20 +453,45 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
           <strong className="text-[#ead8f6]">{state.folderName}</strong> 폴더에 시점별 파일로 안전하게 백업합니다. (OAuth 토큰 및 보안 인증 정보 제외)
         </p>
 
+        {isDesktopClientUnconfigured && (
+          <div
+            role="alert"
+            className="mb-2.5 rounded border border-[#f59e0b88] bg-[#24180b] px-3 py-2 text-[11px] leading-relaxed text-[#fde68a] flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5 text-[#fbbf24]" />
+              <span>
+                Windows 데스크톱 앱에서 Google Drive 백업을 사용하려면 먼저 <strong className="text-white">Google 연동</strong> 메뉴에 기존 데스크톱 OAuth 클라이언트 ID를 등록해 주세요.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={openGoogleSettingsSection}
+              className="shrink-0 rounded border border-[#fbbf2488] bg-[#3b250e] px-2.5 py-1 text-[10.5px] font-semibold text-[#fef3c7] hover:bg-[#523414] cursor-pointer"
+            >
+              Google 연동 설정으로 이동
+            </button>
+          </div>
+        )}
+
         {/* Status Grid */}
         <div className="cyber-settings-version-grid">
           <div className="cyber-settings-version-item">
             <span>Google 계정 상태</span>
             <strong
               title={
-                state.hasValidToken
+                isDesktopClientUnconfigured
+                  ? '데스크톱 OAuth 클라이언트 ID 설정 필요'
+                  : state.hasValidToken
                   ? state.userEmail || '인증 연결됨'
                   : state.userEmail
                   ? `${state.userEmail} (토큰 재인증 필요)`
                   : '미연결 (백업 시 로그인)'
               }
             >
-              {state.hasValidToken
+              {isDesktopClientUnconfigured
+                ? 'OAuth 설정 필요'
+                : state.hasValidToken
                 ? state.userEmail || '인증됨'
                 : state.userEmail
                 ? `${state.userEmail} (대기)`
@@ -466,20 +509,32 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
             </strong>
           </div>
           <div className="cyber-settings-version-item col-span-full sm:col-span-1">
-            <span>자동 백업 주기</span>
-            <div className="flex items-center justify-between gap-2 mt-0.5">
-              <strong className="text-[#80e5ee]">
-                {state.autoBackupInterval === 'daily'
-                  ? '매일 (24시간)'
-                  : state.autoBackupInterval === '3days'
-                  ? '3일마다'
-                  : state.autoBackupInterval === 'weekly'
-                  ? '일주일마다'
-                  : '실시간 변경 (5분 무활동)'}
-              </strong>
+            <span>자동 백업</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 mt-0.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={state.autoBackupEnabled}
+                aria-label="Google Drive 자동 백업 켜기/끄기"
+                data-testid="drive-auto-backup-toggle"
+                disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
+                onClick={() => void manager.setAutoBackupEnabled(!state.autoBackupEnabled)}
+                className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10.5px] font-mono font-bold transition-colors disabled:opacity-40 cursor-pointer ${
+                  state.autoBackupEnabled
+                    ? 'border-[#00ff9d88] bg-[#09241b] text-[#00ff9d]'
+                    : 'border-[#b085cd55] bg-[#1a0f2b] text-[#cbb4da] hover:border-[#e5a2ff]'
+                }`}
+              >
+                <span
+                  className={`inline-block w-2 h-2 rounded-full ${
+                    state.autoBackupEnabled ? 'bg-[#00ff9d]' : 'bg-[#7d6694]'
+                  }`}
+                />
+                {state.autoBackupEnabled ? '자동 백업 ON' : '자동 백업 OFF'}
+              </button>
               <select
                 aria-label="Google Drive 자동 백업 주기 선택"
-                disabled={state.isBusy || state.isRestoring}
+                disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
                 value={state.autoBackupInterval}
                 onChange={(e) =>
                   void manager.setAutoBackupInterval(
@@ -512,7 +567,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
         )}
 
         {/* Auto-backup token renewal notice if auto-backup is ON after reload */}
-        {state.autoBackupEnabled && state.needsAuthForAutoBackup && (
+        {state.autoBackupEnabled && state.needsAuthForAutoBackup && !isDesktopClientUnconfigured && (
           <div
             role="status"
             className="mb-2.5 rounded border border-[#80e5ee66] bg-[#101e2b] px-3 py-2 text-[11px] leading-relaxed text-[#c3f2f8] flex flex-wrap items-center justify-between gap-2"
@@ -534,7 +589,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
             type="button"
             data-testid="drive-manual-backup-button"
             className="cyber-settings-primary"
-            disabled={state.isBusy || state.isRestoring}
+            disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
             onClick={() => void manager.performManualBackup()}
           >
             {state.busyAction === 'manual-backup' || state.busyAction === 'auto-backup' ? (
@@ -552,7 +607,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
           <button
             type="button"
             data-testid="drive-restore-latest-button"
-            disabled={state.isBusy || state.isRestoring}
+            disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
             onClick={() => void manager.prepareRestoreFromDriveFile()}
           >
             <RotateCcw size={15} />
@@ -564,7 +619,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
           <button
             type="button"
             data-testid="drive-list-toggle-button"
-            disabled={state.isBusy || state.isRestoring}
+            disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
             onClick={() => void handleToggleFileList()}
           >
             <FolderSync size={15} />
@@ -583,7 +638,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
           ) : (
             <div className="flex items-center justify-center">
               <GoogleSignInMaterialButton
-                disabled={state.isBusy || state.isRestoring}
+                disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
                 label="Sign in with Google"
                 onClick={() => void manager.signInWithGoogle()}
               />
@@ -593,7 +648,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
           <button
             type="button"
             data-testid="drive-indexeddb-test-button"
-            disabled={state.isBusy || state.isRestoring}
+            disabled={state.isBusy || state.isRestoring || isDesktopClientUnconfigured}
             onClick={() => void handleIndexedDbBackupTest()}
             className="col-span-full !border-[#00ff9d88] !bg-[#0a231c] !text-[#8fffe0] hover:!bg-[#10372c]"
           >

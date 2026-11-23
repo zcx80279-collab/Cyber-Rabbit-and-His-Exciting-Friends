@@ -1,7 +1,9 @@
 import {
   detectGoogleAuthDriver,
   extractFirebaseAuthErrorDetails,
+  isValidGoogleOAuthClientId,
   logGoogleAuthDiagnostic,
+  normalizeGoogleOAuthClientId,
   type GoogleAccountProfile,
   type GoogleAuthDiagnosticInfo,
   type GoogleAuthErrorCode,
@@ -9,14 +11,25 @@ import {
   type GoogleAuthPlatformKind,
   type GoogleConnectionStatus,
   type GoogleDriveAccessInfo,
+  type GoogleOAuthClientIdSource,
 } from './googleAuthPlatform';
 
-export type GoogleAuthBusyAction = 'init' | 'signin' | 'verify-drive' | 'disconnect' | null;
+export type GoogleAuthBusyAction =
+  | 'init'
+  | 'signin'
+  | 'verify-drive'
+  | 'disconnect'
+  | 'save-config'
+  | null;
 
 export interface GoogleAuthState {
   initialized: boolean;
   platform: GoogleAuthPlatformKind;
   clientConfigured: boolean;
+  configuredClientId?: string;
+  clientIdSource?: GoogleOAuthClientIdSource;
+  configFilePath?: string;
+  hasEnvClientIdOverride?: boolean;
   status: GoogleConnectionStatus;
   account: GoogleAccountProfile | null;
   driveAccess: GoogleDriveAccessInfo | null;
@@ -92,6 +105,10 @@ export class GoogleAuthManager {
         initialized: true,
         platform: snap.platform,
         clientConfigured: snap.clientConfigured,
+        configuredClientId: snap.configuredClientId ?? this.state.configuredClientId,
+        clientIdSource: snap.clientIdSource ?? this.state.clientIdSource,
+        configFilePath: snap.configFilePath ?? this.state.configFilePath,
+        hasEnvClientIdOverride: snap.hasEnvClientIdOverride ?? false,
         status: snap.status,
         account: snap.account,
         driveAccess: preservedDriveAccess,
@@ -137,6 +154,10 @@ export class GoogleAuthManager {
         initialized: true,
         platform: snap.platform,
         clientConfigured: snap.clientConfigured,
+        configuredClientId: snap.configuredClientId,
+        clientIdSource: snap.clientIdSource,
+        configFilePath: snap.configFilePath,
+        hasEnvClientIdOverride: Boolean(snap.hasEnvClientIdOverride),
         status: snap.status,
         account: snap.account,
         driveAccess: snap.driveAccess,
@@ -448,6 +469,10 @@ export class GoogleAuthManager {
         isBusy: false,
         busyAction: null,
         clientConfigured: res.clientConfigured,
+        configuredClientId: res.configuredClientId ?? this.state.configuredClientId,
+        clientIdSource: res.clientIdSource ?? this.state.clientIdSource,
+        configFilePath: res.configFilePath ?? this.state.configFilePath,
+        hasEnvClientIdOverride: Boolean(res.hasEnvClientIdOverride),
         status: res.clientConfigured ? 'disconnected' : 'not-configured',
         account: null,
         driveAccess: null,
@@ -467,6 +492,154 @@ export class GoogleAuthManager {
         lastError: err?.message || 'Google 연결 해제 중 오류가 발생했어요.',
         lastErrorCode: 'AUTH_FAILED',
         returnFailed: false,
+      });
+      return false;
+    }
+  }
+
+  async saveDesktopClientId(rawClientId: string): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    const trimmed = String(rawClientId || '').trim();
+    if (/^GOCSPX-/i.test(trimmed)) {
+      this.setState({
+        lastError:
+          '클라이언트 보안 비밀번호(Client Secret)가 아니라 Google OAuth 클라이언트 ID(*.apps.googleusercontent.com)를 입력해 주세요.',
+        lastErrorCode: 'AUTH_FAILED',
+        lastNotice: null,
+      });
+      return false;
+    }
+    const normalized = normalizeGoogleOAuthClientId(trimmed);
+    if (!normalized || !isValidGoogleOAuthClientId(normalized)) {
+      this.setState({
+        lastError:
+          '올바른 Google OAuth 클라이언트 ID 형식이 아니에요. (예: 1234567890-xxxx.apps.googleusercontent.com)',
+        lastErrorCode: 'AUTH_FAILED',
+        lastNotice: null,
+      });
+      return false;
+    }
+    if (!this.driver.saveDesktopClientId) {
+      this.setState({
+        lastError: '현재 실행 환경에서는 데스크톱 OAuth 클라이언트 ID 직접 설정을 지원하지 않아요.',
+        lastErrorCode: 'AUTH_FAILED',
+        lastNotice: null,
+      });
+      return false;
+    }
+
+    this.setState({
+      isBusy: true,
+      busyAction: 'save-config',
+      lastError: null,
+      lastErrorCode: null,
+      lastNotice: null,
+    });
+
+    try {
+      const res = await this.driver.saveDesktopClientId(normalized);
+      if (!res.ok) {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          clientConfigured: res.clientConfigured,
+          configuredClientId: res.configuredClientId,
+          clientIdSource: res.clientIdSource,
+          configFilePath: res.configFilePath,
+          hasEnvClientIdOverride: Boolean(res.hasEnvClientIdOverride),
+          status: res.status,
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: res.needsReauth,
+          setupGuideHint: res.setupGuideHint,
+          lastError: res.lastError || 'OAuth 클라이언트 ID를 저장하지 못했어요.',
+          lastErrorCode: res.errorCode ?? 'AUTH_FAILED',
+        });
+        return false;
+      }
+
+      this.setState({
+        initialized: true,
+        isBusy: false,
+        busyAction: null,
+        clientConfigured: res.clientConfigured,
+        configuredClientId: res.configuredClientId,
+        clientIdSource: res.clientIdSource,
+        configFilePath: res.configFilePath,
+        hasEnvClientIdOverride: Boolean(res.hasEnvClientIdOverride),
+        status: res.status,
+        account: res.account,
+        driveAccess: res.driveAccess,
+        needsReauth: res.needsReauth,
+        setupGuideHint: res.setupGuideHint,
+        lastError: null,
+        lastErrorCode: null,
+        lastNotice: res.hasEnvClientIdOverride
+          ? 'OAuth 클라이언트 ID를 저장했어요. (현재 시스템 환경 변수 GOOGLE_DESKTOP_OAUTH_CLIENT_ID가 우선 적용 중입니다.)'
+          : 'Google 데스크톱 OAuth 클라이언트 ID를 저장했어요. 이제 Google 로그인을 시작할 수 있어요.',
+      });
+      return true;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        lastError: err?.message || 'OAuth 클라이언트 ID 저장 중 오류가 발생했어요.',
+        lastErrorCode: 'AUTH_FAILED',
+      });
+      return false;
+    }
+  }
+
+  async clearDesktopClientId(): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    if (!this.driver.clearDesktopClientId) {
+      this.setState({
+        lastError: '현재 실행 환경에서는 저장된 OAuth 클라이언트 ID 초기화를 지원하지 않아요.',
+        lastErrorCode: 'AUTH_FAILED',
+        lastNotice: null,
+      });
+      return false;
+    }
+
+    this.setState({
+      isBusy: true,
+      busyAction: 'save-config',
+      lastError: null,
+      lastErrorCode: null,
+      lastNotice: null,
+    });
+
+    try {
+      const res = await this.driver.clearDesktopClientId();
+      this.setState({
+        initialized: true,
+        isBusy: false,
+        busyAction: null,
+        clientConfigured: res.clientConfigured,
+        configuredClientId: res.configuredClientId,
+        clientIdSource: res.clientIdSource,
+        configFilePath: res.configFilePath,
+        hasEnvClientIdOverride: Boolean(res.hasEnvClientIdOverride),
+        status: res.status,
+        account: res.account,
+        driveAccess: res.driveAccess,
+        needsReauth: res.needsReauth,
+        setupGuideHint: res.setupGuideHint,
+        lastError: res.ok ? null : res.lastError,
+        lastErrorCode: res.ok ? null : (res.errorCode ?? 'AUTH_FAILED'),
+        lastNotice: res.ok
+          ? res.clientConfigured
+            ? '사용자 지정 OAuth 클라이언트 ID를 초기화했어요. (환경 변수 또는 기본 설정이 유지됩니다.)'
+            : '저장된 OAuth 클라이언트 ID를 초기화했어요.'
+          : null,
+      });
+      return Boolean(res.ok);
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        lastError: err?.message || 'OAuth 클라이언트 ID 초기화 중 오류가 발생했어요.',
+        lastErrorCode: 'AUTH_FAILED',
       });
       return false;
     }

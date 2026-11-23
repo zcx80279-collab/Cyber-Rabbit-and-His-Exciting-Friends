@@ -78,6 +78,16 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       if (!result.ok) throw new Error(result.error);
       return result.value;
     },
+    saveClientId: async (clientId) => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-save-config', { clientId });
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    clearClientId: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-clear-config');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
     onStateChanged: (listener) => {
       if (typeof listener !== 'function') return () => {};
       const handler = (_event, snapshot) => listener(snapshot);
