@@ -20,6 +20,7 @@ import {
   isBackupDirtyNotificationSuppressed,
   LOCAL_BACKUP_DATA_CHANGED_EVENT,
 } from './localBackupEvents';
+import { validateCyberDiaryBackupJson } from './googleDriveBackupSchema';
 
 export type AutoSaveStatus =
   | 'unconfigured'
@@ -766,7 +767,17 @@ export class LocalBackupManager {
       const rawContent = opened.content;
       opened.content = undefined;
 
-      const validated = validateLocalBackupJson(rawContent, opened.byteLength);
+      let validated = validateLocalBackupJson(rawContent, opened.byteLength);
+      if (!validated.ok) {
+        const cyberValidated = validateCyberDiaryBackupJson(rawContent, opened.byteLength);
+        if (cyberValidated.ok) {
+          validated = {
+            ok: true,
+            payload: cyberValidated.normalizedLocalPayload,
+            summary: cyberValidated.summary,
+          };
+        }
+      }
       if (isStale()) return null;
 
       if (!validated.ok) {

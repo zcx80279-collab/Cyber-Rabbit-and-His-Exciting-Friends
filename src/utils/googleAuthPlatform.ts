@@ -118,6 +118,39 @@ const DRIVE_FILES_CHECK_URL =
 
 // Strictly in-memory OAuth access token cache for Web Firebase Auth (never persisted to localStorage/sessionStorage).
 let cachedWebAccessToken: string | null = null;
+let cachedWebAccessTokenExpiresAt = 0;
+const webAccessTokenListeners = new Set<(token: string | null, expiresAt: number) => void>();
+
+export function getCachedWebAccessToken(): { accessToken: string; expiresAt: number } | null {
+  if (!cachedWebAccessToken) return null;
+  if (cachedWebAccessTokenExpiresAt > 0 && Date.now() >= cachedWebAccessTokenExpiresAt - 30_000) {
+    return null;
+  }
+  return {
+    accessToken: cachedWebAccessToken,
+    expiresAt: cachedWebAccessTokenExpiresAt || Date.now() + 50 * 60 * 1000,
+  };
+}
+
+export function setCachedWebAccessToken(token: string | null, expiresInMs = 55 * 60 * 1000): void {
+  const normalized = typeof token === 'string' && token.trim() ? token.trim() : null;
+  cachedWebAccessToken = normalized;
+  cachedWebAccessTokenExpiresAt = normalized ? Date.now() + expiresInMs : 0;
+  for (const listener of webAccessTokenListeners) {
+    try {
+      listener(cachedWebAccessToken, cachedWebAccessTokenExpiresAt);
+    } catch {}
+  }
+}
+
+export function subscribeWebAccessToken(
+  listener: (token: string | null, expiresAt: number) => void
+): () => void {
+  webAccessTokenListeners.add(listener);
+  return () => {
+    webAccessTokenListeners.delete(listener);
+  };
+}
 
 function mapFirebaseUserToProfile(user: User | null): GoogleAccountProfile | null {
   if (!user) return null;
@@ -311,9 +344,9 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
   const signOutFn = deps.signOutFn ?? signOut;
   const fetchFn = deps.fetchFn ?? fetch;
   const tokenStore = deps.tokenStore ?? {
-    get: () => cachedWebAccessToken,
+    get: () => getCachedWebAccessToken()?.accessToken ?? null,
     set: (token: string | null) => {
-      cachedWebAccessToken = token;
+      setCachedWebAccessToken(token);
     },
   };
 

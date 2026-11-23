@@ -22,6 +22,7 @@ import {
 } from '../utils/localBackupManager';
 import { getBackupPlatformLabel } from '../utils/localBackupPlatform';
 import { formatBytes } from '../utils/storageCleaner';
+import { GoogleDriveBackupSection } from './GoogleDriveBackupSection';
 
 function formatTimestamp(iso: string | null | undefined): string {
   if (!iso) return '기록 없음';
@@ -549,6 +550,8 @@ export function LocalBackupSection({ active, onNotice }: LocalBackupSectionProps
             {state.lastError}
           </div>
         )}
+
+        <GoogleDriveBackupSection onNotice={onNotice} />
       </section>
 
       {(state.pendingRestore || state.restoreProgress) && (

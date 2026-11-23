@@ -6,7 +6,7 @@ import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {hydrateDiaryStorage} from './utils/diaryStorage';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
-import {DesktopIcon, DesktopIconLayer} from './components/DesktopTools';
+import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
 import { CyberFrameMark } from './components/CyberWindowFrame';
 import { OSIcon, getFolderIconKind } from './components/OSIconV4';
@@ -69,7 +69,7 @@ import {
   getLocalBackupManager,
   POST_RESTORE_NOTICE_SESSION_KEY,
 } from './utils/localBackupManager';
-import { getGoogleAuthManager } from './utils/googleAuthManager';
+import { getGoogleDriveBackupManager } from './utils/googleDriveBackupManager';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(() => {
@@ -1261,7 +1261,20 @@ export default function App() {
       },
     });
     void manager.initialize();
-    void getGoogleAuthManager().initialize({ verifyDrive: false });
+
+    const driveManager = getGoogleDriveBackupManager();
+    driveManager.configureHandlers({
+      onRestoreSuccess: (fileName) => {
+        try {
+          sessionStorage.setItem(
+            POST_RESTORE_NOTICE_SESSION_KEY,
+            `Google Drive 백업 파일「${fileName}」에서 데이터를 성공적으로 복원했어요.`
+          );
+        } catch {}
+        window.location.reload();
+      },
+    });
+    driveManager.initialize();
   }, [isHydrated]);
 
 
@@ -1497,14 +1510,14 @@ export default function App() {
           }`} />
         </div>
 
-        <DesktopIconLayer className="desktop-icon-layer absolute inset-0 z-10 pointer-events-none [&>button]:pointer-events-auto">
+        <div className="desktop-icon-layer absolute inset-0 z-10 pointer-events-none [&>button]:pointer-events-auto">
           <DesktopIcon id="desktop-icon-main-os" title="사이버토끼OS" defaultPosition={{x:18,y:18}} onOpen={()=>openWindow('main_os')}>
             <span className="desktop-icon-frame"><OSIcon kind="main"/></span>
           </DesktopIcon>
           <DesktopIcon id="desktop-icon-settings" title="환경설정" defaultPosition={{x:112,y:18}} onOpen={()=>openWindow('settings')}>
             <span className="desktop-icon-frame"><OSIcon kind="settings"/></span>
           </DesktopIcon>
-        </DesktopIconLayer>
+        </div>
 
         <div
           ref={mainOsWindowRef}
