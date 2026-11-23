@@ -11,7 +11,7 @@ await mkdir(path.join(stage, 'desktop'), { recursive: true });
 await build({ entryPoints: [path.join(root, 'server.ts')], outfile: path.join(stage, 'desktop-build/server.mjs'),
   bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external' });
 await cp(path.join(root, 'dist'), path.join(stage, 'dist'), { recursive: true });
-for (const file of ['main.cjs', 'preload.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
+for (const file of ['main.cjs', 'preload.cjs', 'localBackup.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
 const icon = await sharp(path.join(root, 'public/assets/aistudio/icon_2cff82d2.png'))

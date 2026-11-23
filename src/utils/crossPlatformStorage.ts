@@ -1,4 +1,5 @@
 import { initDB } from './idbStorage';
+import { notifyLocalBackupDataChanged } from './localBackupEvents';
 
 export type AppRuntimePlatform = 'android' | 'desktop' | 'web';
 
@@ -133,7 +134,10 @@ export function writeIdbAppData(key: string, value: unknown): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('appData', 'readwrite');
       tx.objectStore('appData').put(value, key);
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        notifyLocalBackupDataChanged(`idb:appData:${key}`);
+        resolve();
+      };
       tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB write error'));
     });
   });

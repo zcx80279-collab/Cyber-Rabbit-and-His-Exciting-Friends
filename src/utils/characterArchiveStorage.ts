@@ -1,5 +1,6 @@
 import { initDB } from './idbStorage';
 import { saveImage, deleteImage, persistImageToIdb } from './imageStorage';
+import { notifyLocalBackupDataChanged } from './localBackupEvents';
 
 export type CharacterCategory = 'MAIN' | 'SUB' | 'ETC' | 'UNCLASSIFIED';
 
@@ -113,7 +114,10 @@ export const persistCharacterRecords = async (records: CharacterRecord[]): Promi
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction('appData', 'readwrite');
     tx.objectStore('appData').put(records, 'character_records');
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      notifyLocalBackupDataChanged('idb:character_records');
+      resolve();
+    };
     tx.onerror = tx.onabort = () => reject(tx.error || new Error('캐릭터 저장에 실패했어요.'));
   });
 };

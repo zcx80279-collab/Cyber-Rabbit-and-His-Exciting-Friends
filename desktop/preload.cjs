@@ -20,4 +20,36 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
     ipcRenderer.on('magicrabbit-desktop-update-progress', handler);
     return () => ipcRenderer.removeListener('magicrabbit-desktop-update-progress', handler);
   },
+  localBackup: Object.freeze({
+    getAutoSaveTarget: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-backup-get-auto-target');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    selectAutoSaveTarget: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-backup-select-auto-target', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    writeAutoSave: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-backup-write-auto', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    clearAutoSaveTarget: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-backup-clear-auto-target');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    manualBackupSave: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-backup-manual-save', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    openRestoreFile: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-backup-open-restore-file');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+  }),
 }));

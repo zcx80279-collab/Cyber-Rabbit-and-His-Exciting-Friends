@@ -65,9 +65,19 @@ import {
   getCurrentAppVersion,
   type UpdateCheckResult,
 } from './utils/appUpdater';
+import {
+  getLocalBackupManager,
+  POST_RESTORE_NOTICE_SESSION_KEY,
+} from './utils/localBackupManager';
 
 export default function App() {
-  const [showStartupVideo, setShowStartupVideo] = useState(true);
+  const [showStartupVideo, setShowStartupVideo] = useState(() => {
+    try {
+      return !sessionStorage.getItem(POST_RESTORE_NOTICE_SESSION_KEY);
+    } catch {
+      return true;
+    }
+  });
   const appSaveCacheRef = useRef<Record<string, unknown>>({});
   const localWriteCacheRef = useRef<Record<string, unknown>>({});
   const legacyLoreDepsRef = useRef<unknown[]>([]);
@@ -1219,6 +1229,38 @@ export default function App() {
     window.addEventListener('omnis-save-error', report);
     return () => window.removeEventListener('omnis-save-error', report);
   }, []);
+
+  useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem(POST_RESTORE_NOTICE_SESSION_KEY);
+      if (notice) {
+        sessionStorage.removeItem(POST_RESTORE_NOTICE_SESSION_KEY);
+        setSettingsNotice(notice);
+        showBackupToast(notice);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    const manager = getLocalBackupManager();
+    manager.configureHandlers({
+      onAccessLost: (message) => {
+        setSettingsNotice(`로컬 백업 접근 불가: ${message}`);
+        showBackupToast('지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.');
+      },
+      onRestoreSuccess: (fileName) => {
+        try {
+          sessionStorage.setItem(
+            POST_RESTORE_NOTICE_SESSION_KEY,
+            `백업 파일「${fileName}」에서 OS 데이터를 성공적으로 복원했어요.`
+          );
+        } catch {}
+        window.location.reload();
+      },
+    });
+    void manager.initialize();
+  }, [isHydrated]);
 
 
   // Correct the old default only once; subsequent user-selected folder types are respected.

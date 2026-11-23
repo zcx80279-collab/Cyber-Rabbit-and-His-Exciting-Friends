@@ -1,5 +1,6 @@
 import {withoutRetiredFeatures} from './retiredFeatures';
 import {createDatabaseConnection, readDatabaseValue} from './databaseConnection';
+import {notifyLocalBackupDataChanged} from './localBackupEvents';
 import { LoreEntry } from '../data/loreData';
 import { LoadedImageRecord } from './imageFileLoader';
 import type {
@@ -104,7 +105,12 @@ export const saveAppState = (partialState: Partial<SavedAppState>): Promise<void
         store.put(withoutRetiredFeatures(merged), 'app_state');
         } catch (error) {tx.abort(); reject(error);}
       };
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        if (Object.keys(partialState).length > 0) {
+          notifyLocalBackupDataChanged('idb:app_state');
+        }
+        resolve();
+      };
       tx.onerror = tx.onabort = () => reject(tx.error || new Error('저장 트랜잭션이 중단됐어요.'));
     });
   });

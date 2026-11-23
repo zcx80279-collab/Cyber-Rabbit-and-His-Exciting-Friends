@@ -211,13 +211,122 @@ export async function configureAndroidManifestFile(customManifestPath) {
   return { updated: true, skipped: false, path: manifestPath };
 }
 
+/**
+ * Patches Capacitor Android MainActivity.java idempotently to register LocalBackupPlugin
+ * before super.onCreate(savedInstanceState).
+ */
+export function patchMainActivityJava(javaSource) {
+  if (typeof javaSource !== 'string' || !javaSource.includes('MainActivity')) {
+    throw new Error('유효한 MainActivity.java 형식이 아닙니다.');
+  }
+  if (javaSource.includes('registerPlugin(LocalBackupPlugin.class)')) {
+    return javaSource;
+  }
+
+  let next = javaSource;
+  if (!next.includes('import android.os.Bundle;')) {
+    next = next.replace(
+      /(package\s+[^;]+;\s*)/,
+      '$1\nimport android.os.Bundle;\n'
+    );
+  }
+
+  if (/\bsuper\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;/.test(next)) {
+    next = next.replace(
+      /(\s*)(super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;)/,
+      '$1registerPlugin(LocalBackupPlugin.class);$1$2'
+    );
+    return next;
+  }
+
+  // Standard Capacitor 8 empty MainActivity class: public class MainActivity extends BridgeActivity {}
+  if (/class\s+MainActivity\s+extends\s+BridgeActivity\s*\{\s*\}/.test(next)) {
+    return next.replace(
+      /class\s+MainActivity\s+extends\s+BridgeActivity\s*\{\s*\}/,
+      [
+        'class MainActivity extends BridgeActivity {',
+        '    @Override',
+        '    public void onCreate(Bundle savedInstanceState) {',
+        '        registerPlugin(LocalBackupPlugin.class);',
+        '        super.onCreate(savedInstanceState);',
+        '    }',
+        '}',
+      ].join('\n')
+    );
+  }
+
+  // Fallback: insert onCreate right after class opening brace
+  return next.replace(
+    /(class\s+MainActivity\s+extends\s+BridgeActivity\s*\{)/,
+    [
+      '$1',
+      '    @Override',
+      '    public void onCreate(Bundle savedInstanceState) {',
+      '        registerPlugin(LocalBackupPlugin.class);',
+      '        super.onCreate(savedInstanceState);',
+      '    }',
+    ].join('\n')
+  );
+}
+
+/**
+ * Copies android-native/LocalBackupPlugin.java into the Capacitor Android project
+ * and patches MainActivity.java so Capacitor registers the SAF LocalBackup plugin.
+ */
+export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const androidDir = customAndroidDir
+    ? path.resolve(customAndroidDir)
+    : path.join(rootDir, 'android');
+  const javaPkgDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'com', 'cyberrabbit', 'os');
+  const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
+  const pluginSrcPath = path.join(rootDir, 'android-native', 'LocalBackupPlugin.java');
+  const pluginDestPath = path.join(javaPkgDir, 'LocalBackupPlugin.java');
+
+  try {
+    await access(mainActivityPath);
+    await access(pluginSrcPath);
+  } catch {
+    return { updated: false, skipped: true, pluginPath: pluginDestPath, mainActivityPath };
+  }
+
+  const pluginSource = await readFile(pluginSrcPath, 'utf8');
+  let pluginUpdated = false;
+  let existingPlugin = null;
+  try {
+    existingPlugin = await readFile(pluginDestPath, 'utf8');
+  } catch {}
+  if (existingPlugin !== pluginSource) {
+    await writeFile(pluginDestPath, pluginSource, 'utf8');
+    pluginUpdated = true;
+  }
+
+  const originalActivity = await readFile(mainActivityPath, 'utf8');
+  const patchedActivity = patchMainActivityJava(originalActivity);
+  let activityUpdated = false;
+  if (patchedActivity !== originalActivity) {
+    await writeFile(mainActivityPath, patchedActivity, 'utf8');
+    activityUpdated = true;
+  }
+
+  return {
+    updated: pluginUpdated || activityUpdated,
+    skipped: false,
+    pluginPath: pluginDestPath,
+    mainActivityPath,
+  };
+}
+
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 const currentPath = fileURLToPath(import.meta.url);
 
 if (invokedPath === currentPath) {
   const argPath = process.argv[2];
-  configureAndroidManifestFile(argPath)
-    .then((manifestRes) => {
+  Promise.all([
+    configureAndroidManifestFile(argPath),
+    configureAndroidLocalBackupPlugin(),
+  ])
+    .then(([manifestRes, pluginRes]) => {
       if (manifestRes.skipped) {
         console.log(
           '[android-manifest] android/app/src/main/AndroidManifest.xml 파일이 아직 없습니다. (npx cap add android && npx cap sync android 실행 시 자동 반영됩니다.)'
@@ -228,6 +337,18 @@ if (invokedPath === currentPath) {
         );
       } else {
         console.log(`[android-manifest] 이미 최신 권한 설정이 적용되어 있습니다: ${manifestRes.path}`);
+      }
+
+      if (pluginRes.skipped) {
+        console.log(
+          '[android-local-backup] android/app/src/main/java/com/cyberrabbit/os/MainActivity.java가 아직 없습니다. (npx cap add android 실행 후 자동 반영됩니다.)'
+        );
+      } else if (pluginRes.updated) {
+        console.log(
+          `[android-local-backup] SAF LocalBackupPlugin 설치 및 MainActivity 등록이 완료되었습니다: ${pluginRes.pluginPath}`
+        );
+      } else {
+        console.log('[android-local-backup] 이미 최신 SAF LocalBackupPlugin 설정이 적용되어 있습니다.');
       }
     })
     .catch((err) => {

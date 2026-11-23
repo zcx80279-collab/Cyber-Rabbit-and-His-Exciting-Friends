@@ -1,4 +1,5 @@
 import {createDatabaseConnection, readDatabaseValue} from './databaseConnection';
+import {notifyLocalBackupDataChanged} from './localBackupEvents';
 const DB_NAME = 'OmnisImageDB';
 const STORE_NAME = 'images';
 const DB_VERSION = 3;
@@ -10,7 +11,10 @@ export const saveImage = async (id: string, imageBlob: Blob): Promise<void> => {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(imageBlob, id);
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      notifyLocalBackupDataChanged(`idb:image:save:${id}`);
+      resolve();
+    };
     tx.onerror = tx.onabort = () => reject(tx.error || new Error('이미지 저장이 중단됐어요.'));
   });
 };
@@ -25,7 +29,10 @@ export const deleteImage = async (id: string): Promise<void> => {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      notifyLocalBackupDataChanged(`idb:image:delete:${id}`);
+      resolve();
+    };
     tx.onerror = tx.onabort = () => reject(tx.error || new Error('이미지 저장이 중단됐어요.'));
   });
 };

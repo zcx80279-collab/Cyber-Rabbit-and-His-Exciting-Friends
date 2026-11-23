@@ -1,10 +1,11 @@
 import {OSIcon} from './OSIconV4';
 import React, {useRef, useState, useEffect} from 'react';
-import {Download, Image as ImageIcon, KeyRound, RefreshCw, Upload} from 'lucide-react';
+import {Download, HardDrive, Image as ImageIcon, KeyRound, RefreshCw, Upload} from 'lucide-react';
 import type {ZoneImages} from '../utils/idbStorage';
 import {useWindowManager} from '../context/WindowManagerContext';
 import {CyberFrameFooter, CyberFrameOrnaments, CyberWindowControls} from './CyberWindowFrame';
 import {GeminiApiSettings} from './GeminiApiSettings';
+import {LocalBackupSection} from './LocalBackupSection';
 import {StoredImage} from './StoredImage';
 import {getPlatformDisplayLabel, type UpdateCheckResult, type UpdatePlatform} from '../utils/appUpdater';
 
@@ -36,6 +37,7 @@ interface SettingsModalProps {
 
 const SECTIONS = [
   {id: 'images', label: '화면 이미지', icon: ImageIcon},
+  {id: 'backup', label: '로컬 백업', icon: HardDrive},
   {id: 'api', label: 'Gemini API', icon: KeyRound},
   {id: 'update', label: '버전 · 업데이트', icon: RefreshCw},
 ] as const;
@@ -101,6 +103,7 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
               <div className="cyber-settings-actions"><button type="button" aria-label={`${slot.label} 이미지 선택`} onClick={() => props.triggerZoneUpload(slot.key)}><Upload size={14}/>이미지 / 영상 선택</button><button type="button" aria-label={`${slot.label} 이미지 삭제`} disabled={!slot.custom} onClick={() => props.clearZoneImage(slot.key)}>기본값 복원</button></div>
             </article>)}</div>
           </section>
+          <LocalBackupSection active={selected === 'backup'} onNotice={setLocalNotice} />
           <section data-settings-section="api" data-active={selected === 'api'} className="cyber-settings-card"><header><KeyRound size={18}/><h3>AI 연결</h3></header><GeminiApiSettings inline/></section>
           <section data-settings-section="update" data-active={selected === 'update'} className="cyber-settings-card">
             <header><RefreshCw size={18}/><h3>앱 버전 · 자동 업데이트</h3><small>AUTO UPDATE</small></header>

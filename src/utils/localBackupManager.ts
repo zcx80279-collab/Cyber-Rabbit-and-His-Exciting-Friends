@@ -1,0 +1,743 @@
+import {
+  formatBackupFileName,
+  shouldExcludeLocalStorageKey,
+  validateLocalBackupJson,
+  type LocalBackupPayload,
+  type LocalBackupSummary,
+} from './localBackupSchema';
+import {
+  collectLocalBackupPayload,
+  restoreLocalBackupPayload,
+  type LocalBackupStorageAdapter,
+} from './localBackupStorage';
+import {
+  detectLocalBackupDriver,
+  type AutoSaveTargetInfo,
+  type LocalBackupPlatformDriver,
+  type LocalBackupPlatformKind,
+} from './localBackupPlatform';
+import {
+  isBackupDirtyNotificationSuppressed,
+  LOCAL_BACKUP_DATA_CHANGED_EVENT,
+} from './localBackupEvents';
+
+export type AutoSaveStatus =
+  | 'unconfigured'
+  | 'ready'
+  | 'saving'
+  | 'saved'
+  | 'access-lost'
+  | 'unsupported';
+
+export interface PendingRestoreCandidate {
+  fileName: string;
+  payload: LocalBackupPayload;
+  summary: LocalBackupSummary;
+}
+
+export interface LocalBackupState {
+  initialized: boolean;
+  platform: LocalBackupPlatformKind;
+  supportsAutoSave: boolean;
+  status: AutoSaveStatus;
+  target: AutoSaveTargetInfo | null;
+  lastSavedAt: string | null;
+  lastBytesWritten: number | null;
+  lastError: string | null;
+  lastNotice: string | null;
+  isBusy: boolean;
+  isRestoring: boolean;
+  pendingRestore: PendingRestoreCandidate | null;
+}
+
+export interface LocalBackupManagerOptions {
+  driver?: LocalBackupPlatformDriver;
+  storageAdapter?: LocalBackupStorageAdapter;
+  debounceMs?: number;
+  appVersion?: string;
+  installGlobalObservers?: boolean;
+  onAccessLost?: (message: string) => void;
+  onRestoreSuccess?: (fileName: string) => void;
+}
+
+export const POST_RESTORE_NOTICE_SESSION_KEY = 'cyberrabbit_post_restore_notice';
+
+const APP_DATA_CHANGE_EVENTS = [
+  LOCAL_BACKUP_DATA_CHANGED_EVENT,
+  'omnis-diary-updated',
+  'omnis-convenience-updated',
+  'omnis_characters_changed',
+  'omnis_character_image_changed',
+  'omnis-ai-data-changed',
+  'omnis-scraps-changed',
+  'omnis_zone_images_changed',
+];
+
+let localStorageObserverInstalled = false;
+const localStorageChangeCallbacks = new Set<(key: string) => void>();
+
+function ensureLocalStorageObserver(): void {
+  if (localStorageObserverInstalled || typeof window === 'undefined' || typeof Storage === 'undefined') {
+    return;
+  }
+  try {
+    const proto = Storage.prototype;
+    const origSetItem = proto.setItem;
+    const origRemoveItem = proto.removeItem;
+    const origClear = proto.clear;
+
+    proto.setItem = function patchedSetItem(this: Storage, key: string, value: string) {
+      let isLocal = false;
+      let prevValue: string | null = null;
+      try {
+        isLocal = this === window.localStorage;
+        if (isLocal) prevValue = this.getItem(key);
+      } catch {}
+
+      const result = origSetItem.call(this, key, value);
+
+      if (
+        isLocal &&
+        !isBackupDirtyNotificationSuppressed() &&
+        !shouldExcludeLocalStorageKey(key) &&
+        prevValue !== String(value)
+      ) {
+        for (const cb of localStorageChangeCallbacks) {
+          try { cb(key); } catch {}
+        }
+      }
+      return result;
+    };
+
+    proto.removeItem = function patchedRemoveItem(this: Storage, key: string) {
+      let isLocal = false;
+      let hadKey = false;
+      try {
+        isLocal = this === window.localStorage;
+        if (isLocal) hadKey = this.getItem(key) !== null;
+      } catch {}
+
+      const result = origRemoveItem.call(this, key);
+
+      if (
+        isLocal &&
+        hadKey &&
+        !isBackupDirtyNotificationSuppressed() &&
+        !shouldExcludeLocalStorageKey(key)
+      ) {
+        for (const cb of localStorageChangeCallbacks) {
+          try { cb(key); } catch {}
+        }
+      }
+      return result;
+    };
+
+    proto.clear = function patchedClear(this: Storage) {
+      let isLocal = false;
+      try { isLocal = this === window.localStorage; } catch {}
+      const result = origClear.call(this);
+      if (isLocal && !isBackupDirtyNotificationSuppressed()) {
+        for (const cb of localStorageChangeCallbacks) {
+          try { cb('*'); } catch {}
+        }
+      }
+      return result;
+    };
+
+    localStorageObserverInstalled = true;
+  } catch (err) {
+    console.warn('[LocalBackup] Could not install localStorage observer:', err);
+  }
+}
+
+export class LocalBackupManager {
+  private driver: LocalBackupPlatformDriver;
+  private storageAdapter?: LocalBackupStorageAdapter;
+  private debounceMs: number;
+  private appVersion?: string;
+  private installGlobalObservers: boolean;
+  private onAccessLost?: (message: string) => void;
+  private onRestoreSuccess?: (fileName: string) => void;
+
+  private listeners = new Set<(state: LocalBackupState) => void>();
+  private state: LocalBackupState;
+
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeWritePromise: Promise<boolean> | null = null;
+  private pendingResave = false;
+  private pendingRequireExisting = true;
+  private cleanupFns: Array<() => void> = [];
+  private disposed = false;
+
+  constructor(options: LocalBackupManagerOptions = {}) {
+    this.driver = options.driver ?? detectLocalBackupDriver();
+    this.storageAdapter = options.storageAdapter;
+    this.debounceMs = options.debounceMs ?? 450;
+    this.appVersion = options.appVersion;
+    this.installGlobalObservers = options.installGlobalObservers ?? true;
+    this.onAccessLost = options.onAccessLost;
+    this.onRestoreSuccess = options.onRestoreSuccess;
+
+    this.state = {
+      initialized: false,
+      platform: this.driver.kind,
+      supportsAutoSave: this.driver.supportsPersistentAutoSave,
+      status: this.driver.supportsPersistentAutoSave ? 'unconfigured' : 'unsupported',
+      target: null,
+      lastSavedAt: null,
+      lastBytesWritten: null,
+      lastError: null,
+      lastNotice: null,
+      isBusy: false,
+      isRestoring: false,
+      pendingRestore: null,
+    };
+  }
+
+  getState(): LocalBackupState {
+    return this.state;
+  }
+
+  configureHandlers(handlers: {
+    onAccessLost?: (message: string) => void;
+    onRestoreSuccess?: (fileName: string) => void;
+  }): void {
+    if ('onAccessLost' in handlers) this.onAccessLost = handlers.onAccessLost;
+    if ('onRestoreSuccess' in handlers) this.onRestoreSuccess = handlers.onRestoreSuccess;
+  }
+
+  subscribe(listener: (state: LocalBackupState) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private setState(patch: Partial<LocalBackupState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) {
+      try {
+        listener(this.state);
+      } catch (err) {
+        console.warn('[LocalBackup] Listener error:', err);
+      }
+    }
+  }
+
+  async initialize(): Promise<LocalBackupState> {
+    if (this.disposed) return this.state;
+    if (this.installGlobalObservers) {
+      this.attachObservers();
+    }
+
+    if (!this.driver.supportsPersistentAutoSave) {
+      this.setState({
+        initialized: true,
+        supportsAutoSave: false,
+        status: 'unsupported',
+        target: null,
+      });
+      return this.state;
+    }
+
+    try {
+      const target = await this.driver.getAutoSaveTarget();
+      if (!target.configured) {
+        this.setState({
+          initialized: true,
+          status: 'unconfigured',
+          target: null,
+          lastError: null,
+        });
+      } else if (target.accessible) {
+        this.setState({
+          initialized: true,
+          status: 'ready',
+          target,
+          lastSavedAt: target.updatedAt || this.state.lastSavedAt,
+          lastError: null,
+        });
+      } else {
+        const message =
+          target.error ||
+          '지정한 백업 파일에 접근할 수 없어요. 파일이 이동·삭제되었거나 권한이 해제되었으니 백업 파일을 다시 지정해 주세요.';
+        this.setState({
+          initialized: true,
+          status: 'access-lost',
+          target,
+          lastError: message,
+        });
+        this.onAccessLost?.(message);
+      }
+    } catch (err: any) {
+      this.setState({
+        initialized: true,
+        status: 'access-lost',
+        lastError: err?.message || '자동 저장 파일 상태를 확인하지 못했어요.',
+      });
+    }
+
+    return this.state;
+  }
+
+  private attachObservers(): void {
+    if (this.cleanupFns.length > 0 || typeof window === 'undefined') return;
+
+    ensureLocalStorageObserver();
+    const onLocalChange = () => this.notifyDataChanged();
+    localStorageChangeCallbacks.add(onLocalChange);
+    this.cleanupFns.push(() => localStorageChangeCallbacks.delete(onLocalChange));
+
+    const onEvent = () => this.notifyDataChanged();
+    for (const eventName of APP_DATA_CHANGE_EVENTS) {
+      window.addEventListener(eventName, onEvent);
+      this.cleanupFns.push(() => window.removeEventListener(eventName, onEvent));
+    }
+
+    const onFlush = () => {
+      if (this.debounceTimer) {
+        clearTimeout(this.debounceTimer);
+        this.debounceTimer = null;
+        void this.flushAutoSaveNow(true);
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        onFlush();
+      }
+    };
+
+    window.addEventListener('pagehide', onFlush);
+    window.addEventListener('beforeunload', onFlush);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    this.cleanupFns.push(() => {
+      window.removeEventListener('pagehide', onFlush);
+      window.removeEventListener('beforeunload', onFlush);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    for (const fn of this.cleanupFns) {
+      try { fn(); } catch {}
+    }
+    this.cleanupFns = [];
+  }
+
+  /**
+   * Called whenever OS user data changes. Debounces and coalesces into single-flight writes.
+   */
+  notifyDataChanged(): void {
+    if (this.disposed || this.state.isRestoring) return;
+    if (!this.state.initialized || !this.state.target?.configured) return;
+    if (this.state.status === 'access-lost' || this.state.status === 'unsupported') return;
+
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
+      void this.flushAutoSaveNow(true);
+    }, this.debounceMs);
+  }
+
+  /**
+   * Serialized single-flight auto-save execution.
+   * Overlapping save requests coalesce into at most one trailing write with the latest snapshot.
+   */
+  async flushAutoSaveNow(requireExisting = true): Promise<boolean> {
+    if (this.disposed || this.state.isRestoring) return false;
+    if (!this.state.target?.configured) return false;
+
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+
+    if (this.activeWritePromise) {
+      this.pendingResave = true;
+      this.pendingRequireExisting = this.pendingRequireExisting && requireExisting;
+      return this.activeWritePromise;
+    }
+
+    const runLoop = async (): Promise<boolean> => {
+      let nextRequireExisting = requireExisting;
+      let lastSuccess = false;
+
+      do {
+        this.pendingResave = false;
+        this.pendingRequireExisting = true;
+
+        if (!this.state.target?.configured || this.disposed) {
+          break;
+        }
+
+        this.setState({ status: 'saving', lastError: null });
+        try {
+          const payload = await collectLocalBackupPayload({
+            appVersion: this.appVersion,
+            adapter: this.storageAdapter,
+          });
+          const serialized = JSON.stringify(payload, null, 2);
+          const result = await this.driver.writeAutoSave({
+            content: serialized,
+            requireExisting: nextRequireExisting,
+          });
+
+          if (result.ok) {
+            lastSuccess = true;
+            this.setState({
+              status: 'saved',
+              target: this.state.target
+                ? {
+                    ...this.state.target,
+                    accessible: true,
+                    fileName: result.fileName || this.state.target.fileName,
+                    filePath: result.filePath || this.state.target.filePath,
+                    uri: result.uri || this.state.target.uri,
+                    updatedAt: result.savedAt || new Date().toISOString(),
+                    error: undefined,
+                    errorCode: undefined,
+                    needsPermissionPrompt: false,
+                  }
+                : null,
+              lastSavedAt: result.savedAt || new Date().toISOString(),
+              lastBytesWritten: result.bytesWritten ?? null,
+              lastError: null,
+            });
+          } else {
+            lastSuccess = false;
+            const message =
+              result.error ||
+              '지정한 백업 파일에 접근할 수 없어요. 백업 파일을 다시 지정해 주세요.';
+            this.pendingResave = false;
+            if (result.accessLost) {
+              this.setState({
+                status: 'access-lost',
+                target: this.state.target
+                  ? {
+                      ...this.state.target,
+                      accessible: false,
+                      needsPermissionPrompt: result.needsPermissionPrompt,
+                      errorCode: result.errorCode,
+                      error: message,
+                    }
+                  : null,
+                lastError: message,
+              });
+              this.onAccessLost?.(message);
+            } else {
+              this.setState({
+                status: 'ready',
+                lastError: message,
+              });
+            }
+            break;
+          }
+        } catch (err: any) {
+          lastSuccess = false;
+          this.pendingResave = false;
+          const message = err?.message || '자동 백업 저장 중 오류가 발생했어요.';
+          this.setState({
+            status: 'access-lost',
+            lastError: message,
+          });
+          this.onAccessLost?.(message);
+          break;
+        }
+
+        nextRequireExisting = this.pendingRequireExisting;
+      } while (this.pendingResave && !this.disposed);
+
+      return lastSuccess;
+    };
+
+    this.activeWritePromise = runLoop().finally(() => {
+      this.activeWritePromise = null;
+    });
+
+    return this.activeWritePromise;
+  }
+
+  /**
+   * 1. Designate JSON save file and location, then immediately save current OS data to it.
+   */
+  async selectAndBindAutoSaveFile(mode: 'create' | 'open' = 'create'): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+
+    try {
+      const picked = await this.driver.selectAutoSaveTarget({
+        defaultFileName: 'cyberrabbit-os-backup.json',
+        mode,
+      });
+
+      if (picked.canceled) {
+        this.setState({ isBusy: false });
+        return false;
+      }
+
+      if (!picked.configured || !picked.accessible) {
+        this.setState({
+          isBusy: false,
+          lastError: picked.error || '백업 파일을 지정하지 못했어요.',
+        });
+        return false;
+      }
+
+      this.setState({
+        status: 'ready',
+        target: picked,
+        lastError: null,
+      });
+
+      // Immediately save current data to the newly designated file.
+      const saved = await this.flushAutoSaveNow(false);
+      if (saved) {
+        this.setState({
+          isBusy: false,
+          lastNotice: `자동 저장 파일「${picked.fileName || 'backup.json'}」을 지정하고 현재 데이터를 즉시 저장했어요.`,
+        });
+        return true;
+      }
+
+      this.setState({ isBusy: false });
+      return false;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        lastError: err?.message || '백업 파일 지정 중 오류가 발생했어요.',
+      });
+      return false;
+    }
+  }
+
+  /**
+   * Re-request web File System Access permission for an existing handle after reload.
+   */
+  async requestWebPermissionAndSync(): Promise<boolean> {
+    if (!this.driver.requestAutoSavePermission || this.state.isBusy) return false;
+    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    try {
+      const target = await this.driver.requestAutoSavePermission();
+      if (target.configured && target.accessible) {
+        this.setState({
+          status: 'ready',
+          target,
+          lastError: null,
+        });
+        const saved = await this.flushAutoSaveNow(true);
+        this.setState({
+          isBusy: false,
+          lastNotice: saved ? '파일 접근 권한을 복구하고 최신 데이터를 저장했어요.' : null,
+        });
+        return saved;
+      }
+      this.setState({
+        isBusy: false,
+        status: 'access-lost',
+        target,
+        lastError: target.error || '파일 접근 권한을 확보하지 못했어요. 파일을 다시 지정해 주세요.',
+      });
+      return false;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        lastError: err?.message || '권한 확인 중 오류가 발생했어요.',
+      });
+      return false;
+    }
+  }
+
+  async clearAutoSaveFile(): Promise<void> {
+    if (this.state.isBusy) return;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    this.pendingResave = false;
+    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    try {
+      if (this.activeWritePromise) {
+        await this.activeWritePromise.catch(() => {});
+      }
+      await this.driver.clearAutoSaveTarget();
+      this.setState({
+        isBusy: false,
+        status: this.driver.supportsPersistentAutoSave ? 'unconfigured' : 'unsupported',
+        target: null,
+        lastSavedAt: null,
+        lastBytesWritten: null,
+        lastNotice: '자동 저장 파일 연결을 해제했어요. 기존 백업 파일은 기기에 그대로 남아 있어요.',
+      });
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        lastError: err?.message || '자동 저장 해제를 완료하지 못했어요.',
+      });
+    }
+  }
+
+  /**
+   * 2. One-shot manual backup. Never touches the designated auto-save file target.
+   */
+  async performManualBackup(): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    try {
+      const payload = await collectLocalBackupPayload({
+        appVersion: this.appVersion,
+        adapter: this.storageAdapter,
+      });
+      const content = JSON.stringify(payload, null, 2);
+      const result = await this.driver.manualBackupSave({
+        content,
+        defaultFileName: formatBackupFileName(),
+      });
+
+      if (result.canceled) {
+        this.setState({ isBusy: false });
+        return false;
+      }
+      if (!result.ok) {
+        this.setState({
+          isBusy: false,
+          lastError: result.error || '수동 백업 저장에 실패했어요.',
+        });
+        return false;
+      }
+
+      this.setState({
+        isBusy: false,
+        lastNotice: `수동 백업 파일「${result.fileName || 'backup.json'}」을 저장했어요. (자동 저장 파일에는 영향을 주지 않아요)`,
+      });
+      return true;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        lastError: err?.message || '수동 백업 중 오류가 발생했어요.',
+      });
+      return false;
+    }
+  }
+
+  /**
+   * 3a. Pick a JSON backup file and strictly validate before asking the user to confirm restore.
+   */
+  async pickAndValidateRestoreFile(): Promise<PendingRestoreCandidate | null> {
+    if (this.state.isBusy || this.state.isRestoring) return null;
+    this.setState({ isBusy: true, lastError: null, lastNotice: null, pendingRestore: null });
+
+    try {
+      const opened = await this.driver.openRestoreFile();
+      if (opened.canceled) {
+        this.setState({ isBusy: false });
+        return null;
+      }
+      if (!opened.ok || typeof opened.content !== 'string') {
+        this.setState({
+          isBusy: false,
+          lastError: opened.error || '백업 파일을 읽지 못했어요.',
+        });
+        return null;
+      }
+
+      const validated = validateLocalBackupJson(opened.content);
+      if (!validated.ok) {
+        this.setState({
+          isBusy: false,
+          lastError: `백업 파일 검증 실패: ${validated.error}`,
+        });
+        return null;
+      }
+
+      const candidate: PendingRestoreCandidate = {
+        fileName: opened.fileName || 'backup.json',
+        payload: validated.payload,
+        summary: validated.summary,
+      };
+      this.setState({
+        isBusy: false,
+        pendingRestore: candidate,
+        lastError: null,
+      });
+      return candidate;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        lastError: err?.message || '백업 파일을 불러오지 못했어요.',
+      });
+      return null;
+    }
+  }
+
+  cancelPendingRestore(): void {
+    if (this.state.isRestoring) return;
+    this.setState({ pendingRestore: null });
+  }
+
+  /**
+   * 3b. Execute confirmed restore with rollback protection on failure.
+   */
+  async confirmRestorePendingBackup(): Promise<boolean> {
+    const candidate = this.state.pendingRestore;
+    if (!candidate || this.state.isRestoring) return false;
+
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    this.pendingResave = false;
+
+    this.setState({ isRestoring: true, isBusy: true, lastError: null, lastNotice: null });
+
+    try {
+      if (this.activeWritePromise) {
+        await this.activeWritePromise.catch(() => {});
+      }
+
+      await restoreLocalBackupPayload(candidate.payload, {
+        adapter: this.storageAdapter,
+      });
+
+      this.setState({
+        isRestoring: false,
+        isBusy: false,
+        pendingRestore: null,
+        lastNotice: `백업 파일「${candidate.fileName}」에서 데이터를 복원했어요.`,
+      });
+
+      if (this.onRestoreSuccess) {
+        this.onRestoreSuccess(candidate.fileName);
+      }
+      return true;
+    } catch (err: any) {
+      this.setState({
+        isRestoring: false,
+        isBusy: false,
+        pendingRestore: null,
+        lastError: `복원에 실패해 기존 데이터를 그대로 보존했어요: ${err?.message || String(err)}`,
+      });
+      return false;
+    }
+  }
+}
+
+let singletonManager: LocalBackupManager | null = null;
+
+export function getLocalBackupManager(): LocalBackupManager {
+  if (!singletonManager) {
+    singletonManager = new LocalBackupManager();
+  }
+  return singletonManager;
+}
