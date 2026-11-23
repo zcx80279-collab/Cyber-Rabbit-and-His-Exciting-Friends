@@ -56,10 +56,6 @@ interface WindowManagerContextType {
   updateWindowPosition: (id: WindowId, position: WindowPosition) => void;
   updateWindowSize: (id: WindowId, size: WindowSize) => void;
   resetWindowPosition: (id: WindowId) => void;
-  restoreWindowsState: (
-    savedWindows?: Partial<Record<string, Partial<WindowState>>>,
-    savedOrder?: WindowId[]
-  ) => void;
   getZIndex: (id: WindowId) => number;
   isWindowFocused: (id: WindowId) => boolean;
 }
@@ -273,7 +269,6 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   // 창 상태나 z-index 순서 변경 시 IndexedDB에 실시간 자동 동기화
   useEffect(() => {
     if (!isHydrated) return;
-    if (localStorage.getItem('omnis_autosave') === 'false') return;
     const persist = () => { void saveAppState({ windows: windows as any, windowOrder: windowOrder as any }); };
     const timer = window.setTimeout(persist, 250);
     window.addEventListener('pagehide', persist);
@@ -467,25 +462,6 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, []);
 
-  const restoreWindowsState = useCallback(
-    (
-      savedWindows?: Partial<Record<string, Partial<WindowState>>>,
-      savedOrder?: WindowId[]
-    ) => {
-      const sanitized = sanitizeWindowsRecord(savedWindows, true);
-      setWindows(sanitized);
-      const openIds = Object.keys(sanitized).filter((id) => sanitized[id]?.isOpen);
-      setOpenWindows(openIds.includes('main_os') ? openIds : ['main_os', ...openIds]);
-
-      if (savedOrder && Array.isArray(savedOrder)) {
-        setWindowOrder(sanitizeWindowOrder(savedOrder));
-      } else {
-        setWindowOrder(Object.keys(DEFAULT_WINDOWS));
-      }
-    },
-    []
-  );
-
   const isWindowFocused = useCallback(
     (id: WindowId) => {
       const activeWindows = windowOrder.filter(
@@ -543,7 +519,6 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
         updateWindowPosition,
         updateWindowSize,
         resetWindowPosition,
-        restoreWindowsState,
         getZIndex,
         isWindowFocused,
       }}

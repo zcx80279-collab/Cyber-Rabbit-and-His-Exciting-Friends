@@ -1,4 +1,4 @@
-import { initDB, loadAppState, saveAppState } from './idbStorage';
+import { loadAppState, saveAppState } from './idbStorage';
 import {
   clearCrossPlatformMemoryCache,
   hasIndexedDb,
@@ -7,11 +7,6 @@ import {
   safeWriteLocalJson,
   writeIdbAppData,
 } from './crossPlatformStorage';
-import {
-  DIARY_CALENDAR_SYNC_FILE_NAME,
-  downloadGoogleDriveBackup,
-  findDriveFileByName,
-} from './googleDriveBackup';
 
 export type DiaryCategory = 'schedule' | 'diary' | 'idea' | 'milestone';
 
@@ -42,44 +37,16 @@ export interface DateScheduleSummary {
   previewTitles: string[];
 }
 
-export interface DiaryCalendarSyncMeta {
-  source: 'google-drive' | 'local' | 'none';
-  autoSyncDrive: boolean;
-  fileName: string;
-  syncedAt: string | null;
-  itemCount: number;
-  driveFileId?: string;
-  lastError?: string | null;
-}
-
 export interface ConvenienceShortcut {
   name: string;
   target: string;
 }
 
-export interface ConvenienceDriveLink {
-  id?: string;
-  name: string;
-  url?: string;
-}
-
 export const DIARY_STORAGE_KEY = 'omnis_diary_entries_v1';
 export const DIARY_IDB_KEY = 'diary_entries_v1';
-export const DIARY_CALENDAR_SYNC_META_KEY = 'omnis_diary_calendar_sync_meta_v1';
-export const DIARY_CALENDAR_LOCAL_HANDLE_IDB_KEY = 'diary_calendar_local_handle_v1';
 
 export const CONVENIENCE_PC_KEY = 'omnis_convenience_pc';
 export const CONVENIENCE_TABLET_KEY = 'omnis_convenience_tablet';
-export const CONVENIENCE_DRIVE_KEY = 'omnis_convenience_drive';
-
-export const DEFAULT_DIARY_CALENDAR_SYNC_META: DiaryCalendarSyncMeta = {
-  source: 'none',
-  autoSyncDrive: true,
-  fileName: DIARY_CALENDAR_SYNC_FILE_NAME,
-  syncedAt: null,
-  itemCount: 0,
-  lastError: null,
-};
 
 export const DEFAULT_CONVENIENCE_PC: ConvenienceShortcut[] = ['main_os', 'subboard', 'archive', 'settings'].map(
   (target, i) => ({ name: `PC ${i + 1}`, target })
@@ -101,98 +68,6 @@ export const DIARY_CATEGORY_META: Record<
 };
 
 let diaryMemoryCache: DiaryEntry[] | null = null;
-let syncMetaMemoryCache: DiaryCalendarSyncMeta | null = null;
-let inFlightDriveCalendarSync: Promise<{
-  ok: boolean;
-  found: boolean;
-  count: number;
-  message: string;
-  meta: DiaryCalendarSyncMeta;
-}> | null = null;
-
-export function formatDiarySyncTime(isoString: string | null | undefined, now = new Date()): string {
-  if (!isoString || typeof isoString !== 'string') return '';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return '';
-  const hh = String(date.getHours()).padStart(2, '0');
-  const min = String(date.getMinutes()).padStart(2, '0');
-  const isSameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  if (isSameDay) {
-    return `오늘 ${hh}:${min}`;
-  }
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  return `${mm}.${dd} ${hh}:${min}`;
-}
-
-export type CalendarHudTone = 'syncing' | 'ok' | 'error' | 'idle';
-
-export interface CalendarHudState {
-  tone: CalendarHudTone;
-  statusLabel: string;
-  lastSyncedLabel: string;
-  detailLabel: string;
-}
-
-export function buildCalendarHudState(params: {
-  syncing: boolean;
-  meta: DiaryCalendarSyncMeta;
-  entryCount: number;
-  errorMessage?: string | null;
-  lastAction?: 'none' | 'manual-success' | 'manual-error';
-  now?: Date;
-}): CalendarHudState {
-  const safeCount = Math.max(0, Math.trunc(Number.isFinite(params.entryCount) ? params.entryCount : 0));
-  const formattedTime = formatDiarySyncTime(params.meta.syncedAt, params.now);
-  const lastSyncedLabel = formattedTime ? `동기화 ${formattedTime}` : '동기화 기록 없음';
-  const detailLabel = `읽기 전용 · ${safeCount}건`;
-
-  if (params.syncing) {
-    return {
-      tone: 'syncing',
-      statusLabel: '동기화 중…',
-      lastSyncedLabel,
-      detailLabel,
-    };
-  }
-
-  if (params.errorMessage || params.lastAction === 'manual-error') {
-    return {
-      tone: 'error',
-      statusLabel: safeCount > 0 ? '오류 · 기존 유지' : '동기화 실패',
-      lastSyncedLabel,
-      detailLabel,
-    };
-  }
-
-  if (params.lastAction === 'manual-success') {
-    return {
-      tone: 'ok',
-      statusLabel: '최신 동기화',
-      lastSyncedLabel,
-      detailLabel,
-    };
-  }
-
-  if (params.meta.syncedAt) {
-    return {
-      tone: 'ok',
-      statusLabel: params.meta.source === 'google-drive' ? 'Drive 연동됨' : '동기화됨',
-      lastSyncedLabel,
-      detailLabel,
-    };
-  }
-
-  return {
-    tone: 'idle',
-    statusLabel: safeCount > 0 ? '로컬 캐시' : '미연동',
-    lastSyncedLabel,
-    detailLabel,
-  };
-}
 
 export function formatDateKey(year: number, month1To12: number, day: number): string {
   const y = String(Math.max(1970, Math.min(9999, Math.trunc(year)))).padStart(4, '0');
@@ -335,65 +210,6 @@ export function sanitizeDiaryEntries(raw: unknown): DiaryEntry[] {
   return sortDiaryEntries(result);
 }
 
-/**
- * Parses external diary_calendar_sync.json payloads across array, wrapped-object,
- * or YYYY-MM-DD map formats into normalized read-only calendar summary entries.
- */
-export function parseDiaryCalendarSyncJson(raw: unknown): DiaryEntry[] {
-  let parsed = raw;
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!trimmed) return [];
-    parsed = JSON.parse(trimmed);
-  }
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('유효한 diary_calendar_sync.json 형식이 아닙니다.');
-  }
-
-  if (Array.isArray(parsed)) {
-    return sanitizeDiaryEntries(parsed);
-  }
-
-  const obj = parsed as Record<string, unknown>;
-  const arrayCandidateKeys = [
-    'entries',
-    'items',
-    'calendar',
-    'summaries',
-    'records',
-    'data',
-    'diaryEntries',
-    'events',
-  ];
-  for (const key of arrayCandidateKeys) {
-    if (Array.isArray(obj[key])) {
-      return sanitizeDiaryEntries(obj[key]);
-    }
-  }
-
-  // Date-keyed object: { "2026-11-18": [...] } or { "2026-11-18": { title, summary, ... } }
-  const flattened: Array<Record<string, unknown>> = [];
-  let matchedDateKeys = 0;
-  for (const [key, val] of Object.entries(obj)) {
-    if (!/^\d{4}[-./]\d{1,2}[-./]\d{1,2}$/.test(key.trim())) continue;
-    matchedDateKeys++;
-    if (Array.isArray(val)) {
-      for (const sub of val) {
-        if (sub && typeof sub === 'object') {
-          flattened.push({ date: key, ...(sub as Record<string, unknown>) });
-        }
-      }
-    } else if (val && typeof val === 'object') {
-      flattened.push({ date: key, ...(val as Record<string, unknown>) });
-    }
-  }
-  if (matchedDateKeys > 0) {
-    return sanitizeDiaryEntries(flattened);
-  }
-
-  throw new Error('diary_calendar_sync.json에서 달력 요약 배열을 찾지 못했습니다.');
-}
-
 export function sortDiaryEntries(entries: DiaryEntry[]): DiaryEntry[] {
   return [...entries].sort((a, b) => {
     if (a.date !== b.date) return b.date.localeCompare(a.date);
@@ -424,7 +240,6 @@ export function getEntriesForDate(entries: DiaryEntry[], dateKey: string): Diary
 function extractEntryBadge(entry: DiaryEntry): string {
   if (entry.icon) return entry.icon;
   if (entry.mood) {
-    // Prefer emoji / short glyph if mood starts with a symbol/emoji, otherwise category badge
     const firstCluster = entry.mood.trim();
     if (/^[\p{Emoji_Presentation}\p{Extended_Pictographic}]/u.test(firstCluster)) {
       return Array.from(firstCluster)[0] || DIARY_CATEGORY_META[entry.category].badge;
@@ -507,204 +322,7 @@ export async function saveDiaryEntries(entries: DiaryEntry[]): Promise<DiaryEntr
   return sanitized;
 }
 
-export function sanitizeDiaryCalendarSyncMeta(raw: unknown): DiaryCalendarSyncMeta {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_DIARY_CALENDAR_SYNC_META };
-  const rec = raw as Record<string, unknown>;
-  const source: DiaryCalendarSyncMeta['source'] =
-    rec.source === 'google-drive' || rec.source === 'local' ? rec.source : 'none';
-  return {
-    source,
-    autoSyncDrive: rec.autoSyncDrive !== false,
-    fileName:
-      typeof rec.fileName === 'string' && rec.fileName.trim()
-        ? rec.fileName.trim()
-        : DIARY_CALENDAR_SYNC_FILE_NAME,
-    syncedAt: typeof rec.syncedAt === 'string' && rec.syncedAt ? rec.syncedAt : null,
-    itemCount: typeof rec.itemCount === 'number' && Number.isFinite(rec.itemCount) ? rec.itemCount : 0,
-    driveFileId: typeof rec.driveFileId === 'string' && rec.driveFileId ? rec.driveFileId : undefined,
-    lastError: typeof rec.lastError === 'string' ? rec.lastError : null,
-  };
-}
-
-export function readDiaryCalendarSyncMetaSync(): DiaryCalendarSyncMeta {
-  if (syncMetaMemoryCache) return syncMetaMemoryCache;
-  const raw = safeReadLocalJson<unknown>(DIARY_CALENDAR_SYNC_META_KEY);
-  const meta = sanitizeDiaryCalendarSyncMeta(raw);
-  syncMetaMemoryCache = meta;
-  return meta;
-}
-
-export async function saveDiaryCalendarSyncMeta(
-  patch: Partial<DiaryCalendarSyncMeta>
-): Promise<DiaryCalendarSyncMeta> {
-  const next = sanitizeDiaryCalendarSyncMeta({
-    ...readDiaryCalendarSyncMetaSync(),
-    ...patch,
-  });
-  syncMetaMemoryCache = next;
-  safeWriteLocalJson(DIARY_CALENDAR_SYNC_META_KEY, next);
-  emitDiaryEvent('omnis-diary-updated', { meta: next });
-  if (hasIndexedDb()) {
-    await saveAppState({ diaryCalendarSyncMeta: next }).catch(() => {});
-  }
-  return next;
-}
-
-export async function applyDiaryCalendarSyncPayload(
-  rawJson: unknown,
-  metaPatch: Partial<DiaryCalendarSyncMeta>
-): Promise<{ entries: DiaryEntry[]; meta: DiaryCalendarSyncMeta }> {
-  const entries = parseDiaryCalendarSyncJson(rawJson);
-  await saveDiaryEntries(entries);
-  const meta = await saveDiaryCalendarSyncMeta({
-    fileName: DIARY_CALENDAR_SYNC_FILE_NAME,
-    syncedAt: new Date().toISOString(),
-    itemCount: entries.length,
-    lastError: null,
-    ...metaPatch,
-  });
-  return { entries, meta };
-}
-
-export async function syncDiaryCalendarFromDrive(
-  accessToken: string
-): Promise<{ ok: boolean; found: boolean; count: number; message: string; meta: DiaryCalendarSyncMeta }> {
-  if (inFlightDriveCalendarSync) {
-    return inFlightDriveCalendarSync;
-  }
-
-  const run = (async () => {
-    try {
-      const file = await findDriveFileByName(accessToken, DIARY_CALENDAR_SYNC_FILE_NAME);
-      if (!file) {
-        const meta = await saveDiaryCalendarSyncMeta({
-          lastError: `Google Drive에서 ${DIARY_CALENDAR_SYNC_FILE_NAME} 파일을 찾지 못했어요.`,
-        });
-        return {
-          ok: false,
-          found: false,
-          count: 0,
-          message: `Google Drive에서 ${DIARY_CALENDAR_SYNC_FILE_NAME} 파일을 찾지 못했어요. 다이어리 앱에서 Google Drive 백업을 먼저 실행해 주세요.`,
-          meta,
-        };
-      }
-
-      const blob = await downloadGoogleDriveBackup(accessToken, file.id);
-      const text = await blob.text();
-      const { entries, meta } = await applyDiaryCalendarSyncPayload(text, {
-        source: 'google-drive',
-        fileName: file.name || DIARY_CALENDAR_SYNC_FILE_NAME,
-        driveFileId: file.id,
-      });
-      return {
-        ok: true,
-        found: true,
-        count: entries.length,
-        message: `Google Drive(${file.name})에서 달력 요약 ${entries.length}건을 불러왔어요.`,
-        meta,
-      };
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const meta = await saveDiaryCalendarSyncMeta({ lastError: errMsg });
-      return {
-        ok: false,
-        found: false,
-        count: 0,
-        message: `달력 불러오기 실패: ${errMsg}`,
-        meta,
-      };
-    }
-  })();
-
-  inFlightDriveCalendarSync = run;
-  try {
-    return await run;
-  } finally {
-    if (inFlightDriveCalendarSync === run) {
-      inFlightDriveCalendarSync = null;
-    }
-  }
-}
-
-export async function saveLocalCalendarSyncHandle(handle: FileSystemFileHandle): Promise<void> {
-  if (!hasIndexedDb()) return;
-  const db = await initDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction('appData', 'readwrite');
-    tx.objectStore('appData').put(handle, DIARY_CALENDAR_LOCAL_HANDLE_IDB_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = tx.onabort = () => reject(tx.error || new Error('로컬 달력 연동 파일을 저장하지 못했어요.'));
-  });
-}
-
-export async function loadLocalCalendarSyncHandle(): Promise<FileSystemFileHandle | null> {
-  if (!hasIndexedDb()) return null;
-  return readIdbAppData<FileSystemFileHandle>(DIARY_CALENDAR_LOCAL_HANDLE_IDB_KEY);
-}
-
-export async function syncDiaryCalendarFromLocalHandle(
-  handle: FileSystemFileHandle
-): Promise<{ ok: boolean; count: number; message: string; meta: DiaryCalendarSyncMeta }> {
-  const permHandle = handle as FileSystemFileHandle & {
-    queryPermission?: (opts: { mode: string }) => Promise<PermissionState>;
-    requestPermission?: (opts: { mode: string }) => Promise<PermissionState>;
-  };
-  if (typeof permHandle.queryPermission === 'function') {
-    let status = await permHandle.queryPermission({ mode: 'read' });
-    if (status !== 'granted' && typeof permHandle.requestPermission === 'function') {
-      status = await permHandle.requestPermission({ mode: 'read' });
-    }
-    if (status !== 'granted') {
-      throw new Error('지정한 로컬 파일의 읽기 권한이 필요해요. 파일을 다시 지정해 주세요.');
-    }
-  }
-  const file = await handle.getFile();
-  const text = await file.text();
-  const { entries, meta } = await applyDiaryCalendarSyncPayload(text, {
-    source: 'local',
-    fileName: file.name || DIARY_CALENDAR_SYNC_FILE_NAME,
-    driveFileId: undefined,
-  });
-  return {
-    ok: true,
-    count: entries.length,
-    message: `로컬 파일(${file.name})에서 달력 요약 ${entries.length}건을 불러왔어요.`,
-    meta,
-  };
-}
-
-export async function syncDiaryCalendarFromFile(
-  file: File
-): Promise<{ ok: boolean; count: number; message: string; meta: DiaryCalendarSyncMeta }> {
-  const text = await file.text();
-  const { entries, meta } = await applyDiaryCalendarSyncPayload(text, {
-    source: 'local',
-    fileName: file.name || DIARY_CALENDAR_SYNC_FILE_NAME,
-    driveFileId: undefined,
-  });
-  return {
-    ok: true,
-    count: entries.length,
-    message: `로컬 파일(${file.name})에서 달력 요약 ${entries.length}건을 불러왔어요.`,
-    meta,
-  };
-}
-
-export async function hydrateDiaryStorage(
-  preloadedFromAppState?: unknown,
-  preloadedSyncMeta?: unknown
-): Promise<DiaryEntry[]> {
-  if (preloadedSyncMeta && typeof preloadedSyncMeta === 'object') {
-    const preloadedMeta = sanitizeDiaryCalendarSyncMeta(preloadedSyncMeta);
-    const localMeta = sanitizeDiaryCalendarSyncMeta(safeReadLocalJson<unknown>(DIARY_CALENDAR_SYNC_META_KEY));
-    const resolvedMeta =
-      !localMeta.syncedAt || (preloadedMeta.syncedAt && preloadedMeta.syncedAt >= localMeta.syncedAt)
-        ? preloadedMeta
-        : localMeta;
-    syncMetaMemoryCache = resolvedMeta;
-    safeWriteLocalJson(DIARY_CALENDAR_SYNC_META_KEY, resolvedMeta);
-  }
-
+export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Promise<DiaryEntry[]> {
   let idbList = sanitizeDiaryEntries(preloadedFromAppState);
   if (idbList.length === 0 && hasIndexedDb()) {
     const dedicated = await readIdbAppData<unknown>(DIARY_IDB_KEY);
@@ -714,11 +332,6 @@ export async function hydrateDiaryStorage(
         const appState = await loadAppState();
         if (appState?.diaryEntries) {
           idbList = sanitizeDiaryEntries(appState.diaryEntries);
-        }
-        if (appState?.diaryCalendarSyncMeta) {
-          const meta = sanitizeDiaryCalendarSyncMeta(appState.diaryCalendarSyncMeta);
-          syncMetaMemoryCache = meta;
-          safeWriteLocalJson(DIARY_CALENDAR_SYNC_META_KEY, meta);
         }
       } catch {}
     }
@@ -787,27 +400,6 @@ export function sanitizeConvenienceShortcuts(
   });
 }
 
-export function sanitizeConvenienceDrive(raw: unknown): ConvenienceDriveLink | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const candidate = raw as Record<string, unknown>;
-  const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
-  const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
-  const url = typeof candidate.url === 'string' ? candidate.url.trim() : '';
-
-  if (id) {
-    const validDriveUrl = url && /^https:\/\/drive\.google\.com\//.test(url) ? url : undefined;
-    return {
-      id,
-      name: name || '내 드라이브',
-      ...(validDriveUrl ? { url: validDriveUrl } : {}),
-    };
-  }
-  if (name && url && /^https:\/\/drive\.google\.com\//.test(url)) {
-    return { name, url };
-  }
-  return null;
-}
-
 export function readConvenienceShortcutsSync(
   group: 'pc' | 'tablet',
   defaults = group === 'pc' ? DEFAULT_CONVENIENCE_PC : DEFAULT_CONVENIENCE_TABLET
@@ -833,32 +425,12 @@ export async function saveConvenienceShortcuts(
   return sanitized;
 }
 
-export function readConvenienceDriveSync(): ConvenienceDriveLink | null {
-  return sanitizeConvenienceDrive(safeReadLocalJson<unknown>(CONVENIENCE_DRIVE_KEY));
-}
-
-export async function saveConvenienceDrive(
-  drive: ConvenienceDriveLink | null
-): Promise<ConvenienceDriveLink | null> {
-  const sanitized = sanitizeConvenienceDrive(drive);
-  if (sanitized) {
-    safeWriteLocalJson(CONVENIENCE_DRIVE_KEY, sanitized);
-  }
-  emitDiaryEvent('omnis-convenience-updated', { group: 'drive', drive: sanitized });
-  if (hasIndexedDb()) {
-    await saveAppState({ convenienceDrive: sanitized }).catch(() => {});
-  }
-  return sanitized;
-}
-
 export async function hydrateConvenienceStorage(savedAppState?: {
   conveniencePc?: unknown;
   convenienceTablet?: unknown;
-  convenienceDrive?: unknown;
 } | null): Promise<void> {
   const pcLocal = safeReadLocalJson<unknown>(CONVENIENCE_PC_KEY);
   const tabletLocal = safeReadLocalJson<unknown>(CONVENIENCE_TABLET_KEY);
-  const driveLocal = safeReadLocalJson<unknown>(CONVENIENCE_DRIVE_KEY);
 
   const pcResolved = savedAppState?.conveniencePc
     ? sanitizeConvenienceShortcuts(savedAppState.conveniencePc, DEFAULT_CONVENIENCE_PC)
@@ -868,19 +440,13 @@ export async function hydrateConvenienceStorage(savedAppState?: {
     ? sanitizeConvenienceShortcuts(savedAppState.convenienceTablet, DEFAULT_CONVENIENCE_TABLET)
     : sanitizeConvenienceShortcuts(tabletLocal, DEFAULT_CONVENIENCE_TABLET);
 
-  const driveResolved = savedAppState?.convenienceDrive
-    ? sanitizeConvenienceDrive(savedAppState.convenienceDrive)
-    : sanitizeConvenienceDrive(driveLocal);
-
   safeWriteLocalJson(CONVENIENCE_PC_KEY, pcResolved);
   safeWriteLocalJson(CONVENIENCE_TABLET_KEY, tabletResolved);
-  if (driveResolved) safeWriteLocalJson(CONVENIENCE_DRIVE_KEY, driveResolved);
 
   if (hasIndexedDb()) {
     const patch: Record<string, unknown> = {};
     if (!savedAppState?.conveniencePc && pcLocal) patch.conveniencePc = pcResolved;
     if (!savedAppState?.convenienceTablet && tabletLocal) patch.convenienceTablet = tabletResolved;
-    if (!savedAppState?.convenienceDrive && driveResolved) patch.convenienceDrive = driveResolved;
     if (Object.keys(patch).length > 0) {
       await saveAppState(patch).catch(() => {});
     }
@@ -890,7 +456,5 @@ export async function hydrateConvenienceStorage(savedAppState?: {
 
 export function resetDiaryMemoryCacheForTests(): void {
   diaryMemoryCache = null;
-  syncMetaMemoryCache = null;
-  inFlightDriveCalendarSync = null;
   clearCrossPlatformMemoryCache();
 }

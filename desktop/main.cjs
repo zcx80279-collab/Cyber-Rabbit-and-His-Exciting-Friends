@@ -1,8 +1,6 @@
 const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
-const {createBackupService, registerBackupIPC} = require('./backup.cjs');
-const {createGoogleAuthService, registerGoogleAuthIPC} = require('./google-auth.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -19,7 +17,6 @@ let mainWindow;
 let server;
 let quitting = false;
 let desktopUpdater;
-let googleAuth;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -72,7 +69,7 @@ function makeMenu() {
       { label: '앱 데이터 폴더', click: () => shell.openPath(app.getPath('userData')) },
       { label: 'Magic Rabbit 정보', click: () => dialog.showMessageBox(mainWindow, {
         type: 'info', title: 'Magic Rabbit', message: `사이버토끼OS PC앱 ${app.getVersion()}`,
-        detail: 'F11: 전체 화면\nAlt: 메뉴 표시\n기존 웹 버전 자료는 환경설정의 백업/복원 기능으로 가져올 수 있어요.',
+        detail: 'F11: 전체 화면\nAlt: 메뉴 표시',
       }) },
     ] },
   ]));
@@ -89,31 +86,6 @@ async function smokeTest() {
       document.querySelector('[data-desktop-icon="desktop-icon-settings"]')?.click();
       await new Promise(resolve => setTimeout(resolve, 500));
     }
-    const saveControlsRestored = !!document.querySelector('.cyber-settings-window')
-      && document.body.innerText.includes('즉시 저장') && document.body.innerText.includes('EXPORT')
-      && document.body.innerText.includes('RESTORE_DATA');
-    let nativeFolderSaved = false;
-    let nativeDirectoryPreviouslyConnected = false;
-    let nativeSaveError = null;
-    try {
-      nativeDirectoryPreviouslyConnected = !!(await window.cyberRabbitBackup.current());
-      if (!nativeDirectoryPreviouslyConnected) {
-        [...document.querySelectorAll('.cyber-settings-window button')].find(button => button.textContent.trim() === '저장 폴더 지정')?.click();
-        for (let i = 0; i < 100 && !(await window.cyberRabbitBackup.current()); i++) await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      const save = [...document.querySelectorAll('.cyber-settings-window button')].find(button => button.textContent.trim() === '즉시 저장');
-      for (let i = 0; i < 50 && save?.disabled; i++) await new Promise(resolve => setTimeout(resolve, 100));
-      save?.click();
-      for (let i = 0; i < 150; i++) {
-        const status = document.querySelector('.cyber-settings-notice')?.textContent || '';
-        if (status.includes('수동 저장 완료') || status.includes('저장 실패')) break;
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      const directory = await window.cyberRabbitBackup.current();
-      const file = await window.cyberRabbitBackup.read(directory.id, 'siriana_main.json');
-      const data = JSON.parse(file.content);
-      nativeFolderSaved = Array.isArray(data.folders) && 'imageAssets' in data && 'zoneImages' in data;
-    } catch (error) { nativeSaveError = error.message; }
     const previous = localStorage.getItem('magic-rabbit-desktop-smoke');
     localStorage.setItem('magic-rabbit-desktop-smoke', 'persisted');
     const previousSettings = await fetch('/api/gemini/settings').then(r => r.json());
@@ -135,12 +107,9 @@ async function smokeTest() {
     });
     return {title:document.title, rootChildren:document.getElementById('root').childElementCount,
       text:document.body.innerText.slice(0,3000), assetStatus:asset.status, apiStatus:review.status,
-      apiResponse:await review.json(), previous, idbPrevious, bootVideo, saveControlsRestored,
-      nativeFolderSaved, nativeDirectoryPreviouslyConnected, nativeSaveError,
+      apiResponse:await review.json(), previous, idbPrevious, bootVideo,
       settingsPreviouslyConfigured:previousSettings.configured, settingsSaveStatus:settingsSave.status,
-      filePicker:typeof showSaveFilePicker,
-      directoryPicker:typeof showDirectoryPicker, nodeAccess:typeof window.require,
-      systemBrowserAuth:typeof window.cyberRabbitGoogle?.signIn === 'function' && typeof window.cyberRabbitGoogle?.cancel === 'function',
+      nodeAccess:typeof window.require,
       isolated:!('process' in window), origin:location.origin};
   })()`);
   const blocked = await fetch(`${ORIGIN}/api/gemini/key/status`);
@@ -157,7 +126,7 @@ async function smokeTest() {
   const ok = report.rootChildren > 0 && report.assetStatus === 200 && report.apiStatus === 400
     && report.unauthorizedStatus === 403 && report.nodeAccess === 'undefined' && report.isolated
     && report.settingsSaveStatus === 200 && (!report.bootVideo || !report.bootVideo.error)
-    && report.saveControlsRestored && report.updaterMenu && report.nativeFolderSaved && report.downloadRequests === 0 && report.systemBrowserAuth;
+    && report.updaterMenu && report.downloadRequests === 0;
   app.exit(ok ? 0 : 1);
 }
 
@@ -187,16 +156,6 @@ async function start() {
       ...(smokeDir ? { offscreen: true, backgroundThrottling: false } : {}) },
   });
   installWindowRules(mainWindow);
-  const backupService = createBackupService({userData: app.getPath('userData'), chooseDirectory: async () => {
-    if (smokeDir) { const selected = path.join(smokeDir, 'selected-backups'); fs.mkdirSync(selected, {recursive: true}); return selected; }
-    const result = await dialog.showOpenDialog(mainWindow, {title: '백업 저장 폴더 선택', properties: ['openDirectory', 'createDirectory']});
-    return result.canceled ? null : result.filePaths[0] || null;
-  }});
-  registerBackupIPC({ipcMain, getWindow: () => mainWindow, origin: ORIGIN, service: backupService});
-  googleAuth = createGoogleAuthService({openExternal: url => shell.openExternal(url), assetDirectory: path.join(__dirname, 'google-auth')});
-  registerGoogleAuthIPC({ipcMain, getWindow: () => mainWindow, origin: ORIGIN, service: googleAuth});
-  mainWindow.on('closed', () => googleAuth.cancel());
-  mainWindow.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) googleAuth.cancel(); });
   desktopUpdater = createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow: () => mainWindow});
   const isAuthorizedMainFrame = (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
@@ -336,7 +295,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; googleAuth?.cancel(); server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });

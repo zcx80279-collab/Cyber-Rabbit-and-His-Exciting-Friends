@@ -260,16 +260,7 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
   const [notice, setNotice] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const documentSaveError = useRef('');
-  useEffect(() => {
-    const flush = (event: Event) => {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && rootRef.current?.contains(active)) active.blur();
-      if (documentSaveError.current) (event as CustomEvent<{errors: string[]}>).detail?.errors?.push(documentSaveError.current);
-    };
-    window.addEventListener('omnis-before-backup', flush);
-    return () => window.removeEventListener('omnis-before-backup', flush);
-  }, []);
-  useEffect(() => { const refresh = () => setProfileDocument(readDocument()); refresh(); window.addEventListener('omnis-backup-restored', refresh); return () => window.removeEventListener('omnis-backup-restored', refresh); }, [documentKey]);
+  useEffect(() => { setProfileDocument(readDocument()); }, [documentKey]);
   const saveDocument = (key: string, value: string) => {
     try { const next = {...readDocument(), [key]:value}; localStorage.setItem(documentKey,JSON.stringify(next)); setProfileDocument(next); setNotice(''); documentSaveError.current = ''; }
     catch { documentSaveError.current = '인물 설정 문서를 저장하지 못했어요. 저장 공간을 확인해 주세요.'; setNotice(documentSaveError.current); }

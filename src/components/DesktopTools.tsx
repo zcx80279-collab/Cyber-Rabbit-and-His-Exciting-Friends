@@ -1,10 +1,4 @@
 import React, {useState, useRef} from 'react';
-import {initDB} from '../utils/idbStorage';
-const KEY='desktop_drop_directory';
-export async function dropDirectory(write?: FileSystemDirectoryHandle): Promise<any> {
- const db=await initDB();
- return new Promise((resolve,reject)=>{const tx=db.transaction('appData',write?'readwrite':'readonly');const store=tx.objectStore('appData');const req=write?store.put(write,KEY):store.get(KEY);req.onerror=()=>reject(req.error);tx.oncomplete=()=>resolve(write||req.result);tx.onerror=()=>reject(tx.error);});
-}
 export function logActivity(text: string) {
   let items: Array<{text: string; time: number}> = [];
   try { const raw = JSON.parse(localStorage.getItem('desktop_activity') || '[]'); if (Array.isArray(raw)) items = raw.filter(item => item && typeof item.text === 'string' && Number.isFinite(item.time)); } catch {}
@@ -13,21 +7,6 @@ export function logActivity(text: string) {
   items = [{text, time: Date.now()}, ...items].slice(0, 60);
   try { localStorage.setItem('desktop_activity', JSON.stringify(items)); } catch {}
   window.dispatchEvent(new Event('desktop_activity'));
-}
-let dropQueue: Promise<unknown> = Promise.resolve();
-export function saveDroppedFiles(files: FileList | File[]) {
-  const snapshot = Array.from(files);
-  const job = dropQueue.then(() => saveDroppedFilesNow(snapshot));
-  dropQueue = job.catch(() => {});
-  return job;
-}
-async function saveDroppedFilesNow(files:FileList|File[]){
- const handle=await dropDirectory();if(!handle)throw new Error('환경설정에서 드롭 파일 저장 폴더를 먼저 선택해 주세요.');
- if(await handle.queryPermission({mode:'readwrite'})!=='granted' && await handle.requestPermission({mode:'readwrite'})!=='granted')throw new Error('저장 폴더의 쓰기 권한이 필요해요. 환경설정에서 다시 연결해 주세요.');
- let count=0;
- for(const file of Array.from(files)){let name=file.name;let n=1;while(true){try{await handle.getFileHandle(name);const dot=file.name.lastIndexOf('.');name=dot>0?`${file.name.slice(0,dot)} (${n++})${file.name.slice(dot)}`:`${file.name} (${n++})`;}catch(err:any){if(err.name==='NotFoundError')break;throw err;}}
- const target=await handle.getFileHandle(name,{create:true});const writer=await target.createWritable();try{await writer.write(file);await writer.close();count++;}catch(err){await writer.abort().catch(()=>{});throw err;}}
- logActivity(`서브보드에서 파일 ${count}개를 ${handle.name} 폴더에 저장`);return count;
 }
 export function DesktopIcon({ id, title, onOpen, children, defaultPosition }: React.PropsWithChildren<{
   id: string;

@@ -1,6 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { saveDroppedFiles } from './DesktopTools';
-import { CalendarDays, ChevronLeft, ChevronRight, Disc3, Film, FolderOpen, Headphones, ListMusic, Pause, Play, Plus, Settings, SkipBack, SkipForward, Trash2, Upload, Volume2, VolumeX, X } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Disc3, Film, FolderOpen, Headphones, ListMusic, Pause, Play, Plus, Settings, SkipBack, SkipForward, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import type { MediaDashboardState, FolderType } from '../utils/idbStorage';
 
 interface FolderMediaDashboardViewProps {
@@ -76,15 +75,13 @@ const DashboardClock = memo(function DashboardClock({ active }: { active: boolea
   );
 });
 
-const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, interval, onFiles, onDelete, onCopyFiles, copyBusy, onOpenSettings }: {
+const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, interval, onFiles, onDelete, onOpenSettings }: {
   slides: string[];
   active: boolean;
   autoSlide: boolean;
   interval: number;
   onFiles?: (files: FileList | File[]) => void;
   onDelete?: (index: number) => void;
-  onCopyFiles?: (files: FileList | File[]) => void;
-  copyBusy?: boolean;
   onOpenSettings?: () => void;
 }) {
   const [index, setIndex] = useState(0);
@@ -95,7 +92,6 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
   const [deleteConfirmation, setDeleteConfirmation] = useState<number | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const copyInput = useRef<HTMLInputElement>(null);
 
   const [source, setSource] = useState<'slides' | 'video'>('slides');
 
@@ -279,11 +275,6 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
         </div>
       </footer>
 
-      <div className="subboard-dropzone" onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files) void onCopyFiles?.(e.dataTransfer.files); }}>
-        <button type="button" disabled={copyBusy} onClick={() => copyInput.current?.click()}><Upload size={14} className="subboard-dropzone-icon" /><span>{copyBusy ? '복사 중…' : 'DRAG & DROP · 지정 폴더로 복사'}</span></button>
-      </div>
-
-      <input ref={copyInput} type="file" hidden multiple onChange={e => { if (e.target.files) void onCopyFiles?.(e.target.files); e.target.value = ''; }} />
       {notice && <p className="subboard-media-notice" role="status">{notice}</p>}
       <input ref={input} type="file" multiple accept="image/*,video/*" hidden onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
     </section>
@@ -293,8 +284,6 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
 export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> = props => {
   const { isVisible = true, bannerImageUrl, mediaSlides, autoSlideEnabled = true, slideInterval = 5, tracks, currentTrackIndex, isPlaying, currentTime, volume, isMuted } = props;
   const [tracksOpen, setTracksOpen] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [copyBusy, setCopyBusy] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -303,23 +292,10 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
   const current = tracks[currentTrackIndex] || tracks[0];
   const duration = current?.duration || 0;
 
-  const copyFiles = async (files: FileList | File[]) => {
-    if (copyBusy) return;
-    setCopyBusy(true);
-    try {
-      const count = await saveDroppedFiles(files);
-      setNotice(`${count}개 파일을 지정 폴더에 저장했어요.`);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error));
-    } finally {
-      setCopyBusy(false);
-    }
-  };
-
   return (
     <div className="cyber-interior subboard-interior" data-interior="subboard">
       <div className="subboard-layout">
-        <MediaViewer slides={slides} active={isVisible} autoSlide={autoSlideEnabled} interval={slideInterval} onFiles={props.onAddMediaFiles} onDelete={props.onDeleteMediaSlide} onCopyFiles={copyFiles} copyBusy={copyBusy} onOpenSettings={props.onOpenSettings} />
+        <MediaViewer slides={slides} active={isVisible} autoSlide={autoSlideEnabled} interval={slideInterval} onFiles={props.onAddMediaFiles} onDelete={props.onDeleteMediaSlide} onOpenSettings={props.onOpenSettings} />
         <DashboardClock active={isVisible} />
         <section className="subboard-music interior-panel" aria-label="뮤직 플레이어" onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); props.onAddTracks?.(e.dataTransfer.files); }}>
           <header className="interior-panel-heading">
@@ -386,13 +362,6 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
           <input ref={folderInput} type="file" hidden multiple {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) props.onAddTracks?.(e.target.files); e.target.value = ''; }} />
         </section>
       </div>
-
-      {notice && (
-        <p className="interior-notice" role="status">
-          {notice}
-          <button type="button" aria-label="알림 닫기" onClick={() => setNotice('')}><X size={12} /></button>
-        </p>
-      )}
     </div>
   );
 };

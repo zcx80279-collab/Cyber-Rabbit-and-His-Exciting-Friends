@@ -1,4 +1,3 @@
-import {downloadBlob} from '../utils/backup';
 import {readStoredList, persistStoredList} from '../utils/storedList';
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -280,30 +279,6 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
     setShowChapterDropdown(false);
   };
 
-  useEffect(() => {
-    const refresh = () => {
-      const next = {chapters: storyReaders.chapters(), notes: storyReaders.notes(), library: storyReaders.library()};
-      issues.current = {'omnis_story_writing_chapters': next.chapters.issue, 'omnis_story_setting_notes': next.notes.issue, 'omnis_story_library_items': next.library.issue};
-      setStorageIssue(Object.values(issues.current).filter(Boolean).join(' · '));
-      const restored = next.chapters.items.length ? next.chapters.items : [emptyChapter];
-      setChapters(restored); setCurrentChapterId(restored[0].id); setText(restored[0].content); setLastSavedTime(restored[0].lastSaved);
-      setNotes(next.notes.items); setLibraryItems(next.library.items);
-    };
-    window.addEventListener('omnis-backup-restored', refresh);
-    return () => window.removeEventListener('omnis-backup-restored', refresh);
-  }, []);
-
-  useEffect(() => {
-    const flush = (event: Event) => {
-      const now = new Date().toLocaleTimeString('ko-KR', {hour12: false});
-      const snapshot = chapters.map(chapter => chapter.id === currentChapterId ? {...chapter, content: text, wordCount: text.trim().length, lastSaved: now} : chapter);
-      try { saveStoryList('omnis_story_writing_chapters', snapshot); }
-      catch { (event as CustomEvent<{errors: string[]}>).detail.errors.push('작성 중인 스토리를 저장하지 못했어요.'); }
-    };
-    window.addEventListener('omnis-before-backup', flush);
-    return () => window.removeEventListener('omnis-before-backup', flush);
-  }, [chapters, currentChapterId, text]);
-
   // Do not rewrite untouched manuscripts on mount; flush pending edits when the window closes.
   const pendingDraft = useRef({chapters, currentChapterId, text, isAutoSave});
   pendingDraft.current = {chapters, currentChapterId, text, isAutoSave};
@@ -363,7 +338,12 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
     }
 
     const blob = new Blob([content], { type: `${mime};charset=utf-8` });
-    downloadBlob(blob, `${currentChapter.title.replace(/\s+/g, '_')}.${ext}`);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${currentChapter.title.replace(/\s+/g, '_')}.${ext}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setShowExportModal(false);
     showToast(`'${currentChapter.title}.${ext}' 파일이 다운로드되었습니다.`);
   };

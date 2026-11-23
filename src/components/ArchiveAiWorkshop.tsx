@@ -26,12 +26,10 @@ export function ArchiveAiWorkshop({mode, onBack, onEditWorld, onOpenDocuments}: 
   useEffect(() => {
     mounted.current = true; let alive = true;
     const refresh = () => {setLoading(true); void collectArchiveSources().then(value => {if (alive) {setSources(value); setSaved(savedAiDocuments(mode));}}).catch(() => {if (alive) setNotice('아카이브 자료를 불러오지 못했어요. 기존 데이터는 유지했어요.');}).finally(() => {if (alive) setLoading(false);});};
-    const restore = () => {controller.current?.abort(); const value = readWorkspace(mode); current.current = value; setWorkspace(value); lastSaved.current = ''; refresh();};
-    const flush = (event: Event) => {try {writeWorkspace(mode, current.current);} catch {(event as CustomEvent<{errors: string[]}>).detail?.errors?.push('AI 임시 원고 저장에 실패했어요.');}};
     refresh();
     const events = ['omnis_characters_changed', 'omnis-ai-data-changed', 'storage', 'focus'];
-    events.forEach(e => window.addEventListener(e, refresh)); window.addEventListener('omnis-backup-restored', restore); window.addEventListener('omnis-before-backup', flush);
-    return () => {alive = false; mounted.current = false; controller.current?.abort(); events.forEach(e => window.removeEventListener(e, refresh)); window.removeEventListener('omnis-backup-restored', restore); window.removeEventListener('omnis-before-backup', flush);};
+    events.forEach(e => window.addEventListener(e, refresh));
+    return () => {alive = false; mounted.current = false; controller.current?.abort(); events.forEach(e => window.removeEventListener(e, refresh));};
   }, [mode]);
   const addKeyword = () => {const word = current.current.keywordInput.trim().replace(/^#/, ''); if (word) commit(v => ({...v, keywordInput: '', keywords: [...new Set([...v.keywords, word])].slice(0, 60)}));};
   const historyWith = (next: AiResult, v: AiWorkspace) => [next, ...(v.content ? [{title: v.title, content: v.content}] : []), ...v.history].filter((item, index, arr) => arr.findIndex(other => other.content === item.content) === index).slice(0, 20);

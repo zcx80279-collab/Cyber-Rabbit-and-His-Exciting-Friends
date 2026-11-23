@@ -3,9 +3,7 @@ import {createDatabaseConnection, readDatabaseValue} from './databaseConnection'
 import { LoreEntry } from '../data/loreData';
 import { LoadedImageRecord } from './imageFileLoader';
 import type {
-  ConvenienceDriveLink,
   ConvenienceShortcut,
-  DiaryCalendarSyncMeta,
   DiaryEntry,
 } from './diaryStorage';
 
@@ -78,10 +76,8 @@ export interface SavedAppState {
   archiveWindowTypeVersion?: number;
   collectionWindowTypeVersion?: number;
   diaryEntries?: DiaryEntry[];
-  diaryCalendarSyncMeta?: DiaryCalendarSyncMeta;
   conveniencePc?: ConvenienceShortcut[];
   convenienceTablet?: ConvenienceShortcut[];
-  convenienceDrive?: ConvenienceDriveLink | null;
 }
 
 export const initDB = createDatabaseConnection(DB_NAME, STORE_NAME, DB_VERSION);

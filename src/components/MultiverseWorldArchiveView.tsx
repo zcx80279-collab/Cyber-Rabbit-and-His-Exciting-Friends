@@ -50,7 +50,6 @@ export function MultiverseWorldArchiveView({onNavigateView,onPlaySound,onAddLore
   const [draft,setDraft]=useState({name:'',nameEn:'',category:'special' as Category,tagline:'',properties:'',description:''});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const blip=()=>{playGlobalClickSound();onPlaySound?.(620,.06);};
-  useEffect(()=>{const restore=()=>setStored(readStoredList(KEY,defaults(),normalise));window.addEventListener('omnis-backup-restored',restore);return()=>window.removeEventListener('omnis-backup-restored',restore);},[]);
   const requestDelete=(realmId:string)=>{
     if(dimensions.length<=1){
       setNotice('최소 1개의 차원은 유지되어야 합니다.');

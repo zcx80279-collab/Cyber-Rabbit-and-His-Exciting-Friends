@@ -60,7 +60,7 @@ jobs:
             echo "Using fixed release keystore from ANDROID_KEYSTORE_BASE64 secret"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/rabbit-release.jks
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured. Generating an ephemeral keystore; native Android Google Sign-In requires a fixed keystore SHA-1 registered in Google Cloud."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured. Generating an ephemeral keystore for APK signing."
             keytool -genkey -v -keystore android/app/rabbit-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias "$ALIAS_NAME" -storepass "$STORE_PASS" -keypass "$K_PASS" -dname "CN=App, OU=Dev, O=MyOrg, L=Seoul, S=Seoul, C=KR"
           fi
           echo "=== Release APK Signing Certificate SHA-1 ==="

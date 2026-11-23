@@ -10,18 +10,10 @@ await mkdir(path.join(stage, 'desktop-build'), { recursive: true });
 await mkdir(path.join(stage, 'desktop'), { recursive: true });
 await build({ entryPoints: [path.join(root, 'server.ts')], outfile: path.join(stage, 'desktop-build/server.mjs'),
   bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external' });
-await mkdir(path.join(stage, 'desktop/google-auth'), {recursive: true});
-await build({entryPoints: [path.join(root, 'src/desktopGoogleAuth.ts')],
-  outfile: path.join(stage, 'desktop/google-auth/client.js'), bundle: true, platform: 'browser',
-  format: 'iife', target: 'chrome140', minify: true});
-for (const file of ['index.html', 'style.css']) {
-  await cp(path.join(root, 'desktop/google-auth', file), path.join(stage, 'desktop/google-auth', file));
-}
 await cp(path.join(root, 'dist'), path.join(stage, 'dist'), { recursive: true });
-for (const file of ['main.cjs', 'backup.cjs', 'google-auth.cjs', 'preload.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
+for (const file of ['main.cjs', 'preload.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
-await cp(path.join(root, 'firebase-applet-config.json'), path.join(stage, 'firebase-applet-config.json'));
 const icon = await sharp(path.join(root, 'public/assets/aistudio/icon_2cff82d2.png'))
   .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
   .png()

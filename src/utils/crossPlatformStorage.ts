@@ -20,7 +20,7 @@ export function detectAppPlatform(): AppRuntimePlatform {
   if (cap?.isNativePlatform?.() && cap?.getPlatform?.() === 'android') {
     return 'android';
   }
-  if ((window as any).cyberRabbitBackup && docPlatform !== 'android') {
+  if ((window as any).cyberRabbitUpdater && docPlatform !== 'android') {
     return 'desktop';
   }
   return 'web';
@@ -162,7 +162,6 @@ export function ensureLifecycleFlushListeners(): void {
   };
   window.addEventListener('pagehide', runFlush);
   window.addEventListener('beforeunload', runFlush);
-  window.addEventListener('omnis-before-backup', runFlush);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) runFlush();
   });

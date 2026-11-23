@@ -53,7 +53,6 @@ interface ImageGalleryContextType {
   setSearchQuery: (query: string) => void;
   setNotification: (msg: string | null) => void;
   addImageRecords: (records: LoadedImageRecord[]) => void;
-  replaceAllImages: (records: LoadedImageRecord[]) => void;
   updateImageCategory: (id: string, category: PhotoCategory) => void;
   removeImage: (id: string) => void;
   clearAllImages: () => void;
@@ -153,8 +152,6 @@ export const ImageGalleryProvider: React.FC<{ children: React.ReactNode }> = ({ 
   // Persist one completed scan batch, rather than serializing the entire album per image.
   useEffect(() => {
     if (!isHydrated || isAiScanning) return;
-    let enabled = true; try {enabled = localStorage.getItem('omnis_autosave') !== 'false';} catch {}
-    if (!enabled) return;
     const persist = () => {void saveAppState({galleryImages});};
     const timer = window.setTimeout(persist, 300);
     window.addEventListener('pagehide', persist);
@@ -174,13 +171,6 @@ export const ImageGalleryProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const addImageRecords = useCallback((records: LoadedImageRecord[]) => {
     if (!records || records.length === 0) return;
     setGalleryImages((prev) => [...records.map(normalizeLoadedImageRecord), ...prev]);
-  }, []);
-
-  const replaceAllImages = useCallback((records: LoadedImageRecord[]) => {
-    if (!Array.isArray(records)) return;
-    scanEpoch.current++;
-    setGalleryImages(records.map(normalizeLoadedImageRecord));
-    setSelectedImage(null);
   }, []);
 
   const updateImageCategory = useCallback((id: string, category: PhotoCategory) => {
@@ -473,7 +463,6 @@ export const ImageGalleryProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setSearchQuery,
         setNotification,
         addImageRecords,
-        replaceAllImages,
         updateImageCategory,
         removeImage,
         clearAllImages,
@@ -483,7 +472,7 @@ export const ImageGalleryProvider: React.FC<{ children: React.ReactNode }> = ({ 
         continueNextBatch,
         dismissBatchPrompt,
 
-  }), [galleryImages, isViewerOpen, selectedImage, activeFilter, searchQuery, isLoading, loadingProgress, isAiScanning, aiScanProgress, batchScanResult, notification, openViewer, closeViewer, toggleViewer, setSelectedImage, setActiveFilter, setSearchQuery, setNotification, addImageRecords, replaceAllImages, updateImageCategory, removeImage, clearAllImages, loadFromFiles, loadFromDataTransfer, runAiAutoScan, continueNextBatch, dismissBatchPrompt]);
+  }), [galleryImages, isViewerOpen, selectedImage, activeFilter, searchQuery, isLoading, loadingProgress, isAiScanning, aiScanProgress, batchScanResult, notification, openViewer, closeViewer, toggleViewer, setSelectedImage, setActiveFilter, setSearchQuery, setNotification, addImageRecords, updateImageCategory, removeImage, clearAllImages, loadFromFiles, loadFromDataTransfer, runAiAutoScan, continueNextBatch, dismissBatchPrompt]);
 
   return (
     <ImageGalleryContext.Provider value={value}>

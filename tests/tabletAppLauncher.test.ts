@@ -9,7 +9,6 @@ import {
 } from '../src/utils/tabletAppLauncher';
 import {
   patchAndroidManifestContent,
-  patchMainActivityForSocialLogin,
 } from '../scripts/configure-android-manifest.mjs';
 
 test('TABLET_APP_PRESETS includes Cyber Diary and essential Android tablet presets', () => {
@@ -173,27 +172,4 @@ test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES, <queries>, and saf
 
   const twice = patchAndroidManifestContent(once);
   assert.equal(twice, once, 'Manifest patching must be strictly idempotent');
-});
-
-test('patchMainActivityForSocialLogin adds ModifiedMainActivityForSocialLoginPlugin and Drive scope intent callback idempotently', () => {
-  const defaultMainActivity = `package com.cyberrabbit.os;
-
-import com.getcapacitor.BridgeActivity;
-
-public class MainActivity extends BridgeActivity {}
-`;
-
-  const once = patchMainActivityForSocialLogin(defaultMainActivity);
-  assert.match(once, /^package com\.cyberrabbit\.os;/);
-  assert.match(once, /implements ModifiedMainActivityForSocialLoginPlugin/);
-  assert.match(once, /GoogleProvider\.REQUEST_AUTHORIZE_GOOGLE_MIN/);
-  assert.match(once, /GoogleProvider\.REQUEST_AUTHORIZE_GOOGLE_MAX/);
-  assert.match(once, /\(\(SocialLoginPlugin\) plugin\)\.handleGoogleLoginIntent\(requestCode, data\);/);
-  assert.match(once, /IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin\(\)/);
-  assert.match(once, /CookieManager\.getInstance\(\)\.setAcceptCookie\(true\)/);
-  assert.match(once, /CookieManager\.getInstance\(\)\.setAcceptThirdPartyCookies\(/);
-  assert.match(once, /CookieManager\.getInstance\(\)\.flush\(\)/);
-
-  const twice = patchMainActivityForSocialLogin(once);
-  assert.equal(twice, once, 'MainActivity patching must be strictly idempotent');
 });

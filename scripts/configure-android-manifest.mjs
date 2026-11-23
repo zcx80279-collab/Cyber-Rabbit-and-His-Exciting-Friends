@@ -211,139 +211,13 @@ export async function configureAndroidManifestFile(customManifestPath) {
   return { updated: true, skipped: false, path: manifestPath };
 }
 
-/**
- * Patches Capacitor Android MainActivity.java idempotently so @capgo/capacitor-social-login
- * can forward Google Drive custom-scope authorization results back to SocialLoginPlugin.
- */
-export function patchMainActivityForSocialLogin(javaSource) {
-  if (typeof javaSource !== 'string' || !javaSource.includes('class MainActivity')) {
-    throw new Error('유효한 Capacitor MainActivity.java 형식이 아닙니다.');
-  }
-
-  if (
-    javaSource.includes('ModifiedMainActivityForSocialLoginPlugin') &&
-    javaSource.includes('handleGoogleLoginIntent') &&
-    javaSource.includes('IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin') &&
-    javaSource.includes('setAcceptThirdPartyCookies')
-  ) {
-    return javaSource;
-  }
-
-  const packageMatch = javaSource.match(/^\s*package\s+([a-zA-Z0-9_.]+)\s*;/m);
-  const packageDecl = packageMatch ? `package ${packageMatch[1]};` : 'package com.cyberrabbit.os;';
-
-  return `${packageDecl}
-
-import android.content.Intent;
-import android.os.Bundle;
-import android.util.Log;
-import android.webkit.CookieManager;
-import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginHandle;
-import ee.forgr.capacitor.social.login.GoogleProvider;
-import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
-import ee.forgr.capacitor.social.login.SocialLoginPlugin;
-
-public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
-
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        CookieManager.getInstance().setAcceptCookie(true);
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            CookieManager.getInstance().setAcceptThirdPartyCookies(getBridge().getWebView(), true);
-        }
-    }
-
-    @Override
-    public void onResume() {
-        super.onResume();
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            CookieManager.getInstance().setAcceptCookie(true);
-            CookieManager.getInstance().setAcceptThirdPartyCookies(getBridge().getWebView(), true);
-        }
-    }
-
-    @Override
-    public void onPause() {
-        super.onPause();
-        CookieManager.getInstance().flush();
-    }
-
-    @Override
-    public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (
-            requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN &&
-            requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX
-        ) {
-            PluginHandle pluginHandle = getBridge().getPlugin("SocialLogin");
-            if (pluginHandle == null) {
-                Log.i("Google Activity Result", "SocialLogin login handle is null");
-                return;
-            }
-            Plugin plugin = pluginHandle.getInstance();
-            if (!(plugin instanceof SocialLoginPlugin)) {
-                Log.i("Google Activity Result", "SocialLogin plugin instance is not SocialLoginPlugin");
-                return;
-            }
-            ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
-        }
-    }
-
-    @Override
-    public void IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin() {}
-}
-`;
-}
-
-export async function configureAndroidMainActivityFile(customMainActivityPath) {
-  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const mainActivityPath = customMainActivityPath
-    ? path.resolve(customMainActivityPath)
-    : path.join(
-        rootDir,
-        'android',
-        'app',
-        'src',
-        'main',
-        'java',
-        'com',
-        'cyberrabbit',
-        'os',
-        'MainActivity.java'
-      );
-
-  try {
-    await access(mainActivityPath);
-  } catch {
-    return { updated: false, skipped: true, path: mainActivityPath };
-  }
-
-  const original = await readFile(mainActivityPath, 'utf8');
-  const patched = patchMainActivityForSocialLogin(original);
-
-  if (patched === original) {
-    return { updated: false, skipped: false, path: mainActivityPath };
-  }
-
-  await writeFile(mainActivityPath, patched, 'utf8');
-  return { updated: true, skipped: false, path: mainActivityPath };
-}
-
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 const currentPath = fileURLToPath(import.meta.url);
 
 if (invokedPath === currentPath) {
   const argPath = process.argv[2];
-  const mainActivityArgPath = process.argv[3];
-  Promise.all([
-    configureAndroidManifestFile(argPath),
-    configureAndroidMainActivityFile(mainActivityArgPath),
-  ])
-    .then(([manifestRes, mainActivityRes]) => {
+  configureAndroidManifestFile(argPath)
+    .then((manifestRes) => {
       if (manifestRes.skipped) {
         console.log(
           '[android-manifest] android/app/src/main/AndroidManifest.xml 파일이 아직 없습니다. (npx cap add android && npx cap sync android 실행 시 자동 반영됩니다.)'
@@ -354,20 +228,6 @@ if (invokedPath === currentPath) {
         );
       } else {
         console.log(`[android-manifest] 이미 최신 권한 설정이 적용되어 있습니다: ${manifestRes.path}`);
-      }
-
-      if (mainActivityRes.skipped) {
-        console.log(
-          '[android-main-activity] MainActivity.java 파일이 아직 없습니다. (npx cap add android 실행 시 자동 반영됩니다.)'
-        );
-      } else if (mainActivityRes.updated) {
-        console.log(
-          `[android-main-activity] Google 네이티브 로그인(SocialLoginPlugin) 권한 콜백이 반영되었습니다: ${mainActivityRes.path}`
-        );
-      } else {
-        console.log(
-          `[android-main-activity] 이미 최신 Google 네이티브 로그인 설정이 적용되어 있습니다: ${mainActivityRes.path}`
-        );
       }
     })
     .catch((err) => {

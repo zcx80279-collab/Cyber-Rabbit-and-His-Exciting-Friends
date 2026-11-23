@@ -89,8 +89,7 @@ export const ArchiveIndexView: React.FC<ArchiveIndexViewProps> = ({
     };
     const refresh = () => { void loadHeroImage().catch(error => console.warn('Archive image load failed:', error)); };
     refresh();
-    window.addEventListener('omnis-backup-restored', refresh);
-    return () => { active = false; window.removeEventListener('omnis-backup-restored', refresh); };
+    return () => { active = false; };
   }, []);
   
   const heroInputRef = useRef<HTMLInputElement>(null);
@@ -249,10 +248,8 @@ export const ArchiveIndexView: React.FC<ArchiveIndexViewProps> = ({
         }
       } catch {}
     };
-    window.addEventListener('omnis-backup-restored', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     return () => {
-      window.removeEventListener('omnis-backup-restored', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
     };
   }, []);
@@ -278,7 +275,7 @@ export const ArchiveIndexView: React.FC<ArchiveIndexViewProps> = ({
       const scrapsRaw = localStorage.getItem('omnis_unclassified_scraps');
       const scraps = scrapsRaw ? JSON.parse(scrapsRaw) : [];
       localStorage.setItem('omnis_unclassified_scraps', JSON.stringify([newScrapItem, ...scraps]));
-      window.dispatchEvent(new Event('omnis-backup-restored'));
+      window.dispatchEvent(new Event('omnis-scraps-changed'));
     } catch {}
 
     if (onAddLore) {

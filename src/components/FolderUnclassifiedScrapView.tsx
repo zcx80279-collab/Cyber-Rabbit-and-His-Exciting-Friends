@@ -196,9 +196,8 @@ export const FolderUnclassifiedScrapView: React.FC<FolderUnclassifiedScrapViewPr
         setItemsState(DEFAULT_UNCLASSIFIED_ITEMS);
       }
     };
-    window.addEventListener('omnis-backup-restored', handleRestored);
     window.addEventListener('omnis-scraps-changed', handleRestored);
-    return () => {window.removeEventListener('omnis-backup-restored', handleRestored);window.removeEventListener('omnis-scraps-changed', handleRestored);};
+    return () => {window.removeEventListener('omnis-scraps-changed', handleRestored);};
   }, []);
 
   const playBlip = (freq = 640, dur = 0.07) => {

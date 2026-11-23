@@ -384,11 +384,9 @@ export const ArchiveAiReviewTool: React.FC<ArchiveAiReviewToolProps> = ({
     loadArchiveDocuments();
     const handleRefresh = () => loadArchiveDocuments();
     window.addEventListener('storage', handleRefresh);
-    window.addEventListener('omnis-backup-restored', handleRefresh);
     window.addEventListener('focus', handleRefresh);
     return () => {
       window.removeEventListener('storage', handleRefresh);
-      window.removeEventListener('omnis-backup-restored', handleRefresh);
       window.removeEventListener('focus', handleRefresh);
     };
   }, [loadArchiveDocuments]);

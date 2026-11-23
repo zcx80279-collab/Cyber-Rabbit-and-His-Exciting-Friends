@@ -1,17 +1,11 @@
 import {StartupScreen} from './components/StartupScreen';
-import {clearRetiredBrowserStorage, withoutRetiredFeatures, isRetiredFolder} from './utils/retiredFeatures';
+import {clearRetiredBrowserStorage, isRetiredFolder} from './utils/retiredFeatures';
+import {sanitizeLegacyStorage} from './utils/storageSanitizer';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
-import {BACKUP_FILE_NAME, loadBackupDirectory} from './utils/backupDirectory';
-import {
-  hydrateDiaryStorage,
-  readDiaryCalendarSyncMetaSync,
-  syncDiaryCalendarFromDrive,
-  syncDiaryCalendarFromFile,
-} from './utils/diaryStorage';
-import {createBackupBlob, downloadBlob, exportImageAssets, restoreImageAssets, isAppStorageKey} from './utils/backup';
+import {hydrateDiaryStorage} from './utils/diaryStorage';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
-import {getStoredCharacters, saveStoredCharacters, hydrateCharacterStorage, persistCharacterRecords} from './utils/characterArchiveStorage';
+import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
 import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
 import { CyberFrameMark } from './components/CyberWindowFrame';
@@ -50,27 +44,11 @@ import {
 import { FolderWindowModal } from './components/FolderWindowModal';
 import { CyberTargetingCursor } from './components/CyberTargetingCursor';
 import {
-  DEFAULT_SIRIANA_PROFILE,
-  DEFAULT_SIRIANA_QUOTES,
-  DEFAULT_SIRIANA_SUBTABS,
-  sanitizeSirianaProfile,
-  sanitizeSirianaQuotes,
-  sanitizeSirianaSubTabs,
-} from './data/characterDefaults';
-import {
-  DEFAULT_UNCLASSIFIED_ITEMS,
-  sanitizeUnclassifiedItems,
-} from './components/FolderUnclassifiedScrapView';
-import {
   MUSIC_TRACKS,
   INITIAL_LORE_ENTRIES,
   LoreEntry,
 } from './data/loreData';
 import { saveAppState, loadAppState, ZoneImages, FolderType, BookmarkLink, MediaDashboardState } from './utils/idbStorage';
-import {
-  writeToFileHandle,
-  generateDatedBackupFileName,
-} from './utils/fileSync';
 import { useImageGallery } from './context/ImageGalleryContext';
 import { useWindowManager } from './context/WindowManagerContext';
 import { useDraggableWindow } from './hooks/useDraggableWindow';
@@ -87,30 +65,12 @@ import {
   getCurrentAppVersion,
   type UpdateCheckResult,
 } from './utils/appUpdater';
-import {
-  ensureRedirectProcessed,
-  getAccessToken,
-  runGoogleAuthDiagnostics,
-  subscribeGoogleAuthToken,
-} from './utils/googleIdentity';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(true);
-  const backupBusyRef = useRef(false);
-  const restoringRef = useRef(false);
   const appSaveCacheRef = useRef<Record<string, unknown>>({});
   const localWriteCacheRef = useRef<Record<string, unknown>>({});
   const legacyLoreDepsRef = useRef<unknown[]>([]);
-  const [backupBusy, setBackupBusy] = useState(false);
-  const [backupDirectoryHandle, setBackupDirectoryHandle] = useState<FileSystemDirectoryHandle | null>(null);
-
-  useEffect(() => {
-    loadBackupDirectory().then((handle) => {
-      if (handle) {
-        setBackupDirectoryHandle(handle);
-      }
-    }).catch(error => console.warn('Backup directory unavailable:', error));
-  }, []);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -195,73 +155,11 @@ export default function App() {
   const {
     windows,
     openWindows,
-    windowOrder,
     openWindow,
     closeWindow,
     bringToFront,
-    restoreWindowsState,
     isWindowFocused,
   } = useWindowManager();
-
-  const autoSyncedCalendarTokenRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-
-    if (
-      import.meta.env.DEV ||
-      (typeof window !== 'undefined' &&
-        window.localStorage?.getItem?.('cyber_rabbit_debug_auth') === 'true')
-    ) {
-      try {
-        runGoogleAuthDiagnostics();
-      } catch {
-        // Ignore diagnostic errors
-      }
-    }
-
-    const autoLoadDiaryCalendar = async (token: string | null) => {
-      if (!active || !token) return;
-      if (autoSyncedCalendarTokenRef.current === token) return;
-      const meta = readDiaryCalendarSyncMetaSync();
-      if (meta.autoSyncDrive === false) return;
-      autoSyncedCalendarTokenRef.current = token;
-      try {
-        await syncDiaryCalendarFromDrive(token);
-      } catch {
-        // Keep existing calendar entries intact on background auto-load failure.
-      }
-    };
-
-    const unsubscribeCalendarAuth = subscribeGoogleAuthToken((_user, token) => {
-      if (token) {
-        void autoLoadDiaryCalendar(token);
-      }
-    });
-
-    void ensureRedirectProcessed().then(async (outcome) => {
-      if (!active) return;
-      if (outcome.handled) {
-        setShowStartupVideo(false);
-        if (outcome.target === 'convenience') {
-          openWindow('convenience');
-          bringToFront('convenience');
-        } else if (outcome.target === 'settings') {
-          openWindow('settings');
-          bringToFront('settings');
-        }
-      }
-      const token = outcome.accessToken ?? (await getAccessToken());
-      if (token) {
-        void autoLoadDiaryCalendar(token);
-      }
-    });
-
-    return () => {
-      active = false;
-      unsubscribeCalendarAuth();
-    };
-  }, []);
 
   const [isStartMenuOpen, setIsStartMenuOpen] = useState<boolean>(false);
   const startMenuRef = useRef<HTMLDivElement | null>(null);
@@ -545,7 +443,6 @@ export default function App() {
 
   const {
     galleryImages,
-    replaceAllImages,
     loadFromDataTransfer,
   } = useImageGallery();
 
@@ -825,8 +722,8 @@ export default function App() {
       window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
     }},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
-    {id:'convenience', label:'편의성', description:'프로그램 바로가기 · 달력 · 파일 관리', icon:'convenience', onOpen:()=>openWindow('convenience')},
-    {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 백업 관리', icon:'settings', onOpen:()=>openWindow('settings')},
+    {id:'convenience', label:'편의성', description:'프로그램 바로가기 · 달력', icon:'convenience', onOpen:()=>openWindow('convenience')},
+    {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · AI 연결 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
 
   // 전역 드래그 앤 드롭 상태 (화면 어디든 폴더/이미지 드롭 시 공용 로더 인식)
@@ -932,7 +829,7 @@ export default function App() {
           'omnis_unclassified_scraps',
           JSON.stringify([...additions, ...scraps])
         );
-        window.dispatchEvent(new Event('omnis-backup-restored'));
+        window.dispatchEvent(new Event('omnis-scraps-changed'));
       } catch (err) {
         console.warn('Failed to route global other files:', err);
       }
@@ -1112,11 +1009,12 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
-    return localStorage.getItem('omnis_autosave') !== 'false';
-  });
   useEffect(() => {
-    try { clearRetiredBrowserStorage(); void saveAppState({}).catch(error => console.warn('사용 종료된 앱 자료 정리 실패:', error)); } catch (error) { console.warn('사용 종료된 자료 정리 실패:', error); }
+    try {
+      sanitizeLegacyStorage();
+      clearRetiredBrowserStorage();
+      void saveAppState({}).catch(error => console.warn('사용 종료된 앱 자료 정리 실패:', error));
+    } catch (error) { console.warn('사용 종료된 자료 정리 실패:', error); }
   }, []);
 
   const [backupToastNotice, setBackupToastNotice] = useState<string | null>(null);
@@ -1133,7 +1031,6 @@ export default function App() {
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const importInputRef = useRef<HTMLInputElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
   const triggerZoneUpload = (
@@ -1337,7 +1234,7 @@ export default function App() {
       await hydrateCharacterStorage();
       const savedState = await loadAppState();
       if (!isMounted) return;
-      await hydrateDiaryStorage(savedState?.diaryEntries, savedState?.diaryCalendarSyncMeta);
+      await hydrateDiaryStorage(savedState?.diaryEntries);
       if (!isMounted) return;
 
       if (savedState && typeof savedState === 'object' && Object.keys(savedState).length > 0) {
@@ -1413,7 +1310,7 @@ export default function App() {
 
   // Save changed fields; do not stringify every image/video when switching folders.
   useEffect(() => {
-    if (!isHydrated || restoringRef.current || !autoSaveEnabled) return;
+    if (!isHydrated) return;
     const snapshot = {
       loreEntries, loreImage: zoneImages.main || loreImage, zoneImages,
       bannerImage: zoneImages.banner || null, folders, bookmarks,
@@ -1447,7 +1344,7 @@ export default function App() {
         else localStorage.removeItem('omnis_banner_image');
       } catch (error) { console.warn('Banner cache unavailable:', error); }
     }
-  }, [isHydrated, loreEntries, loreImage, zoneImages, folders, bookmarks, mediaDashboardState, mediaSlides, tracks, currentFolderId, activeFolder, autoSaveEnabled]);
+  }, [isHydrated, loreEntries, loreImage, zoneImages, folders, bookmarks, mediaDashboardState, mediaSlides, tracks, currentFolderId, activeFolder]);
 
   const handleAddLore = (data: {
     title: string;
@@ -1473,396 +1370,6 @@ export default function App() {
     setLoreEntries((prev) => [newEntry, ...prev]);
   };
 
-  // Full State Data Payload Builder (빈 껍데기 방지 및 1:1 스키마 보장)
-  const buildFullStatePayload = () => {
-    const flush = {errors: [] as string[]};
-    window.dispatchEvent(new CustomEvent('omnis-before-backup', {detail: flush}));
-    if (flush.errors.length) throw new Error(flush.errors.join(' · '));
-    const parseSafe = (key: string, fallback: any) => {
-      try {
-        const raw = localStorage.getItem(key);
-        return raw ? JSON.parse(raw) : fallback;
-      } catch {
-        return fallback;
-      }
-    };
-
-    const safeFolders = sanitizeFolders(folders);
-    const safeBookmarks = sanitizeBookmarks(bookmarks);
-    const safeLoreEntries = sanitizeLoreEntries(loreEntries);
-    const safeSirianaProfile = sanitizeSirianaProfile(
-      parseSafe('omnis_siriana_profile', DEFAULT_SIRIANA_PROFILE)
-    );
-    const safeSirianaQuotes = sanitizeSirianaQuotes(
-      parseSafe('omnis_siriana_quotes', DEFAULT_SIRIANA_QUOTES)
-    );
-    const safeSirianaSubTabs = sanitizeSirianaSubTabs(
-      parseSafe('omnis_siriana_subtabs', DEFAULT_SIRIANA_SUBTABS)
-    );
-    const safeUnclassifiedScraps = sanitizeUnclassifiedItems(
-      parseSafe('omnis_unclassified_scraps', DEFAULT_UNCLASSIFIED_ITEMS)
-    );
-    const safeZoneImages = sanitizeZoneImages(zoneImages, loreImage);
-
-    const allLocalStorage: Record<string, any> = {};
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && isAppStorageKey(key) && !['omnis_lore_data','omnis_zone_images','omnis_banner_image','omnis_media_slides','omnis_custom_tracks','omnis_media_dashboard','omnis_characters_list_v2'].includes(key)) {
-          const rawVal = localStorage.getItem(key);
-          if (rawVal !== null) {
-            try {
-              allLocalStorage[key] = JSON.parse(rawVal);
-            } catch {
-              allLocalStorage[key] = rawVal;
-            }
-          }
-        }
-      }
-    } catch {}
-
-    return {
-      type: 'SIRIANA_LOREOS_FULL_BACKUP',
-      version: 4,
-      dashboardSlotTypesVersion: 1,
-      archiveWindowTypeVersion: 1, collectionWindowTypeVersion: 1,
-      characterRecords: getStoredCharacters(),
-      timestamp: new Date().toISOString(),
-      linkedFileName: backupDirectoryHandle?.name || null,
-      sirianaProfile: safeSirianaProfile,
-      sirianaQuotes: safeSirianaQuotes,
-      subTabArchives: safeSirianaSubTabs,
-      unclassifiedScraps: safeUnclassifiedScraps,
-      worldLoreSettings: {
-        loreEntries: safeLoreEntries,
-        folders: safeFolders,
-        bookmarks: safeBookmarks,
-      },
-      folders: safeFolders,
-      bookmarks: safeBookmarks,
-      loreEntries: safeLoreEntries,
-      loreImage: safeZoneImages.main || loreImage,
-      zoneImages: safeZoneImages,
-      bannerImage: safeZoneImages.banner || null,
-      galleryImages: Array.isArray(galleryImages) ? galleryImages : [],
-      windows,
-      windowOrder,
-      mediaDashboard: mediaDashboardState || {},
-      mediaSlides: mediaSlides || [],
-      tracks: tracks || [],
-      currentFolderId: currentFolderId || 'folder-1',
-      activeFolder: activeFolder || '세계관 설정집',
-      localStorage: allLocalStorage,
-    };
-  };
-
-  const runBackup = async () => {
-    if (backupBusyRef.current) return;
-    if (!isHydrated) { showBackupToast('기존 데이터를 불러오는 중이에요. 잠시 후 저장해 주세요.'); return; }
-    backupBusyRef.current = true;
-    setBackupBusy(true);
-    setSettingsNotice('저장 준비 중…');
-    try {
-      const payload = buildFullStatePayload();
-      await persistCharacterRecords(payload.characterRecords);
-      const imageAssets = await exportImageAssets();
-      const blob = createBackupBlob({...payload, imageAssets});
-      const filename = generateDatedBackupFileName();
-      downloadBlob(blob, filename);
-      await saveAppState(payload);
-      playCyberBlip(880, 0.08);
-      setSettingsNotice(`백업 파일 다운로드 완료: ${filename}`);
-      showBackupToast('백업 파일 다운로드 완료');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      setSettingsNotice(`저장 실패: ${message}`);
-      showBackupToast(`저장 실패: ${message}`);
-    } finally {
-      backupBusyRef.current = false;
-      setBackupBusy(false);
-    }
-  };
-  const handleDirectSave = () => runBackup();
-  const handleManualExport = () => runBackup();
-  const handleSyncCalendarFile = async (file: File) => {
-    try {
-      const res = await syncDiaryCalendarFromFile(file);
-      setSettingsNotice(res.message);
-      showBackupToast(res.message);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setSettingsNotice(`달력 연동 파일 불러오기 실패: ${msg}`);
-      showBackupToast(`불러오기 실패: ${msg}`);
-    }
-  };
-
-  const createGoogleDriveBackupBlob = async (): Promise<Blob> => {
-    const payload = buildFullStatePayload();
-    await persistCharacterRecords(payload.characterRecords);
-    const imageAssets = await exportImageAssets();
-    const blob = createBackupBlob({ ...payload, imageAssets });
-    await saveAppState(payload);
-    playCyberBlip(880, 0.08);
-    return blob;
-  };
-
-  const handleRestoreFromFile = async (handle: FileSystemFileHandle) => {
-    try {
-      const file = await handle.getFile();
-      const content = (await file.text()).trim();
-      const parsed = content ? JSON.parse(content) : {};
-      if (parsed && typeof parsed === 'object' && ['zoneImages', 'loreEntries', 'localStorage', 'worldLoreSettings'].some((k) => k in parsed)) {
-        await restoreBackupFile(file);
-        return;
-      }
-      if (parsed && Array.isArray(parsed.folders)) {
-        const validFolders = sanitizeFolders(parsed.folders);
-        setFolders(validFolders);
-        await saveAppState({ folders: validFolders });
-        setSettingsNotice('폴더 구조가 복원되었습니다.');
-        showBackupToast('폴더 구조 복원 완료');
-        return;
-      }
-      await restoreBackupFile(file);
-    } catch {
-      setSettingsNotice('복원 실패: 유효하지 않은 파일입니다.');
-    }
-  };
-
-  // [백업 파일 복원 (Import) -> 1:1 스키마 검증, 기본 Fallback 보장 및 화면 즉시 재렌더링]
-  const restoreBackupFile = async (file: Blob): Promise<boolean> => {
-        if (backupBusyRef.current) { showBackupToast('다른 저장 작업이 끝난 뒤 복원해 주세요.'); return false; }
-        backupBusyRef.current = true; restoringRef.current = true; setBackupBusy(true);
-        try {
-          const rawText = (await file.text()).trim();
-          let parsedJson: any = {};
-          if (rawText) {
-            parsedJson = JSON.parse(rawText);
-          }
-          const config =
-            parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)
-              ? withoutRetiredFeatures(parsedJson)
-              : {};
-
-          if (!rawText || !['folders','zoneImages','loreEntries','localStorage','worldLoreSettings'].some(key => key in config)) throw new Error('앱 백업 파일이 아니거나 내용이 비어 있어요.');
-          if (config.characterRecords !== undefined && (!Array.isArray(config.characterRecords) || config.characterRecords.some((v: any) => !v || typeof v !== 'object' || typeof v.id !== 'string' || typeof v.name !== 'string'))) throw new Error('백업 인물 목록 형식이 올바르지 않아요.');
-          await restoreImageAssets(config.imageAssets);
-          const localRestoreErrors: string[] = [];
-          if (config.localStorage && typeof config.localStorage === 'object' && !Array.isArray(config.localStorage)) {
-            for (const [key, value] of Object.entries(config.localStorage)) {
-              if (!isAppStorageKey(key)) continue;
-              try { localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); }
-              catch { localRestoreErrors.push(key); }
-            }
-          }
-          if (Array.isArray(config.characterRecords)) { saveStoredCharacters(config.characterRecords); await persistCharacterRecords(config.characterRecords); }
-          else if (Array.isArray(config.localStorage?.omnis_characters_list_v2)) saveStoredCharacters(config.localStorage.omnis_characters_list_v2);
-
-          // 1) 캐릭터 프로필 / 대사 / 서브탭 아카이브 / 미분류 스크랩 1:1 검증 및 Fallback
-          const rawProfile =
-            config.sirianaProfile ?? config.localStorage?.omnis_siriana_profile ?? null;
-          const nextSirianaProfile = sanitizeSirianaProfile(rawProfile);
-
-          const rawQuotes =
-            config.sirianaQuotes ?? config.localStorage?.omnis_siriana_quotes ?? null;
-          const nextSirianaQuotes = sanitizeSirianaQuotes(rawQuotes);
-
-          const rawSubTabs =
-            config.subTabArchives ?? config.localStorage?.omnis_siriana_subtabs ?? null;
-          const nextSirianaSubTabs = sanitizeSirianaSubTabs(rawSubTabs);
-
-          const rawScraps =
-            config.unclassifiedScraps ?? config.localStorage?.omnis_unclassified_scraps ?? null;
-          const nextUnclassifiedScraps = sanitizeUnclassifiedItems(rawScraps);
-
-          // 2) 폴더 6종 목록, 북마크 링크, 세계관 설정 아카이브 1:1 검증 및 Fallback
-          const rawFolders =
-            config.folders ??
-            config.worldLoreSettings?.folders ??
-            config.localStorage?.omnis_lore_data?.folders ??
-            null;
-          const dockFolders = sanitizeFolders(rawFolders);
-          const archiveFolders = config.archiveWindowTypeVersion === 1 ? dockFolders : migrateLegacyArchiveWindow(dockFolders);
-          const nextFolders = config.collectionWindowTypeVersion === 1 ? archiveFolders : migrateCollectionWindow(archiveFolders);
-          setFolders(nextFolders);
-
-          const rawBookmarks =
-            config.bookmarks ??
-            config.worldLoreSettings?.bookmarks ??
-            config.localStorage?.omnis_lore_data?.bookmarks ??
-            null;
-          const nextBookmarks = sanitizeBookmarks(rawBookmarks);
-          setBookmarks(nextBookmarks);
-
-          const rawLoreEntries =
-            config.loreEntries ??
-            config.worldLoreSettings?.loreEntries ??
-            config.localStorage?.omnis_lore_data?.loreEntries ??
-            null;
-          const nextLoreEntries = sanitizeLoreEntries(rawLoreEntries);
-          setLoreEntries(nextLoreEntries);
-
-          // 3) 활성 폴더 ID 및 이름 정합성 검증
-          const requestedFolderId =
-            typeof config.currentFolderId === 'string' &&
-            nextFolders.some((f) => f.id === config.currentFolderId)
-              ? config.currentFolderId
-              : nextFolders[0]?.id || 'folder-1';
-          const matchedFolder =
-            nextFolders.find((f) => f.id === requestedFolderId) || nextFolders[0];
-          const nextActiveFolder = matchedFolder ? matchedFolder.name : '세계관 설정집';
-          setCurrentFolderId(requestedFolderId);
-          setActiveFolder(nextActiveFolder);
-
-          // 4) 사진 데이터 (갤러리 이미지 및 5-Zone 이미지) 복원
-          const nextGalleryImages = Array.isArray(config.galleryImages)
-            ? config.galleryImages.filter(
-                (img: any) =>
-                  img &&
-                  typeof img === 'object' &&
-                  typeof img.id === 'string' &&
-                  typeof img.url === 'string'
-              )
-            : galleryImages;
-          if (Array.isArray(config.galleryImages)) {
-            replaceAllImages(nextGalleryImages);
-          }
-
-          const rawBanner =
-            config.bannerImage ??
-            config.zoneImages?.banner ??
-            config.localStorage?.omnis_zone_images?.banner ??
-            config.localStorage?.omnis_banner_image ??
-            null;
-
-          const newZoneImages = sanitizeZoneImages(
-            config.zoneImages,
-            typeof config.loreImage === 'string' ? config.loreImage : zoneImages.main || loreImage
-          );
-          if (rawBanner && typeof rawBanner === 'string') {
-            newZoneImages.banner = rawBanner;
-          }
-          setZoneImages(newZoneImages);
-          setLoreImage(newZoneImages.main);
-
-          // 5) 미디어 대시보드 상태 복원
-          const nextMediaDashboard =
-            config.mediaDashboard &&
-            typeof config.mediaDashboard === 'object' &&
-            !Array.isArray(config.mediaDashboard)
-              ? config.mediaDashboard
-              : mediaDashboardState;
-          setMediaDashboardState(sanitizeDashboard(nextMediaDashboard));
-
-          // 5.5) 슬라이드 이미지 및 오디오 트랙 복원
-          const nextMediaSlides = Array.isArray(config.mediaSlides)
-            ? config.mediaSlides
-            : Array.isArray(config.localStorage?.omnis_media_slides)
-            ? config.localStorage.omnis_media_slides
-            : mediaSlides;
-          setMediaSlides(sanitizeSlides(nextMediaSlides));
-
-          const nextTracks = Array.isArray(config.tracks)
-            ? config.tracks
-            : Array.isArray(config.localStorage?.omnis_custom_tracks)
-            ? config.localStorage.omnis_custom_tracks
-            : tracks;
-          setTracks(sanitizeTracks(nextTracks));
-
-          // 6) 멀티 윈도우 상태 복원 (main_os는 항상 화면에 정상 표시되도록 보장)
-          restoreWindowsState(config.windows, config.windowOrder);
-          openWindow('main_os');
-
-          // 7) localStorage 안전 기록 (검증된 데이터로 덮어쓰기)
-          try {
-            if (
-              config.localStorage &&
-              typeof config.localStorage === 'object' &&
-              !Array.isArray(config.localStorage)
-            ) {
-              const allowedActiveTabs = ['LORE', 'PHOTO', 'LINK', 'UNCLASSIFIED', 'SYSTEM'];
-              if (
-                typeof config.localStorage.active_window_tab === 'string' &&
-                allowedActiveTabs.includes(config.localStorage.active_window_tab)
-              ) {
-                localStorage.setItem('active_window_tab', config.localStorage.active_window_tab);
-              } else {
-                localStorage.setItem('active_window_tab', 'LORE');
-              }
-            }
-            localStorage.setItem('omnis_siriana_profile', JSON.stringify(nextSirianaProfile));
-            localStorage.setItem('omnis_siriana_quotes', JSON.stringify(nextSirianaQuotes));
-            localStorage.setItem('omnis_siriana_subtabs', JSON.stringify(nextSirianaSubTabs));
-            localStorage.setItem(
-              'omnis_unclassified_scraps',
-              JSON.stringify(nextUnclassifiedScraps)
-            );
-            localStorage.setItem(
-              'omnis_lore_data',
-              JSON.stringify({
-                loreEntries: nextLoreEntries,
-                folders: nextFolders,
-                bookmarks: nextBookmarks,
-                mediaDashboard: nextMediaDashboard,
-                currentFolderId: requestedFolderId,
-                activeFolder: nextActiveFolder,
-              })
-            );
-            localStorage.setItem('omnis_zone_images', JSON.stringify(newZoneImages));
-            if (newZoneImages.banner) {
-              localStorage.setItem('omnis_banner_image', newZoneImages.banner);
-            } else {
-              localStorage.removeItem('omnis_banner_image');
-            }
-            localStorage.setItem('omnis_media_slides', JSON.stringify(nextMediaSlides));
-            localStorage.setItem('omnis_custom_tracks', JSON.stringify(nextTracks));
-            localStorage.setItem('omnis_media_dashboard', JSON.stringify(nextMediaDashboard));
-          } catch { localRestoreErrors.push('기본 설정'); }
-
-          // 8) IndexedDB 즉시 영구 동기화
-          await saveAppState({
-            dashboardSlotTypesVersion: 1,
-            archiveWindowTypeVersion: 1, collectionWindowTypeVersion: 1,
-            loreEntries: nextLoreEntries,
-            loreImage: newZoneImages.main,
-            zoneImages: newZoneImages,
-            bannerImage: newZoneImages.banner || null,
-            folders: nextFolders,
-            bookmarks: nextBookmarks,
-            galleryImages: nextGalleryImages,
-            windows: config.windows || windows,
-            windowOrder: config.windowOrder || windowOrder,
-            mediaDashboard: nextMediaDashboard,
-            mediaSlides: nextMediaSlides,
-            tracks: nextTracks,
-            currentFolderId: requestedFolderId,
-            activeFolder: nextActiveFolder,
-          });
-
-          appSaveCacheRef.current = {}; localWriteCacheRef.current = {}; legacyLoreDepsRef.current = [];
-
-          // 9) 열려 있는 자캐 설정집(LORE_ARCHIVE) 및 미분류 스크랩 컴포넌트 즉시 재렌더링 이벤트 발송
-          window.dispatchEvent(new Event('omnis-backup-restored'));
-
-          playCyberBlip(820, 0.12);
-          setSettingsNotice(localRestoreErrors.length ? `일부 보조 데이터 복원 실패 (${localRestoreErrors.length}개). 원본 백업을 보관해 주세요.` : '백업 데이터 검증 및 복원 완료');
-          showBackupToast(localRestoreErrors.length ? '일부 데이터가 복원되지 않았어요. 설정 알림을 확인해 주세요.' : '백업 데이터 복원 및 화면 재렌더링 완료');
-          return localRestoreErrors.length === 0;
-        } catch (err) {
-          console.error('Failed to parse or restore backup JSON:', err);
-          setSettingsNotice(`백업 복원 실패: ${err instanceof Error ? err.message : String(err)}. 원본 백업을 보관해 주세요.`);
-          showBackupToast('백업을 완전히 복원하지 못했어요.');
-          return false;
-        } finally {
-          backupBusyRef.current = false; restoringRef.current = false; setBackupBusy(false);
-        }
-  };
-  const handleImportConfig = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (file) void restoreBackupFile(file);
-  };
-
   const getMainImage = () => {
     if (zoneImages.main && zoneImages.main.trim() !== '') return zoneImages.main.trim();
     if (loreImage && loreImage.trim() !== '') return loreImage.trim();
@@ -1870,32 +1377,14 @@ export default function App() {
   };
   const mainDisplayImage = getMainImage();
 
-  // 전역 키보드 단축키 시스템 (Global Keyboard Shortcut: Ctrl+S / Cmd+S 즉시 저장만 유지)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsStartMenuOpen(false);
-      const isCtrlOrCmd = e.ctrlKey || e.metaKey;
-      if (!isCtrlOrCmd) return;
-
-      if (e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        e.stopPropagation();
-        handleDirectSave();
-      }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [
-    folders.length,
-    backupDirectoryHandle,
-    loreEntries,
-    zoneImages,
-    bookmarks,
-    mediaDashboardState,
-    mediaSlides,
-    tracks,
-  ]);
+  }, []);
 
   // --- RENDER ---
   return (
@@ -1925,15 +1414,6 @@ export default function App() {
         ref={fileInputRef}
         onChange={handleImageUpload}
         accept="image/*,video/*"
-        className="hidden"
-      />
-
-      {/* Global hidden JSON file input for [📂 RESTORE_DATA] */}
-      <input
-        type="file"
-        ref={importInputRef}
-        onChange={handleImportConfig}
-        accept=".json"
         className="hidden"
       />
 
@@ -2500,17 +1980,6 @@ export default function App() {
           titleBarProps={settingsTitleBarProps}
           windowStyle={settingsWindowStyle}
           resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
-          autoSaveEnabled={autoSaveEnabled}
-          setAutoSaveEnabled={setAutoSaveEnabled}
-          onRestore={handleRestoreFromFile}
-          createBackupBlob={createGoogleDriveBackupBlob}
-          onRestoreBlob={restoreBackupFile}
-          backupBusy={backupBusy}
-          backupDirectoryHandle={backupDirectoryHandle}
-          onSyncCalendarFile={handleSyncCalendarFile}
-          handleDirectSave={handleDirectSave}
-          handleManualExport={handleManualExport}
-          importInputRef={importInputRef}
           mainDisplayImage={mainDisplayImage}
           zoneImages={zoneImages}
           triggerZoneUpload={triggerZoneUpload}
@@ -2529,8 +1998,6 @@ export default function App() {
         {windows.convenience?.isOpen && (
           <ConvenienceWindow
             onOpenShortcut={openConvenienceShortcut}
-            createBackupBlob={createGoogleDriveBackupBlob}
-            onRestoreBlob={restoreBackupFile}
           />
         )}
         {windows.creative_ai?.isOpen && <CreativeAiWindow />}
@@ -2623,11 +2090,6 @@ export default function App() {
                 slideInterval={slideInterval}
                 onSelectSlideInterval={(sec: number) => setSlideInterval(sec)}
                 mediaSlides={mediaSlides}
-                onPickSaveFile={() => {}}
-                onDirectSave={handleDirectSave}
-                onExportBackup={handleManualExport}
-                onTriggerRestoreBackup={() => importInputRef.current?.click()}
-                linkedFileName={backupDirectoryHandle?.name || null}
               />
             );
           })}
