@@ -73,6 +73,7 @@ interface CyberRabbitDesktopLocalBackupBridge {
     canceled?: boolean;
     fileName?: string;
     filePath?: string;
+    byteLength?: number;
     content?: string;
     error?: string;
   }>;

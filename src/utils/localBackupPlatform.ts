@@ -249,7 +249,22 @@ function createElectronDriver(): LocalBackupPlatformDriver {
     writeAutoSave: (payload) => bridge.writeAutoSave(payload),
     clearAutoSaveTarget: () => bridge.clearAutoSaveTarget(),
     manualBackupSave: (payload) => bridge.manualBackupSave(payload),
-    openRestoreFile: () => bridge.openRestoreFile(),
+    openRestoreFile: async (onProgress) => {
+      onProgress?.({
+        stage: 'picking',
+        percent: 8,
+        detail: 'PC에서 JSON 백업 파일을 선택해 주세요…',
+      });
+      const result = await bridge.openRestoreFile();
+      if (result?.ok && !result.canceled) {
+        onProgress?.({
+          stage: 'reading',
+          percent: 38,
+          detail: '선택한 백업 파일 데이터를 읽어왔어요.',
+        });
+      }
+      return result;
+    },
   };
 }
 

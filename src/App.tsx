@@ -6,7 +6,7 @@ import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {hydrateDiaryStorage} from './utils/diaryStorage';
 import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
-import {DesktopIcon} from './components/DesktopTools';
+import {DesktopIcon, DesktopIconLayer} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
 import { CyberFrameMark } from './components/CyberWindowFrame';
 import { OSIcon, getFolderIconKind } from './components/OSIconV4';
@@ -1497,14 +1497,14 @@ export default function App() {
           }`} />
         </div>
 
-        <div className="desktop-icon-layer absolute inset-0 z-10 pointer-events-none [&>button]:pointer-events-auto">
+        <DesktopIconLayer className="desktop-icon-layer absolute inset-0 z-10 pointer-events-none [&>button]:pointer-events-auto">
           <DesktopIcon id="desktop-icon-main-os" title="사이버토끼OS" defaultPosition={{x:18,y:18}} onOpen={()=>openWindow('main_os')}>
             <span className="desktop-icon-frame"><OSIcon kind="main"/></span>
           </DesktopIcon>
           <DesktopIcon id="desktop-icon-settings" title="환경설정" defaultPosition={{x:112,y:18}} onOpen={()=>openWindow('settings')}>
             <span className="desktop-icon-frame"><OSIcon kind="settings"/></span>
           </DesktopIcon>
-        </div>
+        </DesktopIconLayer>
 
         <div
           ref={mainOsWindowRef}
