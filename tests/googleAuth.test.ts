@@ -9,10 +9,19 @@ import {
   createAndroidGoogleAuthDriver,
   createElectronGoogleAuthDriver,
   createWebFirebaseDriver,
+  deriveReversedGoogleClientRedirectUri,
   detectGoogleAuthDriver,
   GOOGLE_DRIVE_SCOPES,
+  isValidGoogleOAuthClientId,
+  logGoogleAuthDiagnostic,
+  normalizeGoogleOAuthClientId,
+  setCachedWebAccessToken,
+  validateMobileFirebaseAuthConfig,
+  validateMobileRedirectUri,
+  validateWebGoogleOAuthPreflight,
 } from '../src/utils/googleAuthPlatform.ts';
-import { GoogleAuthManager } from '../src/utils/googleAuthManager.ts';
+import { GoogleAuthManager, type GoogleAuthState } from '../src/utils/googleAuthManager.ts';
+import { GoogleDriveBackupManager } from '../src/utils/googleDriveBackupManager.ts';
 import {
   createGoogleAuthTokenVault,
   type EncryptedVaultKeyRecord,
@@ -22,6 +31,7 @@ import {
 import { shouldExcludeLocalStorageKey } from '../src/utils/localBackupSchema.ts';
 import {
   generateAndroidGoogleAuthResourcesXml,
+  normalizeAndroidWebClientId,
   patchAndroidBuildGradle,
   patchMainActivityJava,
 } from '../scripts/configure-android-manifest.mjs';
@@ -1246,7 +1256,475 @@ test('Android GoogleAuthPlugin prevents double AuthorizationClient launch, inspe
   assert.ok(javaSrc.includes('isExplicitUserCredentialCancellation(e)'));
   assert.ok(javaSrc.includes('lower.contains("reauth")'));
   assert.ok(javaSrc.includes('STATUS_SIGN_IN_FAILED = 12500'));
+
+  // 5. Turn 3 hardening: openid scope, .apps.googleusercontent.com client ID validation,
+  // and minimum elapsed-time guard against immediate Play Services aborts.
+  assert.ok(javaSrc.includes('SCOPE_OPENID = "openid"'));
+  assert.ok(javaSrc.includes('endsWith(".apps.googleusercontent.com")'));
+  assert.ok(javaSrc.includes('MIN_CREDENTIAL_USER_CANCEL_MS = 700L'));
+  assert.ok(javaSrc.includes('credentialManagerLaunchedAtMs'));
 });
+
+test('Firebase applet config oAuthClientId, scopes, and redirect URI pass web & Android compatibility preflight', () => {
+  const rawConfig = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8')
+  );
+
+  // 1. Real firebase-applet-config.json passes preflight cleanly
+  const preflight = validateWebGoogleOAuthPreflight({
+    config: rawConfig,
+    origin: 'https://cyber-rabbit-os.web.app',
+  });
+  assert.equal(preflight.valid, true, `Unexpected preflight issues: ${preflight.issues.join('; ')}`);
+  assert.equal(preflight.oAuthClientId, rawConfig.oAuthClientId);
+  assert.equal(preflight.redirectUri, `https://${rawConfig.authDomain}/__/auth/handler`);
+  assert.ok(preflight.scopes.includes('openid'));
+  assert.ok(preflight.scopes.includes('https://www.googleapis.com/auth/drive.file'));
+  assert.ok(preflight.scopes.includes('https://www.googleapis.com/auth/userinfo.email'));
+  assert.ok(preflight.scopes.includes('https://www.googleapis.com/auth/userinfo.profile'));
+  assert.equal(isValidGoogleOAuthClientId(rawConfig.oAuthClientId), true);
+  assert.equal(normalizeAndroidWebClientId(rawConfig.oAuthClientId), rawConfig.oAuthClientId);
+
+  // 2. Quoted or malformed client IDs are normalized / rejected safely
+  assert.equal(
+    normalizeGoogleOAuthClientId(`"${rawConfig.oAuthClientId}"`),
+    rawConfig.oAuthClientId
+  );
+  assert.equal(normalizeAndroidWebClientId(`'${rawConfig.oAuthClientId}'`), rawConfig.oAuthClientId);
+  assert.equal(normalizeAndroidWebClientId('MY_CLIENT_ID.apps.googleusercontent.com'), '');
+  assert.equal(normalizeAndroidWebClientId('not-a-valid-client-id'), '');
+
+  // 3. Mismatched project number, missing scopes, or invalid authDomain are caught before popup launch
+  const mismatch = validateWebGoogleOAuthPreflight({
+    config: {
+      ...rawConfig,
+      messagingSenderId: '999999999999',
+    },
+    origin: 'https://cyber-rabbit-os.web.app',
+  });
+  assert.equal(mismatch.valid, false);
+  assert.ok(mismatch.issues.some((i) => i.includes('messagingSenderId')));
+
+  const missingScopes = validateWebGoogleOAuthPreflight({
+    config: rawConfig,
+    scopes: ['https://www.googleapis.com/auth/drive.file'],
+    origin: 'https://cyber-rabbit-os.web.app',
+  });
+  assert.equal(missingScopes.valid, false);
+  assert.ok(missingScopes.issues.some((i) => i.includes('openid')));
+
+  const badOrigin = validateWebGoogleOAuthPreflight({
+    config: rawConfig,
+    origin: 'file://',
+  });
+  assert.equal(badOrigin.valid, false);
+
+  // 4. Default GoogleAuthProvider sets all required scopes and custom params (including login_hint)
+  const provider = buildDefaultGoogleProvider('consent', { loginHint: 'rabbit@example.com' }) as any;
+  const customParams = provider.getCustomParameters?.() || provider.customParameters || {};
+  assert.equal(customParams.prompt, 'consent select_account');
+  assert.equal(customParams.include_granted_scopes, 'true');
+  assert.equal(customParams.login_hint, 'rabbit@example.com');
+  assert.equal(GOOGLE_DRIVE_SCOPES.includes('openid'), true);
+});
+
+test('Web Firebase driver blocks invalid preflight, handles mobile premature popup close without false cancel, and recovers redirect results', async () => {
+  let popupInvoked = false;
+  const mockAuth: any = {
+    currentUser: null,
+    authStateReady: async () => {},
+  };
+
+  // 1. Preflight failure aborts before invoking signInWithPopup
+  const invalidDriver = createWebFirebaseDriver({
+    getAuthInstance: () => mockAuth,
+    preflightValidator: () => ({
+      valid: false,
+      issues: ['firebase-applet-config.json의 oAuthClientId 형식이 유효하지 않아요.'],
+      oAuthClientId: '',
+      authDomain: '',
+      redirectUri: '',
+      scopes: [],
+    }),
+    signInWithPopupFn: async () => {
+      popupInvoked = true;
+      throw new Error('Should not run');
+    },
+  });
+
+  const invalidRes = await invalidDriver.signIn();
+  assert.equal(popupInvoked, false);
+  assert.equal(invalidRes.ok, false);
+  assert.equal(invalidRes.canceled, false);
+  assert.equal(invalidRes.status, 'not-configured');
+  assert.match(invalidRes.lastError || '', /oAuthClientId/);
+
+  // 2. Mobile browser immediate popup-closed-by-user (< 1200ms) is NOT reported as user cancel
+  const mobileDriver = createWebFirebaseDriver({
+    getAuthInstance: () => mockAuth,
+    isMobileRuntime: () => true,
+    signInWithPopupFn: async () => {
+      const err: any = new Error('Popup closed');
+      err.code = 'auth/popup-closed-by-user';
+      throw err;
+    },
+  });
+
+  const mobileRes = await mobileDriver.signIn();
+  assert.equal(mobileRes.ok, false);
+  assert.equal(mobileRes.canceled, false);
+  assert.equal(mobileRes.errorCode, 'AUTH_FAILED');
+  assert.equal(mobileRes.status, 'error');
+  assert.match(mobileRes.lastError || '', /모바일 브라우저에서 Google 로그인 팝업이 자동으로 차단/);
+
+  // 3. getStatus() recovers pending getRedirectResult credential cleanly
+  let memToken: string | null = null;
+  const redirectUser = {
+    email: 'mobile-rabbit@gmail.com',
+    displayName: 'Mobile Rabbit',
+    photoURL: 'https://example.com/mobile.png',
+  };
+  const redirectDriver = createWebFirebaseDriver({
+    getAuthInstance: () => ({
+      currentUser: redirectUser,
+      authStateReady: async () => {},
+    } as any),
+    getRedirectResultFn: async () => ({ user: redirectUser } as any),
+    extractAccessToken: () => 'redirect-access-token',
+    tokenStore: {
+      get: () => memToken,
+      set: (t) => {
+        memToken = t;
+      },
+    },
+    fetchFn: async (input: any) => {
+      const url = String(input);
+      if (url.includes('/drive/v3/about')) {
+        return new Response(
+          JSON.stringify({
+            user: {
+              emailAddress: 'mobile-rabbit@gmail.com',
+              displayName: 'Mobile Rabbit',
+            },
+            storageQuota: { limit: '1000', usage: '100' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ files: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  const statusAfterRedirect = await redirectDriver.getStatus();
+  assert.equal(statusAfterRedirect.status, 'connected');
+  assert.equal(statusAfterRedirect.account?.email, 'mobile-rabbit@gmail.com');
+  assert.equal(statusAfterRedirect.driveAccess?.verified, true);
+  assert.equal(memToken, 'redirect-access-token');
+});
+
+test('Google login cancellation logs Firebase errorCode and errorMessage to console without leaking tokens', async () => {
+  const capturedLogs: Array<{ heading: string; payload: any }> = [];
+  const origConsoleError = console.error;
+  console.error = (...args: any[]) => {
+    capturedLogs.push({ heading: String(args[0] || ''), payload: args[1] });
+  };
+
+  try {
+    const mockAuth: any = {
+      currentUser: null,
+      authStateReady: async () => {},
+    };
+
+    // 1. Web Firebase cancellation logs raw Firebase errorCode & errorMessage
+    const webDriver = createWebFirebaseDriver({
+      getAuthInstance: () => mockAuth,
+      isMobileRuntime: () => false,
+      signInWithPopupFn: async () => {
+        const err: any = new Error('Firebase: The popup has been closed by the user before finalizing the operation. (auth/popup-closed-by-user).');
+        err.code = 'auth/popup-closed-by-user';
+        throw err;
+      },
+    });
+
+    const manager = new GoogleAuthManager({ driver: webDriver });
+    const ok = await manager.signIn();
+    assert.equal(ok, false);
+    assert.equal(manager.getState().lastErrorCode, 'CANCELED');
+
+    const webLog = capturedLogs.find((entry) => entry.payload?.stage === 'web-signin-popup');
+    assert.ok(webLog, 'Expected web-signin-popup diagnostic console.error');
+    assert.match(webLog.heading, /로그인이 취소되었습니다/);
+    assert.match(webLog.heading, /errorCode=auth\/popup-closed-by-user/);
+    assert.equal(webLog.payload.errorCode, 'auth/popup-closed-by-user');
+    assert.match(webLog.payload.errorMessage, /popup has been closed by the user/);
+    assert.equal(webLog.payload.canceled, true);
+
+    const managerLog = capturedLogs.find((entry) => entry.payload?.stage === 'manager-signin');
+    assert.ok(managerLog, 'Expected manager-signin diagnostic console.error');
+    assert.equal(managerLog.payload.errorCode, 'auth/popup-closed-by-user');
+    assert.match(managerLog.payload.errorMessage, /popup has been closed by the user/);
+
+    // 2. Diagnostic helper strips sensitive keys like accessToken / clientSecret
+    logGoogleAuthDiagnostic({
+      platform: 'web-firebase',
+      stage: 'security-check',
+      canceled: true,
+      errorCode: 'auth/cancelled-popup-request',
+      errorMessage: 'Duplicate popup request',
+      extra: {
+        accessToken: 'ya29.secret-should-never-log',
+        clientSecret: 'GOCSPX-secret',
+        safeHint: 'kept',
+      },
+    });
+    const secLog = capturedLogs.find((entry) => entry.payload?.stage === 'security-check');
+    assert.ok(secLog);
+    assert.equal('accessToken' in secLog.payload, false);
+    assert.equal('clientSecret' in secLog.payload, false);
+    assert.equal(secLog.payload.safeHint, 'kept');
+  } finally {
+    console.error = origConsoleError;
+  }
+});
+
+test('validateMobileFirebaseAuthConfig verifies explicit email/profile scopes and mobile Redirect URI handling', () => {
+  const rawConfig = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8')
+  );
+  const capConfig = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'capacitor.config.json'), 'utf8')
+  );
+
+  // 1. Default GOOGLE_DRIVE_SCOPES explicitly contains 'email' and 'profile'
+  assert.equal(GOOGLE_DRIVE_SCOPES.includes('email'), true);
+  assert.equal(GOOGLE_DRIVE_SCOPES.includes('profile'), true);
+  assert.equal(GOOGLE_DRIVE_SCOPES.includes('openid'), true);
+
+  // 2. Real project config passes validation on native Android and mobile web
+  const nativeResult = validateMobileFirebaseAuthConfig({
+    config: rawConfig,
+    appId: capConfig.appId,
+    androidScheme: capConfig.server.androidScheme,
+    isNativeAndroid: true,
+    runtimeOrigin: 'https://localhost',
+  });
+  assert.equal(nativeResult.valid, true, `Unexpected native issues: ${nativeResult.issues.join('; ')}`);
+  assert.equal(nativeResult.scopes.hasEmail, true);
+  assert.equal(nativeResult.scopes.hasProfile, true);
+  assert.equal(nativeResult.scopes.hasOpenId, true);
+  assert.equal(nativeResult.scopes.hasDriveFile, true);
+  assert.equal(nativeResult.redirectUri.usesHttpsCapacitorScheme, true);
+  assert.equal(nativeResult.redirectUri.isValidMobileRedirectUri, true);
+  assert.equal(nativeResult.redirectUri.matchedKind, 'reversed-client-scheme');
+  assert.equal(
+    nativeResult.redirectUri.expectedReversedClientSchemeUri,
+    deriveReversedGoogleClientRedirectUri(rawConfig.oAuthClientId)
+  );
+  assert.equal(
+    nativeResult.redirectUri.firebaseHandlerUri,
+    `https://${rawConfig.authDomain}/__/auth/handler`
+  );
+
+  const mobileWebResult = validateMobileFirebaseAuthConfig({
+    config: rawConfig,
+    appId: capConfig.appId,
+    androidScheme: capConfig.server.androidScheme,
+    isNativeAndroid: false,
+    isMobileBrowser: true,
+    runtimeOrigin: 'https://cyber-rabbit-os.web.app',
+  });
+  assert.equal(mobileWebResult.valid, true, `Unexpected web issues: ${mobileWebResult.issues.join('; ')}`);
+  assert.equal(mobileWebResult.redirectUri.matchedKind, 'firebase-https-handler');
+
+  // 3. validateMobileRedirectUri accepts valid schemes and rejects insecure or mismatched URIs
+  const ctx = {
+    authDomain: rawConfig.authDomain,
+    oAuthClientId: rawConfig.oAuthClientId,
+    appId: capConfig.appId,
+  };
+  assert.equal(
+    validateMobileRedirectUri(`https://${rawConfig.authDomain}/__/auth/handler`, ctx).valid,
+    true
+  );
+  assert.equal(
+    validateMobileRedirectUri(deriveReversedGoogleClientRedirectUri(rawConfig.oAuthClientId), ctx).valid,
+    true
+  );
+  assert.equal(
+    validateMobileRedirectUri('com.cyberrabbit.os:/oauth2redirect', ctx).kind,
+    'app-id-scheme'
+  );
+  assert.equal(
+    validateMobileRedirectUri('http://gen-lang-client-0476966009.firebaseapp.com/__/auth/handler', ctx).valid,
+    false
+  );
+  assert.equal(validateMobileRedirectUri('javascript:alert(1)', ctx).valid, false);
+  assert.equal(validateMobileRedirectUri('https://evil.example.com/__/auth/handler', ctx).valid, false);
+
+  // 4. Detects missing 'email' / 'profile' scopes, non-https androidScheme, and invalid redirect URI
+  const invalidScopes = validateMobileFirebaseAuthConfig({
+    config: rawConfig,
+    scopes: ['openid', 'https://www.googleapis.com/auth/drive.file'],
+    androidScheme: 'http',
+    mobileRedirectUri: 'file:///index.html',
+    isNativeAndroid: true,
+  });
+  assert.equal(invalidScopes.valid, false);
+  assert.equal(invalidScopes.scopes.hasEmail, false);
+  assert.equal(invalidScopes.scopes.hasProfile, false);
+  assert.ok(invalidScopes.scopes.missingRequired.includes('email'));
+  assert.ok(invalidScopes.scopes.missingRequired.includes('profile'));
+  assert.equal(invalidScopes.redirectUri.usesHttpsCapacitorScheme, false);
+  assert.equal(invalidScopes.redirectUri.isValidMobileRedirectUri, false);
+});
+
+test('Web Firebase driver and GoogleAuthManager emit real-time updates across onIdTokenChanged, token cache, visibility/focus, and Drive backup manager', async () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+
+  const windowListeners = new Map<string, Set<() => void>>();
+  const docListeners = new Map<string, Set<() => void>>();
+  let visibilityState: 'visible' | 'hidden' = 'visible';
+
+  (globalThis as any).window = {
+    addEventListener: (ev: string, fn: () => void) => {
+      if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+      windowListeners.get(ev)!.add(fn);
+    },
+    removeEventListener: (ev: string, fn: () => void) => {
+      windowListeners.get(ev)?.delete(fn);
+    },
+  };
+  (globalThis as any).document = {
+    get visibilityState() {
+      return visibilityState;
+    },
+    addEventListener: (ev: string, fn: () => void) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, new Set());
+      docListeners.get(ev)!.add(fn);
+    },
+    removeEventListener: (ev: string, fn: () => void) => {
+      docListeners.get(ev)?.delete(fn);
+    },
+  };
+
+  try {
+    setCachedWebAccessToken(null);
+    let currentUser: any = null;
+    const idTokenCallbacks = new Set<(user: any) => void>();
+
+    const mockAuth: any = {
+      get currentUser() {
+        return currentUser;
+      },
+      authStateReady: async () => {},
+    };
+
+    const driver = createWebFirebaseDriver({
+      getAuthInstance: () => mockAuth,
+      onIdTokenChangedFn: (_auth: any, cb: (user: any) => void) => {
+        idTokenCallbacks.add(cb);
+        cb(currentUser);
+        return () => {
+          idTokenCallbacks.delete(cb);
+        };
+      },
+    });
+
+    const manager = new GoogleAuthManager({ driver });
+    const observedStates: GoogleAuthState[] = [];
+    const unsubManager = manager.subscribe((st) => observedStates.push(st));
+
+    const driveBackupManager = new GoogleDriveBackupManager({
+      installGlobalObservers: true,
+      deps: {
+        initDriveAuth: () => () => {},
+        subscribeDriveAuth: () => () => {},
+        getSilentAccessToken: async () => null,
+        getAccountInfo: () => null,
+        subscribeAccountManager: (listener) => manager.subscribe(listener),
+      },
+    });
+    driveBackupManager.initialize();
+
+    const triggerIdTokenChange = (user: any) => {
+      currentUser = user;
+      for (const cb of idTokenCallbacks) cb(user);
+    };
+
+    // 1. User signs in while GIS access token is active -> immediate connected state in both managers
+    setCachedWebAccessToken('ya29.realtime-token-1');
+    triggerIdTokenChange({
+      email: 'rabbit-one@gmail.com',
+      displayName: 'Cyber Rabbit 1',
+      photoURL: 'https://example.com/r1.png',
+    });
+
+    assert.equal(manager.getState().status, 'connected');
+    assert.equal(manager.getState().account?.email, 'rabbit-one@gmail.com');
+    assert.equal(manager.getState().account?.displayName, 'Cyber Rabbit 1');
+    assert.equal(driveBackupManager.getState().isConnected, true);
+    assert.equal(driveBackupManager.getState().hasValidToken, true);
+    assert.equal(driveBackupManager.getState().userEmail, 'rabbit-one@gmail.com');
+    assert.equal(driveBackupManager.getState().userDisplayName, 'Cyber Rabbit 1');
+
+    // 2. Profile displayName / photo updates via Firebase ID token refresh -> propagates live
+    triggerIdTokenChange({
+      email: 'rabbit-one@gmail.com',
+      displayName: 'Cyber Rabbit Prime',
+      photoURL: 'https://example.com/r1-prime.png',
+    });
+    assert.equal(manager.getState().account?.displayName, 'Cyber Rabbit Prime');
+    assert.equal(manager.getState().account?.photoUrl, 'https://example.com/r1-prime.png');
+    assert.equal(driveBackupManager.getState().userDisplayName, 'Cyber Rabbit Prime');
+
+    // 3. Access token expires/clears in memory -> immediately switches to reauth-required & updates backup manager
+    setCachedWebAccessToken(null);
+    assert.equal(manager.getState().status, 'reauth-required');
+    assert.equal(manager.getState().needsReauth, true);
+    assert.equal(driveBackupManager.getState().isConnected, true);
+    assert.equal(driveBackupManager.getState().hasValidToken, false);
+
+    // 4. Out-of-band account switch detected on window focus / visibility restore -> updates live
+    currentUser = {
+      email: 'rabbit-two@gmail.com',
+      displayName: 'Cyber Rabbit 2',
+      photoURL: 'https://example.com/r2.png',
+    };
+    setCachedWebAccessToken('ya29.realtime-token-2');
+    visibilityState = 'visible';
+    for (const fn of windowListeners.get('focus') || []) fn();
+
+    assert.equal(manager.getState().status, 'connected');
+    assert.equal(manager.getState().account?.email, 'rabbit-two@gmail.com');
+    assert.equal(manager.getState().account?.displayName, 'Cyber Rabbit 2');
+    assert.equal(driveBackupManager.getState().userEmail, 'rabbit-two@gmail.com');
+    assert.equal(driveBackupManager.getState().hasValidToken, true);
+
+    // 5. Sign out -> clears both managers cleanly
+    triggerIdTokenChange(null);
+    assert.equal(manager.getState().status, 'disconnected');
+    assert.equal(manager.getState().account, null);
+    assert.equal(driveBackupManager.getState().isConnected, false);
+    assert.equal(driveBackupManager.getState().userEmail, null);
+    assert.equal(driveBackupManager.getState().userDisplayName, null);
+    assert.ok(observedStates.length >= 5);
+
+    unsubManager();
+    driveBackupManager.dispose();
+    manager.dispose();
+  } finally {
+    setCachedWebAccessToken(null);
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+  }
+});
+
 
 
 

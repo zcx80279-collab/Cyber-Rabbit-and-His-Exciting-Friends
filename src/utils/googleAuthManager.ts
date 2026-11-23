@@ -1,5 +1,7 @@
 import {
   detectGoogleAuthDriver,
+  extractFirebaseAuthErrorDetails,
+  logGoogleAuthDiagnostic,
   type GoogleAccountProfile,
   type GoogleAuthErrorCode,
   type GoogleAuthPlatformDriver,
@@ -63,10 +65,41 @@ export class GoogleAuthManager {
 
   subscribe(listener: (state: GoogleAuthState) => void): () => void {
     this.listeners.add(listener);
+    this.ensureExternalStateSubscribed();
     listener(this.state);
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  private ensureExternalStateSubscribed(): void {
+    if (this.disposed || this.unsubscribeExternal || !this.driver.subscribeExternalState) {
+      return;
+    }
+    this.unsubscribeExternal = this.driver.subscribeExternalState((snap) => {
+      if (this.disposed || this.state.isBusy) return;
+      const prevEmail = this.state.account?.email || '';
+      const nextEmail = snap.account?.email || '';
+      const sameAccount = Boolean(prevEmail && nextEmail && prevEmail === nextEmail);
+      const preservedDriveAccess =
+        snap.driveAccess ??
+        (sameAccount && snap.status === 'connected' && !snap.needsReauth
+          ? this.state.driveAccess
+          : null);
+      this.setState({
+        initialized: true,
+        platform: snap.platform,
+        clientConfigured: snap.clientConfigured,
+        status: snap.status,
+        account: snap.account,
+        driveAccess: preservedDriveAccess,
+        needsReauth: snap.needsReauth,
+        setupGuideHint: snap.setupGuideHint,
+        lastError: snap.lastError,
+        lastErrorCode: snap.lastError ? this.state.lastErrorCode : null,
+        returnFailed: false,
+      });
+    });
   }
 
   private setState(patch: Partial<GoogleAuthState>): void {
@@ -82,22 +115,13 @@ export class GoogleAuthManager {
 
   async initialize(options?: { verifyDrive?: boolean }): Promise<GoogleAuthState> {
     if (this.disposed) return this.state;
+    this.ensureExternalStateSubscribed();
+    return this.refreshStatus(options);
+  }
 
-    if (!this.unsubscribeExternal && this.driver.subscribeExternalState) {
-      this.unsubscribeExternal = this.driver.subscribeExternalState((snap) => {
-        if (this.disposed || this.state.isBusy) return;
-        this.setState({
-          platform: snap.platform,
-          clientConfigured: snap.clientConfigured,
-          status: snap.status,
-          account: snap.account,
-          driveAccess: snap.driveAccess,
-          needsReauth: snap.needsReauth,
-          setupGuideHint: snap.setupGuideHint,
-          lastError: snap.lastError,
-        });
-      });
-    }
+  async refreshStatus(options?: { verifyDrive?: boolean }): Promise<GoogleAuthState> {
+    if (this.disposed) return this.state;
+    this.ensureExternalStateSubscribed();
 
     this.setState({
       isBusy: true,
@@ -115,6 +139,8 @@ export class GoogleAuthManager {
         driveAccess: snap.driveAccess,
         needsReauth: snap.needsReauth,
         lastError: snap.lastError,
+        lastErrorCode: snap.lastError ? this.state.lastErrorCode : null,
+        returnFailed: false,
         setupGuideHint: snap.setupGuideHint,
         isBusy: false,
         busyAction: null,
@@ -167,6 +193,15 @@ export class GoogleAuthManager {
       }
 
       if (res.canceled) {
+        logGoogleAuthDiagnostic({
+          platform: this.driver.kind,
+          stage: 'manager-signin',
+          canceled: true,
+          errorCode: res.rawErrorCode || res.errorCode || 'CANCELED',
+          errorMessage: res.rawErrorMessage || res.lastError || 'Google 로그인이 취소되었어요.',
+          mappedErrorCode: 'CANCELED',
+          userMessage: res.lastError || 'Google 로그인이 취소되었어요.',
+        });
         this.setState({
           isBusy: false,
           busyAction: null,
@@ -185,6 +220,15 @@ export class GoogleAuthManager {
       }
 
       if (!res.ok) {
+        logGoogleAuthDiagnostic({
+          platform: this.driver.kind,
+          stage: 'manager-signin',
+          canceled: false,
+          errorCode: res.rawErrorCode || res.errorCode || 'AUTH_FAILED',
+          errorMessage: res.rawErrorMessage || res.lastError || 'Google 계정을 연결하지 못했어요.',
+          mappedErrorCode: res.errorCode ?? 'AUTH_FAILED',
+          userMessage: res.lastError || 'Google 계정을 연결하지 못했어요.',
+        });
         this.setState({
           isBusy: false,
           busyAction: null,
@@ -217,6 +261,19 @@ export class GoogleAuthManager {
       });
       return true;
     } catch (err: any) {
+      const rawErr = extractFirebaseAuthErrorDetails(err);
+      logGoogleAuthDiagnostic({
+        platform: this.driver.kind,
+        stage: 'manager-signin-exception',
+        canceled:
+          rawErr.errorCode === 'auth/popup-closed-by-user' ||
+          rawErr.errorCode === 'auth/cancelled-popup-request' ||
+          rawErr.errorCode === 'CANCELED',
+        errorCode: rawErr.errorCode,
+        errorMessage: rawErr.errorMessage,
+        mappedErrorCode: 'AUTH_FAILED',
+        userMessage: err?.message || 'Google 로그인 중 오류가 발생했어요.',
+      });
       this.setState({
         isBusy: false,
         busyAction: null,
@@ -266,6 +323,15 @@ export class GoogleAuthManager {
       }
 
       if (res.canceled) {
+        logGoogleAuthDiagnostic({
+          platform: this.driver.kind,
+          stage: 'manager-verify-drive',
+          canceled: true,
+          errorCode: res.rawErrorCode || res.errorCode || 'CANCELED',
+          errorMessage: res.rawErrorMessage || res.lastError || 'Drive 권한 재확인이 취소되었어요.',
+          mappedErrorCode: 'CANCELED',
+          userMessage: res.lastError || 'Drive 권한 재확인이 취소되었어요.',
+        });
         this.setState({
           isBusy: false,
           busyAction: null,
@@ -281,6 +347,15 @@ export class GoogleAuthManager {
       }
 
       if (!res.ok) {
+        logGoogleAuthDiagnostic({
+          platform: this.driver.kind,
+          stage: 'manager-verify-drive',
+          canceled: false,
+          errorCode: res.rawErrorCode || res.errorCode || 'AUTH_FAILED',
+          errorMessage: res.rawErrorMessage || res.lastError || 'Google Drive 접근 권한을 확인하지 못했어요.',
+          mappedErrorCode: res.errorCode ?? 'AUTH_FAILED',
+          userMessage: res.lastError || 'Google Drive 접근 권한을 확인하지 못했어요.',
+        });
         this.setState({
           isBusy: false,
           busyAction: null,
@@ -311,6 +386,19 @@ export class GoogleAuthManager {
       });
       return true;
     } catch (err: any) {
+      const rawErr = extractFirebaseAuthErrorDetails(err);
+      logGoogleAuthDiagnostic({
+        platform: this.driver.kind,
+        stage: 'manager-verify-drive-exception',
+        canceled:
+          rawErr.errorCode === 'auth/popup-closed-by-user' ||
+          rawErr.errorCode === 'auth/cancelled-popup-request' ||
+          rawErr.errorCode === 'CANCELED',
+        errorCode: rawErr.errorCode,
+        errorMessage: rawErr.errorMessage,
+        mappedErrorCode: 'AUTH_FAILED',
+        userMessage: err?.message || 'Google Drive 권한 확인 중 오류가 발생했어요.',
+      });
       this.setState({
         isBusy: false,
         busyAction: null,

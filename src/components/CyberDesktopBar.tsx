@@ -8,6 +8,13 @@ import {
   TaskbarDeviceHudTrigger,
   useDeviceHud,
 } from './TaskbarDeviceHud';
+import {
+  OsStartAccountCard,
+  OsTrayAccountPopover,
+  OsTrayAccountTrigger,
+  openGoogleAccountSettings,
+  useGoogleAuthState,
+} from './OsAccountWidget';
 
 export interface StartMenuEntry { id: string; label: string; description?: string; icon: OSIconKind; onOpen: () => void; }
 interface CyberDesktopBarProps {
@@ -37,12 +44,18 @@ function ChromeOutline({bar=false}: {bar?:boolean}) {
 export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenuOpenChange,menuRef,entries,folders,onPlaySound}) => {
   const {windows,openWindows,isWindowFocused,toggleWindow}=useWindowManager();
   const deviceHud = useDeviceHud();
+  const authState = useGoogleAuthState();
   const [hudOpen, setHudOpen] = useState(false);
+  const [accountPopoverOpen, setAccountPopoverOpen] = useState(false);
   const hudPopoverRef = useRef<HTMLDivElement | null>(null);
+  const accountPopoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (menuOpen && hudOpen) setHudOpen(false);
-  }, [menuOpen, hudOpen]);
+    if (menuOpen) {
+      if (hudOpen) setHudOpen(false);
+      if (accountPopoverOpen) setAccountPopoverOpen(false);
+    }
+  }, [menuOpen, hudOpen, accountPopoverOpen]);
 
   useEffect(() => {
     if (!hudOpen) return;
@@ -62,6 +75,31 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [hudOpen]);
+
+  useEffect(() => {
+    if (!accountPopoverOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.tray-account-hud')) return;
+      if (accountPopoverRef.current?.contains(target)) return;
+      setAccountPopoverOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAccountPopoverOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [accountPopoverOpen]);
+
+  const handleOpenGoogleSettingsFromStart = () => {
+    openGoogleAccountSettings();
+    onMenuOpenChange(false);
+    onPlaySound?.(680, 0.06);
+  };
 
   const resolveTabMeta = (id: string): {id:string;name:string;icon:OSIconKind} => {
     if (id === 'main_os') return {id, name: '사이버토끼OS', icon: 'main'};
@@ -83,20 +121,33 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
     {menuOpen&&<div ref={menuRef} className="cyber-start-menu" role="navigation" aria-label="시작 메뉴">
       <ChromeOutline/>
       <div className="cyber-start-heading"><OSIcon kind="start"/><div><strong>사이버토끼OS <small>2.5</small></strong><span>CYBER MULTI-WINDOW SYSTEM</span></div><NeonSakuraFlower className="start-menu-flower"/></div>
+      <OsStartAccountCard authState={authState} onOpenAccountSettings={handleOpenGoogleSettingsFromStart}/>
       <div className="cyber-start-entries">{entries.map(entry=><button key={entry.id} type="button" data-start-entry={entry.id} onClick={()=>{entry.onOpen();onMenuOpenChange(false);onPlaySound?.(720,.06);}}><OSIcon kind={entry.icon}/><span><strong>{entry.label}</strong>{entry.description&&<small>{entry.description}</small>}</span></button>)}</div>
       <div className="cyber-start-stripes" aria-hidden="true"/>
     </div>}
+    {accountPopoverOpen&&<OsTrayAccountPopover authState={authState} popoverRef={accountPopoverRef} onClose={()=>setAccountPopoverOpen(false)} onOpenAccountSettings={openGoogleAccountSettings} onPlaySound={onPlaySound}/>}
     {hudOpen&&<TaskbarDeviceHudPopover hud={deviceHud} popoverRef={hudPopoverRef}/>}
     <footer className="cyber-taskbar" aria-label="작업표시줄">
       <ChromeOutline bar/>
       <button type="button" data-os-start-toggle="true" className="cyber-start-button cyber-start-button-always-active" aria-label="시작 메뉴" aria-expanded={menuOpen} onClick={()=>{onMenuOpenChange(!menuOpen);onPlaySound?.(menuOpen?320:720,.06);}}><OSIcon kind="start"/><span>START</span></button>
       <div className="cyber-taskbar-tabs">{tabs.map(tab=><button key={tab.id} type="button" data-taskbar-window={tab.id} data-focused={isWindowFocused(tab.id)} data-minimized={windows[tab.id].isMinimized} title={windows[tab.id].isMinimized?`${tab.name} 창 복원`:`${tab.name} 창 최소화 / 포커스`} onClick={()=>{toggleWindow(tab.id);onPlaySound?.(550,.06);}}><OSIcon kind={tab.icon}/><span>{tab.name}</span></button>)}</div>
       <div className="cyber-system-tray">
+        <OsTrayAccountTrigger
+          authState={authState}
+          open={accountPopoverOpen}
+          onToggle={() => {
+            if (menuOpen) onMenuOpenChange(false);
+            if (hudOpen) setHudOpen(false);
+            setAccountPopoverOpen((prev) => !prev);
+            onPlaySound?.(accountPopoverOpen ? 380 : 620, 0.05);
+          }}
+        />
         <TaskbarDeviceHudTrigger
           hud={deviceHud}
           open={hudOpen}
           onToggle={() => {
             if (menuOpen) onMenuOpenChange(false);
+            if (accountPopoverOpen) setAccountPopoverOpen(false);
             setHudOpen((prev) => !prev);
             onPlaySound?.(hudOpen ? 380 : 620, 0.05);
           }}

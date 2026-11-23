@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_CONVENIENCE_PC,
   DEFAULT_CONVENIENCE_TABLET,
+  deleteDiaryEntry,
   formatDateKey,
   getEntriesForDate,
   getMonthScheduleSummary,
@@ -10,11 +11,15 @@ import {
   normalizeDateKey,
   readConvenienceShortcutsSync,
   readDiaryEntriesSync,
+  readSelectedDiaryDate,
   resetDiaryMemoryCacheForTests,
   sanitizeConvenienceShortcuts,
   sanitizeDiaryEntries,
   saveConvenienceShortcuts,
   saveDiaryEntries,
+  setSelectedDiaryDate,
+  toggleDiaryEntryComplete,
+  upsertDiaryEntry,
 } from '../src/utils/diaryStorage';
 import { detectAppPlatform } from '../src/utils/crossPlatformStorage';
 
@@ -188,5 +193,38 @@ test('convenience shortcuts sanitizers persist safely', async () => {
       ...DEFAULT_CONVENIENCE_TABLET.slice(1),
     ]);
     assert.equal(readConvenienceShortcutsSync('tablet')[0].name, '유튜브');
+  });
+});
+
+test('upsertDiaryEntry, toggleDiaryEntryComplete, deleteDiaryEntry, and selected-date helpers work cleanly', async () => {
+  await withMockBrowserEnv(async ({ events }) => {
+    assert.equal(setSelectedDiaryDate('2026-6-4'), '2026-06-04');
+    assert.equal(readSelectedDiaryDate(), '2026-06-04');
+    assert.ok(events.some((e) => e.type === 'omnis-diary-date-selected'));
+
+    const created = await upsertDiaryEntry({
+      id: 'entry-1',
+      date: '2026-06-04',
+      time: '11:30',
+      title: '초안 작성',
+      content: '내용',
+      category: 'schedule',
+    });
+    assert.equal(created.length, 1);
+    assert.equal(created[0].completed, false);
+
+    const toggled = await toggleDiaryEntryComplete('entry-1');
+    assert.equal(toggled[0].completed, true);
+
+    const updated = await upsertDiaryEntry({
+      id: 'entry-1',
+      title: '수정된 제목',
+    });
+    assert.equal(updated.length, 1);
+    assert.equal(updated[0].title, '수정된 제목');
+    assert.equal(updated[0].completed, true);
+
+    const afterDelete = await deleteDiaryEntry('entry-1');
+    assert.equal(afterDelete.length, 0);
   });
 });

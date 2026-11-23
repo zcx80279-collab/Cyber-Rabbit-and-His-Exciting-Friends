@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.util.Log;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
@@ -83,6 +84,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "GoogleAuth")
 public class GoogleAuthPlugin extends Plugin {
 
+    private static final String TAG = "GoogleAuthPlugin";
     private static final String PREFS_NAME = "cyberrabbit_google_auth_v1";
     private static final String KEY_ENCRYPTED_STATE = "encrypted_state";
     private static final String KEYSTORE_ALIAS = "cyberrabbit_google_auth_aes_key";
@@ -90,6 +92,9 @@ public class GoogleAuthPlugin extends Plugin {
     private static final String AES_MODE = "AES/GCM/NoPadding";
     private static final String GOOGLE_ACCOUNT_TYPE = "com.google";
 
+    private static final String SCOPE_OPENID = "openid";
+    private static final String SCOPE_EMAIL_SHORT = "email";
+    private static final String SCOPE_PROFILE_SHORT = "profile";
     private static final String SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
     private static final String SCOPE_EMAIL = "https://www.googleapis.com/auth/userinfo.email";
     private static final String SCOPE_PROFILE = "https://www.googleapis.com/auth/userinfo.profile";
@@ -104,6 +109,7 @@ public class GoogleAuthPlugin extends Plugin {
 
     private static final long RETURN_WATCHDOG_DELAY_MS = 4000L;
     private static final long MIN_RESOLUTION_ELAPSED_MS = 250L;
+    private static final long MIN_CREDENTIAL_USER_CANCEL_MS = 700L;
     private static final int STATUS_SIGN_IN_FAILED = 12500;
     private static final int STATUS_SIGN_IN_CANCELLED = 12501;
 
@@ -122,6 +128,7 @@ public class GoogleAuthPlugin extends Plugin {
     private boolean resolutionLaunched = false;
     private boolean waitingForActivityResult = false;
     private long resolutionLaunchedAtMs = 0L;
+    private long credentialManagerLaunchedAtMs = 0L;
     private Runnable resumeWatchdogRunnable = null;
 
     private static final long ACCESS_TOKEN_DEFAULT_TTL_MS = 55L * 60L * 1000L;
@@ -201,6 +208,7 @@ public class GoogleAuthPlugin extends Plugin {
         resolutionLaunched = false;
         waitingForActivityResult = false;
         resolutionLaunchedAtMs = 0L;
+        credentialManagerLaunchedAtMs = 0L;
     }
 
     private void runOnMainThread(Runnable action) {
@@ -226,8 +234,14 @@ public class GoogleAuthPlugin extends Plugin {
         if (resId == 0) return "";
         String value = ctx.getString(resId);
         if (value == null) return "";
-        value = value.trim();
-        if (value.isEmpty() || value.startsWith("MY_")) return "";
+        value = value.trim().replaceAll("^['\"]+|['\"]+$", "").trim();
+        if (
+            value.isEmpty()
+                || value.startsWith("MY_")
+                || !value.toLowerCase(Locale.US).endsWith(".apps.googleusercontent.com")
+        ) {
+            return "";
+        }
         return value;
     }
 
@@ -314,6 +328,9 @@ public class GoogleAuthPlugin extends Plugin {
 
     private List<Scope> requestedScopes() {
         return Arrays.asList(
+            new Scope(SCOPE_OPENID),
+            new Scope(SCOPE_EMAIL_SHORT),
+            new Scope(SCOPE_PROFILE_SHORT),
             new Scope(SCOPE_DRIVE_FILE),
             new Scope(SCOPE_EMAIL),
             new Scope(SCOPE_PROFILE)
@@ -410,24 +427,36 @@ public class GoogleAuthPlugin extends Plugin {
     }
 
     private void resolveCanceled(PluginCall call, String message) {
+        resolveCanceled(call, message, "CANCELED", message != null ? message : "Google 로그인이 취소되었어요.");
+    }
+
+    private void resolveCanceled(PluginCall call, String message, String rawErrorCode, String rawErrorMessage) {
+        String safeCode = rawErrorCode != null && !rawErrorCode.isEmpty() ? rawErrorCode : "CANCELED";
+        String safeMsg = rawErrorMessage != null && !rawErrorMessage.isEmpty()
+            ? rawErrorMessage
+            : (message != null ? message : "Google 로그인이 취소되었어요.");
+        Log.e(
+            TAG,
+            "Google sign-in canceled | errorCode=" + safeCode + " | errorMessage=" + safeMsg
+        );
         JSONObject prev = readEncryptedState();
         JSONObject prevAccount = prev != null ? prev.optJSONObject("account") : null;
         JSONObject prevDrive = prev != null ? prev.optJSONObject("driveAccess") : null;
         String prevStatus = prevAccount != null ? "reauth-required" : "disconnected";
-        resolveOnMain(
-            call,
-            buildSnapshot(
-                false,
-                true,
-                false,
-                "CANCELED",
-                prevStatus,
-                prevAccount,
-                prevDrive,
-                message != null ? message : "Google 로그인이 취소되었어요.",
-                prevAccount != null
-            )
+        JSObject payload = buildSnapshot(
+            false,
+            true,
+            false,
+            "CANCELED",
+            prevStatus,
+            prevAccount,
+            prevDrive,
+            message != null ? message : "Google 로그인이 취소되었어요.",
+            prevAccount != null
         );
+        payload.put("rawErrorCode", safeCode);
+        payload.put("rawErrorMessage", safeMsg);
+        resolveOnMain(call, payload);
     }
 
     private void resolveReturnFailure(PluginCall call, String message) {
@@ -806,7 +835,12 @@ public class GoogleAuthPlugin extends Plugin {
                     return;
                 }
                 if (result.getResultCode() == Activity.RESULT_CANCELED) {
-                    resolveCanceled(call, "Google 로그인이 취소되었어요.");
+                    resolveCanceled(
+                        call,
+                        "Google 로그인이 취소되었어요.",
+                        "ACTIVITY_RESULT_CANCELED_NO_TOKEN",
+                        "Resolution Activity returned RESULT_CANCELED without an access token."
+                    );
                     return;
                 }
                 resolveOnMain(
@@ -826,6 +860,11 @@ public class GoogleAuthPlugin extends Plugin {
                 return;
             } catch (ApiException ex) {
                 int statusCode = ex.getStatusCode();
+                Log.w(
+                    TAG,
+                    "Authorization resolution ApiException | errorCode=" + statusCode
+                        + " | errorMessage=" + ex.getMessage()
+                );
                 if (
                     usedAccountEmail != null
                         && !usedAccountEmail.isEmpty()
@@ -837,40 +876,57 @@ public class GoogleAuthPlugin extends Plugin {
                 }
                 String errCode = mapApiExceptionCode(ex);
                 String msg = mapApiExceptionMessage(ex);
+                String rawCode = "GMS_API_" + statusCode;
+                String rawMsg = ex.getStatusMessage() != null ? ex.getStatusMessage() : ex.getMessage();
                 if ("CANCELED".equals(errCode)) {
-                    resolveCanceled(call, msg);
+                    resolveCanceled(call, msg, rawCode, rawMsg);
                     return;
                 }
-                resolveOnMain(
-                    call,
-                    buildSnapshot(false, false, false, errCode, "error", accountHint, null, msg, false)
-                );
+                JSObject errSnap = buildSnapshot(false, false, false, errCode, "error", accountHint, null, msg, false);
+                errSnap.put("rawErrorCode", rawCode);
+                errSnap.put("rawErrorMessage", rawMsg != null ? rawMsg : msg);
+                resolveOnMain(call, errSnap);
                 return;
             } catch (Exception ex) {
+                Log.e(
+                    TAG,
+                    "Authorization resolution Exception | errorCode=" + ex.getClass().getSimpleName()
+                        + " | errorMessage=" + ex.getMessage()
+                );
                 if (result.getResultCode() == Activity.RESULT_CANCELED) {
-                    resolveCanceled(call, "Google 로그인이 취소되었어요.");
+                    resolveCanceled(
+                        call,
+                        "Google 로그인이 취소되었어요.",
+                        ex.getClass().getSimpleName(),
+                        ex.getMessage()
+                    );
                     return;
                 }
-                resolveOnMain(
-                    call,
-                    buildSnapshot(
-                        false,
-                        false,
-                        false,
-                        "AUTH_FAILED",
-                        "error",
-                        accountHint,
-                        null,
-                        ex.getMessage() != null ? ex.getMessage() : "Google 인증 결과를 처리하지 못했어요.",
-                        false
-                    )
+                JSObject errSnap = buildSnapshot(
+                    false,
+                    false,
+                    false,
+                    "AUTH_FAILED",
+                    "error",
+                    accountHint,
+                    null,
+                    ex.getMessage() != null ? ex.getMessage() : "Google 인증 결과를 처리하지 못했어요.",
+                    false
                 );
+                errSnap.put("rawErrorCode", ex.getClass().getSimpleName());
+                errSnap.put("rawErrorMessage", ex.getMessage() != null ? ex.getMessage() : "Authorization resolution failed");
+                resolveOnMain(call, errSnap);
                 return;
             }
         }
 
         if (result.getResultCode() == Activity.RESULT_CANCELED) {
-            resolveCanceled(call, "Google 로그인이 취소되었어요.");
+            resolveCanceled(
+                call,
+                "Google 로그인이 취소되었어요.",
+                "ACTIVITY_RESULT_CANCELED_NULL_DATA",
+                "Resolution Activity returned RESULT_CANCELED with null intent data."
+            );
             return;
         }
 
@@ -1046,32 +1102,45 @@ public class GoogleAuthPlugin extends Plugin {
                 }
                 if (err instanceof ApiException) {
                     ApiException apiEx = (ApiException) err;
+                    int statusCode = apiEx.getStatusCode();
                     String errCode = mapApiExceptionCode(apiEx);
                     String msg = mapApiExceptionMessage(apiEx);
+                    String rawCode = "GMS_API_" + statusCode;
+                    String rawMsg = apiEx.getStatusMessage() != null ? apiEx.getStatusMessage() : apiEx.getMessage();
+                    Log.e(
+                        TAG,
+                        "AuthorizationClient.authorize ApiException | errorCode=" + rawCode
+                            + " | errorMessage=" + rawMsg
+                    );
                     if ("CANCELED".equals(errCode)) {
-                        resolveCanceled(call, msg);
+                        resolveCanceled(call, msg, rawCode, rawMsg);
                         return;
                     }
-                    resolveOnMain(
-                        call,
-                        buildSnapshot(false, false, false, errCode, "error", accountHint, null, msg, false)
-                    );
+                    JSObject errSnap = buildSnapshot(false, false, false, errCode, "error", accountHint, null, msg, false);
+                    errSnap.put("rawErrorCode", rawCode);
+                    errSnap.put("rawErrorMessage", rawMsg != null ? rawMsg : msg);
+                    resolveOnMain(call, errSnap);
                     return;
                 }
-                resolveOnMain(
-                    call,
-                    buildSnapshot(
-                        false,
-                        false,
-                        false,
-                        "AUTH_FAILED",
-                        "error",
-                        accountHint,
-                        null,
-                        err.getMessage() != null ? err.getMessage() : "Google 로그인에 실패했어요.",
-                        false
-                    )
+                Log.e(
+                    TAG,
+                    "AuthorizationClient.authorize failure | errorCode=" + err.getClass().getSimpleName()
+                        + " | errorMessage=" + err.getMessage()
                 );
+                JSObject errSnap = buildSnapshot(
+                    false,
+                    false,
+                    false,
+                    "AUTH_FAILED",
+                    "error",
+                    accountHint,
+                    null,
+                    err.getMessage() != null ? err.getMessage() : "Google 로그인에 실패했어요.",
+                    false
+                );
+                errSnap.put("rawErrorCode", err.getClass().getSimpleName());
+                errSnap.put("rawErrorMessage", err.getMessage() != null ? err.getMessage() : "Google authorization failed");
+                resolveOnMain(call, errSnap);
             });
     }
 
@@ -1165,6 +1234,7 @@ public class GoogleAuthPlugin extends Plugin {
                 synchronized (pendingLock) {
                     if (pendingAuthCall != call || activeAuthAttemptId != attemptId) return;
                     activeCancellationSignal = signal;
+                    credentialManagerLaunchedAtMs = System.currentTimeMillis();
                 }
 
                 CredentialManager credentialManager = CredentialManager.create(activity);
@@ -1209,20 +1279,35 @@ public class GoogleAuthPlugin extends Plugin {
 
                         @Override
                         public void onError(@NonNull GetCredentialException e) {
+                            long elapsedMs;
                             synchronized (pendingLock) {
                                 if (pendingAuthCall != call || activeAuthAttemptId != attemptId) return;
                                 activeCancellationSignal = null;
+                                elapsedMs = credentialManagerLaunchedAtMs > 0L
+                                    ? System.currentTimeMillis() - credentialManagerLaunchedAtMs
+                                    : MIN_CREDENTIAL_USER_CANCEL_MS;
                             }
+                            String rawCredCode = e.getType() != null && !e.getType().isEmpty()
+                                ? e.getType()
+                                : e.getClass().getSimpleName();
+                            String rawCredMsg = e.getMessage() != null ? e.getMessage() : e.toString();
+                            Log.w(
+                                TAG,
+                                "CredentialManager onError | elapsedMs=" + elapsedMs
+                                    + " | errorCode=" + rawCredCode
+                                    + " | errorMessage=" + rawCredMsg
+                            );
                             // Only treat as user cancellation when Credential Manager explicitly reports
-                            // user dismissal (never when Play Services wraps [16] Account reauth failed,
-                            // cooldown blocks, or webClientId/SHA-1 errors inside GetCredentialCancellationException).
-                            if (isExplicitUserCredentialCancellation(e)) {
+                            // user dismissal after the sheet actually had time to appear (never when Play
+                            // Services immediately aborts due to serverClientId/SHA-1 mismatch, [16] Account
+                            // reauth failed, or cooldown blocks).
+                            if (elapsedMs >= MIN_CREDENTIAL_USER_CANCEL_MS && isExplicitUserCredentialCancellation(e)) {
                                 synchronized (pendingLock) {
                                     if (pendingAuthCall == call && activeAuthAttemptId == attemptId) {
                                         clearPendingStateLocked();
                                     }
                                 }
-                                resolveCanceled(call, "Google 로그인이 취소되었어요.");
+                                resolveCanceled(call, "Google 로그인이 취소되었어요.", rawCredCode, rawCredMsg);
                                 return;
                             }
                             // Seamlessly fall back to Play Services AuthorizationClient (100% native,

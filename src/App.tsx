@@ -69,6 +69,7 @@ import {
   getLocalBackupManager,
   POST_RESTORE_NOTICE_SESSION_KEY,
 } from './utils/localBackupManager';
+import { getGoogleAuthManager } from './utils/googleAuthManager';
 import { getGoogleDriveBackupManager } from './utils/googleDriveBackupManager';
 
 export default function App() {
@@ -1021,6 +1022,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const handleOpenSettingsSection = () => {
+      openWindow('settings');
+    };
+    window.addEventListener('cyber-open-settings-section', handleOpenSettingsSection);
+    return () => window.removeEventListener('cyber-open-settings-section', handleOpenSettingsSection);
+  }, [openWindow]);
+
+  useEffect(() => {
     try {
       sanitizeLegacyStorage();
       clearRetiredBrowserStorage();
@@ -1275,6 +1284,7 @@ export default function App() {
       },
     });
     driveManager.initialize();
+    void getGoogleAuthManager().initialize({ verifyDrive: false });
   }, [isHydrated]);
 
 

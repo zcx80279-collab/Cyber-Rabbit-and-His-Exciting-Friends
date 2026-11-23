@@ -2,8 +2,10 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  onIdTokenChanged,
   reauthenticateWithPopup,
   signInWithPopup,
   signOut,
@@ -12,6 +14,7 @@ import {
   type UserCredential,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import capacitorConfig from '../../capacitor.config.json';
 import {
   getGoogleAuthTokenVault,
   type GoogleAuthTokenVault,
@@ -19,12 +22,419 @@ import {
 } from './googleAuthTokenVault';
 
 export const GOOGLE_DRIVE_SCOPES = [
+  'openid',
+  'email',
+  'profile',
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
 ] as const;
 
+export const REQUIRED_MOBILE_OAUTH_SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  'https://www.googleapis.com/auth/drive.file',
+] as const;
+
 export const GOOGLE_DRIVE_SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
+
+const GOOGLE_OAUTH_CLIENT_ID_PATTERN = /^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
+const FIREBASE_AUTH_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+const APP_ID_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i;
+const MOBILE_PREMATURE_POPUP_CLOSE_MS = 1200;
+
+export interface WebGoogleOAuthPreflightResult {
+  valid: boolean;
+  issues: string[];
+  oAuthClientId: string;
+  authDomain: string;
+  redirectUri: string;
+  scopes: string[];
+}
+
+export interface MobileFirebaseAuthValidationInput {
+  config?: {
+    apiKey?: string;
+    projectId?: string;
+    authDomain?: string;
+    oAuthClientId?: string;
+    messagingSenderId?: string;
+  };
+  scopes?: readonly string[];
+  appId?: string;
+  androidScheme?: string;
+  mobileRedirectUri?: string;
+  runtimeOrigin?: string;
+  isNativeAndroid?: boolean;
+  isMobileBrowser?: boolean;
+}
+
+export interface MobileRedirectUriCheckResult {
+  valid: boolean;
+  kind?: 'firebase-https-handler' | 'reversed-client-scheme' | 'app-id-scheme';
+  reason?: string;
+}
+
+export interface MobileFirebaseAuthValidationResult {
+  valid: boolean;
+  issues: string[];
+  warnings: string[];
+  oAuthClientId: string;
+  scopes: {
+    all: string[];
+    hasOpenId: boolean;
+    hasEmail: boolean;
+    hasProfile: boolean;
+    hasDriveFile: boolean;
+    missingRequired: string[];
+  };
+  redirectUri: {
+    firebaseHandlerUri: string;
+    expectedReversedClientSchemeUri: string;
+    expectedAppSchemeUri: string;
+    effectiveMobileRedirectUri: string;
+    matchedKind?: 'firebase-https-handler' | 'reversed-client-scheme' | 'app-id-scheme';
+    isValidMobileRedirectUri: boolean;
+    usesHttpsCapacitorScheme: boolean;
+    usesNativeAndroidAuth: boolean;
+  };
+}
+
+export function normalizeGoogleOAuthClientId(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  if (!cleaned || /^MY_/i.test(cleaned)) return '';
+  return cleaned;
+}
+
+export function isValidGoogleOAuthClientId(raw: unknown): boolean {
+  const normalized = normalizeGoogleOAuthClientId(raw);
+  return GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(normalized);
+}
+
+export function deriveReversedGoogleClientRedirectUri(oAuthClientId: unknown): string {
+  const normalized = normalizeGoogleOAuthClientId(oAuthClientId);
+  if (!GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(normalized)) {
+    return '';
+  }
+  const clientPrefix = normalized.replace(/\.apps\.googleusercontent\.com$/i, '');
+  return `com.googleusercontent.apps.${clientPrefix}:/oauth2redirect`;
+}
+
+export function validateMobileRedirectUri(
+  redirectUri: string,
+  context: {
+    authDomain: string;
+    oAuthClientId: string;
+    appId: string;
+  }
+): MobileRedirectUriCheckResult {
+  const candidate = String(redirectUri || '').trim();
+  if (!candidate) {
+    return { valid: false, reason: '모바일 Redirect URI가 비어 있어요.' };
+  }
+  if (/^(javascript|data|file|http):/i.test(candidate)) {
+    return {
+      valid: false,
+      reason: `안전하지 않거나 모바일 OAuth에서 허용되지 않는 Redirect URI 스킴이에요: ${candidate}`,
+    };
+  }
+
+  const normalizedDomain = String(context.authDomain || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+  const expectedHttpsHandler = normalizedDomain ? `https://${normalizedDomain}/__/auth/handler` : '';
+  const reversedPrefix = deriveReversedGoogleClientRedirectUri(context.oAuthClientId).replace(
+    /\/oauth2redirect$/i,
+    ''
+  );
+  const normalizedAppId = String(context.appId || '').trim().toLowerCase();
+
+  if (expectedHttpsHandler && candidate.toLowerCase() === expectedHttpsHandler) {
+    return { valid: true, kind: 'firebase-https-handler' };
+  }
+
+  if (reversedPrefix) {
+    const expectedSchemePrefix = `${reversedPrefix.toLowerCase()}/`;
+    if (candidate.toLowerCase().startsWith(expectedSchemePrefix) && candidate.length > expectedSchemePrefix.length) {
+      return { valid: true, kind: 'reversed-client-scheme' };
+    }
+  }
+
+  if (normalizedAppId && APP_ID_PATTERN.test(normalizedAppId)) {
+    const appSchemePrefix = `${normalizedAppId}:/`;
+    if (candidate.toLowerCase().startsWith(appSchemePrefix) && candidate.length > appSchemePrefix.length) {
+      return { valid: true, kind: 'app-id-scheme' };
+    }
+  }
+
+  return {
+    valid: false,
+    reason: `모바일 Redirect URI(${candidate})가 Firebase authDomain 핸들러 또는 oAuthClientId/앱 ID 기반 스킴과 일치하지 않아요.`,
+  };
+}
+
+export function isMobileBrowserRuntime(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = String(navigator.userAgent || '');
+  return /Android|iPhone|iPad|iPod|Mobile|SamsungBrowser|KAKAOTALK|NAVER|Instagram|FBAN|FBAV/i.test(ua);
+}
+
+export function validateWebGoogleOAuthPreflight(options?: {
+  config?: {
+    apiKey?: string;
+    projectId?: string;
+    authDomain?: string;
+    oAuthClientId?: string;
+    messagingSenderId?: string;
+  };
+  scopes?: readonly string[];
+  origin?: string;
+}): WebGoogleOAuthPreflightResult {
+  const cfg = options?.config ?? (firebaseConfig as {
+    apiKey?: string;
+    projectId?: string;
+    authDomain?: string;
+    oAuthClientId?: string;
+    messagingSenderId?: string;
+  });
+  const issues: string[] = [];
+
+  const apiKey = String(cfg?.apiKey || '').trim();
+  const projectId = String(cfg?.projectId || '').trim();
+  const authDomain = String(cfg?.authDomain || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '');
+  const oAuthClientId = normalizeGoogleOAuthClientId(cfg?.oAuthClientId);
+  const senderId = String(cfg?.messagingSenderId || '').trim();
+
+  if (!apiKey || /^MY_/i.test(apiKey)) {
+    issues.push('Firebase apiKey가 설정되어 있지 않아요.');
+  }
+  if (!projectId || projectId === 'remixed-project-id' || /^MY_/i.test(projectId)) {
+    issues.push('Firebase projectId가 올바르게 구성되지 않았어요.');
+  }
+  if (!authDomain || !FIREBASE_AUTH_DOMAIN_PATTERN.test(authDomain)) {
+    issues.push('Firebase authDomain(OAuth 리다이렉트 도메인)이 올바르지 않아요.');
+  }
+  if (!oAuthClientId || !GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(oAuthClientId)) {
+    issues.push('firebase-applet-config.json의 oAuthClientId 형식이 유효하지 않아요.');
+  } else if (senderId && /^\d+$/.test(senderId) && !oAuthClientId.startsWith(`${senderId}-`)) {
+    issues.push('oAuthClientId의 프로젝트 번호가 Firebase 프로젝트(messagingSenderId)와 일치하지 않아요.');
+  }
+
+  const rawScopes = options?.scopes ?? GOOGLE_DRIVE_SCOPES;
+  const scopes = Array.from(
+    new Set(rawScopes.map((s) => String(s || '').trim()).filter(Boolean))
+  );
+  for (const required of GOOGLE_DRIVE_SCOPES) {
+    if (!scopes.includes(required)) {
+      issues.push(`필수 OAuth scope(${required})가 누락되었어요.`);
+    }
+  }
+
+  const effectiveOrigin =
+    options?.origin ??
+    (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '');
+  if (effectiveOrigin && effectiveOrigin !== 'null' && !/^https?:\/\//i.test(effectiveOrigin)) {
+    issues.push(`현재 실행 주소(${effectiveOrigin})에서는 웹 OAuth 리다이렉트를 완료할 수 없어요.`);
+  }
+
+  const redirectUri = authDomain ? `https://${authDomain}/__/auth/handler` : '';
+
+  return {
+    valid: issues.length === 0,
+    issues,
+    oAuthClientId,
+    authDomain,
+    redirectUri,
+    scopes,
+  };
+}
+
+/**
+ * Audits Firebase Auth configuration for mobile environments (Capacitor Android & mobile web):
+ * - Verifies oAuthClientId format and Firebase messagingSenderId project alignment
+ * - Verifies explicit inclusion of 'email' and 'profile' scopes (plus 'openid' and 'drive.file')
+ * - Verifies Firebase HTTPS handler URI, reversed oAuthClientId mobile redirect scheme,
+ *   Capacitor androidScheme ('https'), and runtime origin compatibility.
+ */
+export function validateMobileFirebaseAuthConfig(
+  input?: MobileFirebaseAuthValidationInput
+): MobileFirebaseAuthValidationResult {
+  const cfg = input?.config ?? (firebaseConfig as {
+    apiKey?: string;
+    projectId?: string;
+    authDomain?: string;
+    oAuthClientId?: string;
+    messagingSenderId?: string;
+  });
+  const capCfg = capacitorConfig as {
+    appId?: string;
+    server?: { androidScheme?: string };
+  };
+
+  const issues: string[] = [];
+  const warnings: string[] = [];
+
+  const authDomain = String(cfg?.authDomain || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '');
+  const oAuthClientId = normalizeGoogleOAuthClientId(cfg?.oAuthClientId);
+  const senderId = String(cfg?.messagingSenderId || '').trim();
+  const appId = String(input?.appId ?? capCfg?.appId ?? '').trim();
+  const androidScheme = String(input?.androidScheme ?? capCfg?.server?.androidScheme ?? '')
+    .trim()
+    .toLowerCase();
+
+  if (!oAuthClientId || !GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(oAuthClientId)) {
+    issues.push('모바일 Firebase Auth 설정에 유효한 oAuthClientId가 누락되었어요.');
+  } else if (senderId && /^\d+$/.test(senderId) && !oAuthClientId.startsWith(`${senderId}-`)) {
+    issues.push('oAuthClientId의 프로젝트 번호가 Firebase messagingSenderId와 일치하지 않아요.');
+  }
+
+  if (!authDomain || !FIREBASE_AUTH_DOMAIN_PATTERN.test(authDomain)) {
+    issues.push('Firebase authDomain이 유효하지 않아 모바일 Redirect URI를 구성할 수 없어요.');
+  }
+
+  const rawScopes = input?.scopes ?? GOOGLE_DRIVE_SCOPES;
+  const normalizedScopes = Array.from(
+    new Set(rawScopes.map((s) => String(s || '').trim()).filter(Boolean))
+  );
+  const hasOpenId = normalizedScopes.includes('openid');
+  const hasEmail = normalizedScopes.includes('email');
+  const hasProfile = normalizedScopes.includes('profile');
+  const hasDriveFile = normalizedScopes.includes('https://www.googleapis.com/auth/drive.file');
+
+  const missingRequired: string[] = [];
+  if (!hasOpenId) missingRequired.push('openid');
+  if (!hasEmail) missingRequired.push('email');
+  if (!hasProfile) missingRequired.push('profile');
+  if (!hasDriveFile) missingRequired.push('https://www.googleapis.com/auth/drive.file');
+
+  if (!hasEmail) {
+    issues.push("Firebase Google Auth scopes에 'email'이 명시적으로 포함되지 않았어요.");
+  }
+  if (!hasProfile) {
+    issues.push("Firebase Google Auth scopes에 'profile'이 명시적으로 포함되지 않았어요.");
+  }
+  if (!hasOpenId) {
+    issues.push("Firebase Google Auth scopes에 'openid'가 포함되지 않았어요.");
+  }
+  if (!hasDriveFile) {
+    issues.push("Firebase Google Auth scopes에 'https://www.googleapis.com/auth/drive.file'이 포함되지 않았어요.");
+  }
+
+  let detectedNativeAndroid = false;
+  if (typeof input?.isNativeAndroid === 'boolean') {
+    detectedNativeAndroid = input.isNativeAndroid;
+  } else {
+    try {
+      detectedNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+    } catch {
+      detectedNativeAndroid = false;
+    }
+  }
+  const isMobileBrowser =
+    typeof input?.isMobileBrowser === 'boolean' ? input.isMobileBrowser : isMobileBrowserRuntime();
+
+  const firebaseHandlerUri = authDomain ? `https://${authDomain}/__/auth/handler` : '';
+  const expectedReversedClientSchemeUri = deriveReversedGoogleClientRedirectUri(oAuthClientId);
+  const expectedAppSchemeUri = appId && APP_ID_PATTERN.test(appId) ? `${appId}:/oauth2redirect` : '';
+
+  if (!appId || !APP_ID_PATTERN.test(appId)) {
+    issues.push('Capacitor 모바일 앱 ID(appId)가 올바른 역방향 도메인 형식이 아니에요.');
+  }
+
+  const usesHttpsCapacitorScheme = androidScheme === 'https';
+  if (!usesHttpsCapacitorScheme) {
+    issues.push(
+      `capacitor.config.json의 server.androidScheme이 'https'가 아니에요 (현재: '${androidScheme || '미설정'}'). Android WebView OAuth 호환성을 위해 'https'로 설정해야 해요.`
+    );
+  }
+
+  const effectiveMobileRedirectUri =
+    String(input?.mobileRedirectUri || '').trim() ||
+    (detectedNativeAndroid
+      ? expectedReversedClientSchemeUri || firebaseHandlerUri
+      : firebaseHandlerUri);
+
+  const redirectCheck = validateMobileRedirectUri(effectiveMobileRedirectUri, {
+    authDomain,
+    oAuthClientId,
+    appId,
+  });
+  if (!redirectCheck.valid) {
+    issues.push(redirectCheck.reason || '모바일 앱용 Redirect URI 검증에 실패했어요.');
+  }
+
+  const runtimeOrigin =
+    input?.runtimeOrigin ??
+    (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '');
+  if (runtimeOrigin && runtimeOrigin !== 'null') {
+    if (!detectedNativeAndroid && !/^https?:\/\//i.test(runtimeOrigin)) {
+      issues.push(
+        `모바일 웹 실행 주소(${runtimeOrigin})가 HTTP(S)가 아니므로 Firebase OAuth Redirect URI를 처리할 수 없어요.`
+      );
+    } else if (isMobileBrowser && /^http:\/\//i.test(runtimeOrigin) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(runtimeOrigin)) {
+      warnings.push(
+        `모바일 브라우저가 비암호화 HTTP(${runtimeOrigin})에서 실행 중이에요. Google OAuth 리다이렉트는 HTTPS 도메인에서 실행해야 안정적이에요.`
+      );
+    }
+  }
+
+  return {
+    valid: issues.length === 0,
+    issues,
+    warnings,
+    oAuthClientId,
+    scopes: {
+      all: normalizedScopes,
+      hasOpenId,
+      hasEmail,
+      hasProfile,
+      hasDriveFile,
+      missingRequired,
+    },
+    redirectUri: {
+      firebaseHandlerUri,
+      expectedReversedClientSchemeUri,
+      expectedAppSchemeUri,
+      effectiveMobileRedirectUri,
+      matchedKind: redirectCheck.kind,
+      isValidMobileRedirectUri: redirectCheck.valid,
+      usesHttpsCapacitorScheme,
+      usesNativeAndroidAuth: detectedNativeAndroid,
+    },
+  };
+}
+
+export function verifyMobileFirebaseAuthOnStartup(
+  input?: MobileFirebaseAuthValidationInput
+): MobileFirebaseAuthValidationResult {
+  const result = validateMobileFirebaseAuthConfig(input);
+  if (!result.valid) {
+    console.error('[GoogleAuth][mobile-config-check] 모바일 Firebase Auth 구성 오류 발견:', {
+      issues: result.issues,
+      oAuthClientIdConfigured: Boolean(result.oAuthClientId),
+      scopes: result.scopes,
+      redirectUri: result.redirectUri,
+    });
+  } else if (result.warnings.length > 0) {
+    console.warn('[GoogleAuth][mobile-config-check] 모바일 Firebase Auth 구성 경고:', {
+      warnings: result.warnings,
+      redirectUri: result.redirectUri,
+    });
+  }
+  return result;
+}
 
 export type GoogleAuthPlatformKind = 'web-firebase' | 'windows-electron' | 'android-native';
 
@@ -79,6 +489,66 @@ export interface GoogleAuthSnapshot {
 export interface GoogleAuthActionResult extends GoogleAuthSnapshot {
   ok: boolean;
   canceled?: boolean;
+  rawErrorCode?: string;
+  rawErrorMessage?: string;
+}
+
+export function extractFirebaseAuthErrorDetails(err: unknown): {
+  errorCode: string;
+  errorMessage: string;
+  errorName: string;
+} {
+  const e = err as Record<string, any> | null | undefined;
+  const errorCode = String(
+    e?.code || e?.rawErrorCode || e?.errorCode || e?.error || e?.type || 'unknown'
+  );
+  const errorMessage = String(
+    e?.message ||
+      e?.rawErrorMessage ||
+      e?.error_description ||
+      e?.statusMessage ||
+      (typeof err === 'string' ? err : '') ||
+      'Unknown authentication error'
+  );
+  const errorName = String(
+    e?.name || (err instanceof Error ? err.constructor.name : 'Error')
+  );
+  return { errorCode, errorMessage, errorName };
+}
+
+export function logGoogleAuthDiagnostic(params: {
+  platform: GoogleAuthPlatformKind;
+  stage: string;
+  canceled?: boolean;
+  errorCode: string;
+  errorMessage: string;
+  mappedErrorCode?: GoogleAuthErrorCode;
+  userMessage?: string;
+  elapsedMs?: number;
+  isMobile?: boolean;
+  extra?: Record<string, unknown>;
+}): void {
+  const payload: Record<string, unknown> = {
+    platform: params.platform,
+    stage: params.stage,
+    canceled: Boolean(params.canceled),
+    errorCode: params.errorCode,
+    errorMessage: params.errorMessage,
+  };
+  if (params.mappedErrorCode) payload.mappedErrorCode = params.mappedErrorCode;
+  if (params.userMessage) payload.userMessage = params.userMessage;
+  if (typeof params.elapsedMs === 'number') payload.elapsedMs = params.elapsedMs;
+  if (typeof params.isMobile === 'boolean') payload.isMobile = params.isMobile;
+  if (params.extra) {
+    for (const [key, value] of Object.entries(params.extra)) {
+      if (/token|secret|password|authorization/i.test(key)) continue;
+      payload[key] = value;
+    }
+  }
+  const heading = params.canceled
+    ? `[GoogleAuth][${params.stage}] 로그인이 취소되었습니다 | errorCode=${params.errorCode} | errorMessage=${params.errorMessage}`
+    : `[GoogleAuth][${params.stage}] Google 로그인 실패 | errorCode=${params.errorCode} | errorMessage=${params.errorMessage}`;
+  console.error(heading, payload);
 }
 
 export interface GoogleAuthPlatformDriver {
@@ -300,13 +770,20 @@ function mapFirebaseAuthError(err: any): { canceled: boolean; message: string } 
 
 export interface WebFirebaseDriverDeps {
   getAuthInstance?: () => Auth;
-  createProvider?: (promptMode?: 'select_account' | 'consent') => GoogleAuthProvider;
+  createProvider?: (
+    promptMode?: 'select_account' | 'consent',
+    options?: { loginHint?: string }
+  ) => GoogleAuthProvider;
   signInWithPopupFn?: (auth: Auth, provider: GoogleAuthProvider) => Promise<UserCredential>;
   reauthenticateWithPopupFn?: (user: User, provider: GoogleAuthProvider) => Promise<UserCredential>;
+  getRedirectResultFn?: (auth: Auth) => Promise<UserCredential | null>;
   extractAccessToken?: (credential: UserCredential) => string | null;
   onAuthStateChangedFn?: typeof onAuthStateChanged;
+  onIdTokenChangedFn?: typeof onIdTokenChanged;
   signOutFn?: typeof signOut;
   fetchFn?: typeof fetch;
+  isMobileRuntime?: () => boolean;
+  preflightValidator?: () => WebGoogleOAuthPreflightResult;
   tokenStore?: {
     get: () => string | null;
     set: (token: string | null) => void;
@@ -319,16 +796,22 @@ function ensureDefaultFirebaseAuth(): Auth {
 }
 
 export function buildDefaultGoogleProvider(
-  promptMode: 'select_account' | 'consent' = 'select_account'
+  promptMode: 'select_account' | 'consent' = 'select_account',
+  options?: { loginHint?: string }
 ) {
   const provider = new GoogleAuthProvider();
   for (const scope of GOOGLE_DRIVE_SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters({
+  const params: Record<string, string> = {
     prompt: promptMode === 'consent' ? 'consent select_account' : 'select_account',
     include_granted_scopes: 'true',
-  });
+  };
+  const loginHint = String(options?.loginHint || '').trim();
+  if (loginHint && loginHint.includes('@')) {
+    params.login_hint = loginHint;
+  }
+  provider.setCustomParameters(params);
   return provider;
 }
 
@@ -337,12 +820,17 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
   const createProvider = deps.createProvider ?? buildDefaultGoogleProvider;
   const signInWithPopupFn = deps.signInWithPopupFn ?? signInWithPopup;
   const reauthenticateWithPopupFn = deps.reauthenticateWithPopupFn ?? reauthenticateWithPopup;
+  const getRedirectResultFn = deps.getRedirectResultFn ?? getRedirectResult;
   const extractAccessToken =
     deps.extractAccessToken ??
     ((cred: UserCredential) => GoogleAuthProvider.credentialFromResult(cred)?.accessToken || null);
   const onAuthStateChangedFn = deps.onAuthStateChangedFn ?? onAuthStateChanged;
+  const onIdTokenChangedFn =
+    deps.onIdTokenChangedFn ?? (deps.onAuthStateChangedFn ? deps.onAuthStateChangedFn : onIdTokenChanged);
   const signOutFn = deps.signOutFn ?? signOut;
   const fetchFn = deps.fetchFn ?? fetch;
+  const isMobileRuntime = deps.isMobileRuntime ?? isMobileBrowserRuntime;
+  const preflightValidator = deps.preflightValidator ?? (() => validateWebGoogleOAuthPreflight());
   const tokenStore = deps.tokenStore ?? {
     get: () => getCachedWebAccessToken()?.accessToken ?? null,
     set: (token: string | null) => {
@@ -351,6 +839,7 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
   };
 
   let isSigningIn = false;
+  let checkedRedirectOnce = false;
 
   async function waitForInitialAuthUser(auth: Auth): Promise<User | null> {
     if (typeof (auth as any).authStateReady === 'function') {
@@ -455,11 +944,76 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
     };
   }
 
+  function mapPopupFailure(
+    err: any,
+    elapsedMs: number
+  ): { canceled: boolean; errorCode: GoogleAuthErrorCode; message: string } {
+    const code = String(err?.code || '');
+    const mobile = isMobileRuntime();
+    if (
+      mobile &&
+      (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') &&
+      elapsedMs < MOBILE_PREMATURE_POPUP_CLOSE_MS
+    ) {
+      return {
+        canceled: false,
+        errorCode: 'AUTH_FAILED',
+        message:
+          '모바일 브라우저에서 Google 로그인 팝업이 자동으로 차단되거나 닫혔어요. Chrome/Safari 기본 브라우저에서 팝업 허용을 켜거나 Android 앱(APK)에서 다시 시도해 주세요.',
+      };
+    }
+    if (code === 'auth/operation-not-supported-in-this-environment') {
+      return {
+        canceled: false,
+        errorCode: 'AUTH_FAILED',
+        message:
+          '현재 모바일 인앱 브라우저/환경에서는 Google 로그인 팝업을 지원하지 않아요. 기본 브라우저(Chrome/Safari) 또는 설치형 앱에서 열어 주세요.',
+      };
+    }
+    const mapped = mapFirebaseAuthError(err);
+    return {
+      canceled: mapped.canceled,
+      errorCode: mapped.canceled
+        ? 'CANCELED'
+        : code === 'auth/network-request-failed'
+        ? 'NETWORK_ERROR'
+        : code === 'auth/user-token-expired' || code === 'auth/requires-recent-login'
+        ? 'TOKEN_EXPIRED'
+        : 'AUTH_FAILED',
+      message: mapped.message,
+    };
+  }
+
   return {
     kind: 'web-firebase',
     async getStatus(options) {
       try {
         const auth = getAuthInstance();
+        if (!checkedRedirectOnce) {
+          checkedRedirectOnce = true;
+          try {
+            const redirectCred = await getRedirectResultFn(auth);
+            if (redirectCred?.user) {
+              const redirectToken = extractAccessToken(redirectCred);
+              if (redirectToken) {
+                tokenStore.set(redirectToken);
+                return await runDriveCheckWithToken(redirectCred.user, redirectToken);
+              }
+            }
+          } catch (redirectErr: any) {
+            const rawErr = extractFirebaseAuthErrorDetails(redirectErr);
+            logGoogleAuthDiagnostic({
+              platform: 'web-firebase',
+              stage: 'web-get-redirect-result',
+              canceled:
+                rawErr.errorCode === 'auth/popup-closed-by-user' ||
+                rawErr.errorCode === 'auth/cancelled-popup-request',
+              errorCode: rawErr.errorCode,
+              errorMessage: rawErr.errorMessage,
+              isMobile: isMobileRuntime(),
+            });
+          }
+        }
         const user = await waitForInitialAuthUser(auth);
         if (!user) {
           tokenStore.set(null);
@@ -486,15 +1040,63 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
       }
     },
     async signIn() {
+      const preflight = preflightValidator();
+      if (!preflight.valid) {
+        const msg = preflight.issues[0] || 'Firebase OAuth 필수 구성 파라미터가 누락되었어요.';
+        logGoogleAuthDiagnostic({
+          platform: 'web-firebase',
+          stage: 'web-signin-preflight',
+          canceled: false,
+          errorCode: 'oauth/preflight-invalid',
+          errorMessage: preflight.issues.join(' | ') || msg,
+          mappedErrorCode: 'AUTH_FAILED',
+          userMessage: msg,
+          isMobile: isMobileRuntime(),
+          extra: {
+            authDomain: preflight.authDomain,
+            redirectUri: preflight.redirectUri,
+            scopes: preflight.scopes,
+          },
+        });
+        return {
+          ok: false,
+          canceled: false,
+          platform: 'web-firebase',
+          clientConfigured: false,
+          status: 'not-configured',
+          account: null,
+          driveAccess: null,
+          lastError: msg,
+          needsReauth: false,
+          errorCode: 'AUTH_FAILED',
+          rawErrorCode: 'oauth/preflight-invalid',
+          rawErrorMessage: preflight.issues.join(' | ') || msg,
+          setupGuideHint: preflight.issues.join(' '),
+        };
+      }
+
       const auth = getAuthInstance();
       isSigningIn = true;
+      const popupStartedAt = Date.now();
       try {
         const provider = createProvider('select_account');
         const cred = await signInWithPopupFn(auth, provider);
         const token = extractAccessToken(cred);
         if (!token) {
+          logGoogleAuthDiagnostic({
+            platform: 'web-firebase',
+            stage: 'web-signin-missing-token',
+            canceled: false,
+            errorCode: 'oauth/missing-access-token',
+            errorMessage: 'Firebase UserCredential did not contain a Google OAuth access token.',
+            mappedErrorCode: 'TOKEN_EXPIRED',
+            elapsedMs: Date.now() - popupStartedAt,
+            isMobile: isMobileRuntime(),
+          });
           return {
             ok: false,
+            rawErrorCode: 'oauth/missing-access-token',
+            rawErrorMessage: 'Firebase UserCredential did not contain a Google OAuth access token.',
             ...buildSnapshotFromUser(cred.user, {
               status: 'reauth-required',
               needsReauth: true,
@@ -510,11 +1112,32 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
         tokenStore.set(token);
         return await runDriveCheckWithToken(cred.user, token);
       } catch (err: any) {
-        const mapped = mapFirebaseAuthError(err);
+        const elapsedMs = Date.now() - popupStartedAt;
+        const rawErr = extractFirebaseAuthErrorDetails(err);
+        const mapped = mapPopupFailure(err, elapsedMs);
+        logGoogleAuthDiagnostic({
+          platform: 'web-firebase',
+          stage: 'web-signin-popup',
+          canceled: mapped.canceled,
+          errorCode: rawErr.errorCode,
+          errorMessage: rawErr.errorMessage,
+          mappedErrorCode: mapped.errorCode,
+          userMessage: mapped.message,
+          elapsedMs,
+          isMobile: isMobileRuntime(),
+          extra: {
+            errorName: rawErr.errorName,
+            authDomain: preflight.authDomain,
+            redirectUri: preflight.redirectUri,
+          },
+        });
         const base = buildSnapshotFromUser(auth.currentUser);
         return {
           ok: false,
           canceled: mapped.canceled,
+          errorCode: mapped.errorCode,
+          rawErrorCode: rawErr.errorCode,
+          rawErrorMessage: rawErr.errorMessage,
           ...base,
           status: mapped.canceled ? base.status : auth.currentUser ? base.status : 'error',
           lastError: mapped.message,
@@ -535,16 +1158,57 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
         }
       }
 
+      const preflight = preflightValidator();
+      if (!preflight.valid) {
+        const msg = preflight.issues[0] || 'Firebase OAuth 필수 구성 파라미터가 누락되었어요.';
+        logGoogleAuthDiagnostic({
+          platform: 'web-firebase',
+          stage: 'web-verify-preflight',
+          canceled: false,
+          errorCode: 'oauth/preflight-invalid',
+          errorMessage: preflight.issues.join(' | ') || msg,
+          mappedErrorCode: 'AUTH_FAILED',
+          userMessage: msg,
+          isMobile: isMobileRuntime(),
+        });
+        return {
+          ok: false,
+          canceled: false,
+          rawErrorCode: 'oauth/preflight-invalid',
+          rawErrorMessage: preflight.issues.join(' | ') || msg,
+          ...buildSnapshotFromUser(user, {
+            clientConfigured: false,
+            status: 'not-configured',
+            lastError: msg,
+            errorCode: 'AUTH_FAILED',
+            setupGuideHint: preflight.issues.join(' '),
+          }),
+        };
+      }
+
       isSigningIn = true;
+      const popupStartedAt = Date.now();
       try {
-        const provider = createProvider('consent');
+        const provider = createProvider('consent', { loginHint: user?.email || undefined });
         const cred = user
           ? await reauthenticateWithPopupFn(user, provider)
           : await signInWithPopupFn(auth, provider);
         const freshToken = extractAccessToken(cred);
         if (!freshToken) {
+          logGoogleAuthDiagnostic({
+            platform: 'web-firebase',
+            stage: 'web-verify-missing-token',
+            canceled: false,
+            errorCode: 'oauth/missing-access-token',
+            errorMessage: 'Firebase reauth credential did not contain a Google OAuth access token.',
+            mappedErrorCode: 'TOKEN_EXPIRED',
+            elapsedMs: Date.now() - popupStartedAt,
+            isMobile: isMobileRuntime(),
+          });
           return {
             ok: false,
+            rawErrorCode: 'oauth/missing-access-token',
+            rawErrorMessage: 'Firebase reauth credential did not contain a Google OAuth access token.',
             ...buildSnapshotFromUser(cred.user, {
               status: 'reauth-required',
               needsReauth: true,
@@ -555,11 +1219,31 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
         tokenStore.set(freshToken);
         return await runDriveCheckWithToken(cred.user, freshToken);
       } catch (err: any) {
-        const mapped = mapFirebaseAuthError(err);
+        const elapsedMs = Date.now() - popupStartedAt;
+        const rawErr = extractFirebaseAuthErrorDetails(err);
+        const mapped = mapPopupFailure(err, elapsedMs);
+        logGoogleAuthDiagnostic({
+          platform: 'web-firebase',
+          stage: 'web-verify-drive-popup',
+          canceled: mapped.canceled,
+          errorCode: rawErr.errorCode,
+          errorMessage: rawErr.errorMessage,
+          mappedErrorCode: mapped.errorCode,
+          userMessage: mapped.message,
+          elapsedMs,
+          isMobile: isMobileRuntime(),
+          extra: {
+            errorName: rawErr.errorName,
+            hasExistingUser: Boolean(user),
+          },
+        });
         const base = buildSnapshotFromUser(auth.currentUser);
         return {
           ok: false,
           canceled: mapped.canceled,
+          errorCode: mapped.errorCode,
+          rawErrorCode: rawErr.errorCode,
+          rawErrorMessage: rawErr.errorMessage,
           ...base,
           lastError: mapped.message,
         };
@@ -585,15 +1269,67 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
     subscribeExternalState(listener) {
       try {
         const auth = getAuthInstance();
-        return onAuthStateChangedFn(auth, (user) => {
+        let lastSignature = '';
+        let hadFirebaseUser = Boolean(auth.currentUser);
+
+        const emitUserSnapshot = (
+          user: User | null,
+          force = false,
+          source: 'firebase' | 'token' | 'focus' = 'token'
+        ) => {
           if (isSigningIn) return;
-          if (!user) {
-            tokenStore.set(null);
-            listener(buildSnapshotFromUser(null));
-          } else {
-            listener(buildSnapshotFromUser(user));
+          if (source === 'firebase') {
+            if (hadFirebaseUser && !user && tokenStore.get()) {
+              tokenStore.set(null);
+            }
+            hadFirebaseUser = Boolean(user);
           }
+          const snap = buildSnapshotFromUser(user);
+          const signature = [
+            snap.status,
+            snap.needsReauth ? '1' : '0',
+            snap.account?.email || '',
+            snap.account?.displayName || '',
+            snap.account?.photoUrl || '',
+            snap.clientConfigured ? '1' : '0',
+          ].join('|');
+          if (!force && signature === lastSignature) return;
+          lastSignature = signature;
+          listener(snap);
+        };
+
+        const unsubFirebase = onIdTokenChangedFn(auth, (user) => {
+          emitUserSnapshot(user, true, 'firebase');
         });
+
+        const unsubToken = subscribeWebAccessToken(() => {
+          emitUserSnapshot(auth.currentUser, false, 'token');
+        });
+
+        const handleVisibilityOrFocus = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          emitUserSnapshot(auth.currentUser, false, 'focus');
+        };
+
+        if (typeof window !== 'undefined') {
+          window.addEventListener('focus', handleVisibilityOrFocus);
+        }
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+        }
+
+        return () => {
+          try {
+            unsubFirebase();
+          } catch {}
+          unsubToken();
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('focus', handleVisibilityOrFocus);
+          }
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+          }
+        };
       } catch {
         return () => {};
       }
@@ -787,19 +1523,43 @@ export function createElectronGoogleAuthDriver(
       const raw = await bridge.signIn();
       await syncVaultFromNativeResponse(vault, 'windows-electron', raw);
       const clean = stripVaultToken(raw);
-      return {
+      const result: GoogleAuthActionResult = {
         ok: Boolean(clean.ok ?? (clean.status === 'connected')),
         ...clean,
       };
+      if (!result.ok || result.canceled) {
+        logGoogleAuthDiagnostic({
+          platform: 'windows-electron',
+          stage: 'electron-signin',
+          canceled: result.canceled,
+          errorCode: result.rawErrorCode || result.errorCode || 'AUTH_FAILED',
+          errorMessage: result.rawErrorMessage || result.lastError || 'Windows desktop Google sign-in failed',
+          mappedErrorCode: result.errorCode,
+          userMessage: result.lastError || undefined,
+        });
+      }
+      return result;
     },
     verifyDriveAccess: async () => {
       const raw = await bridge.verifyDriveAccess();
       await syncVaultFromNativeResponse(vault, 'windows-electron', raw);
       const clean = stripVaultToken(raw);
-      return {
+      const result: GoogleAuthActionResult = {
         ok: Boolean(clean.ok ?? (clean.status === 'connected' && clean.driveAccess?.verified)),
         ...clean,
       };
+      if (!result.ok || result.canceled) {
+        logGoogleAuthDiagnostic({
+          platform: 'windows-electron',
+          stage: 'electron-verify-drive',
+          canceled: result.canceled,
+          errorCode: result.rawErrorCode || result.errorCode || 'AUTH_FAILED',
+          errorMessage: result.rawErrorMessage || result.lastError || 'Windows desktop Drive verification failed',
+          mappedErrorCode: result.errorCode,
+          userMessage: result.lastError || undefined,
+        });
+      }
+      return result;
     },
     disconnect: async () => {
       await vault.wipeAll();
@@ -879,12 +1639,38 @@ export function createAndroidGoogleAuthDriver(
     signIn: async () => {
       const raw = await plugin.signIn();
       await syncVaultFromNativeResponse(vault, 'android-native', raw);
-      return stripVaultToken(raw);
+      const clean = stripVaultToken(raw);
+      if (!clean.ok || clean.canceled) {
+        logGoogleAuthDiagnostic({
+          platform: 'android-native',
+          stage: 'android-signin',
+          canceled: clean.canceled,
+          errorCode: clean.rawErrorCode || clean.errorCode || 'AUTH_FAILED',
+          errorMessage: clean.rawErrorMessage || clean.lastError || 'Android Google sign-in failed',
+          mappedErrorCode: clean.errorCode,
+          userMessage: clean.lastError || undefined,
+          isMobile: true,
+        });
+      }
+      return clean;
     },
     verifyDriveAccess: async () => {
       const raw = await plugin.verifyDriveAccess();
       await syncVaultFromNativeResponse(vault, 'android-native', raw);
-      return stripVaultToken(raw);
+      const clean = stripVaultToken(raw);
+      if (!clean.ok || clean.canceled) {
+        logGoogleAuthDiagnostic({
+          platform: 'android-native',
+          stage: 'android-verify-drive',
+          canceled: clean.canceled,
+          errorCode: clean.rawErrorCode || clean.errorCode || 'AUTH_FAILED',
+          errorMessage: clean.rawErrorMessage || clean.lastError || 'Android Drive verification failed',
+          mappedErrorCode: clean.errorCode,
+          userMessage: clean.lastError || undefined,
+          isMobile: true,
+        });
+      }
+      return clean;
     },
     disconnect: async () => {
       await vault.wipeAll();

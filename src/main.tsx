@@ -5,10 +5,12 @@ import { ImageGalleryProvider } from './context/ImageGalleryContext.tsx';
 import { WindowManagerProvider } from './context/WindowManagerContext.tsx';
 import { GenreProvider } from './context/GenreContext.tsx';
 import { initAutoMemoryManager } from './utils/storageCleaner.ts';
+import { verifyMobileFirebaseAuthOnStartup } from './utils/googleAuthPlatform.ts';
 import './index.css';
 
 document.documentElement.dataset.build = BUILD_ID;
 initAutoMemoryManager();
+verifyMobileFirebaseAuthOnStartup();
 
 createRoot(document.getElementById('root')!).render(
   <WindowManagerProvider>

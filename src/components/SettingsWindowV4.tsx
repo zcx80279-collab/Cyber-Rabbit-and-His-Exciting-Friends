@@ -48,6 +48,7 @@ const SECTIONS = [
 export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   const {windows} = useWindowManager();
   const contentRef = useRef<HTMLDivElement>(null);
+  const pendingSectionRef = useRef<string | null>(null);
   const [selected, setSelected] = useState<string>('images');
   const [localNotice, setLocalNotice] = useState(props.settingsNotice || '');
   useEffect(() => { setLocalNotice(props.settingsNotice || ''); }, [props.settingsNotice]);
@@ -72,7 +73,51 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
     sections?.forEach((section) => observer.observe(section));
 
     return () => observer.disconnect();
-  }, []);
+  }, [props.isOpen, windows.settings?.isMinimized]);
+
+  useEffect(() => {
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+    const scrollToSection = (sectionId: string) => {
+      if (!sectionId) return;
+      setSelected(sectionId);
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        contentRef.current
+          ?.querySelector(`[data-settings-section="${sectionId}"]`)
+          ?.scrollIntoView?.({behavior: 'smooth', block: 'start'});
+      }, 60);
+    };
+
+    const handleOpenSection = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const section =
+        typeof detail === 'string'
+          ? detail
+          : detail && typeof detail === 'object' && typeof (detail as {section?: unknown}).section === 'string'
+          ? (detail as {section: string}).section
+          : '';
+      if (!section) return;
+      if (props.isOpen && !windows.settings?.isMinimized) {
+        pendingSectionRef.current = null;
+        scrollToSection(section);
+      } else {
+        pendingSectionRef.current = section;
+        setSelected(section);
+      }
+    };
+
+    window.addEventListener('cyber-open-settings-section', handleOpenSection);
+    if (props.isOpen && !windows.settings?.isMinimized && pendingSectionRef.current) {
+      const target = pendingSectionRef.current;
+      pendingSectionRef.current = null;
+      scrollToSection(target);
+    }
+
+    return () => {
+      window.removeEventListener('cyber-open-settings-section', handleOpenSection);
+      if (scrollTimer) clearTimeout(scrollTimer);
+    };
+  }, [props.isOpen, windows.settings?.isMinimized]);
 
   if (!props.isOpen || windows.settings?.isMinimized) return null;
 

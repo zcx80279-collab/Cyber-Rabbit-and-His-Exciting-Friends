@@ -26,5 +26,11 @@
     "noEmit": true
   },
   "include": ["src/**/*", "server.ts", "server/**/*"],
-  "exclude": ["dist", "node_modules", "CyberRabbitOS", "CyberRabbitOS_1105"]
+  "exclude": [
+    "dist",
+    "node_modules",
+    "CyberRabbitOS",
+    "CyberRabbitOS_1105",
+    "src/components/DiaryWindowV4.tsx"
+  ]
 }

@@ -118,6 +118,7 @@ export interface GoogleDriveBackupDependencies {
   listFiles?: typeof listDriveBackupFiles;
   downloadFile?: typeof downloadDriveBackupFileContent;
   deleteFile?: typeof deleteDriveBackupFile;
+  subscribeAccountManager?: (listener: (state: ReturnType<ReturnType<typeof getGoogleAuthManager>['getState']>) => void) => () => void;
 }
 
 export interface GoogleDriveBackupManagerOptions {
@@ -350,6 +351,9 @@ export class GoogleDriveBackupManager {
       listFiles: options.deps?.listFiles ?? listDriveBackupFiles,
       downloadFile: options.deps?.downloadFile ?? downloadDriveBackupFileContent,
       deleteFile: options.deps?.deleteFile ?? deleteDriveBackupFile,
+      subscribeAccountManager:
+        options.deps?.subscribeAccountManager ??
+        ((listener) => getGoogleAuthManager().subscribe(listener)),
     };
 
     const persisted = readPersistedDriveSettings();
@@ -450,8 +454,11 @@ export class GoogleDriveBackupManager {
 
     const unsubTokenState = this.deps.subscribeDriveAuth((snap) => {
       const accountOrUser = snap.account || snap.user || this.deps.getAccountInfo();
-      const nextEmail = accountOrUser?.email || this.state.userEmail;
-      const nextName = accountOrUser?.displayName || this.state.userDisplayName;
+      const signedOutExplicitly = !accountOrUser && !snap.hasValidToken && this.state.isConnected;
+      const nextEmail = signedOutExplicitly ? null : (accountOrUser?.email || this.state.userEmail);
+      const nextName = signedOutExplicitly
+        ? null
+        : (accountOrUser?.displayName || this.state.userDisplayName);
       this.setState({
         isConnected: Boolean(accountOrUser || snap.hasValidToken),
         hasValidToken: snap.hasValidToken,
@@ -466,9 +473,10 @@ export class GoogleDriveBackupManager {
     this.cleanupFns.push(unsubTokenState);
 
     if (this.installGlobalObservers) {
-      const unsubAccountManager = getGoogleAuthManager().subscribe((authState) => {
+      const unsubAccountManager = this.deps.subscribeAccountManager((authState) => {
         if (this.disposed) return;
         if (authState.status === 'disconnected') {
+          const wasConnected = this.state.isConnected || Boolean(this.state.userEmail);
           this.setState({
             isConnected: false,
             hasValidToken: false,
@@ -476,15 +484,30 @@ export class GoogleDriveBackupManager {
             userEmail: null,
             userDisplayName: null,
           });
-          this.syncPersistedSettings();
+          if (wasConnected) {
+            this.syncPersistedSettings();
+          }
           return;
         }
-        if (authState.account?.email) {
+        if (authState.account) {
+          const emailChanged =
+            Boolean(authState.account.email) && authState.account.email !== this.state.userEmail;
+          const nextHasValidToken =
+            authState.status === 'connected' && !authState.needsReauth
+              ? true
+              : authState.status === 'reauth-required'
+              ? false
+              : this.state.hasValidToken;
           this.setState({
             isConnected: true,
-            userEmail: authState.account.email,
+            hasValidToken: nextHasValidToken,
+            needsAuthForAutoBackup: this.state.autoBackupEnabled && !nextHasValidToken,
+            userEmail: authState.account.email || this.state.userEmail,
             userDisplayName: authState.account.displayName || this.state.userDisplayName,
           });
+          if (emailChanged) {
+            this.syncPersistedSettings();
+          }
         }
       });
       this.cleanupFns.push(unsubAccountManager);

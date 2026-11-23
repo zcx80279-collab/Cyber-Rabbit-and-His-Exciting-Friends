@@ -317,12 +317,23 @@ function escapeXmlValue(value) {
     .replace(/'/g, "\\'");
 }
 
+const GOOGLE_WEB_CLIENT_ID_REGEX = /^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
+
+export function normalizeAndroidWebClientId(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  if (!cleaned || /^MY_/i.test(cleaned)) return '';
+  return GOOGLE_WEB_CLIENT_ID_REGEX.test(cleaned) ? cleaned : '';
+}
+
 /**
  * Generates android/app/src/main/res/values/cyberrabbit_google_auth.xml containing
- * the public Web OAuth Client ID for Credential Manager (GetSignInWithGoogleOption).
+ * the validated public Web OAuth Client ID for Credential Manager (GetSignInWithGoogleOption).
  */
 export function generateAndroidGoogleAuthResourcesXml(webClientId) {
-  const safeId = escapeXmlValue(String(webClientId || '').trim());
+  const safeId = escapeXmlValue(normalizeAndroidWebClientId(webClientId));
   return [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<resources>',
@@ -333,13 +344,13 @@ export function generateAndroidGoogleAuthResourcesXml(webClientId) {
 }
 
 async function resolveAndroidWebClientId(rootDir) {
-  const fromEnv = String(process.env.ANDROID_GOOGLE_WEB_CLIENT_ID || '').trim();
-  if (fromEnv && !fromEnv.startsWith('MY_')) return fromEnv;
+  const fromEnv = normalizeAndroidWebClientId(process.env.ANDROID_GOOGLE_WEB_CLIENT_ID);
+  if (fromEnv) return fromEnv;
   try {
     const firebaseCfgPath = path.join(rootDir, 'firebase-applet-config.json');
     const parsed = JSON.parse(await readFile(firebaseCfgPath, 'utf8'));
-    const fromConfig = String(parsed?.oAuthClientId || '').trim();
-    if (fromConfig && !fromConfig.startsWith('MY_')) return fromConfig;
+    const fromConfig = normalizeAndroidWebClientId(parsed?.oAuthClientId);
+    if (fromConfig) return fromConfig;
   } catch {}
   return '';
 }

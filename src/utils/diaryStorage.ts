@@ -44,6 +44,7 @@ export interface ConvenienceShortcut {
 
 export const DIARY_STORAGE_KEY = 'omnis_diary_entries_v1';
 export const DIARY_IDB_KEY = 'diary_entries_v1';
+export const DIARY_SELECTED_DATE_KEY = 'omnis_diary_selected_date_v1';
 
 export const CONVENIENCE_PC_KEY = 'omnis_convenience_pc';
 export const CONVENIENCE_TABLET_KEY = 'omnis_convenience_tablet';
@@ -320,6 +321,79 @@ export async function saveDiaryEntries(entries: DiaryEntry[]): Promise<DiaryEntr
     ]);
   }
   return sanitized;
+}
+
+export function readSelectedDiaryDate(): string {
+  const saved = safeReadLocalJson<unknown>(DIARY_SELECTED_DATE_KEY);
+  if (typeof saved === 'string' && saved.trim()) {
+    return normalizeDateKey(saved);
+  }
+  return getTodayDateKey();
+}
+
+export function setSelectedDiaryDate(dateKey: string | Date): string {
+  const normalized = normalizeDateKey(dateKey);
+  safeWriteLocalJson(DIARY_SELECTED_DATE_KEY, normalized);
+  emitDiaryEvent('omnis-diary-date-selected', normalized);
+  return normalized;
+}
+
+export async function upsertDiaryEntry(
+  input: Partial<DiaryEntry> & { date?: string; title?: string; content?: string }
+): Promise<DiaryEntry[]> {
+  const existing = readDiaryEntriesSync();
+  const nowIso = new Date().toISOString();
+  const date = normalizeDateKey(input.date ?? getTodayDateKey());
+  const id =
+    typeof input.id === 'string' && input.id.trim()
+      ? input.id.trim()
+      : `diary-${date}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const prev = existing.find((item) => item.id === id);
+  const nextEntry: DiaryEntry = {
+    id,
+    date,
+    time: input.time !== undefined ? normalizeTime(input.time) : prev?.time,
+    title:
+      typeof input.title === 'string'
+        ? input.title.trim()
+        : prev?.title ?? '',
+    content:
+      typeof input.content === 'string'
+        ? input.content
+        : prev?.content ?? '',
+    summary:
+      typeof input.summary === 'string'
+        ? input.summary.trim()
+        : prev?.summary,
+    category: normalizeCategory(input.category ?? prev?.category, input.tag ?? prev?.tag),
+    tag: input.tag !== undefined ? normalizeTag(input.tag, undefined) : prev?.tag,
+    mood: input.mood !== undefined ? (input.mood?.trim().slice(0, 24) || undefined) : prev?.mood,
+    icon: input.icon !== undefined ? (input.icon?.trim().slice(0, 12) || undefined) : prev?.icon,
+    completed: input.completed !== undefined ? Boolean(input.completed) : Boolean(prev?.completed),
+    createdAt: prev?.createdAt || input.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  const nextList = prev
+    ? existing.map((item) => (item.id === id ? nextEntry : item))
+    : [nextEntry, ...existing];
+  return saveDiaryEntries(nextList);
+}
+
+export async function toggleDiaryEntryComplete(id: string): Promise<DiaryEntry[]> {
+  const existing = readDiaryEntriesSync();
+  const nowIso = new Date().toISOString();
+  const nextList = existing.map((item) =>
+    item.id === id ? { ...item, completed: !item.completed, updatedAt: nowIso } : item
+  );
+  return saveDiaryEntries(nextList);
+}
+
+export async function deleteDiaryEntry(id: string): Promise<DiaryEntry[]> {
+  const existing = readDiaryEntriesSync();
+  const nextList = existing.filter((item) => item.id !== id);
+  return saveDiaryEntries(nextList);
 }
 
 export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Promise<DiaryEntry[]> {
