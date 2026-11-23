@@ -35,6 +35,22 @@ export interface PendingRestoreCandidate {
   summary: LocalBackupSummary;
 }
 
+export type LocalBackupBusyAction =
+  | 'auto-save'
+  | 'manual-backup'
+  | 'restore-read'
+  | 'restoring'
+  | null;
+
+export type RestoreProgressStage = 'picking' | 'reading' | 'parsing' | 'ready' | 'applying';
+
+export interface RestoreProgressState {
+  stage: RestoreProgressStage;
+  percent: number;
+  detail: string;
+  fileName?: string;
+}
+
 export interface LocalBackupState {
   initialized: boolean;
   platform: LocalBackupPlatformKind;
@@ -46,8 +62,10 @@ export interface LocalBackupState {
   lastError: string | null;
   lastNotice: string | null;
   isBusy: boolean;
+  busyAction: LocalBackupBusyAction;
   isRestoring: boolean;
   pendingRestore: PendingRestoreCandidate | null;
+  restoreProgress: RestoreProgressState | null;
 }
 
 export interface LocalBackupManagerOptions {
@@ -168,6 +186,7 @@ export class LocalBackupManager {
   private pendingRequireExisting = true;
   private cleanupFns: Array<() => void> = [];
   private disposed = false;
+  private restoreReadSessionSeq = 0;
 
   constructor(options: LocalBackupManagerOptions = {}) {
     this.driver = options.driver ?? detectLocalBackupDriver();
@@ -189,8 +208,10 @@ export class LocalBackupManager {
       lastError: null,
       lastNotice: null,
       isBusy: false,
+      busyAction: null,
       isRestoring: false,
       pendingRestore: null,
+      restoreProgress: null,
     };
   }
 
@@ -474,7 +495,7 @@ export class LocalBackupManager {
    */
   async selectAndBindAutoSaveFile(mode: 'create' | 'open' = 'create'): Promise<boolean> {
     if (this.state.isBusy) return false;
-    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    this.setState({ isBusy: true, busyAction: 'auto-save', lastError: null, lastNotice: null });
 
     try {
       const picked = await this.driver.selectAutoSaveTarget({
@@ -483,13 +504,14 @@ export class LocalBackupManager {
       });
 
       if (picked.canceled) {
-        this.setState({ isBusy: false });
+        this.setState({ isBusy: false, busyAction: null });
         return false;
       }
 
       if (!picked.configured || !picked.accessible) {
         this.setState({
           isBusy: false,
+          busyAction: null,
           lastError: picked.error || '백업 파일을 지정하지 못했어요.',
         });
         return false;
@@ -506,16 +528,18 @@ export class LocalBackupManager {
       if (saved) {
         this.setState({
           isBusy: false,
+          busyAction: null,
           lastNotice: `자동 저장 파일「${picked.fileName || 'backup.json'}」을 지정하고 현재 데이터를 즉시 저장했어요.`,
         });
         return true;
       }
 
-      this.setState({ isBusy: false });
+      this.setState({ isBusy: false, busyAction: null });
       return false;
     } catch (err: any) {
       this.setState({
         isBusy: false,
+        busyAction: null,
         lastError: err?.message || '백업 파일 지정 중 오류가 발생했어요.',
       });
       return false;
@@ -527,7 +551,7 @@ export class LocalBackupManager {
    */
   async requestWebPermissionAndSync(): Promise<boolean> {
     if (!this.driver.requestAutoSavePermission || this.state.isBusy) return false;
-    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    this.setState({ isBusy: true, busyAction: 'auto-save', lastError: null, lastNotice: null });
     try {
       const target = await this.driver.requestAutoSavePermission();
       if (target.configured && target.accessible) {
@@ -539,12 +563,14 @@ export class LocalBackupManager {
         const saved = await this.flushAutoSaveNow(true);
         this.setState({
           isBusy: false,
+          busyAction: null,
           lastNotice: saved ? '파일 접근 권한을 복구하고 최신 데이터를 저장했어요.' : null,
         });
         return saved;
       }
       this.setState({
         isBusy: false,
+        busyAction: null,
         status: 'access-lost',
         target,
         lastError: target.error || '파일 접근 권한을 확보하지 못했어요. 파일을 다시 지정해 주세요.',
@@ -553,6 +579,7 @@ export class LocalBackupManager {
     } catch (err: any) {
       this.setState({
         isBusy: false,
+        busyAction: null,
         lastError: err?.message || '권한 확인 중 오류가 발생했어요.',
       });
       return false;
@@ -566,7 +593,7 @@ export class LocalBackupManager {
       this.debounceTimer = null;
     }
     this.pendingResave = false;
-    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    this.setState({ isBusy: true, busyAction: 'auto-save', lastError: null, lastNotice: null });
     try {
       if (this.activeWritePromise) {
         await this.activeWritePromise.catch(() => {});
@@ -574,6 +601,7 @@ export class LocalBackupManager {
       await this.driver.clearAutoSaveTarget();
       this.setState({
         isBusy: false,
+        busyAction: null,
         status: this.driver.supportsPersistentAutoSave ? 'unconfigured' : 'unsupported',
         target: null,
         lastSavedAt: null,
@@ -583,6 +611,7 @@ export class LocalBackupManager {
     } catch (err: any) {
       this.setState({
         isBusy: false,
+        busyAction: null,
         lastError: err?.message || '자동 저장 해제를 완료하지 못했어요.',
       });
     }
@@ -593,7 +622,7 @@ export class LocalBackupManager {
    */
   async performManualBackup(): Promise<boolean> {
     if (this.state.isBusy) return false;
-    this.setState({ isBusy: true, lastError: null, lastNotice: null });
+    this.setState({ isBusy: true, busyAction: 'manual-backup', lastError: null, lastNotice: null });
     try {
       const payload = await collectLocalBackupPayload({
         appVersion: this.appVersion,
@@ -606,12 +635,13 @@ export class LocalBackupManager {
       });
 
       if (result.canceled) {
-        this.setState({ isBusy: false });
+        this.setState({ isBusy: false, busyAction: null });
         return false;
       }
       if (!result.ok) {
         this.setState({
           isBusy: false,
+          busyAction: null,
           lastError: result.error || '수동 백업 저장에 실패했어요.',
         });
         return false;
@@ -619,16 +649,32 @@ export class LocalBackupManager {
 
       this.setState({
         isBusy: false,
+        busyAction: null,
         lastNotice: `수동 백업 파일「${result.fileName || 'backup.json'}」을 저장했어요. (자동 저장 파일에는 영향을 주지 않아요)`,
       });
       return true;
     } catch (err: any) {
       this.setState({
         isBusy: false,
+        busyAction: null,
         lastError: err?.message || '수동 백업 중 오류가 발생했어요.',
       });
       return false;
     }
+  }
+
+  private async yieldForUiPaint(): Promise<void> {
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 24);
+        window.requestAnimationFrame(() => {
+          clearTimeout(timer);
+          setTimeout(resolve, 0);
+        });
+      });
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
   /**
@@ -636,45 +682,127 @@ export class LocalBackupManager {
    */
   async pickAndValidateRestoreFile(): Promise<PendingRestoreCandidate | null> {
     if (this.state.isBusy || this.state.isRestoring) return null;
-    this.setState({ isBusy: true, lastError: null, lastNotice: null, pendingRestore: null });
+    const sessionSeq = ++this.restoreReadSessionSeq;
+    const isStale = () => this.disposed || this.restoreReadSessionSeq !== sessionSeq;
+
+    this.setState({
+      isBusy: true,
+      busyAction: 'restore-read',
+      lastError: null,
+      lastNotice: null,
+      pendingRestore: null,
+      restoreProgress: {
+        stage: 'picking',
+        percent: 6,
+        detail: '기기에서 JSON 백업 파일을 선택해 주세요…',
+      },
+    });
 
     try {
-      const opened = await this.driver.openRestoreFile();
+      const opened = await this.driver.openRestoreFile((info) => {
+        if (isStale()) return;
+        const pct = typeof info.percent === 'number'
+          ? Math.max(0, Math.min(44, info.percent))
+          : info.stage === 'picking'
+          ? 6
+          : 24;
+        this.setState({
+          restoreProgress: {
+            stage: info.stage,
+            percent: pct,
+            detail:
+              info.detail ||
+              (info.stage === 'picking'
+                ? '기기에서 JSON 백업 파일을 선택해 주세요…'
+                : '선택한 백업 파일 데이터를 읽어오는 중…'),
+            fileName: this.state.restoreProgress?.fileName,
+          },
+        });
+      });
+
+      if (isStale()) return null;
+
       if (opened.canceled) {
-        this.setState({ isBusy: false });
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          restoreProgress: null,
+        });
         return null;
       }
       if (!opened.ok || typeof opened.content !== 'string') {
         this.setState({
           isBusy: false,
+          busyAction: null,
+          restoreProgress: null,
           lastError: opened.error || '백업 파일을 읽지 못했어요.',
         });
         return null;
       }
 
-      const validated = validateLocalBackupJson(opened.content);
+      const fileName = opened.fileName || 'backup.json';
+      this.setState({
+        restoreProgress: {
+          stage: 'reading',
+          percent: 42,
+          fileName,
+          detail: '백업 파일 읽기가 완료되었어요.',
+        },
+      });
+      await this.yieldForUiPaint();
+      if (isStale()) return null;
+
+      this.setState({
+        restoreProgress: {
+          stage: 'parsing',
+          percent: 55,
+          fileName,
+          detail: 'JSON 구문과 백업 데이터 무결성을 검증하고 있어요…',
+        },
+      });
+      await this.yieldForUiPaint();
+      if (isStale()) return null;
+
+      const rawContent = opened.content;
+      opened.content = undefined;
+
+      const validated = validateLocalBackupJson(rawContent, opened.byteLength);
+      if (isStale()) return null;
+
       if (!validated.ok) {
         this.setState({
           isBusy: false,
+          busyAction: null,
+          restoreProgress: null,
           lastError: `백업 파일 검증 실패: ${validated.error}`,
         });
         return null;
       }
 
       const candidate: PendingRestoreCandidate = {
-        fileName: opened.fileName || 'backup.json',
+        fileName,
         payload: validated.payload,
         summary: validated.summary,
       };
       this.setState({
         isBusy: false,
+        busyAction: null,
         pendingRestore: candidate,
+        restoreProgress: {
+          stage: 'ready',
+          percent: 67,
+          fileName: candidate.fileName,
+          detail: '파일 읽기 및 JSON 파싱이 완료되었어요. 복원 진행 여부를 확인해 주세요.',
+        },
         lastError: null,
       });
       return candidate;
     } catch (err: any) {
+      if (isStale()) return null;
       this.setState({
         isBusy: false,
+        busyAction: null,
+        restoreProgress: null,
         lastError: err?.message || '백업 파일을 불러오지 못했어요.',
       });
       return null;
@@ -683,7 +811,20 @@ export class LocalBackupManager {
 
   cancelPendingRestore(): void {
     if (this.state.isRestoring) return;
-    this.setState({ pendingRestore: null });
+    if (this.state.busyAction === 'restore-read' && this.state.restoreProgress?.stage === 'picking') {
+      this.restoreReadSessionSeq++;
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        pendingRestore: null,
+        restoreProgress: null,
+      });
+      return;
+    }
+    this.setState({
+      pendingRestore: null,
+      restoreProgress: null,
+    });
   }
 
   /**
@@ -699,7 +840,21 @@ export class LocalBackupManager {
     }
     this.pendingResave = false;
 
-    this.setState({ isRestoring: true, isBusy: true, lastError: null, lastNotice: null });
+    this.setState({
+      isRestoring: true,
+      isBusy: true,
+      busyAction: 'restoring',
+      lastError: null,
+      lastNotice: null,
+      restoreProgress: {
+        stage: 'applying',
+        percent: 70,
+        fileName: candidate.fileName,
+        detail: 'OS 저장소에 데이터를 반영할 준비를 하고 있어요…',
+      },
+    });
+
+    await this.yieldForUiPaint();
 
     try {
       if (this.activeWritePromise) {
@@ -708,12 +863,25 @@ export class LocalBackupManager {
 
       await restoreLocalBackupPayload(candidate.payload, {
         adapter: this.storageAdapter,
+        onProgress: ({ percent, detail }) => {
+          if (this.disposed) return;
+          this.setState({
+            restoreProgress: {
+              stage: 'applying',
+              percent: Math.max(70, Math.min(100, percent)),
+              fileName: candidate.fileName,
+              detail,
+            },
+          });
+        },
       });
 
       this.setState({
         isRestoring: false,
         isBusy: false,
+        busyAction: null,
         pendingRestore: null,
+        restoreProgress: null,
         lastNotice: `백업 파일「${candidate.fileName}」에서 데이터를 복원했어요.`,
       });
 
@@ -725,7 +893,9 @@ export class LocalBackupManager {
       this.setState({
         isRestoring: false,
         isBusy: false,
+        busyAction: null,
         pendingRestore: null,
+        restoreProgress: null,
         lastError: `복원에 실패해 기존 데이터를 그대로 보존했어요: ${err?.message || String(err)}`,
       });
       return false;

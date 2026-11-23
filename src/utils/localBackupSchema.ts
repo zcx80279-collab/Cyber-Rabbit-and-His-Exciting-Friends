@@ -82,9 +82,33 @@ export function shouldExcludeIdbAppDataKey(key: string): boolean {
   return false;
 }
 
+const DATA_URL_HEADER_REGEX =
+  /^data:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:;[a-z0-9=._+-]+)*;base64,$/i;
+
 export function isValidDataUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
-  return /^data:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:;[a-z0-9=._+-]+)*;base64,[a-z0-9+/=\s]+$/i.test(value);
+  const commaIdx = value.indexOf(',');
+  if (commaIdx <= 0 || commaIdx > 256) return false;
+  const header = value.slice(0, commaIdx + 1);
+  if (!DATA_URL_HEADER_REGEX.test(header)) return false;
+
+  let hasBase64Char = false;
+  for (let i = commaIdx + 1; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const isBase64 =
+      (code >= 65 && code <= 90) || // A-Z
+      (code >= 97 && code <= 122) || // a-z
+      (code >= 48 && code <= 57) || // 0-9
+      code === 43 || // +
+      code === 47 || // /
+      code === 61; // =
+    if (isBase64) {
+      hasBase64Char = true;
+    } else if (code !== 32 && code !== 10 && code !== 13 && code !== 9) {
+      return false;
+    }
+  }
+  return hasBase64Char;
 }
 
 export function formatBackupFileName(date: Date = new Date()): string {
@@ -102,7 +126,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function sanitizeLocalBackupPayload(payload: LocalBackupPayload): LocalBackupPayload {
+export function sanitizeLocalBackupPayload(
+  payload: LocalBackupPayload,
+  options?: { skipDataUrlCheck?: boolean }
+): LocalBackupPayload {
   const cleanLocal: Record<string, string> = {};
   for (const [key, val] of Object.entries(payload.data.localStorage || {})) {
     if (typeof val !== 'string') continue;
@@ -123,7 +150,11 @@ export function sanitizeLocalBackupPayload(payload: LocalBackupPayload): LocalBa
   const cleanImages: Record<string, SerializedIdbBlob> = {};
   for (const [key, val] of Object.entries(payload.data.idb?.images || {})) {
     if (!key || !isPlainObject(val)) continue;
-    if (!isValidDataUrl(val.dataUrl)) continue;
+    if (options?.skipDataUrlCheck) {
+      if (typeof val.dataUrl !== 'string') continue;
+    } else if (!isValidDataUrl(val.dataUrl)) {
+      continue;
+    }
     cleanImages[key] = {
       mimeType: typeof val.mimeType === 'string' && val.mimeType.trim() ? val.mimeType.trim() : 'application/octet-stream',
       dataUrl: val.dataUrl,
@@ -192,7 +223,10 @@ export function summarizeLocalBackup(payload: LocalBackupPayload, estimatedBytes
   };
 }
 
-export function validateLocalBackupJson(rawText: string): LocalBackupValidationResult {
+export function validateLocalBackupJson(
+  rawText: string,
+  knownByteLength?: number
+): LocalBackupValidationResult {
   if (typeof rawText !== 'string' || !rawText.trim()) {
     return { ok: false, error: '백업 파일이 비어 있어요.' };
   }
@@ -204,72 +238,86 @@ export function validateLocalBackupJson(rawText: string): LocalBackupValidationR
     return { ok: false, error: '올바른 JSON 형식이 아니에요. 파일이 손상되었는지 확인해 주세요.' };
   }
 
-  if (!isPlainObject(parsed)) {
-    return { ok: false, error: '백업 파일 최상위 구조가 올바르지 않아요.' };
-  }
-
-  if (parsed.format !== LOCAL_BACKUP_FORMAT) {
-    return { ok: false, error: 'CyberRabbit OS 로컬 백업 파일이 아니에요.' };
-  }
-
-  if (parsed.version !== LOCAL_BACKUP_SCHEMA_VERSION) {
-    return {
-      ok: false,
-      error: `지원하지 않는 백업 형식 버전이에요. (파일 버전: ${String(parsed.version ?? '알 수 없음')})`,
-    };
-  }
-
-  if (typeof parsed.exportedAt !== 'string' || Number.isNaN(Date.parse(parsed.exportedAt))) {
-    return { ok: false, error: '백업 생성 시각(exportedAt) 정보가 올바르지 않아요.' };
-  }
-
-  if (!isPlainObject(parsed.data)) {
-    return { ok: false, error: '백업 파일에 data 영역이 없어요.' };
-  }
-
-  const rawLocal = parsed.data.localStorage;
-  if (!isPlainObject(rawLocal)) {
-    return { ok: false, error: '백업 파일의 localStorage 영역 형식이 올바르지 않아요.' };
-  }
-  for (const [k, v] of Object.entries(rawLocal)) {
-    if (typeof k !== 'string' || typeof v !== 'string') {
-      return { ok: false, error: `백업 파일의 localStorage 항목("${k}") 형식이 손상되었어요.` };
+  try {
+    if (!isPlainObject(parsed)) {
+      return { ok: false, error: '백업 파일 최상위 구조가 올바르지 않아요.' };
     }
-  }
 
-  const rawIdb = parsed.data.idb;
-  if (!isPlainObject(rawIdb)) {
-    return { ok: false, error: '백업 파일의 IndexedDB 영역이 없어요.' };
-  }
+    if (parsed.format !== LOCAL_BACKUP_FORMAT) {
+      return { ok: false, error: 'CyberRabbit OS 로컬 백업 파일이 아니에요.' };
+    }
 
-  if (!isPlainObject(rawIdb.appData)) {
-    return { ok: false, error: '백업 파일의 앱 데이터(appData) 형식이 올바르지 않아요.' };
-  }
-
-  if (!isPlainObject(rawIdb.images)) {
-    return { ok: false, error: '백업 파일의 이미지 저장소(images) 형식이 올바르지 않아요.' };
-  }
-
-  for (const [imgKey, imgVal] of Object.entries(rawIdb.images)) {
-    if (!isPlainObject(imgVal) || !isValidDataUrl(imgVal.dataUrl)) {
+    if (parsed.version !== LOCAL_BACKUP_SCHEMA_VERSION) {
       return {
         ok: false,
-        error: `백업 파일의 미디어 항목("${imgKey}") 데이터가 손상되었어요.`,
+        error: `지원하지 않는 백업 형식 버전이에요. (파일 버전: ${String(parsed.version ?? '알 수 없음')})`,
       };
     }
+
+    if (typeof parsed.exportedAt !== 'string' || Number.isNaN(Date.parse(parsed.exportedAt))) {
+      return { ok: false, error: '백업 생성 시각(exportedAt) 정보가 올바르지 않아요.' };
+    }
+
+    if (!isPlainObject(parsed.data)) {
+      return { ok: false, error: '백업 파일에 data 영역이 없어요.' };
+    }
+
+    const rawLocal = parsed.data.localStorage;
+    if (!isPlainObject(rawLocal)) {
+      return { ok: false, error: '백업 파일의 localStorage 영역 형식이 올바르지 않아요.' };
+    }
+    for (const [k, v] of Object.entries(rawLocal)) {
+      if (typeof k !== 'string' || typeof v !== 'string') {
+        return { ok: false, error: `백업 파일의 localStorage 항목("${k}") 형식이 손상되었어요.` };
+      }
+    }
+
+    const rawIdb = parsed.data.idb;
+    if (!isPlainObject(rawIdb)) {
+      return { ok: false, error: '백업 파일의 IndexedDB 영역이 없어요.' };
+    }
+
+    if (!isPlainObject(rawIdb.appData)) {
+      return { ok: false, error: '백업 파일의 앱 데이터(appData) 형식이 올바르지 않아요.' };
+    }
+
+    if (!isPlainObject(rawIdb.images)) {
+      return { ok: false, error: '백업 파일의 이미지 저장소(images) 형식이 올바르지 않아요.' };
+    }
+
+    for (const [imgKey, imgVal] of Object.entries(rawIdb.images)) {
+      if (!isPlainObject(imgVal) || !isValidDataUrl(imgVal.dataUrl)) {
+        return {
+          ok: false,
+          error: `백업 파일의 미디어 항목("${imgKey}") 데이터가 손상되었어요.`,
+        };
+      }
+    }
+
+    const sanitized = sanitizeLocalBackupPayload(parsed as unknown as LocalBackupPayload, {
+      skipDataUrlCheck: true,
+    });
+    const hasAnyData =
+      Object.keys(sanitized.data.localStorage).length > 0 ||
+      Object.keys(sanitized.data.idb.appData).length > 0 ||
+      Object.keys(sanitized.data.idb.images).length > 0;
+
+    if (!hasAnyData) {
+      return { ok: false, error: '복원할 수 있는 유효한 OS 사용자 데이터가 백업 파일에 들어 있지 않아요.' };
+    }
+
+    const estimatedBytes =
+      typeof knownByteLength === 'number' && Number.isFinite(knownByteLength) && knownByteLength >= 0
+        ? knownByteLength
+        : typeof Blob !== 'undefined'
+          ? new Blob([rawText]).size
+          : rawText.length;
+    const summary = summarizeLocalBackup(sanitized, estimatedBytes);
+    return { ok: true, payload: sanitized, summary };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || '백업 파일 구조를 검증하는 중 오류가 발생했어요.',
+    };
   }
-
-  const sanitized = sanitizeLocalBackupPayload(parsed as unknown as LocalBackupPayload);
-  const hasAnyData =
-    Object.keys(sanitized.data.localStorage).length > 0 ||
-    Object.keys(sanitized.data.idb.appData).length > 0 ||
-    Object.keys(sanitized.data.idb.images).length > 0;
-
-  if (!hasAnyData) {
-    return { ok: false, error: '복원할 수 있는 유효한 OS 사용자 데이터가 백업 파일에 들어 있지 않아요.' };
-  }
-
-  const estimatedBytes = new TextEncoder().encode(rawText).byteLength;
-  const summary = summarizeLocalBackup(sanitized, estimatedBytes);
-  return { ok: true, payload: sanitized, summary };
 }

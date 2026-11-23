@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -18,17 +19,20 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -44,7 +48,9 @@ public class LocalBackupPlugin extends Plugin {
     private static final String KEY_AUTO_URI = "auto_save_uri";
     private static final String KEY_AUTO_NAME = "auto_save_name";
     private static final String KEY_AUTO_UPDATED_AT = "auto_save_updated_at";
+    private static final String RESTORE_STAGING_DIR = "local-backup-restore";
     private static final long MAX_RESTORE_BYTES = 200L * 1024L * 1024L;
+    private static final int MAX_CHUNK_BYTES = 512 * 1024;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private volatile String pendingManualBackupContent = null;
@@ -52,6 +58,7 @@ public class LocalBackupPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         pendingManualBackupContent = null;
+        cleanupAllRestoreTempFiles();
         ioExecutor.shutdownNow();
         super.handleOnDestroy();
     }
@@ -207,24 +214,161 @@ public class LocalBackupPlugin extends Plugin {
         }
     }
 
-    private String readUtf8FromUri(Uri uri) throws IOException {
+    private File getRestoreStagingDir() throws IOException {
+        File dir = new File(getContext().getCacheDir(), RESTORE_STAGING_DIR);
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IOException("복원 임시 폴더를 생성하지 못했어요.");
+        }
+        return dir;
+    }
+
+    private void cleanupAllRestoreTempFiles() {
+        try {
+            File dir = new File(getContext().getCacheDir(), RESTORE_STAGING_DIR);
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f != null && f.isFile()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Best-effort cleanup
+        }
+    }
+
+    private File resolveSafeStagingFile(String rawPath) throws IOException {
+        if (rawPath == null || rawPath.trim().isEmpty()) {
+            throw new IOException("임시 파일 경로가 비어 있어요.");
+        }
+        File dir = getRestoreStagingDir().getCanonicalFile();
+        File target = new File(rawPath).getCanonicalFile();
+        String dirPath = dir.getPath();
+        String targetPath = target.getPath();
+        if (!targetPath.startsWith(dirPath + File.separator)) {
+            throw new SecurityException("허용되지 않은 임시 파일 경로예요.");
+        }
+        return target;
+    }
+
+    private static final class StagedRestoreFile {
+        final File file;
+        final long byteLength;
+
+        StagedRestoreFile(File file, long byteLength) {
+            this.file = file;
+            this.byteLength = byteLength;
+        }
+    }
+
+    private StagedRestoreFile stageRestoreUriToCacheFile(Uri uri) throws IOException {
+        cleanupAllRestoreTempFiles();
+        File stagingDir = getRestoreStagingDir();
+        File tempFile = new File(stagingDir, "restore-" + UUID.randomUUID().toString() + ".json");
         ContentResolver resolver = getContext().getContentResolver();
+
+        boolean success = false;
+        long writtenBytes = 0L;
         try (InputStream in = resolver.openInputStream(uri)) {
             if (in == null) {
                 throw new FileNotFoundException("입력 스트림을 열 수 없습니다.");
             }
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[32768];
-            long total = 0L;
-            int read;
-            while ((read = in.read(chunk)) != -1) {
-                total += read;
-                if (total > MAX_RESTORE_BYTES) {
-                    throw new IOException("백업 파일 크기가 허용 한도(200MB)를 초과했어요.");
+            try (FileOutputStream out = new FileOutputStream(tempFile)) {
+                byte[] chunk = new byte[65536];
+                int bomChecked = 0;
+                byte[] bomHead = new byte[3];
+                boolean seenNonWhitespace = false;
+                int read;
+
+                while ((read = in.read(chunk)) != -1) {
+                    int startIdx = 0;
+
+                    // Strip optional UTF-8 BOM (EF BB BF) from the very beginning of the file
+                    while (bomChecked < 3 && startIdx < read) {
+                        bomHead[bomChecked++] = chunk[startIdx++];
+                        if (bomChecked == 3) {
+                            if (bomHead[0] == (byte) 0xEF && bomHead[1] == (byte) 0xBB && bomHead[2] == (byte) 0xBF) {
+                                // BOM stripped; nothing from bomHead to write
+                            } else {
+                                // Not a BOM: verify first non-whitespace byte and write bomHead
+                                for (int b = 0; b < 3; b++) {
+                                    if (!seenNonWhitespace) {
+                                        int ub = bomHead[b] & 0xFF;
+                                        if (ub == ' ' || ub == '\t' || ub == '\r' || ub == '\n') {
+                                            continue;
+                                        }
+                                        if (ub != '{') {
+                                            throw new IOException("선택한 파일이 올바른 JSON 백업 형식이 아니에요.");
+                                        }
+                                        seenNonWhitespace = true;
+                                    }
+                                }
+                                out.write(bomHead, 0, 3);
+                                writtenBytes += 3;
+                            }
+                        }
+                    }
+
+                    if (bomChecked < 3) {
+                        // File ended within first 2 bytes; handle after loop
+                        continue;
+                    }
+
+                    int remaining = read - startIdx;
+                    if (remaining > 0) {
+                        if (!seenNonWhitespace) {
+                            for (int i = startIdx; i < read; i++) {
+                                int ub = chunk[i] & 0xFF;
+                                if (ub == ' ' || ub == '\t' || ub == '\r' || ub == '\n') {
+                                    continue;
+                                }
+                                if (ub != '{') {
+                                    throw new IOException("선택한 파일이 올바른 JSON 백업 형식이 아니에요.");
+                                }
+                                seenNonWhitespace = true;
+                                break;
+                            }
+                        }
+                        if (writtenBytes + remaining > MAX_RESTORE_BYTES) {
+                            throw new IOException("백업 파일 크기가 허용 한도(200MB)를 초과했어요.");
+                        }
+                        out.write(chunk, startIdx, remaining);
+                        writtenBytes += remaining;
+                    }
                 }
-                buffer.write(chunk, 0, read);
+
+                // Handle tiny files (< 3 bytes)
+                if (bomChecked > 0 && bomChecked < 3) {
+                    for (int b = 0; b < bomChecked; b++) {
+                        if (!seenNonWhitespace) {
+                            int ub = bomHead[b] & 0xFF;
+                            if (ub == ' ' || ub == '\t' || ub == '\r' || ub == '\n') {
+                                continue;
+                            }
+                            if (ub != '{') {
+                                throw new IOException("선택한 파일이 올바른 JSON 백업 형식이 아니에요.");
+                            }
+                            seenNonWhitespace = true;
+                        }
+                    }
+                    out.write(bomHead, 0, bomChecked);
+                    writtenBytes += bomChecked;
+                }
+
+                if (writtenBytes == 0L || !seenNonWhitespace) {
+                    throw new IOException("백업 파일이 비어 있어요.");
+                }
+                out.flush();
             }
-            return buffer.toString(StandardCharsets.UTF_8.name());
+            success = true;
+            return new StagedRestoreFile(tempFile, writtenBytes);
+        } finally {
+            if (!success && tempFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tempFile.delete();
+            }
         }
     }
 
@@ -514,15 +658,23 @@ public class LocalBackupPlugin extends Plugin {
 
     @PluginMethod
     public void openRestoreFile(PluginCall call) {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.putExtra(
-            Intent.EXTRA_MIME_TYPES,
-            new String[] { "application/json", "text/json", "text/plain", "application/octet-stream" }
-        );
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivityForResult(call, intent, "handleOpenRestoreFile");
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                new String[] { "application/json", "text/json", "text/plain", "application/octet-stream" }
+            );
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(call, intent, "handleOpenRestoreFile");
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("canceled", false);
+            ret.put("error", "파일 선택 창을 열지 못했어요: " + (t.getMessage() != null ? t.getMessage() : "알 수 없는 오류"));
+            call.resolve(ret);
+        }
     }
 
     @ActivityCallback
@@ -537,23 +689,114 @@ public class LocalBackupPlugin extends Plugin {
         }
 
         final Uri uri = result.getData().getData();
+        final String displayName = resolveDisplayName(uri, "backup.json");
         ioExecutor.execute(() -> {
             try {
-                String content = readUtf8FromUri(uri);
+                StagedRestoreFile staged = stageRestoreUriToCacheFile(uri);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("canceled", false);
-                ret.put("fileName", resolveDisplayName(uri, "backup.json"));
+                ret.put("fileName", displayName);
                 ret.put("uri", uri.toString());
-                ret.put("content", content);
+                ret.put("tempPath", staged.file.getAbsolutePath());
+                ret.put("byteLength", staged.byteLength);
                 call.resolve(ret);
-            } catch (Exception ex) {
+            } catch (OutOfMemoryError oom) {
+                cleanupAllRestoreTempFiles();
                 JSObject ret = new JSObject();
                 ret.put("ok", false);
                 ret.put("canceled", false);
-                ret.put("error", "백업 파일을 읽지 못했어요: " + ex.getMessage());
+                ret.put("error", "기기의 메모리가 부족하여 백업 파일을 불러오지 못했어요.");
+                call.resolve(ret);
+            } catch (Throwable ex) {
+                cleanupAllRestoreTempFiles();
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("canceled", false);
+                String msg = ex.getMessage();
+                ret.put("error", "백업 파일을 읽지 못했어요: " + (msg != null && !msg.isEmpty() ? msg : ex.getClass().getSimpleName()));
                 call.resolve(ret);
             }
+        });
+    }
+
+    @PluginMethod
+    public void readRestoreFileChunk(PluginCall call) {
+        final String rawPath = call.getString("tempPath");
+        final long offset = call.getData().optLong("offset", 0L);
+        final int requestedLength = call.getData().optInt("length", MAX_CHUNK_BYTES);
+        final int chunkSize = Math.max(1, Math.min(requestedLength, MAX_CHUNK_BYTES));
+
+        ioExecutor.execute(() -> {
+            try {
+                File file = resolveSafeStagingFile(rawPath);
+                if (!file.exists() || !file.isFile()) {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", false);
+                    ret.put("error", "임시 백업 파일을 찾을 수 없어요.");
+                    call.resolve(ret);
+                    return;
+                }
+                long fileLen = file.length();
+                if (offset < 0 || offset >= fileLen) {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    ret.put("dataBase64", "");
+                    ret.put("bytesRead", 0);
+                    ret.put("eof", true);
+                    call.resolve(ret);
+                    return;
+                }
+
+                int toRead = (int) Math.min((long) chunkSize, fileLen - offset);
+                byte[] buffer = new byte[toRead];
+                int actualRead = 0;
+                try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                    raf.seek(offset);
+                    while (actualRead < toRead) {
+                        int n = raf.read(buffer, actualRead, toRead - actualRead);
+                        if (n <= 0) break;
+                        actualRead += n;
+                    }
+                }
+                boolean eof = (offset + actualRead) >= fileLen;
+                String b64 = actualRead > 0 ? Base64.encodeToString(buffer, 0, actualRead, Base64.NO_WRAP) : "";
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("dataBase64", b64);
+                ret.put("bytesRead", actualRead);
+                ret.put("eof", eof);
+                call.resolve(ret);
+            } catch (Throwable ex) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", "백업 파일 조각을 읽지 못했어요: " + (ex.getMessage() != null ? ex.getMessage() : "알 수 없는 오류"));
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cleanupRestoreTempFile(PluginCall call) {
+        final String rawPath = call.getString("tempPath");
+        ioExecutor.execute(() -> {
+            try {
+                if (rawPath != null && !rawPath.trim().isEmpty()) {
+                    File file = resolveSafeStagingFile(rawPath);
+                    if (file.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        file.delete();
+                    }
+                } else {
+                    cleanupAllRestoreTempFiles();
+                }
+            } catch (Throwable ignored) {
+                // Best-effort cleanup
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
         });
     }
 }

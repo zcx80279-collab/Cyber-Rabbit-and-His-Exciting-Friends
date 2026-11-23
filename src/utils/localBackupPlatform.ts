@@ -49,7 +49,14 @@ export interface OpenRestoreFileResult {
   filePath?: string;
   uri?: string;
   content?: string;
+  byteLength?: number;
   error?: string;
+}
+
+export interface RestoreReadProgressInfo {
+  stage: 'picking' | 'reading';
+  percent?: number;
+  detail?: string;
 }
 
 export interface LocalBackupPlatformDriver {
@@ -69,8 +76,23 @@ export interface LocalBackupPlatformDriver {
     content: string;
     defaultFileName: string;
   }) => Promise<ManualBackupResult>;
-  openRestoreFile: () => Promise<OpenRestoreFileResult>;
+  openRestoreFile: (
+    onProgress?: (info: RestoreReadProgressInfo) => void
+  ) => Promise<OpenRestoreFileResult>;
   requestAutoSavePermission?: () => Promise<AutoSaveTargetInfo>;
+}
+
+interface AndroidOpenRestoreNativeResult extends OpenRestoreFileResult {
+  tempPath?: string;
+  byteLength?: number;
+}
+
+interface AndroidReadChunkResult {
+  ok: boolean;
+  dataBase64?: string;
+  bytesRead?: number;
+  eof?: boolean;
+  error?: string;
 }
 
 interface CapacitorLocalBackupPlugin {
@@ -85,7 +107,13 @@ interface CapacitorLocalBackupPlugin {
     content: string;
     defaultFileName: string;
   }): Promise<ManualBackupResult>;
-  openRestoreFile(): Promise<OpenRestoreFileResult>;
+  openRestoreFile(): Promise<AndroidOpenRestoreNativeResult>;
+  readRestoreFileChunk?(options: {
+    tempPath: string;
+    offset: number;
+    length: number;
+  }): Promise<AndroidReadChunkResult>;
+  cleanupRestoreTempFile?(options: { tempPath?: string }): Promise<{ ok: boolean }>;
 }
 
 const AndroidLocalBackup = registerPlugin<CapacitorLocalBackupPlugin>('LocalBackup');
@@ -225,16 +253,159 @@ function createElectronDriver(): LocalBackupPlatformDriver {
   };
 }
 
-function createAndroidSafDriver(): LocalBackupPlatformDriver {
+function decodeBase64ChunkToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function readStagedAndroidRestoreViaChunks(
+  tempPath: string,
+  plugin: CapacitorLocalBackupPlugin,
+  totalBytes?: number,
+  onProgress?: (info: RestoreReadProgressInfo) => void
+): Promise<string> {
+  if (typeof plugin.readRestoreFileChunk !== 'function') {
+    throw new Error('분할 읽기 인터페이스를 사용할 수 없어요.');
+  }
+  const chunkSize = 512 * 1024;
+  const decoder = new TextDecoder('utf-8');
+  const textParts: string[] = [];
+  let offset = 0;
+
+  while (true) {
+    const chunk = await plugin.readRestoreFileChunk({
+      tempPath,
+      offset,
+      length: chunkSize,
+    });
+    if (!chunk.ok) {
+      throw new Error(chunk.error || '백업 파일 조각을 읽지 못했어요.');
+    }
+    const b64 = chunk.dataBase64 || '';
+    const bytesRead = Number(chunk.bytesRead || 0);
+    if (b64.length > 0) {
+      const bytes = decodeBase64ChunkToBytes(b64);
+      textParts.push(decoder.decode(bytes, { stream: !chunk.eof }));
+    }
+    offset += bytesRead;
+    if (totalBytes && totalBytes > 0) {
+      const ratio = Math.min(1, offset / totalBytes);
+      onProgress?.({
+        stage: 'reading',
+        percent: Math.round(18 + ratio * 24),
+        detail: '백업 파일 본문을 순차적으로 읽어오는 중…',
+      });
+    }
+    if (chunk.eof || bytesRead <= 0) {
+      const tail = decoder.decode();
+      if (tail) textParts.push(tail);
+      break;
+    }
+  }
+
+  return textParts.join('');
+}
+
+async function readStagedAndroidRestoreFile(
+  tempPath: string,
+  plugin: CapacitorLocalBackupPlugin,
+  convertFileSrcFn: (path: string) => string,
+  totalBytes?: number,
+  onProgress?: (info: RestoreReadProgressInfo) => void
+): Promise<string> {
+  onProgress?.({
+    stage: 'reading',
+    percent: 22,
+    detail: '선택한 백업 파일 데이터를 읽어오는 중…',
+  });
+  try {
+    if (typeof convertFileSrcFn === 'function' && typeof fetch === 'function') {
+      const localUrl = convertFileSrcFn(tempPath);
+      if (localUrl && localUrl !== tempPath) {
+        const response = await fetch(localUrl, { cache: 'no-store' });
+        if (response.ok) {
+          return await response.text();
+        }
+      }
+    }
+  } catch {
+    // Fall back to safe chunked reader below
+  }
+
+  return readStagedAndroidRestoreViaChunks(tempPath, plugin, totalBytes, onProgress);
+}
+
+export function createAndroidSafDriver(
+  plugin: CapacitorLocalBackupPlugin = AndroidLocalBackup,
+  convertFileSrcFn: (path: string) => string = (p) => Capacitor.convertFileSrc(p)
+): LocalBackupPlatformDriver {
   return {
     kind: 'android-saf',
     supportsPersistentAutoSave: true,
-    getAutoSaveTarget: () => AndroidLocalBackup.getAutoSaveTarget(),
-    selectAutoSaveTarget: (options) => AndroidLocalBackup.selectAutoSaveTarget(options),
-    writeAutoSave: ({ content }) => AndroidLocalBackup.writeAutoSave({ content }),
-    clearAutoSaveTarget: () => AndroidLocalBackup.clearAutoSaveTarget(),
-    manualBackupSave: (payload) => AndroidLocalBackup.manualBackupSave(payload),
-    openRestoreFile: () => AndroidLocalBackup.openRestoreFile(),
+    getAutoSaveTarget: () => plugin.getAutoSaveTarget(),
+    selectAutoSaveTarget: (options) => plugin.selectAutoSaveTarget(options),
+    writeAutoSave: ({ content }) => plugin.writeAutoSave({ content }),
+    clearAutoSaveTarget: () => plugin.clearAutoSaveTarget(),
+    manualBackupSave: (payload) => plugin.manualBackupSave(payload),
+    openRestoreFile: async (onProgress) => {
+      let tempPath: string | undefined;
+      try {
+        onProgress?.({
+          stage: 'picking',
+          percent: 6,
+          detail: '기기에서 JSON 백업 파일을 선택해 주세요…',
+        });
+        const res = await plugin.openRestoreFile();
+        if (!res || res.canceled || !res.ok) {
+          return res || { ok: false, canceled: false, error: '백업 파일을 열지 못했어요.' };
+        }
+        if (typeof res.content === 'string') {
+          onProgress?.({
+            stage: 'reading',
+            percent: 38,
+            detail: '백업 파일 읽기가 완료되었어요.',
+          });
+          return res;
+        }
+        tempPath = res.tempPath;
+        if (!tempPath) {
+          return {
+            ok: false,
+            canceled: false,
+            error: '안드로이드 임시 백업 파일 경로를 확인하지 못했어요.',
+          };
+        }
+        const content = await readStagedAndroidRestoreFile(
+          tempPath,
+          plugin,
+          convertFileSrcFn,
+          res.byteLength,
+          onProgress
+        );
+        return {
+          ok: true,
+          canceled: false,
+          fileName: res.fileName,
+          uri: res.uri,
+          byteLength: res.byteLength,
+          content,
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          canceled: false,
+          error: err?.message || '백업 파일을 읽는 중 오류가 발생했어요.',
+        };
+      } finally {
+        if (tempPath && typeof plugin.cleanupRestoreTempFile === 'function') {
+          void plugin.cleanupRestoreTempFile({ tempPath }).catch(() => {});
+        }
+      }
+    },
   };
 }
 

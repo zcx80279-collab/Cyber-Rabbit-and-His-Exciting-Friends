@@ -49,28 +49,43 @@ export function dataUrlToBlobSafe(dataUrl: string, fallbackMime = 'application/o
     throw new Error('올바른 데이터 URL 형식이 아니에요.');
   }
   const header = dataUrl.slice(0, commaIdx);
-  const body = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+  const rawBody = dataUrl.slice(commaIdx + 1);
+  const body = /\s/.test(rawBody) ? rawBody.replace(/\s+/g, '') : rawBody;
   const mimeMatch = header.match(/^data:([^;]+);base64$/i);
   if (!mimeMatch) {
     throw new Error('지원하지 않는 Base64 미디어 형식이에요.');
   }
   const mime = mimeMatch[1] || fallbackMime;
 
-  let bytes: Uint8Array;
   if (typeof atob === 'function') {
-    const binary = atob(body);
-    bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
+    // Decode in 3MB base64 chunks (multiple of 4) to prevent large JS heap spikes on mobile WebView.
+    const chunkChars = 3 * 1024 * 1024;
+    if (body.length <= chunkChars) {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Blob([bytes.buffer as ArrayBuffer], { type: mime });
     }
+    const parts: ArrayBuffer[] = [];
+    for (let offset = 0; offset < body.length; offset += chunkChars) {
+      const slice = body.slice(offset, offset + chunkChars);
+      const binary = atob(slice);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      parts.push(bytes.buffer as ArrayBuffer);
+    }
+    return new Blob(parts, { type: mime });
   } else if (typeof Buffer !== 'undefined') {
     const buf = Buffer.from(body, 'base64');
-    bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    return new Blob([bytes.buffer as ArrayBuffer], { type: mime });
   } else {
     throw new Error('Base64 디코딩을 지원하지 않는 환경이에요.');
   }
-
-  return new Blob([bytes.buffer as ArrayBuffer], { type: mime });
 }
 
 async function readAllFromIdbStore<T>(
@@ -106,6 +121,18 @@ async function replaceAllInIdbStore<T>(
   if (!hasIndexedDb()) return;
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finishResolve = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const finishReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(err instanceof Error ? err : new Error(String(err || `IndexedDB(${storeName}) 쓰기에 실패했어요.`)));
+    };
+
     const tx = db.transaction(storeName, 'readwrite');
     const store = tx.objectStore(storeName);
 
@@ -121,9 +148,14 @@ async function replaceAllInIdbStore<T>(
         try {
           writeNewEntries();
         } catch (err) {
-          tx.abort();
-          reject(err);
+          try { tx.abort(); } catch {}
+          finishReject(err);
         }
+      };
+      clearReq.onerror = () => {
+        const err = clearReq.error || tx.error;
+        try { tx.abort(); } catch {}
+        finishReject(err);
       };
     } else {
       const keysToDelete: IDBValidKey[] = [];
@@ -143,16 +175,21 @@ async function replaceAllInIdbStore<T>(
             }
             writeNewEntries();
           } catch (err) {
-            tx.abort();
-            reject(err);
+            try { tx.abort(); } catch {}
+            finishReject(err);
           }
         }
       };
+      cursorReq.onerror = () => {
+        const err = cursorReq.error || tx.error;
+        try { tx.abort(); } catch {}
+        finishReject(err);
+      };
     }
 
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => finishResolve();
     tx.onerror = tx.onabort = () =>
-      reject(tx.error || new Error(`IndexedDB(${storeName}) 쓰기에 실패했어요.`));
+      finishReject(tx.error || new Error(`IndexedDB(${storeName}) 쓰기에 실패했어요.`));
   });
 }
 
@@ -264,22 +301,46 @@ export async function collectLocalBackupPayload(
  * If any step fails, existing localStorage, OmnisLoreDB, and OmnisImageDB user data are restored intact.
  * Excluded keys (auth tokens, API keys, temp caches) are never overwritten or deleted.
  */
+export interface RestoreApplyProgressInfo {
+  percent: number;
+  detail: string;
+}
+
 export async function restoreLocalBackupPayload(
   payload: LocalBackupPayload,
   options?: {
     adapter?: LocalBackupStorageAdapter;
+    onProgress?: (info: RestoreApplyProgressInfo) => void;
   }
 ): Promise<void> {
   const adapter = options?.adapter ?? createBrowserStorageAdapter();
+  const onProgress = options?.onProgress;
   const cleanPayload = sanitizeLocalBackupPayload(payload);
 
   // 1. Pre-decode all Blobs BEFORE mutating any live storage so corrupt base64 fails cleanly upfront.
   const decodedBlobs: Record<string, Blob> = {};
-  for (const [key, item] of Object.entries(cleanPayload.data.idb.images)) {
+  const imageEntries = Object.entries(cleanPayload.data.idb.images);
+  const totalImages = imageEntries.length;
+  onProgress?.({
+    percent: 72,
+    detail: totalImages > 0 ? `이미지·미디어 데이터를 변환하고 있어요… (0/${totalImages})` : '복원할 데이터를 준비하고 있어요…',
+  });
+
+  for (let idx = 0; idx < totalImages; idx++) {
+    const [key, item] = imageEntries[idx];
     decodedBlobs[key] = dataUrlToBlobSafe(item.dataUrl, item.mimeType);
+    if ((idx + 1) % 3 === 0 || idx + 1 === totalImages) {
+      const ratio = (idx + 1) / totalImages;
+      onProgress?.({
+        percent: Math.round(72 + ratio * 12),
+        detail: `이미지·미디어 데이터를 변환하고 있어요… (${idx + 1}/${totalImages})`,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
 
   // 2. Capture full rollback snapshot of current live user data.
+  onProgress?.({ percent: 86, detail: '복원 실패에 대비해 현재 데이터를 안전하게 보호하고 있어요…' });
   const previousLocalRaw = adapter.readLocalStorageEntries();
   const previousUserLocal: Record<string, string> = {};
   for (const [key, value] of Object.entries(previousLocalRaw)) {
@@ -301,17 +362,21 @@ export async function restoreLocalBackupPayload(
 
   await runWithoutBackupDirtyNotification(async () => {
     try {
+      onProgress?.({ percent: 90, detail: '이미지 저장소에 미디어 데이터를 반영하고 있어요…' });
       await adapter.replaceImageBlobs(decodedBlobs);
       imagesWritten = true;
 
+      onProgress?.({ percent: 95, detail: '아카이브·캐릭터·일정 데이터를 반영하고 있어요…' });
       await adapter.replaceAppDataEntries(cleanPayload.data.idb.appData);
       appDataWritten = true;
 
+      onProgress?.({ percent: 98, detail: '환경설정 및 폴더 구성을 반영하고 있어요…' });
       adapter.replaceLocalStorageUserEntries(
         cleanPayload.data.localStorage,
         shouldExcludeLocalStorageKey
       );
       clearCrossPlatformMemoryCache();
+      onProgress?.({ percent: 100, detail: '백업 데이터 반영이 완료되었어요.' });
     } catch (restoreErr) {
       // Roll back every mutated store to preserve existing data.
       try {
