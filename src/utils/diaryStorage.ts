@@ -454,6 +454,64 @@ export async function hydrateConvenienceStorage(savedAppState?: {
   emitDiaryEvent('omnis-convenience-updated', { hydrated: true });
 }
 
+const SELECTED_DIARY_DATE_KEY = 'omnis_diary_selected_date_v1';
+
+export function readSelectedDiaryDate(): string {
+  return normalizeDateKey(safeReadLocalJson<unknown>(SELECTED_DIARY_DATE_KEY));
+}
+
+export function setSelectedDiaryDate(dateKey: string): string {
+  const normalized = normalizeDateKey(dateKey);
+  safeWriteLocalJson(SELECTED_DIARY_DATE_KEY, normalized);
+  emitDiaryEvent('omnis-diary-date-select', normalized);
+  return normalized;
+}
+
+export interface UpsertDiaryEntryInput {
+  id?: string;
+  date: string;
+  time?: string;
+  title: string;
+  content?: string;
+  category: DiaryCategory;
+  mood?: string;
+}
+
+export async function upsertDiaryEntry(input: UpsertDiaryEntryInput): Promise<DiaryEntry[]> {
+  const entries = readDiaryEntriesSync();
+  const existing = input.id ? entries.find((entry) => entry.id === input.id) : undefined;
+  const now = new Date().toISOString();
+  const entry: DiaryEntry = {
+    id: existing?.id || input.id || `diary-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    date: normalizeDateKey(input.date),
+    time: input.time?.trim() || undefined,
+    title: input.title.trim(),
+    content: input.content?.trim() || '',
+    summary: input.content?.trim() || input.title.trim(),
+    category: input.category,
+    mood: input.mood?.trim() || undefined,
+    completed: existing?.completed ?? false,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  const next = existing
+    ? entries.map((item) => (item.id === entry.id ? entry : item))
+    : [...entries, entry];
+  return saveDiaryEntries(next);
+}
+
+export async function toggleDiaryEntryComplete(id: string): Promise<DiaryEntry[]> {
+  const now = new Date().toISOString();
+  const next = readDiaryEntriesSync().map((entry) =>
+    entry.id === id ? { ...entry, completed: !entry.completed, updatedAt: now } : entry
+  );
+  return saveDiaryEntries(next);
+}
+
+export async function deleteDiaryEntry(id: string): Promise<DiaryEntry[]> {
+  return saveDiaryEntries(readDiaryEntriesSync().filter((entry) => entry.id !== id));
+}
+
 export function resetDiaryMemoryCacheForTests(): void {
   diaryMemoryCache = null;
   clearCrossPlatformMemoryCache();
