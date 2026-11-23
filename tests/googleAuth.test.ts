@@ -1725,6 +1725,195 @@ test('Web Firebase driver and GoogleAuthManager emit real-time updates across on
   }
 });
 
+test('Android GoogleAuthPlugin avoids duplicate AuthorizationClient scopes, falls back to GoogleAuthUtil on code 8, and attaches SHA-1 diagnostics', () => {
+  const javaSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'android-native/GoogleAuthPlugin.java'),
+    'utf8'
+  );
 
+  // 1. requestedScopesForMode sends canonical OAuth2 URIs without "openid" or duplicate short aliases,
+  // and supports SCOPE_MODE_DRIVE_ONLY retry.
+  const scopeModeMatch = javaSrc.match(
+    /private List<Scope> requestedScopesForMode\(int scopeMode\)[\s\S]*?\n    \}/
+  );
+  assert.ok(scopeModeMatch, 'Expected requestedScopesForMode method');
+  const scopeModeBody = scopeModeMatch[0];
+  assert.ok(scopeModeBody.includes('SCOPE_MODE_DRIVE_ONLY'));
+  assert.ok(scopeModeBody.includes('SCOPE_DRIVE_FILE'));
+  assert.ok(scopeModeBody.includes('SCOPE_EMAIL'));
+  assert.ok(scopeModeBody.includes('SCOPE_PROFILE'));
+  assert.equal(scopeModeBody.includes('SCOPE_OPENID'), false);
+  assert.equal(scopeModeBody.includes('SCOPE_EMAIL_SHORT'), false);
 
+  // 2. Code 8 / 10 / 12500 / 4 trigger GoogleAuthUtil + AccountManager fallback and UserRecoverableAuthException recovery
+  assert.ok(javaSrc.includes('isFallbackEligibleStatusCode(int statusCode)'));
+  assert.ok(javaSrc.includes('launchGoogleAuthUtilFallback('));
+  assert.ok(javaSrc.includes('GoogleAuthUtil.getToken('));
+  assert.ok(javaSrc.includes('UserRecoverableAuthException'));
+  assert.ok(javaSrc.includes('AccountManager.newChooseAccountIntent('));
+  assert.ok(javaSrc.includes('Build.VERSION.SDK_INT >= Build.VERSION_CODES.M'));
+  assert.ok(javaSrc.includes('GoogleAuthUtil.clearToken(ctx, accessToken)'));
 
+  // 3. Diagnostics include packageName, signingSha1, and setupGuideHint
+  assert.ok(javaSrc.includes('getAppSigningSha1Fingerprint()'));
+  assert.ok(javaSrc.includes('attachDiagnostics('));
+  assert.ok(javaSrc.includes('"signingSha1"'));
+  assert.ok(javaSrc.includes('"setupGuideHint"'));
+  assert.ok(javaSrc.includes('finishWithDiagnosticFailure('));
+});
+
+test('GoogleAuthManager propagates diagnosticInfo and setupGuideHint on Android code-8 error and clears them on success', async () => {
+  let failOnce = true;
+  const mockPlugin = {
+    getStatus: async () => ({
+      ok: true,
+      platform: 'android-native' as const,
+      clientConfigured: true,
+      status: 'disconnected' as const,
+      account: null,
+      driveAccess: null,
+      lastError: null,
+      needsReauth: false,
+    }),
+    signIn: async () => {
+      if (failOnce) {
+        failOnce = false;
+        return {
+          ok: false,
+          platform: 'android-native' as const,
+          clientConfigured: true,
+          status: 'error' as const,
+          account: null,
+          driveAccess: null,
+          lastError:
+            'Google Play 서비스 내부 오류(코드 8)로 인증을 완료하지 못했어요.',
+          needsReauth: false,
+          errorCode: 'AUTH_FAILED' as const,
+          rawErrorCode: 'GMS_API_8',
+          rawErrorMessage: '8: INTERNAL_ERROR',
+          setupGuideHint: 'Google Cloud Console Android OAuth 클라이언트 SHA-1 확인 필요',
+          diagnosticInfo: {
+            packageName: 'com.cyberrabbit.os',
+            signingSha1: 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD',
+            webClientId: '374362719845-le9gf9ru26vf1akii03559fm359atmlm.apps.googleusercontent.com',
+            rawErrorCode: 'GMS_API_8',
+            rawErrorMessage: '8: INTERNAL_ERROR',
+          },
+          vaultToken: {
+            accessToken: 'should-be-stripped-if-present',
+            expiresAt: Date.now() + 3600_000,
+          },
+        };
+      }
+      return {
+        ok: true,
+        platform: 'android-native' as const,
+        clientConfigured: true,
+        status: 'connected' as const,
+        account: {
+          email: 'rabbit@gmail.com',
+          displayName: 'Cyber Rabbit',
+        },
+        driveAccess: {
+          verified: true,
+          scopeSummary: 'drive.file (앱 전용 백업 파일 접근)',
+        },
+        lastError: null,
+        needsReauth: false,
+        vaultToken: {
+          accessToken: 'ya29.mock-native-token',
+          expiresAt: Date.now() + 3600_000,
+        },
+      };
+    },
+    verifyDriveAccess: async () => ({
+      ok: true,
+      platform: 'android-native' as const,
+      clientConfigured: true,
+      status: 'connected' as const,
+      account: { email: 'rabbit@gmail.com', displayName: 'Cyber Rabbit' },
+      driveAccess: { verified: true, scopeSummary: 'drive.file' },
+      lastError: null,
+      needsReauth: false,
+    }),
+    disconnect: async () => ({
+      ok: true,
+      platform: 'android-native' as const,
+      clientConfigured: true,
+      status: 'disconnected' as const,
+      account: null,
+      driveAccess: null,
+      lastError: null,
+      needsReauth: false,
+    }),
+  };
+
+  const memoryVault = createGoogleAuthTokenVault({
+    store: (() => {
+      const keys = new Map<string, EncryptedVaultKeyRecord>();
+      const records = new Map<string, EncryptedVaultTokenRecord>();
+      const backing: VaultBackingStore = {
+        getKey: async (id) => keys.get(id) ?? null,
+        putKey: async (rec) => {
+          keys.set(rec.id, rec);
+        },
+        getRecord: async (id) => records.get(id) ?? null,
+        putRecord: async (rec) => {
+          records.set(rec.id, rec);
+        },
+        deleteRecord: async (id) => {
+          records.delete(id);
+        },
+        clearAll: async () => {
+          keys.clear();
+          records.clear();
+        },
+      };
+      return backing;
+    })(),
+  });
+
+  const driver = createAndroidGoogleAuthDriver(mockPlugin, { vault: memoryVault });
+  const manager = new GoogleAuthManager({ driver });
+
+  const origConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const firstAttempt = await manager.signIn();
+    assert.equal(firstAttempt, false);
+    const errState = manager.getState();
+    assert.equal(errState.status, 'error');
+    assert.equal(errState.diagnosticInfo?.packageName, 'com.cyberrabbit.os');
+    assert.equal(
+      errState.diagnosticInfo?.signingSha1,
+      'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD'
+    );
+    assert.equal(errState.diagnosticInfo?.rawErrorCode, 'GMS_API_8');
+    assert.match(errState.setupGuideHint || '', /SHA-1/);
+
+    const retryAttempt = await manager.signIn();
+    assert.equal(retryAttempt, true);
+    const okState = manager.getState();
+    assert.equal(okState.status, 'connected');
+    assert.equal(okState.diagnosticInfo, undefined);
+    assert.equal(okState.lastError, null);
+  } finally {
+    console.error = origConsoleError;
+    manager.dispose();
+  }
+});
+
+test('GitHub Actions APK workflow uses consistent ANDROID_KEY_* secrets across keystore preparation and Gradle signing', () => {
+  const ymlSrc = fs.readFileSync(
+    path.resolve(process.cwd(), '.github/workflows/build-apk.yml'),
+    'utf8'
+  );
+  const aliasMatches = ymlSrc.match(/secrets\.ANDROID_KEY_ALIAS/g) || [];
+  const keyPassMatches = ymlSrc.match(/secrets\.ANDROID_KEY_PASSWORD/g) || [];
+  const storePassMatches = ymlSrc.match(/secrets\.ANDROID_KEYSTORE_PASSWORD/g) || [];
+  assert.equal(aliasMatches.length, 2, 'Expected ANDROID_KEY_ALIAS in both keystore steps');
+  assert.equal(keyPassMatches.length, 2, 'Expected ANDROID_KEY_PASSWORD in both keystore steps');
+  assert.equal(storePassMatches.length, 2, 'Expected ANDROID_KEYSTORE_PASSWORD in both keystore steps');
+  assert.equal(ymlSrc.includes('secrets.KEY_ALIAS'), false);
+  assert.equal(ymlSrc.includes('secrets.KEY_PASSWORD'), false);
+});

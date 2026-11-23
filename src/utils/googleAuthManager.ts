@@ -3,6 +3,7 @@ import {
   extractFirebaseAuthErrorDetails,
   logGoogleAuthDiagnostic,
   type GoogleAccountProfile,
+  type GoogleAuthDiagnosticInfo,
   type GoogleAuthErrorCode,
   type GoogleAuthPlatformDriver,
   type GoogleAuthPlatformKind,
@@ -27,6 +28,7 @@ export interface GoogleAuthState {
   returnFailed: boolean;
   lastNotice: string | null;
   setupGuideHint?: string;
+  diagnosticInfo?: GoogleAuthDiagnosticInfo;
 }
 
 export interface GoogleAuthManagerOptions {
@@ -95,6 +97,7 @@ export class GoogleAuthManager {
         driveAccess: preservedDriveAccess,
         needsReauth: snap.needsReauth,
         setupGuideHint: snap.setupGuideHint,
+        diagnosticInfo: snap.diagnosticInfo,
         lastError: snap.lastError,
         lastErrorCode: snap.lastError ? this.state.lastErrorCode : null,
         returnFailed: false,
@@ -142,6 +145,7 @@ export class GoogleAuthManager {
         lastErrorCode: snap.lastError ? this.state.lastErrorCode : null,
         returnFailed: false,
         setupGuideHint: snap.setupGuideHint,
+        diagnosticInfo: snap.diagnosticInfo,
         isBusy: false,
         busyAction: null,
       });
@@ -167,6 +171,8 @@ export class GoogleAuthManager {
       lastErrorCode: null,
       returnFailed: false,
       lastNotice: null,
+      setupGuideHint: undefined,
+      diagnosticInfo: undefined,
       status: this.state.account ? this.state.status : 'connecting',
     });
 
@@ -188,6 +194,7 @@ export class GoogleAuthManager {
           returnFailed: true,
           lastNotice: null,
           setupGuideHint: res.setupGuideHint,
+          diagnosticInfo: res.diagnosticInfo,
         });
         return false;
       }
@@ -215,6 +222,7 @@ export class GoogleAuthManager {
           returnFailed: false,
           lastNotice: res.lastError || 'Google 로그인이 취소되었어요.',
           setupGuideHint: res.setupGuideHint,
+          diagnosticInfo: res.diagnosticInfo,
         });
         return false;
       }
@@ -241,6 +249,7 @@ export class GoogleAuthManager {
           lastErrorCode: res.errorCode ?? 'AUTH_FAILED',
           returnFailed: false,
           setupGuideHint: res.setupGuideHint,
+          diagnosticInfo: res.diagnosticInfo,
         });
         return false;
       }
@@ -258,6 +267,7 @@ export class GoogleAuthManager {
         returnFailed: false,
         lastNotice: `Google 계정「${res.account?.email || res.account?.displayName || '연결됨'}」과 Drive 접근 권한을 확인했어요.`,
         setupGuideHint: res.setupGuideHint,
+        diagnosticInfo: undefined,
       });
       return true;
     } catch (err: any) {
@@ -301,6 +311,8 @@ export class GoogleAuthManager {
       lastErrorCode: null,
       returnFailed: false,
       lastNotice: null,
+      setupGuideHint: undefined,
+      diagnosticInfo: undefined,
     });
 
     try {
@@ -318,6 +330,8 @@ export class GoogleAuthManager {
             'Drive 권한 승인 화면에서 앱으로 정상 복귀하지 못했어요. 다시 시도해 주세요.',
           lastErrorCode: 'APP_RETURN_FAILED',
           returnFailed: true,
+          setupGuideHint: res.setupGuideHint,
+          diagnosticInfo: res.diagnosticInfo,
         });
         return false;
       }
@@ -342,6 +356,8 @@ export class GoogleAuthManager {
           lastErrorCode: 'CANCELED',
           returnFailed: false,
           lastNotice: res.lastError || 'Drive 권한 재확인이 취소되었어요.',
+          setupGuideHint: res.setupGuideHint,
+          diagnosticInfo: res.diagnosticInfo,
         });
         return false;
       }
@@ -367,6 +383,8 @@ export class GoogleAuthManager {
           lastError: res.lastError || 'Google Drive 접근 권한을 확인하지 못했어요.',
           lastErrorCode: res.errorCode ?? 'AUTH_FAILED',
           returnFailed: false,
+          setupGuideHint: res.setupGuideHint,
+          diagnosticInfo: res.diagnosticInfo,
         });
         return false;
       }
@@ -383,6 +401,8 @@ export class GoogleAuthManager {
         lastErrorCode: null,
         returnFailed: false,
         lastNotice: 'Google Drive API 접근 권한이 정상 확인되었어요.',
+        setupGuideHint: res.setupGuideHint,
+        diagnosticInfo: undefined,
       });
       return true;
     } catch (err: any) {
@@ -437,6 +457,7 @@ export class GoogleAuthManager {
         returnFailed: false,
         lastNotice: 'Google 계정 연결을 해제했어요. 기기 내 백업 데이터는 그대로 유지됩니다.',
         setupGuideHint: res.setupGuideHint,
+        diagnosticInfo: undefined,
       });
       return true;
     } catch (err: any) {

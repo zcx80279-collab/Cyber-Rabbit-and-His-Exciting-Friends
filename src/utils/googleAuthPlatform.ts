@@ -473,6 +473,14 @@ export type GoogleAuthErrorCode =
   | 'CLIENT_SECRET_REQUIRED'
   | 'AUTH_FAILED';
 
+export interface GoogleAuthDiagnosticInfo {
+  packageName?: string;
+  signingSha1?: string;
+  webClientId?: string;
+  rawErrorCode?: string;
+  rawErrorMessage?: string;
+}
+
 export interface GoogleAuthSnapshot {
   platform: GoogleAuthPlatformKind;
   clientConfigured: boolean;
@@ -484,6 +492,7 @@ export interface GoogleAuthSnapshot {
   errorCode?: GoogleAuthErrorCode;
   returnFailed?: boolean;
   setupGuideHint?: string;
+  diagnosticInfo?: GoogleAuthDiagnosticInfo;
 }
 
 export interface GoogleAuthActionResult extends GoogleAuthSnapshot {
@@ -1650,6 +1659,13 @@ export function createAndroidGoogleAuthDriver(
           mappedErrorCode: clean.errorCode,
           userMessage: clean.lastError || undefined,
           isMobile: true,
+          extra: clean.diagnosticInfo
+            ? {
+                packageName: clean.diagnosticInfo.packageName,
+                signingSha1: clean.diagnosticInfo.signingSha1,
+                webClientId: clean.diagnosticInfo.webClientId,
+              }
+            : undefined,
         });
       }
       return clean;
@@ -1668,6 +1684,13 @@ export function createAndroidGoogleAuthDriver(
           mappedErrorCode: clean.errorCode,
           userMessage: clean.lastError || undefined,
           isMobile: true,
+          extra: clean.diagnosticInfo
+            ? {
+                packageName: clean.diagnosticInfo.packageName,
+                signingSha1: clean.diagnosticInfo.signingSha1,
+                webClientId: clean.diagnosticInfo.webClientId,
+              }
+            : undefined,
         });
       }
       return clean;

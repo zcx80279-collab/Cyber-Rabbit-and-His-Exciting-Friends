@@ -1,8 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Cloud,
+  Copy,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -98,8 +100,20 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
   const [state, setState] = useState<GoogleAuthState>(() => manager.getState());
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
+  const [copiedSha1, setCopiedSha1] = useState(false);
 
   const prevBusyActionRef = useRef(state.busyAction);
+
+  const handleCopySha1 = async (sha1: string) => {
+    if (!sha1) return;
+    try {
+      await navigator.clipboard?.writeText(sha1);
+      setCopiedSha1(true);
+      window.setTimeout(() => setCopiedSha1(false), 2000);
+    } catch {
+      // Clipboard API may be blocked in restricted contexts
+    }
+  };
 
   useEffect(() => {
     const unsub = manager.subscribe((next) => setState(next));
@@ -350,12 +364,39 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
       {state.lastError && (
         <div
           role="alert"
-          className="mt-2.5 rounded border border-[#f8717188] bg-[#2a1019] px-3 py-2 text-[11px] leading-relaxed text-[#fecaca]"
+          className="mt-2.5 rounded border border-[#f8717188] bg-[#2a1019] px-3 py-2 text-[11px] leading-relaxed text-[#fecaca] space-y-1.5"
         >
-          {state.returnFailed ? (
-            <strong className="mr-1 text-[#fda4af]">[앱 복귀 실패]</strong>
-          ) : null}
-          {state.lastError}
+          <div>
+            {state.returnFailed ? (
+              <strong className="mr-1 text-[#fda4af]">[앱 복귀 실패]</strong>
+            ) : null}
+            {state.lastError}
+          </div>
+          {(state.diagnosticInfo?.signingSha1 || state.diagnosticInfo?.packageName || state.setupGuideHint) && (
+            <div className="rounded border border-[#f8717144] bg-[#18080f] px-2.5 py-2 text-[10px] font-mono text-[#fecdd3] space-y-1">
+              {state.diagnosticInfo?.packageName && (
+                <div>패키지: {state.diagnosticInfo.packageName}</div>
+              )}
+              {state.diagnosticInfo?.signingSha1 && (
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="break-all">SHA-1: {state.diagnosticInfo.signingSha1}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySha1(state.diagnosticInfo?.signingSha1 || '')}
+                    className="inline-flex items-center gap-1 rounded border border-[#f8717166] bg-[#2a1019] px-1.5 py-0.5 text-[10px] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer shrink-0"
+                  >
+                    {copiedSha1 ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedSha1 ? '복사됨' : 'SHA-1 복사'}
+                  </button>
+                </div>
+              )}
+              {state.setupGuideHint && (
+                <div className="whitespace-pre-line text-[#fde68a]/90 pt-0.5">
+                  {state.setupGuideHint}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -372,7 +413,7 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
             }
           }}
         >
-          <div className="w-full max-w-md rounded-xl border border-[#b16be0] bg-[#140d20] p-6 text-[#ead8f6] shadow-[0_0_35px_rgba(177,107,224,0.45)] relative animate-in fade-in zoom-in-95 duration-200">
+          <div className="w-full max-w-md max-h-[85vh] overflow-y-auto rounded-xl border border-[#b16be0] bg-[#140d20] p-6 text-[#ead8f6] shadow-[0_0_35px_rgba(177,107,224,0.45)] relative animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-[#b085cd44] pb-3 mb-4 font-mono text-xs text-[#e5a2ff]">
               <span className="flex items-center gap-2">
                 <Cloud size={14} className="text-[#80e5ee]" />
@@ -479,7 +520,7 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
                   <div className="w-14 h-14 rounded-full bg-[#2a1019] border border-[#f8717188] flex items-center justify-center text-[#fca5a5] shadow-[0_0_15px_rgba(248,113,113,0.3)]">
                     <AlertTriangle size={26} />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 w-full">
                     <h4 className="text-sm font-mono font-bold tracking-wide text-[#fecaca]">
                       AUTHENTICATION ERROR
                     </h4>
@@ -487,13 +528,66 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
                       {state.lastError}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowStatusModal(false)}
-                    className="w-full mt-3 py-2 px-4 rounded font-mono text-xs font-bold bg-[#2a1019] border border-[#f8717188] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer"
-                  >
-                    [ 닫기 ]
-                  </button>
+
+                  {(state.diagnosticInfo || state.setupGuideHint) && (
+                    <div className="w-full rounded border border-[#f8717155] bg-[#1b0912] p-3 text-left font-mono text-[10px] leading-relaxed text-[#fecdd3] space-y-1.5">
+                      {state.diagnosticInfo?.packageName && (
+                        <div>
+                          <span className="text-[#fca5a5]">패키지명: </span>
+                          <span className="select-all">{state.diagnosticInfo.packageName}</span>
+                        </div>
+                      )}
+                      {state.diagnosticInfo?.signingSha1 && (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="break-all">
+                            <span className="text-[#fca5a5]">앱 서명 SHA-1: </span>
+                            <span className="select-all text-[#fde68a]">
+                              {state.diagnosticInfo.signingSha1}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopySha1(state.diagnosticInfo?.signingSha1 || '')}
+                            className="inline-flex items-center gap-1 rounded border border-[#f8717166] bg-[#2a1019] px-2 py-0.5 text-[10px] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer shrink-0"
+                          >
+                            {copiedSha1 ? <Check size={11} /> : <Copy size={11} />}
+                            {copiedSha1 ? '복사됨' : 'SHA-1 복사'}
+                          </button>
+                        </div>
+                      )}
+                      {state.diagnosticInfo?.rawErrorCode && (
+                        <div>
+                          <span className="text-[#fca5a5]">오류 코드: </span>
+                          <span>{state.diagnosticInfo.rawErrorCode}</span>
+                        </div>
+                      )}
+                      {state.setupGuideHint && (
+                        <div className="border-t border-[#f8717133] pt-1.5 text-[#fde68a]/90 whitespace-pre-line max-h-32 overflow-y-auto">
+                          {state.setupGuideHint}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="w-full mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={state.isBusy || !state.clientConfigured}
+                      onClick={() =>
+                        void (isConnected ? manager.verifyDriveAccess() : manager.signIn())
+                      }
+                      className="flex-1 py-2 px-4 rounded font-mono text-xs font-bold bg-[#3c224e] border border-[#e5a2ff] text-[#fff0ff] hover:bg-[#50305e] disabled:opacity-50 cursor-pointer"
+                    >
+                      [ 다시 시도 ]
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowStatusModal(false)}
+                      className="flex-1 py-2 px-4 rounded font-mono text-xs font-bold bg-[#2a1019] border border-[#f8717188] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer"
+                    >
+                      [ 닫기 ]
+                    </button>
+                  </div>
                 </>
               ) : (
                 <>

@@ -113,6 +113,13 @@ interface CyberRabbitDesktopGoogleAuthSnapshot {
   lastError: string | null;
   needsReauth: boolean;
   setupGuideHint?: string;
+  diagnosticInfo?: {
+    packageName?: string;
+    signingSha1?: string;
+    webClientId?: string;
+    rawErrorCode?: string;
+    rawErrorMessage?: string;
+  };
   vaultToken?: {
     accessToken: string;
     expiresAt: number;
