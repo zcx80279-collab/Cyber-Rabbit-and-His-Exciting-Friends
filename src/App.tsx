@@ -69,6 +69,7 @@ import {
   getLocalBackupManager,
   POST_RESTORE_NOTICE_SESSION_KEY,
 } from './utils/localBackupManager';
+import { getGoogleAuthManager } from './utils/googleAuthManager';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(() => {
@@ -1260,6 +1261,7 @@ export default function App() {
       },
     });
     void manager.initialize();
+    void getGoogleAuthManager().initialize({ verifyDrive: false });
   }, [isHydrated]);
 
 

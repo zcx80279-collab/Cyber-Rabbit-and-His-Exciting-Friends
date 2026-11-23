@@ -1,0 +1,312 @@
+import {
+  detectGoogleAuthDriver,
+  type GoogleAccountProfile,
+  type GoogleAuthPlatformDriver,
+  type GoogleAuthPlatformKind,
+  type GoogleConnectionStatus,
+  type GoogleDriveAccessInfo,
+} from './googleAuthPlatform';
+
+export type GoogleAuthBusyAction = 'init' | 'signin' | 'verify-drive' | 'disconnect' | null;
+
+export interface GoogleAuthState {
+  initialized: boolean;
+  platform: GoogleAuthPlatformKind;
+  clientConfigured: boolean;
+  status: GoogleConnectionStatus;
+  account: GoogleAccountProfile | null;
+  driveAccess: GoogleDriveAccessInfo | null;
+  needsReauth: boolean;
+  isBusy: boolean;
+  busyAction: GoogleAuthBusyAction;
+  lastError: string | null;
+  lastNotice: string | null;
+  setupGuideHint?: string;
+}
+
+export interface GoogleAuthManagerOptions {
+  driver?: GoogleAuthPlatformDriver;
+}
+
+export class GoogleAuthManager {
+  private driver: GoogleAuthPlatformDriver;
+  private listeners = new Set<(state: GoogleAuthState) => void>();
+  private state: GoogleAuthState;
+  private unsubscribeExternal: (() => void) | null = null;
+  private disposed = false;
+
+  constructor(options: GoogleAuthManagerOptions = {}) {
+    this.driver = options.driver ?? detectGoogleAuthDriver();
+    this.state = {
+      initialized: false,
+      platform: this.driver.kind,
+      clientConfigured: true,
+      status: 'disconnected',
+      account: null,
+      driveAccess: null,
+      needsReauth: false,
+      isBusy: false,
+      busyAction: null,
+      lastError: null,
+      lastNotice: null,
+    };
+  }
+
+  getState(): GoogleAuthState {
+    return this.state;
+  }
+
+  subscribe(listener: (state: GoogleAuthState) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private setState(patch: Partial<GoogleAuthState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) {
+      try {
+        listener(this.state);
+      } catch (err) {
+        console.warn('[GoogleAuth] Listener error:', err);
+      }
+    }
+  }
+
+  async initialize(options?: { verifyDrive?: boolean }): Promise<GoogleAuthState> {
+    if (this.disposed) return this.state;
+
+    if (!this.unsubscribeExternal && this.driver.subscribeExternalState) {
+      this.unsubscribeExternal = this.driver.subscribeExternalState((snap) => {
+        if (this.disposed || this.state.isBusy) return;
+        this.setState({
+          platform: snap.platform,
+          clientConfigured: snap.clientConfigured,
+          status: snap.status,
+          account: snap.account,
+          driveAccess: snap.driveAccess,
+          needsReauth: snap.needsReauth,
+          setupGuideHint: snap.setupGuideHint,
+          lastError: snap.lastError,
+        });
+      });
+    }
+
+    this.setState({
+      isBusy: true,
+      busyAction: 'init',
+    });
+
+    try {
+      const snap = await this.driver.getStatus(options);
+      this.setState({
+        initialized: true,
+        platform: snap.platform,
+        clientConfigured: snap.clientConfigured,
+        status: snap.status,
+        account: snap.account,
+        driveAccess: snap.driveAccess,
+        needsReauth: snap.needsReauth,
+        lastError: snap.lastError,
+        setupGuideHint: snap.setupGuideHint,
+        isBusy: false,
+        busyAction: null,
+      });
+    } catch (err: any) {
+      this.setState({
+        initialized: true,
+        status: 'error',
+        lastError: err?.message || 'Google 연결 상태를 불러오지 못했어요.',
+        isBusy: false,
+        busyAction: null,
+      });
+    }
+
+    return this.state;
+  }
+
+  async signIn(): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    this.setState({
+      isBusy: true,
+      busyAction: 'signin',
+      lastError: null,
+      lastNotice: null,
+      status: this.state.account ? this.state.status : 'connecting',
+    });
+
+    try {
+      const res = await this.driver.signIn();
+      if (res.canceled) {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          clientConfigured: res.clientConfigured,
+          status: res.account ? (res.needsReauth ? 'reauth-required' : 'connected') : 'disconnected',
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: res.needsReauth,
+          lastError: null,
+          lastNotice: res.lastError || 'Google 로그인이 취소되었어요.',
+          setupGuideHint: res.setupGuideHint,
+        });
+        return false;
+      }
+
+      if (!res.ok) {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          clientConfigured: res.clientConfigured,
+          status: res.status,
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: res.needsReauth,
+          lastError: res.lastError || 'Google 계정을 연결하지 못했어요.',
+          setupGuideHint: res.setupGuideHint,
+        });
+        return false;
+      }
+
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        clientConfigured: res.clientConfigured,
+        status: res.status,
+        account: res.account,
+        driveAccess: res.driveAccess,
+        needsReauth: res.needsReauth,
+        lastError: null,
+        lastNotice: `Google 계정「${res.account?.email || res.account?.displayName || '연결됨'}」과 Drive 접근 권한을 확인했어요.`,
+        setupGuideHint: res.setupGuideHint,
+      });
+      return true;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        status: this.state.account ? this.state.status : 'error',
+        lastError: err?.message || 'Google 로그인 중 오류가 발생했어요.',
+      });
+      return false;
+    }
+  }
+
+  async cancelSignIn(): Promise<void> {
+    if (this.driver.cancelPendingSignIn) {
+      await this.driver.cancelPendingSignIn().catch(() => {});
+    }
+  }
+
+  async verifyDriveAccess(): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    this.setState({
+      isBusy: true,
+      busyAction: 'verify-drive',
+      lastError: null,
+      lastNotice: null,
+    });
+
+    try {
+      const res = await this.driver.verifyDriveAccess();
+      if (res.canceled) {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          status: res.account ? (res.needsReauth ? 'reauth-required' : 'connected') : 'disconnected',
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: res.needsReauth,
+          lastNotice: res.lastError || 'Drive 권한 재확인이 취소되었어요.',
+        });
+        return false;
+      }
+
+      if (!res.ok) {
+        this.setState({
+          isBusy: false,
+          busyAction: null,
+          clientConfigured: res.clientConfigured,
+          status: res.status,
+          account: res.account,
+          driveAccess: res.driveAccess,
+          needsReauth: res.needsReauth,
+          lastError: res.lastError || 'Google Drive 접근 권한을 확인하지 못했어요.',
+        });
+        return false;
+      }
+
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        clientConfigured: res.clientConfigured,
+        status: res.status,
+        account: res.account,
+        driveAccess: res.driveAccess,
+        needsReauth: false,
+        lastError: null,
+        lastNotice: 'Google Drive API 접근 권한이 정상 확인되었어요.',
+      });
+      return true;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        status: this.state.account ? 'reauth-required' : 'error',
+        lastError: err?.message || 'Google Drive 권한 확인 중 오류가 발생했어요.',
+      });
+      return false;
+    }
+  }
+
+  async disconnect(): Promise<boolean> {
+    if (this.state.isBusy) return false;
+    this.setState({
+      isBusy: true,
+      busyAction: 'disconnect',
+      lastError: null,
+      lastNotice: null,
+    });
+
+    try {
+      const res = await this.driver.disconnect();
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        clientConfigured: res.clientConfigured,
+        status: res.clientConfigured ? 'disconnected' : 'not-configured',
+        account: null,
+        driveAccess: null,
+        needsReauth: false,
+        lastError: null,
+        lastNotice: 'Google 계정 연결을 해제했어요. 기기 내 백업 데이터는 그대로 유지됩니다.',
+        setupGuideHint: res.setupGuideHint,
+      });
+      return true;
+    } catch (err: any) {
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        lastError: err?.message || 'Google 연결 해제 중 오류가 발생했어요.',
+      });
+      return false;
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.unsubscribeExternal?.();
+    this.unsubscribeExternal = null;
+  }
+}
+
+let singletonGoogleAuthManager: GoogleAuthManager | null = null;
+
+export function getGoogleAuthManager(): GoogleAuthManager {
+  if (!singletonGoogleAuthManager) {
+    singletonGoogleAuthManager = new GoogleAuthManager();
+  }
+  return singletonGoogleAuthManager;
+}

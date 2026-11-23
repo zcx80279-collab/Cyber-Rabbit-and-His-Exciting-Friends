@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, 
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
+const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -18,6 +19,7 @@ let mainWindow;
 let server;
 let quitting = false;
 let desktopUpdater;
+let desktopGoogleAuth;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -171,6 +173,15 @@ async function start() {
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
   });
+  desktopGoogleAuth = createDesktopGoogleAuth({
+    app,
+    shell,
+    ipcMain,
+    safeStorage,
+    net,
+    getWindow: () => mainWindow,
+    isAuthorized: isAuthorizedMainFrame,
+  });
   const isTrustedGitHubUrl = (raw) => {
     try {
       const parsed = new URL(raw);
@@ -303,7 +314,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });

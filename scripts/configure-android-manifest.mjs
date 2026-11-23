@@ -213,14 +213,11 @@ export async function configureAndroidManifestFile(customManifestPath) {
 
 /**
  * Patches Capacitor Android MainActivity.java idempotently to register LocalBackupPlugin
- * before super.onCreate(savedInstanceState).
+ * and GoogleAuthPlugin before super.onCreate(savedInstanceState).
  */
 export function patchMainActivityJava(javaSource) {
   if (typeof javaSource !== 'string' || !javaSource.includes('MainActivity')) {
     throw new Error('유효한 MainActivity.java 형식이 아닙니다.');
-  }
-  if (javaSource.includes('registerPlugin(LocalBackupPlugin.class)')) {
-    return javaSource;
   }
 
   let next = javaSource;
@@ -231,10 +228,25 @@ export function patchMainActivityJava(javaSource) {
     );
   }
 
+  const missingRegistrations = [];
+  if (!next.includes('registerPlugin(LocalBackupPlugin.class)')) {
+    missingRegistrations.push('registerPlugin(LocalBackupPlugin.class);');
+  }
+  if (!next.includes('registerPlugin(GoogleAuthPlugin.class)')) {
+    missingRegistrations.push('registerPlugin(GoogleAuthPlugin.class);');
+  }
+
+  if (missingRegistrations.length === 0) {
+    return next;
+  }
+
+  const regBlock = missingRegistrations.join('\n        ');
+
   if (/\bsuper\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;/.test(next)) {
+    const injectedLines = missingRegistrations.map((stmt) => `$1${stmt}\n`).join('');
     next = next.replace(
-      /(\s*)(super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;)/,
-      '$1registerPlugin(LocalBackupPlugin.class);$1$2'
+      /([ \t]*)(super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;)/,
+      `${injectedLines}$1$2`
     );
     return next;
   }
@@ -247,7 +259,7 @@ export function patchMainActivityJava(javaSource) {
         'class MainActivity extends BridgeActivity {',
         '    @Override',
         '    public void onCreate(Bundle savedInstanceState) {',
-        '        registerPlugin(LocalBackupPlugin.class);',
+        `        ${regBlock}`,
         '        super.onCreate(savedInstanceState);',
         '    }',
         '}',
@@ -262,7 +274,7 @@ export function patchMainActivityJava(javaSource) {
       '$1',
       '    @Override',
       '    public void onCreate(Bundle savedInstanceState) {',
-      '        registerPlugin(LocalBackupPlugin.class);',
+      `        ${regBlock}`,
       '        super.onCreate(savedInstanceState);',
       '    }',
     ].join('\n')
@@ -270,8 +282,25 @@ export function patchMainActivityJava(javaSource) {
 }
 
 /**
- * Copies android-native/LocalBackupPlugin.java into the Capacitor Android project
- * and patches MainActivity.java so Capacitor registers the SAF LocalBackup plugin.
+ * Patches android/app/build.gradle idempotently to include play-services-auth
+ * required by GoogleAuthPlugin.java (AuthorizationClient).
+ */
+export function patchAndroidBuildGradle(gradleSource) {
+  if (typeof gradleSource !== 'string' || !gradleSource.includes('dependencies')) {
+    throw new Error('유효한 android/app/build.gradle 형식이 아닙니다.');
+  }
+  if (gradleSource.includes('com.google.android.gms:play-services-auth')) {
+    return gradleSource;
+  }
+  return gradleSource.replace(
+    /dependencies\s*\{/,
+    "dependencies {\n    implementation 'com.google.android.gms:play-services-auth:21.3.0'"
+  );
+}
+
+/**
+ * Copies android-native/LocalBackupPlugin.java and android-native/GoogleAuthPlugin.java
+ * into the Capacitor Android project, patches MainActivity.java, and updates build.gradle.
  */
 export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -280,8 +309,11 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     : path.join(rootDir, 'android');
   const javaPkgDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'com', 'cyberrabbit', 'os');
   const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
+  const buildGradlePath = path.join(androidDir, 'app', 'build.gradle');
   const pluginSrcPath = path.join(rootDir, 'android-native', 'LocalBackupPlugin.java');
   const pluginDestPath = path.join(javaPkgDir, 'LocalBackupPlugin.java');
+  const googleAuthSrcPath = path.join(rootDir, 'android-native', 'GoogleAuthPlugin.java');
+  const googleAuthDestPath = path.join(javaPkgDir, 'GoogleAuthPlugin.java');
 
   try {
     await access(mainActivityPath);
@@ -290,15 +322,23 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     return { updated: false, skipped: true, pluginPath: pluginDestPath, mainActivityPath };
   }
 
-  const pluginSource = await readFile(pluginSrcPath, 'utf8');
   let pluginUpdated = false;
-  let existingPlugin = null;
-  try {
-    existingPlugin = await readFile(pluginDestPath, 'utf8');
-  } catch {}
-  if (existingPlugin !== pluginSource) {
-    await writeFile(pluginDestPath, pluginSource, 'utf8');
-    pluginUpdated = true;
+  for (const [src, dest] of [
+    [pluginSrcPath, pluginDestPath],
+    [googleAuthSrcPath, googleAuthDestPath],
+  ]) {
+    try {
+      await access(src);
+      const source = await readFile(src, 'utf8');
+      let existing = null;
+      try {
+        existing = await readFile(dest, 'utf8');
+      } catch {}
+      if (existing !== source) {
+        await writeFile(dest, source, 'utf8');
+        pluginUpdated = true;
+      }
+    } catch {}
   }
 
   const originalActivity = await readFile(mainActivityPath, 'utf8');
@@ -309,10 +349,22 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     activityUpdated = true;
   }
 
+  let gradleUpdated = false;
+  try {
+    await access(buildGradlePath);
+    const originalGradle = await readFile(buildGradlePath, 'utf8');
+    const patchedGradle = patchAndroidBuildGradle(originalGradle);
+    if (patchedGradle !== originalGradle) {
+      await writeFile(buildGradlePath, patchedGradle, 'utf8');
+      gradleUpdated = true;
+    }
+  } catch {}
+
   return {
-    updated: pluginUpdated || activityUpdated,
+    updated: pluginUpdated || activityUpdated || gradleUpdated,
     skipped: false,
     pluginPath: pluginDestPath,
+    googleAuthPluginPath: googleAuthDestPath,
     mainActivityPath,
   };
 }
@@ -341,14 +393,14 @@ if (invokedPath === currentPath) {
 
       if (pluginRes.skipped) {
         console.log(
-          '[android-local-backup] android/app/src/main/java/com/cyberrabbit/os/MainActivity.java가 아직 없습니다. (npx cap add android 실행 후 자동 반영됩니다.)'
+          '[android-native-plugins] android/app/src/main/java/com/cyberrabbit/os/MainActivity.java가 아직 없습니다. (npx cap add android 실행 후 자동 반영됩니다.)'
         );
       } else if (pluginRes.updated) {
         console.log(
-          `[android-local-backup] SAF LocalBackupPlugin 설치 및 MainActivity 등록이 완료되었습니다: ${pluginRes.pluginPath}`
+          `[android-native-plugins] LocalBackupPlugin 및 GoogleAuthPlugin 설치·Gradle·MainActivity 등록이 완료되었습니다: ${pluginRes.pluginPath}`
         );
       } else {
-        console.log('[android-local-backup] 이미 최신 SAF LocalBackupPlugin 설정이 적용되어 있습니다.');
+        console.log('[android-native-plugins] 이미 최신 네이티브 플러그인 설정이 적용되어 있습니다.');
       }
     })
     .catch((err) => {

@@ -52,4 +52,31 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       return result.value;
     },
   }),
+  googleAuth: Object.freeze({
+    getStatus: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-status', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    signIn: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-signin');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    verifyDriveAccess: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-verify-drive');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    disconnect: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-disconnect');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    cancelSignIn: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-google-auth-cancel');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+  }),
 }));

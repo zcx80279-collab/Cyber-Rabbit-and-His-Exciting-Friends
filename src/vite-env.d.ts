@@ -78,6 +78,40 @@ interface CyberRabbitDesktopLocalBackupBridge {
   }>;
 }
 
+interface CyberRabbitDesktopGoogleAuthSnapshot {
+  ok?: boolean;
+  canceled?: boolean;
+  platform: 'windows-electron';
+  clientConfigured: boolean;
+  status: 'disconnected' | 'connecting' | 'connected' | 'reauth-required' | 'not-configured' | 'error';
+  account: {
+    email: string;
+    displayName: string;
+    photoUrl?: string;
+  } | null;
+  driveAccess: {
+    verified: boolean;
+    verifiedAt?: string;
+    driveUserEmail?: string;
+    driveDisplayName?: string;
+    storageLimitBytes?: number;
+    storageUsageBytes?: number;
+    scopeSummary: string;
+    error?: string;
+  } | null;
+  lastError: string | null;
+  needsReauth: boolean;
+  setupGuideHint?: string;
+}
+
+interface CyberRabbitDesktopGoogleAuthBridge {
+  getStatus: (payload?: { verifyDrive?: boolean }) => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
+  signIn: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
+  verifyDriveAccess: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
+  disconnect: () => Promise<CyberRabbitDesktopGoogleAuthSnapshot>;
+  cancelSignIn: () => Promise<{ canceled: boolean }>;
+}
+
 interface CyberRabbitDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -90,6 +124,7 @@ interface CyberRabbitDesktopBridge {
   }) => Promise<{filePath: string; launched: boolean}>;
   onUpdateProgress?: (listener: (progress: {percent: number}) => void) => () => void;
   localBackup?: CyberRabbitDesktopLocalBackupBridge;
+  googleAuth?: CyberRabbitDesktopGoogleAuthBridge;
 }
 
 interface Window {
