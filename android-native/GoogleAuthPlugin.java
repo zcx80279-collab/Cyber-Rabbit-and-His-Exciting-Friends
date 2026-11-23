@@ -46,7 +46,6 @@ import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -1010,11 +1009,6 @@ public class GoogleAuthPlugin extends Plugin {
                                 if (!photoUrl.isEmpty()) hint.put("photoUrl", photoUrl);
 
                                 launchDriveAuthorizationStep(call, email, hint);
-                                return;
-                            } catch (GoogleIdTokenParsingException parseErr) {
-                                // Fall back to AuthorizationClient native account selector
-                                launchDriveAuthorizationStep(call, preferredEmail, null);
-                                return;
                             } catch (Exception parseErr) {
                                 launchDriveAuthorizationStep(call, preferredEmail, null);
                                 return;
