@@ -1906,19 +1906,41 @@ test('GoogleAuthManager propagates diagnosticInfo and setupGuideHint on Android 
   }
 });
 
-test('GitHub Actions APK workflow uses consistent ANDROID_KEY_* secrets across keystore preparation and Gradle signing', () => {
-  const ymlSrc = fs.readFileSync(
+test('GitHub Actions APK workflow validates and uses the same Android signing secrets', () => {
+  const workflow = fs.readFileSync(
     path.resolve(process.cwd(), '.github/workflows/build-apk.yml'),
     'utf8'
   );
-  const aliasMatches = ymlSrc.match(/secrets\.ANDROID_KEY_ALIAS/g) || [];
-  const keyPassMatches = ymlSrc.match(/secrets\.ANDROID_KEY_PASSWORD/g) || [];
-  const storePassMatches = ymlSrc.match(/secrets\.ANDROID_KEYSTORE_PASSWORD/g) || [];
-  assert.equal(aliasMatches.length, 2, 'Expected ANDROID_KEY_ALIAS in both keystore steps');
-  assert.equal(keyPassMatches.length, 2, 'Expected ANDROID_KEY_PASSWORD in both keystore steps');
-  assert.equal(storePassMatches.length, 2, 'Expected ANDROID_KEYSTORE_PASSWORD in both keystore steps');
-  assert.equal(ymlSrc.includes('secrets.KEY_ALIAS'), false);
-  assert.equal(ymlSrc.includes('secrets.KEY_PASSWORD'), false);
+  const steps = workflow.split(/^      - name: /m).slice(1);
+  const signingSecrets = {
+    KEYSTORE_PASSWORD: 'ANDROID_KEYSTORE_PASSWORD',
+    KEY_ALIAS: 'ANDROID_KEY_ALIAS',
+    KEY_PASSWORD: 'ANDROID_KEY_PASSWORD',
+  };
+  const expectedSteps = {
+    'Verify required Android signing secrets': {
+      ANDROID_KEYSTORE_BASE64: 'ANDROID_KEYSTORE_BASE64',
+      ANDROID_KEYSTORE_PASSWORD: 'ANDROID_KEYSTORE_PASSWORD',
+    },
+    'Prepare and verify fixed release keystore': {
+      ANDROID_KEYSTORE_BASE64: 'ANDROID_KEYSTORE_BASE64',
+      ...signingSecrets,
+    },
+    'Build release APK': signingSecrets,
+  };
+  for (const [name, expected] of Object.entries(expectedSteps)) {
+    const step = steps.find((source) => source.split(/\r?\n/, 1)[0] === name);
+    assert.ok(step, `Expected workflow step: ${name}`);
+    const mappings = Object.fromEntries(
+      Array.from(
+        step.matchAll(/^ {10}([A-Z0-9_]+): \$\{\{ secrets\.([A-Z0-9_]+) \}\}\s*$/gm),
+        ([, variable, secret]) => [variable, secret],
+      ),
+    );
+    for (const [variable, secret] of Object.entries(expected)) {
+      assert.equal(mappings[variable], secret, `${name} must map ${variable} to ${secret}`);
+    }
+  }
 });
 
 test('Windows Desktop OAuth Client ID validates strictly, saves without secrets/tokens, persists across restarts, and unlocks PKCE sign-in', async () => {

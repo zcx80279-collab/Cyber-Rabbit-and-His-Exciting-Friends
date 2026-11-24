@@ -52,7 +52,9 @@
 
 ## 4. `ANDROID_KEYSTORE_BASE64` 및 관련 GitHub Secrets 등록 방법
 
-GitHub 저장소 → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**에서 아래 4개의 Secret을 등록합니다.
+GitHub 저장소 → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**에서 아래 값을 등록합니다. 빌드 작업은 GitHub Environment를 선택하지 않으므로 저장소의 **Repository secrets**에 등록해야 합니다.
+
+`ANDROID_KEYSTORE_BASE64 Secret이 누락되었습니다` 오류가 나고 기존 고정 키를 사용 중이라면, 백업한 `ANDROID_KEYSTORE_BASE64.txt`의 전체 값으로 같은 이름의 Secret을 복원하세요. 텍스트 백업이 없고 원본 키스토어가 있다면 그 파일의 바이트를 Base64로 인코딩해 등록할 수 있습니다. **기존 앱을 덮어쓰기 업데이트하려면 기존 APK에 사용한 동일한 키스토어와 Alias가 필요합니다.**
 
 | Secret 이름 | 입력할 값 | 필수 여부 |
 | --- | --- | --- |
