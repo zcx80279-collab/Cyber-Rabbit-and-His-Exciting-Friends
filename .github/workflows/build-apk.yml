@@ -26,12 +26,10 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      
       - name: Install dependencies
         run: |
-         npm install
-         npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app-launcher
-
+          npm install
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app-launcher
 
       - name: Build web application
         run: npm run build
@@ -98,13 +96,6 @@ jobs:
           chmod +x android/gradlew
           cd android
           ./gradlew assembleRelease --no-daemon
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: cyber-rabbit-os-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v3
