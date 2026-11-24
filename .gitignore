@@ -13,3 +13,9 @@ desktop-app/
 release/
 desktop/icon.ico
 .desktop-smoke/
+
+# Android signing keystore & backup credentials (never commit)
+*.jks
+*.keystore
+ANDROID_KEYSTORE_BASE64.txt
+KEYSTORE_CREDENTIALS.txt
