@@ -67,17 +67,7 @@ jobs:
             console.log(`Verified ${exePath} (${stat.size} bytes, valid Windows PE) and release assets.`);
           '
 
-      - name: Upload Windows installer artifacts
-        uses: actions/upload-artifact@v6
-        with:
-          name: cyber-rabbit-os-windows-x64-${{ steps.version.outputs.version }}
-          path: |
-            release/CyberRabbitOS-Setup-${{ steps.version.outputs.version }}.exe
-            release/CyberRabbitOS-Setup-${{ steps.version.outputs.version }}.exe.blockmap
-            release/CyberRabbitOS-${{ steps.version.outputs.version }}-x64.zip
-            release/latest.yml
-          if-no-files-found: error
-
+      # Publish the verified files directly from the runner to GitHub Releases.
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
