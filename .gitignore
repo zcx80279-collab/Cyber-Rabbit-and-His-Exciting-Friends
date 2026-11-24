@@ -14,8 +14,13 @@ release/
 desktop/icon.ico
 .desktop-smoke/
 
-# Android signing keystore & backup credentials (never commit)
+# Android signing keystore & GPG backup credentials (never commit)
 *.jks
 *.keystore
+*.vault.enc
+cyberrabbit-keystore-gpg.asc
+gpg-private.asc
+gpg-passphrase.txt
 ANDROID_KEYSTORE_BASE64.txt
 KEYSTORE_CREDENTIALS.txt
+release-artifacts/

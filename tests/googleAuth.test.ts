@@ -1906,9 +1906,16 @@ test('GoogleAuthManager propagates diagnosticInfo and setupGuideHint on Android 
   }
 });
 
-test('GitHub Actions APK workflow validates and uses the same Android signing secrets', () => {
-  const workflow = fs.readFileSync(
+test('GitHub Actions APK workflow validates and uses GPG keys and fixed Android signing secrets', () => {
+  const callerWorkflow = fs.readFileSync(
     path.resolve(process.cwd(), '.github/workflows/build-apk.yml'),
+    'utf8'
+  );
+  assert.ok(callerWorkflow.includes('uses: ./.github/workflows/reusable-android-apk-build.yml'));
+  assert.ok(callerWorkflow.includes('secrets: inherit'));
+
+  const workflow = fs.readFileSync(
+    path.resolve(process.cwd(), '.github/workflows/reusable-android-apk-build.yml'),
     'utf8'
   );
   const steps = workflow.split(/^      - name: /m).slice(1);
@@ -1922,11 +1929,16 @@ test('GitHub Actions APK workflow validates and uses the same Android signing se
       ANDROID_KEYSTORE_BASE64: 'ANDROID_KEYSTORE_BASE64',
       ANDROID_KEYSTORE_PASSWORD: 'ANDROID_KEYSTORE_PASSWORD',
     },
-    'Prepare and verify fixed release keystore': {
+    'Set up GPG signing key (when configured)': {
+      GPG_PRIVATE_KEY: 'GPG_PRIVATE_KEY',
+      GPG_PASSPHRASE: 'GPG_PASSPHRASE',
+      EXPECTED_GPG_KEY_ID: 'GPG_KEY_ID',
+    },
+    'Decode and verify fixed release keystore': {
       ANDROID_KEYSTORE_BASE64: 'ANDROID_KEYSTORE_BASE64',
       ...signingSecrets,
     },
-    'Build release APK': signingSecrets,
+    'Build signed release APK': signingSecrets,
   };
   for (const [name, expected] of Object.entries(expectedSteps)) {
     const step = steps.find((source) => source.split(/\r?\n/, 1)[0] === name);

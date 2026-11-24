@@ -1,0 +1,603 @@
+name: Reusable Android APK Build & Release
+
+on:
+  workflow_call:
+    inputs:
+      app_id:
+        description: 'Android Application ID (비워두면 capacitor.config.json의 appId 자동 사용)'
+        type: string
+        default: ''
+      app_name:
+        description: 'Android 앱 이름 (비워두면 capacitor.config.json의 appName 또는 package.json 사용)'
+        type: string
+        default: ''
+      default_key_alias:
+        description: 'ANDROID_KEY_ALIAS Secret이 비어 있을 때 사용할 기본 Alias'
+        type: string
+        default: 'rabbit-key'
+      tag_prefix:
+        description: '생성할 GitHub Release 태그 접두사 (예: android-v)'
+        type: string
+        default: 'android-v'
+      assets_path:
+        description: 'Capacitor 아이콘/스플래시 리소스 경로'
+        type: string
+        default: 'resources'
+      icon_background_color:
+        description: 'Android 적응형 아이콘 배경색'
+        type: string
+        default: '#12071f'
+      run_lint:
+        description: '웹 빌드 전 npm run lint 실행 여부'
+        type: boolean
+        default: true
+      enable_gpg_signing:
+        description: 'GPG Secret 존재 시 APK 분리 서명(.asc) 및 서명 태그/매니페스트 게시 여부'
+        type: boolean
+        default: true
+      create_failure_issue:
+        description: '빌드 실패 시 GitHub Issue 자동 생성 여부'
+        type: boolean
+        default: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      GPG_PRIVATE_KEY:
+        required: false
+      GPG_PASSPHRASE:
+        required: false
+      GPG_KEY_ID:
+        required: false
+      ANDROID_GOOGLE_WEB_CLIENT_ID:
+        required: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build-and-release:
+    name: Build Signed Android APK & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      sha1: ${{ steps.keystore.outputs.sha1 }}
+      sha256: ${{ steps.keystore.outputs.sha256 }}
+      gpg_fingerprint: ${{ steps.gpg.outputs.gpg_fingerprint }}
+      failed_step: ${{ steps.collect_logs.outputs.failed_step }}
+      log_excerpt: ${{ steps.collect_logs.outputs.log_excerpt }}
+
+    steps:
+      - name: Initialize build log directory
+        shell: bash
+        run: |
+          LOG_DIR="${RUNNER_TEMP}/android-build-logs"
+          mkdir -p "$LOG_DIR"
+          echo "BUILD_LOG_DIR=${LOG_DIR}" >> "$GITHUB_ENV"
+
+      - name: Verify required Android signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          {
+            MISSING=0
+            for VAR_NAME in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD; do
+              if [ -z "${!VAR_NAME}" ]; then
+                echo "::error::${VAR_NAME} Secret이 누락되었습니다. 임시 서명 키 생성은 금지되어 있어 빌드를 중단합니다."
+                MISSING=1
+              fi
+            done
+            if [ "$MISSING" -ne 0 ]; then
+              echo "=== 해결 방법 ==="
+              echo "Actions > 'Manage Android Signing Key & GPG Keys (GitHub App)'를 mode='generate' 또는 mode='restore'로 실행하세요."
+              echo "자세한 안내: ANDROID_SIGNING_GUIDE.md"
+              exit 1
+            fi
+            echo "Fixed Android signing secrets presence check passed."
+          } 2>&1 | tee "${BUILD_LOG_DIR}/01-verify-secrets.log"
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve application and release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_APP_ID: ${{ inputs.app_id }}
+          INPUT_APP_NAME: ${{ inputs.app_name }}
+          TAG_PREFIX: ${{ inputs.tag_prefix }}
+        run: |
+          set -euo pipefail
+          {
+            node -e '
+              const fs = require("node:fs");
+              let cap = {};
+              let pkg = {};
+              try { cap = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8")); } catch {}
+              try { pkg = JSON.parse(fs.readFileSync("package.json", "utf8")); } catch {}
+
+              const repoName = (process.env.GITHUB_REPOSITORY || "android-app").split("/").pop();
+              const appId = (process.env.INPUT_APP_ID || cap.appId || "com.example.app").trim();
+              const appName = (process.env.INPUT_APP_NAME || cap.appName || pkg.name || repoName).trim();
+              const slug = String(pkg.name || appName)
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-+|-+$/g, "") || "app";
+
+              const base = String(pkg.version || "1.0.0").trim();
+              const match = base.match(/^(\d+)\.(\d+)\.(\d+)/);
+              if (!match) throw new Error(`Invalid package.json version: ${base}`);
+              const major = Number(match[1]);
+              const minor = Number(match[2]);
+              const patch = Number(match[3]);
+              const run = Number(process.env.GITHUB_RUN_NUMBER || "1");
+              const version = `${major}.${minor}.${patch + run}`;
+              const versionCode = major * 1000000 + minor * 10000 + (patch + run);
+              const tagPrefix = process.env.TAG_PREFIX || "android-v";
+              const tagName = `${tagPrefix}${version}`;
+              const apkFilename = `${slug}-v${version}-release-signed.apk`;
+
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, [
+                `app_id=${appId}`,
+                `app_name=${appName}`,
+                `version=${version}`,
+                `version_code=${versionCode}`,
+                `tag_name=${tagName}`,
+                `apk_filename=${apkFilename}`,
+              ].join("\n") + "\n");
+              console.log(`Resolved ${appName} (${appId}) v${version} (versionCode=${versionCode}, tag=${tagName})`);
+            '
+          } 2>&1 | tee "${BUILD_LOG_DIR}/02-resolve-metadata.log"
+
+      - name: Set up GPG signing key (when configured)
+        id: gpg
+        shell: bash
+        env:
+          ENABLE_GPG: ${{ inputs.enable_gpg_signing }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          EXPECTED_GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          {
+            if [ "$ENABLE_GPG" != "true" ] || [ -z "$GPG_PRIVATE_KEY" ] || [ -z "$GPG_PASSPHRASE" ]; then
+              echo "gpg_enabled=false" >> "$GITHUB_OUTPUT"
+              echo "GPG_PRIVATE_KEY/GPG_PASSPHRASE 미설정 또는 비활성화 상태 — APK 고정 서명 키만으로 진행합니다."
+              exit 0
+            fi
+            GNUPGHOME="${RUNNER_TEMP}/gnupg-release" \
+            GPG_PUBLIC_EXPORT_PATH="release-artifacts/cyberrabbit-release-gpg-public.asc" \
+            node scripts/gpg-signing.mjs setup
+            echo "gpg_enabled=true" >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee "${BUILD_LOG_DIR}/03-setup-gpg.log"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            npm install
+            npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets @capacitor/app-launcher
+          } 2>&1 | tee "${BUILD_LOG_DIR}/04-install-dependencies.log"
+
+      - name: Run type check
+        if: ${{ inputs.run_lint == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            npm run lint
+          } 2>&1 | tee "${BUILD_LOG_DIR}/05-typecheck.log"
+
+      - name: Build web application
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            npm run build
+          } 2>&1 | tee "${BUILD_LOG_DIR}/06-web-build.log"
+
+      - name: Initialize and sync Capacitor Android
+        shell: bash
+        env:
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          ASSETS_PATH: ${{ inputs.assets_path }}
+          ICON_BG: ${{ inputs.icon_background_color }}
+          ANDROID_GOOGLE_WEB_CLIENT_ID: ${{ secrets.ANDROID_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          {
+            npx cap init "$APP_NAME" "$APP_ID" --web-dir=dist || true
+            rm -rf android
+            npx cap add android
+            if [ -d "$ASSETS_PATH" ]; then
+              npx capacitor-assets generate --android --assetPath "$ASSETS_PATH" --iconBackgroundColor "$ICON_BG"
+            fi
+            npx cap sync android
+            if [ -f "scripts/configure-android-manifest.mjs" ]; then
+              node scripts/configure-android-manifest.mjs
+            fi
+          } 2>&1 | tee "${BUILD_LOG_DIR}/07-capacitor-sync.log"
+
+      - name: Decode and verify fixed release keystore
+        id: keystore
+        shell: bash
+        env:
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          DEFAULT_ALIAS: ${{ inputs.default_key_alias }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          {
+            ALIAS_NAME="${KEY_ALIAS:-$DEFAULT_ALIAS}"
+            K_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            KS_PATH="android/app/rabbit-release.jks"
+
+            rm -f "$KS_PATH"
+            node scripts/android-keystore-vault.mjs decode-base64 "$KS_PATH"
+
+            VERIFY_OUTPUT="$(
+              VERIFY_KS_PATH="$KS_PATH" \
+              VERIFY_STORE_PASS="$KEYSTORE_PASSWORD" \
+              VERIFY_KEY_ALIAS="$ALIAS_NAME" \
+              VERIFY_KEY_PASS="$K_PASS" \
+              java scripts/VerifyAndroidKeystore.java
+            )"
+
+            SHA1="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^SHA1=/{print $2}')"
+            SHA256="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^SHA256=/{print $2}')"
+            VALID_UNTIL="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^VALID_UNTIL=/{print $2}')"
+            STORE_TYPE="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^STORE_TYPE=/{print $2}')"
+
+            if [ -z "$SHA1" ] || [ -z "$SHA256" ]; then
+              echo "::error::고정 서명 키에서 SHA-1 / SHA-256 지문을 확인하지 못했습니다."
+              exit 1
+            fi
+
+            echo "=== Fixed Release Keystore Verified ==="
+            echo "Package Name : ${APP_ID}"
+            echo "Key Alias    : ${ALIAS_NAME}"
+            echo "Store Type   : ${STORE_TYPE}"
+            echo "Valid Until  : ${VALID_UNTIL} (UTC)"
+            echo "SHA-1        : ${SHA1}"
+            echo "SHA-256      : ${SHA256}"
+
+            {
+              echo "sha1=${SHA1}"
+              echo "sha256=${SHA256}"
+              echo "alias=${ALIAS_NAME}"
+              echo "valid_until=${VALID_UNTIL}"
+            } >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee "${BUILD_LOG_DIR}/08-verify-keystore.log"
+
+      - name: Configure Android release signing and version
+        shell: bash
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version }}
+          DEFAULT_ALIAS: ${{ inputs.default_key_alias }}
+        run: |
+          set -euo pipefail
+          {
+            cat >> android/app/build.gradle <<EOF
+
+          android {
+              defaultConfig {
+                  versionCode ${ANDROID_VERSION_CODE}
+                  versionName "${ANDROID_VERSION_NAME}"
+              }
+              signingConfigs {
+                  rabbitRelease {
+                      def ksFile = file('rabbit-release.jks')
+                      def envStorePass = System.getenv('KEYSTORE_PASSWORD')
+                      def envKeyAlias = System.getenv('KEY_ALIAS') ?: '${DEFAULT_ALIAS}'
+                      def envKeyPass = System.getenv('KEY_PASSWORD') ?: envStorePass
+                      if (!ksFile.exists() || ksFile.length() == 0) {
+                          throw new GradleException('Fixed release keystore (android/app/rabbit-release.jks) is missing. Aborting build.')
+                      }
+                      if (!envStorePass) {
+                          throw new GradleException('KEYSTORE_PASSWORD environment variable is missing. Aborting build.')
+                      }
+                      storeFile ksFile
+                      storePassword envStorePass
+                      keyAlias envKeyAlias
+                      keyPassword envKeyPass
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.rabbitRelease
+                  }
+              }
+          }
+          EOF
+            echo "Configured Android release signing and versionCode=${ANDROID_VERSION_CODE}, versionName=${ANDROID_VERSION_NAME}."
+          } 2>&1 | tee "${BUILD_LOG_DIR}/09-configure-gradle.log"
+
+      - name: Build signed release APK
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          {
+            chmod +x android/gradlew
+            cd android
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          } 2>&1 | tee "${BUILD_LOG_DIR}/10-gradle-assemble-release.log"
+
+      - name: Verify signed APK and stage release assets
+        id: sign_apk
+        shell: bash
+        env:
+          EXPECTED_SHA1: ${{ steps.keystore.outputs.sha1 }}
+          EXPECTED_SHA256: ${{ steps.keystore.outputs.sha256 }}
+          APK_FILENAME: ${{ steps.meta.outputs.apk_filename }}
+          GPG_ENABLED: ${{ steps.gpg.outputs.gpg_enabled }}
+          GPG_KEY_ID: ${{ steps.gpg.outputs.gpg_fingerprint }}
+        run: |
+          set -euo pipefail
+          {
+            APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+            if [ ! -s "$APK_PATH" ]; then
+              echo "::error::빌드된 Release APK를 찾을 수 없습니다: ${APK_PATH}"
+              exit 1
+            fi
+
+            SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            APKSIGNER=""
+            if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
+              APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1 || true)"
+            fi
+
+            APK_SHA1_NORM=""
+            APK_SHA256_NORM=""
+            if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+              VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
+              echo "$VERIFY_OUT"
+              APK_SHA1_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk -F': ' '!found && /Signer #1 certificate SHA-1 digest:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+              APK_SHA256_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk -F': ' '!found && /Signer #1 certificate SHA-256 digest:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+            else
+              VERIFY_OUT="$(LC_ALL=C keytool -printcert -jarfile "$APK_PATH")"
+              echo "$VERIFY_OUT"
+              APK_SHA1_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk '!found && /^[[:space:]]*SHA1:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+              APK_SHA256_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk '!found && /^[[:space:]]*SHA256:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+            fi
+
+            EXP_SHA1_NORM="$(printf '%s' "$EXPECTED_SHA1" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]:')"
+            EXP_SHA256_NORM="$(printf '%s' "$EXPECTED_SHA256" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]:')"
+
+            if [ -z "$APK_SHA1_NORM" ] || [ -z "$APK_SHA256_NORM" ]; then
+              echo "::error::서명된 APK에서 인증서 지문을 추출하지 못했습니다."
+              exit 1
+            fi
+            if [ "$APK_SHA1_NORM" != "$EXP_SHA1_NORM" ] || [ "$APK_SHA256_NORM" != "$EXP_SHA256_NORM" ]; then
+              echo "::error::빌드된 APK의 서명 지문이 고정 서명 키와 일치하지 않습니다! 배포를 중단합니다."
+              exit 1
+            fi
+
+            mkdir -p release-artifacts
+            cp "$APK_PATH" "release-artifacts/${APK_FILENAME}"
+            (
+              cd release-artifacts
+              sha256sum "${APK_FILENAME}" > "${APK_FILENAME}.sha256"
+            )
+            APK_SHA256="$(awk '{print $1}' "release-artifacts/${APK_FILENAME}.sha256")"
+
+            if [ "$GPG_ENABLED" = "true" ]; then
+              node scripts/gpg-signing.mjs sign-file "release-artifacts/${APK_FILENAME}" "release-artifacts/${APK_FILENAME}.asc"
+              node scripts/gpg-signing.mjs sign-file "release-artifacts/${APK_FILENAME}.sha256" "release-artifacts/${APK_FILENAME}.sha256.asc"
+            fi
+
+            {
+              echo "apk_sha256=${APK_SHA256}"
+              echo "release_files<<EOF_RELEASE_FILES"
+              echo "release-artifacts/${APK_FILENAME}"
+              echo "release-artifacts/${APK_FILENAME}.sha256"
+              if [ "$GPG_ENABLED" = "true" ]; then
+                echo "release-artifacts/${APK_FILENAME}.asc"
+                echo "release-artifacts/${APK_FILENAME}.sha256.asc"
+                echo "release-artifacts/cyberrabbit-release-gpg-public.asc"
+              fi
+              echo "EOF_RELEASE_FILES"
+            } >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee "${BUILD_LOG_DIR}/11-verify-apk.log"
+
+      - name: Push GPG-signed release tag and ledger commit
+        id: gpg_release
+        if: ${{ steps.gpg.outputs.gpg_enabled == 'true' }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LEDGER_BRANCH: release-signatures
+          LEDGER_DIR: releases
+          PACKAGE_NAME: ${{ steps.meta.outputs.app_id }}
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APK_FILENAME: ${{ steps.meta.outputs.apk_filename }}
+          APK_SHA256: ${{ steps.sign_apk.outputs.apk_sha256 }}
+          APK_SIGNING_SHA1: ${{ steps.keystore.outputs.sha1 }}
+          APK_SIGNING_SHA256: ${{ steps.keystore.outputs.sha256 }}
+          GPG_KEY_ID: ${{ steps.gpg.outputs.gpg_fingerprint }}
+          GPG_SIGNER_NAME: ${{ steps.gpg.outputs.gpg_name }}
+          GPG_SIGNER_EMAIL: ${{ steps.gpg.outputs.gpg_email }}
+          GPG_SIGN_WRAPPER: ${{ steps.gpg.outputs.gpg_wrapper }}
+        run: |
+          set -euo pipefail
+          {
+            node scripts/publish-gpg-signed-release.mjs
+          } 2>&1 | tee "${BUILD_LOG_DIR}/12-gpg-signed-git-release.log"
+
+      # Artifact 업로드 없이 GitHub Release에 APK + 체크섬 (+ GPG 서명 파일) 직접 게시
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ${{ steps.meta.outputs.app_name }} Android v${{ steps.meta.outputs.version }}
+          body: |
+            ${{ steps.meta.outputs.app_name }} Android Release APK (`v${{ steps.meta.outputs.version }}`)
+
+            - **Package**: `${{ steps.meta.outputs.app_id }}`
+            - **Version Code**: `${{ steps.meta.outputs.version_code }}`
+            - **Fixed Android Signing SHA-1**: `${{ steps.keystore.outputs.sha1 }}`
+            - **Fixed Android Signing SHA-256**: `${{ steps.keystore.outputs.sha256 }}`
+            - **APK SHA-256**: `${{ steps.sign_apk.outputs.apk_sha256 }}`
+            - **GPG Key Fingerprint**: `${{ steps.gpg.outputs.gpg_fingerprint || 'Not configured' }}`
+            - **GPG-Signed Ledger Commit**: `${{ steps.gpg_release.outputs.ledger_commit_sha || 'N/A' }}` (`${{ steps.gpg_release.outputs.ledger_branch || 'N/A' }}`)
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          generate_release_notes: true
+          files: ${{ steps.sign_apk.outputs.release_files }}
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write build summary
+        shell: bash
+        env:
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          SHA1: ${{ steps.keystore.outputs.sha1 }}
+          SHA256: ${{ steps.keystore.outputs.sha256 }}
+          GPG_FP: ${{ steps.gpg.outputs.gpg_fingerprint }}
+          LEDGER_SHA: ${{ steps.gpg_release.outputs.ledger_commit_sha }}
+          LEDGER_BRANCH: ${{ steps.gpg_release.outputs.ledger_branch }}
+        run: |
+          {
+            echo "## ${APP_NAME} Android APK 빌드 및 릴리스 완료"
+            echo ""
+            echo "| 항목 | 값 |"
+            echo "| --- | --- |"
+            echo "| 패키지명 | \`${APP_ID}\` |"
+            echo "| 릴리스 태그 | \`${TAG_NAME}\` (\`versionCode ${VERSION_CODE}\`) |"
+            echo "| **고정 Android SHA-1** | \`${SHA1}\` |"
+            echo "| **고정 Android SHA-256** | \`${SHA256}\` |"
+            echo "| GPG Key Fingerprint | \`${GPG_FP:-비활성화}\` |"
+            echo "| GPG 서명 커밋 | \`${LEDGER_SHA:-N/A}\` (\`${LEDGER_BRANCH:-N/A}\`) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keystore and GPG files
+        if: always()
+        shell: bash
+        run: |
+          rm -rf android/app/rabbit-release.jks "${RUNNER_TEMP}/gnupg-release"
+
+      - name: Collect failure log excerpt
+        id: collect_logs
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG_DIR="${BUILD_LOG_DIR:-${RUNNER_TEMP}/android-build-logs}"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const logDir = process.env.BUILD_LOG_DIR || path.join(process.env.RUNNER_TEMP, "android-build-logs");
+            const stepLogs = fs.existsSync(logDir)
+              ? fs.readdirSync(logDir).filter((f) => /^\d{2}-.+\.log$/.test(f)).sort()
+              : [];
+            let targetFile = stepLogs.length > 0 ? stepLogs[stepLogs.length - 1] : "";
+            for (const f of [...stepLogs].reverse()) {
+              const content = fs.readFileSync(path.join(logDir, f), "utf8");
+              if (/(::error::|\bERROR\b|FAILURE:|Exception|Error:|ERR!|exit code)/i.test(content)) {
+                targetFile = f;
+                break;
+              }
+            }
+            let excerpt = "상세 로그가 기록되기 전에 워크플로우가 실패했습니다.";
+            if (targetFile) {
+              const lines = fs.readFileSync(path.join(logDir, targetFile), "utf8").trim().split(/\r?\n/);
+              const tail = lines.slice(-60).join("\n");
+              excerpt = tail.length > 3000 ? "...(truncated)...\n" + tail.slice(-3000) : tail;
+            }
+            const delimiter = `EOF_LOG_${Date.now()}`;
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              [`failed_step=${targetFile || "unknown"}`, `log_excerpt<<${delimiter}`, excerpt, delimiter].join("\n") + "\n"
+            );
+          '
+
+  notify-build-failure:
+    name: Send GitHub Failure Notification
+    needs: build-and-release
+    if: ${{ failure() && inputs.create_failure_issue == true }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+      actions: read
+
+    steps:
+      - name: Create GitHub failure notification issue
+        uses: actions/github-script@v7
+        env:
+          LOG_EXCERPT: ${{ needs.build-and-release.outputs.log_excerpt }}
+          FAILED_STEP_LOG: ${{ needs.build-and-release.outputs.failed_step }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const actor = context.actor;
+            const branch = process.env.GITHUB_REF_NAME || 'main';
+            const shortSha = (context.sha || '').slice(0, 7) || 'unknown';
+            const runUrl = `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const rawExcerpt = (process.env.LOG_EXCERPT || '').trim();
+            const safeExcerpt = (rawExcerpt || 'Actions 실행 로그를 확인하세요.').replace(/```/g, "'''").slice(0, 3200);
+
+            await github.rest.issues.create({
+              owner,
+              repo,
+              title: `[Android Build Failure] ${branch} (${shortSha}) - Run #${context.runNumber}`,
+              body: [
+                `@${actor} \`${branch}\` 브랜치의 Android APK 빌드 작업이 실패했습니다.`,
+                '',
+                `- **실패 단계 로그**: \`${process.env.FAILED_STEP_LOG || 'unknown'}\``,
+                `- **실행 로그**: [Actions Run #${context.runNumber} 확인하기](${runUrl})`,
+                '',
+                '### 에러 로그 발췌',
+                '```text',
+                safeExcerpt,
+                '```',
+                '',
+                '### 점검 항목',
+                '- [ ] `Manage Android Signing Key & GPG Keys (GitHub App)` 워크플로(`mode: generate` 또는 `restore`) 실행 여부 확인',
+                '- [ ] `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` Repository secret 확인',
+              ].join('\n'),
+            });

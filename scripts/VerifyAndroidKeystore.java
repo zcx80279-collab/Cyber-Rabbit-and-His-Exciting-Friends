@@ -66,7 +66,7 @@ public class VerifyAndroidKeystore {
 
             if (!ks.containsAlias(alias)) {
                 System.err.println("ERROR: Keystore does not contain the configured alias '" + alias + "'.");
-                System.err.println("Check ANDROID_KEY_ALIAS secret and ensure it matches the keystore.");
+                System.err.println("Check the encrypted keystore vault metadata and alias configuration.");
                 System.exit(1);
             }
 
@@ -74,7 +74,7 @@ public class VerifyAndroidKeystore {
             try {
                 key = ks.getKey(alias, keyPass.toCharArray());
             } catch (Exception keyEx) {
-                System.err.println("ERROR: Failed to unlock private key for alias '" + alias + "'. Check ANDROID_KEY_PASSWORD.");
+                System.err.println("ERROR: Failed to unlock private key for alias '" + alias + "'. Verify the encrypted keystore vault integrity.");
                 System.exit(1);
                 return;
             }
@@ -110,7 +110,7 @@ public class VerifyAndroidKeystore {
             System.out.println("VALID_UNTIL=" + validUntil);
             System.out.println("SUBJECT=" + subject);
         } catch (Exception ex) {
-            System.err.println("ERROR: Failed to load or verify Android keystore. Check ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD.");
+            System.err.println("ERROR: Failed to load or verify Android keystore from the encrypted vault.");
             System.err.println("Details: " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
             System.exit(1);
         }
