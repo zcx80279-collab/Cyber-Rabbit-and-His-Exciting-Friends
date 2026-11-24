@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AndroidDevicePermissionError,
   CONVENIENCE_ACTIVE_LOCATION_KEY,
+  CONVENIENCE_DROP_TARGET_KEY,
   CONVENIENCE_FILES_KEY,
   CONVENIENCE_FOLDERS_KEY,
   DEFAULT_VAULT_LOCATION_ID,
@@ -13,23 +14,30 @@ import {
   deleteVaultEntry,
   extractDriveFolderId,
   formatFileTypeAndDate,
+  getDropTargetDisplayLabel,
   getLocationDropdownLabel,
   hydrateConvenienceFileStorage,
+  hydrateDropTarget,
+  importFallbackDeviceFolderFiles,
   listAndroidDeviceDirectoryItems,
   listVaultItems,
   moveAndroidDeviceFile,
   moveVaultEntry,
   pickAndroidDeviceFolder,
   readActiveLocationIdSync,
+  readAndroidDeviceFileAsBlob,
   readConvenienceFilesSync,
   readConvenienceLocationsSync,
+  readDropTargetSync,
   renameAndroidDeviceEntry,
   renameVaultEntry,
+  sanitizeConvenienceDropTarget,
   sanitizeConvenienceFiles,
   sanitizeConvenienceLocations,
   saveActiveLocationId,
   saveConvenienceFiles,
   saveConvenienceLocations,
+  saveDropTarget,
   writeFilesToAndroidDeviceDirectory,
 } from '../src/utils/convenienceFiles';
 import { patchMainActivityJava } from '../scripts/configure-android-manifest.mjs';
@@ -378,4 +386,99 @@ test('patchMainActivityJava registers DeviceFolderPlugin idempotently alongside 
 
   const patchedTwice = patchMainActivityJava(patchedOnce);
   assert.equal(patchedTwice, patchedOnce);
+});
+
+test('independent File Drop target persists separately from active viewer location and is preserved by backup checks', async () => {
+  assert.equal(shouldExcludeLocalStorageKey(CONVENIENCE_DROP_TARGET_KEY), false);
+  assert.equal(isRetiredStorageKey(CONVENIENCE_DROP_TARGET_KEY), false);
+  assert.equal(sanitizeConvenienceDropTarget({ kind: 'invalid', id: 'x' }), null);
+  assert.equal(getDropTargetDisplayLabel(null), '위치 미지정');
+
+  await withMockBrowserEnv(async ({ storage }) => {
+    saveActiveLocationId('viewer-folder-1');
+    const saved = await saveDropTarget({
+      kind: 'device',
+      id: 'drop-android-1',
+      name: 'Downloads',
+      treeUri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload',
+      updatedAt: '2026-11-23T12:00:00.000Z',
+    });
+
+    assert.ok(saved);
+    assert.equal(getDropTargetDisplayLabel(saved), '기기 · Downloads');
+    assert.equal(readActiveLocationIdSync(), 'viewer-folder-1');
+    assert.equal(readDropTargetSync()?.id, 'drop-android-1');
+
+    sanitizeLegacyStorage(localStorage);
+    assert.ok(storage.has(CONVENIENCE_DROP_TARGET_KEY));
+
+    const hydrated = await hydrateDropTarget();
+    assert.equal(hydrated?.treeUri, 'content://com.android.externalstorage.documents/tree/primary%3ADownload');
+
+    await saveDropTarget(null);
+    assert.equal(readDropTargetSync(), null);
+    assert.equal(readActiveLocationIdSync(), 'viewer-folder-1');
+  });
+});
+
+test('importFallbackDeviceFolderFiles preserves nested subfolders and supports moving and deleting entries', async () => {
+  await withMockBrowserEnv(async () => {
+    const rootFile = new File(['hello'], 'readme.txt', { type: 'text/plain' });
+    Object.defineProperty(rootFile, 'webkitRelativePath', { value: '내폴더/readme.txt' });
+
+    const nestedFile = new File(['chapter 1'], 'ch1.md', { type: 'text/markdown' });
+    Object.defineProperty(nestedFile, 'webkitRelativePath', { value: '내폴더/원고/초안/ch1.md' });
+
+    const saved = await importFallbackDeviceFolderFiles({
+      existingFiles: [],
+      locationId: 'device-local-1',
+      files: [rootFile, nestedFile],
+    });
+
+    const rootItems = listVaultItems(saved, 'device-local-1', []);
+    assert.equal(rootItems.length, 2);
+    assert.equal(rootItems[0].kind, 'folder');
+    assert.equal(rootItems[0].name, '원고');
+    assert.equal(rootItems[1].kind, 'file');
+    assert.equal(rootItems[1].name, 'readme.txt');
+
+    const nestedItems = listVaultItems(saved, 'device-local-1', ['원고', '초안']);
+    assert.equal(nestedItems.length, 1);
+    assert.equal(nestedItems[0].name, 'ch1.md');
+
+    // Move rootFile into '원고' subfolder
+    const moved = await moveVaultEntry(saved, rootItems[1].refId, 'device-local-1', '원고');
+    assert.equal(listVaultItems(moved, 'device-local-1', []).length, 1);
+    assert.ok(listVaultItems(moved, 'device-local-1', ['원고']).some((i) => i.name === 'readme.txt'));
+
+    // Delete '원고' cascades to nested folders/files
+    const afterDelete = await deleteVaultEntry(moved, rootItems[0].refId);
+    assert.equal(afterDelete.length, 0);
+  });
+});
+
+test('readAndroidDeviceFileAsBlob streams multi-chunk data and closes read session cleanly', async () => {
+  let closedReadId = '';
+  const chunks = [btoa('hello '), btoa('cyber world')];
+  let idx = 0;
+
+  const mockPlugin = {
+    async beginReadFile() {
+      return { ok: true, readId: 'read-42', byteLength: 17 };
+    },
+    async readFileChunk() {
+      const dataBase64 = chunks[idx] || '';
+      const bytesRead = atob(dataBase64).length;
+      idx++;
+      return { ok: true, dataBase64, bytesRead, eof: idx >= chunks.length };
+    },
+    async closeReadFile(opts: { readId: string }) {
+      closedReadId = opts.readId;
+      return { ok: true };
+    },
+  } as unknown as CapacitorDeviceFolderPlugin;
+
+  const blob = await readAndroidDeviceFileAsBlob('content://tree/test', 'doc-1', 'text/plain', mockPlugin);
+  assert.equal(await blob.text(), 'hello cyber world');
+  assert.equal(closedReadId, 'read-42');
 });

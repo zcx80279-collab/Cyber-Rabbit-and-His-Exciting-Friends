@@ -7,6 +7,7 @@ import {
   formatDateKey,
   getEntriesForDate,
   getMonthScheduleSummary,
+  hydrateConvenienceStorage,
   hydrateDiaryStorage,
   normalizeDateKey,
   readConvenienceShortcutsSync,
@@ -228,3 +229,46 @@ test('upsertDiaryEntry, toggleDiaryEntryComplete, deleteDiaryEntry, and selected
     assert.equal(afterDelete.length, 0);
   });
 });
+
+test('tablet shortcuts persist across OS updates via native SharedPreferences and never get overwritten by empty defaults', async () => {
+  await withMockBrowserEnv(async ({ storage }) => {
+    let nativeStoredPayload = '';
+    const mockNativePlugin = {
+      launchApp: async () => ({ completed: true }),
+      canLaunchApp: async () => ({ value: true }),
+      saveShortcuts: async ({ payload }: { payload: string }) => {
+        nativeStoredPayload = payload;
+        return { saved: true };
+      },
+      loadShortcuts: async () => ({ payload: nativeStoredPayload }),
+    };
+
+    // 1. User configures DroidDeck & Cyber Diary on tablet shortcuts
+    await saveConvenienceShortcuts(
+      'tablet',
+      [
+        { name: '드로이드덱', target: 'com.droiddeck.launcher' },
+        { name: '사이버 다이어리', target: 'com.cyberrabbit.diary' },
+      ],
+      { nativePlugin: mockNativePlugin }
+    );
+    assert.ok(nativeStoredPayload.includes('com.droiddeck.launcher'));
+
+    // 2. Simulate an OS / WebView update wiping localStorage and returning empty default appState
+    storage.clear();
+    resetDiaryMemoryCacheForTests();
+    assert.equal(readConvenienceShortcutsSync('tablet')[0].target, '');
+
+    // 3. Hydration recovers configured shortcuts from native SharedPreferences and re-mirrors localStorage
+    const hydrated = await hydrateConvenienceStorage(
+      { convenienceTablet: DEFAULT_CONVENIENCE_TABLET },
+      { nativePlugin: mockNativePlugin }
+    );
+    assert.equal(hydrated.tablet[0].name, '드로이드덱');
+    assert.equal(hydrated.tablet[0].target, 'com.droiddeck.launcher');
+    assert.equal(hydrated.tablet[1].name, '사이버 다이어리');
+    assert.equal(hydrated.tablet[1].target, 'com.cyberrabbit.diary');
+    assert.equal(readConvenienceShortcutsSync('tablet')[0].target, 'com.droiddeck.launcher');
+  });
+});
+

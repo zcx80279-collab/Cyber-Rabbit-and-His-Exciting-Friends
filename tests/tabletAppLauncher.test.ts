@@ -4,22 +4,34 @@ import {
   TABLET_APP_PRESETS,
   classifyShortcutTarget,
   findMatchingTabletPreset,
+  getPresetLabelKeywords,
+  getSystemFallbackCandidates,
   isValidShortcutTarget,
   launchTabletOrPcShortcut,
 } from '../src/utils/tabletAppLauncher';
 import {
   patchAndroidManifestContent,
+  patchMainActivityJava,
 } from '../scripts/configure-android-manifest.mjs';
 
-test('TABLET_APP_PRESETS includes Cyber Diary and essential Android tablet presets', () => {
+test('TABLET_APP_PRESETS includes Cyber Diary, DroidDeck, and essential Android tablet presets', () => {
   const pkgSet = new Set(TABLET_APP_PRESETS.map((p) => p.packageName));
   assert.ok(pkgSet.has('com.cyberrabbit.diary'), 'Cyber Diary preset must exist');
+  assert.ok(pkgSet.has('com.droiddeck.launcher'), 'DroidDeck preset must exist');
   assert.ok(pkgSet.has('com.android.chrome'), 'Chrome preset must exist');
   assert.ok(pkgSet.has('com.google.android.youtube'), 'YouTube preset must exist');
   assert.ok(pkgSet.has('com.kakao.talk'), 'KakaoTalk preset must exist');
   assert.ok(pkgSet.has('com.sec.android.gallery3d'), 'Gallery preset must exist');
   assert.ok(pkgSet.has('com.android.settings'), 'Settings preset must exist');
   assert.ok(pkgSet.has('com.google.android.calendar'), 'Calendar preset must exist');
+
+  assert.equal(findMatchingTabletPreset('com.droiddeck.launcher')?.label, '드로이드덱');
+  assert.equal(findMatchingTabletPreset('droiddeck://launch')?.id, 'droiddeck');
+  assert.ok(getSystemFallbackCandidates('com.droiddeck.launcher').includes('droiddeck://'));
+  assert.deepEqual(getPresetLabelKeywords('com.droiddeck.launcher', '드로이드덱'), [
+    'droiddeck',
+    '드로이드덱',
+  ]);
 });
 
 test('classifyShortcutTarget handles package names, Play Store URLs, deep links, OS targets, and invalid inputs', () => {
@@ -27,6 +39,12 @@ test('classifyShortcutTarget handles package names, Play Store URLs, deep links,
     kind: 'android-package',
     packageName: 'com.cyberrabbit.diary',
     raw: 'com.cyberrabbit.diary',
+  });
+
+  assert.deepEqual(classifyShortcutTarget('com.droiddeck.launcher'), {
+    kind: 'android-package',
+    packageName: 'com.droiddeck.launcher',
+    raw: 'com.droiddeck.launcher',
   });
 
   assert.deepEqual(classifyShortcutTarget('custom.vendor.app_01'), {
@@ -102,6 +120,43 @@ test('launchTabletOrPcShortcut launches via Capacitor AppLauncher on native Andr
   assert.ok(calls.includes('open:com.google.android.apps.photos'));
 });
 
+test('launchTabletOrPcShortcut launches DroidDeck via native TabletAppLauncher plugin in Tablet PC Mode with fallbacks and label keywords', async () => {
+  const nativeCalls: Array<{
+    target: string;
+    fallbackTargets?: string[];
+    labelKeywords?: string[];
+  }> = [];
+
+  const res = await launchTabletOrPcShortcut({
+    name: '드로이드덱',
+    target: 'com.droiddeck.launcher',
+    onOpenInternalShortcut: () => {},
+    isNativeAndroid: true,
+    nativePlugin: {
+      launchApp: async (opts) => {
+        nativeCalls.push(opts);
+        return {
+          completed: true,
+          launchedTarget: opts.target,
+          method: 'package',
+          inMultiWindowMode: true,
+        };
+      },
+      canLaunchApp: async () => ({ value: true }),
+      saveShortcuts: async () => ({ saved: true }),
+      loadShortcuts: async () => ({ payload: '' }),
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.mode, 'native-launched');
+  assert.match(res.message || '', /PC 모드/);
+  assert.equal(nativeCalls.length, 1);
+  assert.equal(nativeCalls[0].target, 'com.droiddeck.launcher');
+  assert.ok(nativeCalls[0].fallbackTargets?.includes('droiddeck://'));
+  assert.deepEqual(nativeCalls[0].labelKeywords, ['droiddeck', '드로이드덱']);
+});
+
 test('launchTabletOrPcShortcut blocks native app launch on web browser with a clear guidance message', async () => {
   let launcherCalled = false;
   let webOpened = false;
@@ -134,7 +189,7 @@ test('launchTabletOrPcShortcut blocks native app launch on web browser with a cl
   assert.match(res.message || '', /com\.cyberrabbit\.diary/);
 });
 
-test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES, <queries>, and safe MainActivity attributes idempotently', () => {
+test('patchAndroidManifestContent and patchMainActivityJava inject DroidDeck queries, PC Mode resizeableActivity, and TabletAppLauncherPlugin idempotently', () => {
   const sampleManifest = `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="Cyber Rabbit OS">
@@ -161,10 +216,14 @@ test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES, <queries>, and saf
   assert.match(once, /android\.permission\.QUERY_ALL_PACKAGES/);
   assert.match(once, /<queries>/);
   assert.match(once, /android\.intent\.category\.LAUNCHER/);
+  assert.match(once, /android\.intent\.category\.HOME/);
+  assert.match(once, /android\.intent\.category\.LEANBACK_LAUNCHER/);
   assert.match(once, /<package android:name="com\.cyberrabbit\.diary" \/>/);
+  assert.match(once, /<package android:name="com\.droiddeck\.launcher" \/>/);
   assert.match(once, /android:launchMode="singleTask"/);
   assert.match(once, /android:exported="true"/);
   assert.match(once, /android:alwaysRetainTaskState="true"/);
+  assert.match(once, /android:resizeableActivity="true"/);
   assert.match(once, /android:configChanges="[^"]*smallestScreenSize[^"]*density\|fontScale"/);
   assert.doesNotMatch(once, /android:noHistory=/);
   assert.doesNotMatch(once, /android:clearTaskOnLaunch=/);
@@ -172,4 +231,18 @@ test('patchAndroidManifestContent injects QUERY_ALL_PACKAGES, <queries>, and saf
 
   const twice = patchAndroidManifestContent(once);
   assert.equal(twice, once, 'Manifest patching must be strictly idempotent');
+
+  const sampleMainActivity = `package com.cyberrabbit.os;
+
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {}
+`;
+  const patchedJavaOnce = patchMainActivityJava(sampleMainActivity);
+  assert.match(patchedJavaOnce, /registerPlugin\(LocalBackupPlugin\.class\);/);
+  assert.match(patchedJavaOnce, /registerPlugin\(GoogleAuthPlugin\.class\);/);
+  assert.match(patchedJavaOnce, /registerPlugin\(DeviceFolderPlugin\.class\);/);
+  assert.match(patchedJavaOnce, /registerPlugin\(TabletAppLauncherPlugin\.class\);/);
+  assert.equal(patchMainActivityJava(patchedJavaOnce), patchedJavaOnce);
 });
+

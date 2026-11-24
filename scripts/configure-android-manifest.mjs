@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 export const PRESET_QUERY_PACKAGES = [
   'com.cyberrabbit.diary',
+  'com.droiddeck.launcher',
+  'com.droiddeck.app',
+  'com.droiddeck.droiddeck',
   'com.android.chrome',
   'com.google.android.youtube',
   'com.kakao.talk',
@@ -28,6 +31,14 @@ const LAUNCHER_INTENT_BLOCK = [
   '        <intent>',
   '            <action android:name="android.intent.action.MAIN" />',
   '            <category android:name="android.intent.category.LAUNCHER" />',
+  '        </intent>',
+  '        <intent>',
+  '            <action android:name="android.intent.action.MAIN" />',
+  '            <category android:name="android.intent.category.HOME" />',
+  '        </intent>',
+  '        <intent>',
+  '            <action android:name="android.intent.action.MAIN" />',
+  '            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />',
   '        </intent>',
   '        <intent>',
   '            <action android:name="android.intent.action.VIEW" />',
@@ -102,6 +113,16 @@ export function patchMainActivityManifestElement(xml) {
         attrs = `${attrs}\n            android:alwaysRetainTaskState="true"`;
       }
 
+      // Ensure resizeableActivity="true" for Android Tablet PC Mode / Samsung DeX / Freeform windows.
+      if (/\bandroid:resizeableActivity="[^"]*"/.test(attrs)) {
+        attrs = attrs.replace(
+          /\bandroid:resizeableActivity="[^"]*"/,
+          'android:resizeableActivity="true"'
+        );
+      } else {
+        attrs = `${attrs}\n            android:resizeableActivity="true"`;
+      }
+
       // Merge required configChanges so rotation / system dialogs never recreate MainActivity mid-auth.
       if (/\bandroid:configChanges="([^"]*)"/.test(attrs)) {
         attrs = attrs.replace(/\bandroid:configChanges="([^"]*)"/, (_m, existing) => {
@@ -156,6 +177,13 @@ export function patchAndroidManifestContent(xml) {
       let updatedInner = inner;
       if (!updatedInner.includes('android.intent.category.LAUNCHER')) {
         updatedInner = `\n${LAUNCHER_INTENT_BLOCK}${updatedInner}`;
+      } else {
+        if (!updatedInner.includes('android.intent.category.HOME')) {
+          updatedInner = `${updatedInner.trimEnd()}\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.HOME" />\n        </intent>\n    `;
+        }
+        if (!updatedInner.includes('android.intent.category.LEANBACK_LAUNCHER')) {
+          updatedInner = `${updatedInner.trimEnd()}\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />\n        </intent>\n    `;
+        }
       }
       const missingPkgs = PRESET_QUERY_PACKAGES.filter(
         (pkg) => !updatedInner.includes(`android:name="${pkg}"`)
@@ -237,6 +265,9 @@ export function patchMainActivityJava(javaSource) {
   }
   if (!next.includes('registerPlugin(DeviceFolderPlugin.class)')) {
     missingRegistrations.push('registerPlugin(DeviceFolderPlugin.class);');
+  }
+  if (!next.includes('registerPlugin(TabletAppLauncherPlugin.class)')) {
+    missingRegistrations.push('registerPlugin(TabletAppLauncherPlugin.class);');
   }
 
   if (missingRegistrations.length === 0) {
@@ -379,6 +410,8 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
   const googleAuthDestPath = path.join(javaPkgDir, 'GoogleAuthPlugin.java');
   const deviceFolderSrcPath = path.join(rootDir, 'android-native', 'DeviceFolderPlugin.java');
   const deviceFolderDestPath = path.join(javaPkgDir, 'DeviceFolderPlugin.java');
+  const tabletLauncherSrcPath = path.join(rootDir, 'android-native', 'TabletAppLauncherPlugin.java');
+  const tabletLauncherDestPath = path.join(javaPkgDir, 'TabletAppLauncherPlugin.java');
 
   try {
     await access(mainActivityPath);
@@ -392,6 +425,7 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     [pluginSrcPath, pluginDestPath],
     [googleAuthSrcPath, googleAuthDestPath],
     [deviceFolderSrcPath, deviceFolderDestPath],
+    [tabletLauncherSrcPath, tabletLauncherDestPath],
   ]) {
     try {
       await access(src);
@@ -447,6 +481,7 @@ export async function configureAndroidLocalBackupPlugin(customAndroidDir) {
     pluginPath: pluginDestPath,
     googleAuthPluginPath: googleAuthDestPath,
     deviceFolderPluginPath: deviceFolderDestPath,
+    tabletLauncherPluginPath: tabletLauncherDestPath,
     googleAuthXmlPath,
     mainActivityPath,
   };

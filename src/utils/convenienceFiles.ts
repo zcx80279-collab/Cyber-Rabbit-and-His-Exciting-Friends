@@ -12,9 +12,12 @@ import {
 export const CONVENIENCE_FOLDERS_KEY = 'omnis_convenience_folders';
 export const CONVENIENCE_FILES_KEY = 'omnis_convenience_files';
 export const CONVENIENCE_ACTIVE_LOCATION_KEY = 'omnis_convenience_active_location';
+export const CONVENIENCE_DROP_TARGET_KEY = 'omnis_convenience_drop_target';
 
 export const CONVENIENCE_FOLDERS_IDB_KEY = 'convenience_folders';
 export const CONVENIENCE_FILES_IDB_KEY = 'convenience_files';
+export const CONVENIENCE_DROP_TARGET_IDB_KEY = 'convenience_drop_target';
+export const CONVENIENCE_DROP_HANDLE_KEY = 'convenience_drop_target_handle';
 export const LEGACY_DROP_DIR_IDB_KEY = 'desktop_drop_directory';
 export const DEFAULT_VAULT_LOCATION_ID = 'vault-default';
 
@@ -37,6 +40,18 @@ export interface ConvenienceLocation {
   handleKey?: string;
   treeUri?: string;
   createdAt: string;
+}
+
+export type ConvenienceDropTargetKind = 'device' | 'os-folder' | 'drive' | 'vault';
+
+export interface ConvenienceDropTarget {
+  kind: ConvenienceDropTargetKind;
+  id: string;
+  name: string;
+  handleKey?: string;
+  treeUri?: string;
+  driveFolderId?: string;
+  updatedAt: string;
 }
 
 export interface ConvenienceRegisteredFile {
@@ -329,6 +344,95 @@ export function saveActiveLocationId(locationId: string): void {
   safeWriteLocalString(CONVENIENCE_ACTIVE_LOCATION_KEY, locationId);
 }
 
+export function sanitizeConvenienceDropTarget(raw: unknown): ConvenienceDropTarget | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const kind = rec.kind;
+  if (kind !== 'device' && kind !== 'os-folder' && kind !== 'drive' && kind !== 'vault') {
+    return null;
+  }
+  const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+  if (!id) return null;
+
+  const name =
+    typeof rec.name === 'string' && rec.name.trim()
+      ? rec.name.trim().slice(0, 120)
+      : kind === 'device'
+        ? '기기 폴더'
+        : kind === 'drive'
+          ? '내 드라이브'
+          : kind === 'os-folder'
+            ? 'OS 폴더'
+            : '등록 파일 보관함';
+
+  const handleKey =
+    kind === 'device' && typeof rec.handleKey === 'string' && rec.handleKey.trim()
+      ? rec.handleKey.trim()
+      : undefined;
+  const treeUri =
+    kind === 'device' && typeof rec.treeUri === 'string' && rec.treeUri.trim()
+      ? rec.treeUri.trim()
+      : undefined;
+  const driveFolderId =
+    kind === 'drive' && typeof rec.driveFolderId === 'string' && rec.driveFolderId.trim()
+      ? rec.driveFolderId.trim()
+      : kind === 'drive'
+        ? 'root'
+        : undefined;
+
+  return {
+    kind,
+    id,
+    name,
+    ...(handleKey ? { handleKey } : {}),
+    ...(treeUri ? { treeUri } : {}),
+    ...(driveFolderId ? { driveFolderId } : {}),
+    updatedAt:
+      typeof rec.updatedAt === 'string' && rec.updatedAt
+        ? rec.updatedAt
+        : new Date().toISOString(),
+  };
+}
+
+export function getDropTargetDisplayLabel(target: ConvenienceDropTarget | null): string {
+  if (!target) return '위치 미지정';
+  if (target.kind === 'device') return `기기 · ${target.name}`;
+  if (target.kind === 'os-folder') return `OS · ${target.name}`;
+  if (target.kind === 'drive') return `Drive · ${target.name}`;
+  return `보관함 · ${target.name}`;
+}
+
+export function readDropTargetSync(): ConvenienceDropTarget | null {
+  return sanitizeConvenienceDropTarget(safeReadLocalJson<unknown>(CONVENIENCE_DROP_TARGET_KEY));
+}
+
+export async function saveDropTarget(
+  target: ConvenienceDropTarget | null
+): Promise<ConvenienceDropTarget | null> {
+  const sanitized = target ? sanitizeConvenienceDropTarget(target) : null;
+  safeWriteLocalJson(CONVENIENCE_DROP_TARGET_KEY, sanitized);
+  emitConvenienceUpdated({ dropTarget: sanitized });
+  if (hasIndexedDb()) {
+    await writeIdbAppData(CONVENIENCE_DROP_TARGET_IDB_KEY, sanitized);
+  }
+  return sanitized;
+}
+
+export async function hydrateDropTarget(): Promise<ConvenienceDropTarget | null> {
+  const localRaw = safeReadLocalJson<unknown>(CONVENIENCE_DROP_TARGET_KEY);
+  const localSanitized = sanitizeConvenienceDropTarget(localRaw);
+  if (localSanitized) return localSanitized;
+  if (hasIndexedDb()) {
+    const idbRaw = await readIdbAppData<unknown>(CONVENIENCE_DROP_TARGET_IDB_KEY);
+    const idbSanitized = sanitizeConvenienceDropTarget(idbRaw);
+    if (idbSanitized) {
+      safeWriteLocalJson(CONVENIENCE_DROP_TARGET_KEY, idbSanitized);
+      return idbSanitized;
+    }
+  }
+  return null;
+}
+
 // --- IndexedDB Handle & Blob Storage ---
 
 function openHandleDb(): Promise<IDBDatabase> {
@@ -568,6 +672,27 @@ export function supportsDirectoryPicker(): boolean {
 
 export function supportsOpenFilePicker(): boolean {
   return typeof window !== 'undefined' && typeof (window as any).showOpenFilePicker === 'function';
+}
+
+function isCrossOriginSubframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.self !== window.top) {
+      // Accessing top.location.href throws SecurityError when embedded cross-origin
+      void window.top?.location?.href;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function canUseNativeDirectoryPicker(): boolean {
+  return supportsDirectoryPicker() && !isCrossOriginSubframe();
+}
+
+export function canUseNativeOpenFilePicker(): boolean {
+  return supportsOpenFilePicker() && !isCrossOriginSubframe();
 }
 
 export interface CapacitorDeviceFolderPlugin {
@@ -837,30 +962,15 @@ export async function moveAndroidDeviceFile(
   }
 }
 
-export async function openAndroidDeviceItem(
-  item: ConvenienceBrowserItem,
+export async function readAndroidDeviceFileAsBlob(
+  treeUri: string,
+  documentId: string,
+  mimeType = 'application/octet-stream',
   plugin: CapacitorDeviceFolderPlugin = AndroidDeviceFolder
-): Promise<string> {
-  const treeUri = item.androidTreeUri;
-  const documentId = item.androidDocId || item.refId;
-  if (!treeUri || !documentId) {
-    throw new Error('열 수 있는 기기 파일 경로를 찾을 수 없어요.');
-  }
-
-  const openRes = await plugin.openDocument({
-    treeUri,
-    documentId,
-    mimeType: item.mimeType,
-    fileName: item.name,
-  });
-  if (openRes?.ok) {
-    return `「${item.name}」을(를) 기기 앱으로 열었어요.`;
-  }
-
-  // Fallback: read chunks and trigger browser/WebView download
+): Promise<Blob> {
   const beginRes = await plugin.beginReadFile({ treeUri, documentId });
   if (!beginRes?.ok || !beginRes.readId) {
-    throw new Error(openRes?.error || beginRes?.error || '기기 파일을 열지 못했어요.');
+    throw new Error(beginRes?.error || '기기 파일을 읽지 못했어요.');
   }
   const readId = beginRes.readId;
   try {
@@ -884,12 +994,41 @@ export async function openAndroidDeviceItem(
       offset += chunk.bytesRead || 0;
       if (chunk.eof || (chunk.bytesRead || 0) === 0) break;
     }
-    const blob = new Blob(parts, { type: item.mimeType || 'application/octet-stream' });
-    triggerBlobDownload(blob, item.name);
-    return `「${item.name}」 기기 파일을 다운로드로 열었어요.`;
+    return new Blob(parts, { type: mimeType || 'application/octet-stream' });
   } finally {
     await plugin.closeReadFile({ readId }).catch(() => {});
   }
+}
+
+export async function openAndroidDeviceItem(
+  item: ConvenienceBrowserItem,
+  plugin: CapacitorDeviceFolderPlugin = AndroidDeviceFolder
+): Promise<string> {
+  const treeUri = item.androidTreeUri;
+  const documentId = item.androidDocId || item.refId;
+  if (!treeUri || !documentId) {
+    throw new Error('열 수 있는 기기 파일 경로를 찾을 수 없어요.');
+  }
+
+  const openRes = await plugin.openDocument({
+    treeUri,
+    documentId,
+    mimeType: item.mimeType,
+    fileName: item.name,
+  });
+  if (openRes?.ok) {
+    return `「${item.name}」을(를) 기기 앱으로 열었어요.`;
+  }
+
+  // Fallback: read chunks and trigger browser/WebView download
+  const blob = await readAndroidDeviceFileAsBlob(
+    treeUri,
+    documentId,
+    item.mimeType || 'application/octet-stream',
+    plugin
+  );
+  triggerBlobDownload(blob, item.name);
+  return `「${item.name}」 기기 파일을 다운로드로 열었어요.`;
 }
 
 export async function releaseAndroidDeviceFolderPermission(
@@ -1054,6 +1193,16 @@ export async function renameDeviceEntry(
   await dir.removeEntry(item.name);
 }
 
+export async function readDeviceFileAsFile(
+  rootHandle: FileSystemDirectoryHandle,
+  pathSegments: string[],
+  fileName: string
+): Promise<File> {
+  const dir = await resolveDeviceDirectory(rootHandle, pathSegments);
+  const srcHandle = await dir.getFileHandle(fileName);
+  return srcHandle.getFile();
+}
+
 export async function moveDeviceFileToSubfolder(
   rootHandle: FileSystemDirectoryHandle,
   pathSegments: string[],
@@ -1147,6 +1296,101 @@ export async function addFilesToVault(options: {
     };
 
     // Replace duplicate filename in same location + folderPath
+    const dupIndex = next.findIndex(
+      (item) =>
+        item.locationId === record.locationId &&
+        sanitizeFolderPath(item.folderPath) === folderPath &&
+        item.kind === 'file' &&
+        item.name === record.name
+    );
+    if (dupIndex >= 0) {
+      const oldRef = next[dupIndex].storageRef;
+      next[dupIndex] = record;
+      if (oldRef && oldRef !== storageKey) {
+        await deleteConvenienceBlob(oldRef);
+        await deleteConvenienceHandle(oldRef);
+      }
+    } else {
+      next.unshift(record);
+    }
+  }
+
+  return saveConvenienceFiles(next);
+}
+
+/**
+ * Imports files from an HTML `<input type="file" webkitdirectory />` folder selection
+ * into the IndexedDB-backed device folder store while preserving nested subfolder hierarchy.
+ */
+export async function importFallbackDeviceFolderFiles(options: {
+  existingFiles: ConvenienceRegisteredFile[];
+  locationId: string;
+  files: File[];
+}): Promise<ConvenienceRegisteredFile[]> {
+  const next = [...options.existingFiles];
+  const createdFolders = new Set<string>();
+
+  for (const existing of next) {
+    if (existing.locationId === options.locationId && existing.kind === 'folder') {
+      const full = existing.folderPath
+        ? `${sanitizeFolderPath(existing.folderPath)}/${existing.name}`
+        : existing.name;
+      createdFolders.add(full.toLowerCase());
+    }
+  }
+
+  const ensureSubfolderChain = (segments: string[]) => {
+    for (let i = 0; i < segments.length; i++) {
+      const parentPath = segments.slice(0, i).join('/');
+      const name = segments[i];
+      const fullKey = (parentPath ? `${parentPath}/${name}` : name).toLowerCase();
+      if (createdFolders.has(fullKey)) continue;
+      createdFolders.add(fullKey);
+      next.unshift({
+        id: `conv-dir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        locationId: options.locationId,
+        folderPath: parentPath,
+        name,
+        kind: 'folder',
+        mimeType: DRIVE_FOLDER_MIME,
+        size: 0,
+        modifiedAt: new Date().toISOString(),
+        storageKind: 'idb',
+      });
+    }
+  };
+
+  for (let i = 0; i < options.files.length; i++) {
+    const file = options.files[i];
+    const relRaw = String((file as any).webkitRelativePath || '');
+    const relParts = relRaw
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..');
+    // First segment is the selected root directory name; last segment is the filename.
+    const subfolderSegments = relParts.length >= 3 ? relParts.slice(1, -1) : [];
+    ensureSubfolderChain(subfolderSegments);
+    const folderPath = sanitizeFolderPath(subfolderSegments.join('/'));
+
+    const id = `conv-file-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}`;
+    const storageKey = `blob-${id}`;
+    if (file.size <= 25 * 1024 * 1024) {
+      await saveConvenienceBlob(storageKey, file);
+    }
+
+    const record: ConvenienceRegisteredFile = {
+      id,
+      locationId: options.locationId,
+      folderPath,
+      name: file.name,
+      kind: 'file',
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      modifiedAt: file.lastModified ? new Date(file.lastModified).toISOString() : new Date().toISOString(),
+      storageKind: 'idb',
+      storageRef: storageKey,
+    };
+
     const dupIndex = next.findIndex(
       (item) =>
         item.locationId === record.locationId &&
