@@ -1,0 +1,468 @@
+name: Android Release Build
+
+on:
+  push:
+    branches:
+      - release
+  workflow_dispatch:
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build-and-release:
+    name: Build Signed APK & Create Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+      sha1: ${{ steps.keystore.outputs.sha1 }}
+      sha256: ${{ steps.keystore.outputs.sha256 }}
+
+    steps:
+      - name: Verify required Android signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          MISSING=0
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 Secret이 누락되었습니다. 임시 서명 키 생성은 금지되어 있어 빌드를 중단합니다."
+            MISSING=1
+          fi
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD Secret이 누락되었습니다. 고정 서명 키 비밀번호를 GitHub Secrets에 등록해야 합니다."
+            MISSING=1
+          fi
+          if [ "$MISSING" -ne 0 ]; then
+            echo "=== 해결 방법 ==="
+            echo "1. Actions > 'Generate or Verify Fixed Android Signing Keystore' 워크플로우를 mode='generate'로 실행해 영구 서명 키를 생성하세요."
+            echo "2. 아티팩트 백업 후 Settings > Secrets and variables > Actions에 아래 Secret을 등록하세요:"
+            echo "   - ANDROID_KEYSTORE_BASE64"
+            echo "   - ANDROID_KEYSTORE_PASSWORD"
+            echo "   - ANDROID_KEY_ALIAS (예: rabbit-key)"
+            echo "   - ANDROID_KEY_PASSWORD"
+            echo "3. 자세한 안내: ANDROID_SIGNING_GUIDE.md"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve Android release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const base = String(pkg.version || "1.0.0").trim();
+            const match = base.match(/^(\d+)\.(\d+)\.(\d+)$/);
+            if (!match) throw new Error(`Invalid package.json version: ${base}`);
+            const major = Number(match[1]);
+            const minor = Number(match[2]);
+            const patch = Number(match[3]);
+            const run = Number(process.env.GITHUB_RUN_NUMBER || "1");
+            const version = `${major}.${minor}.${patch + run}`;
+            const versionCode = major * 1000000 + minor * 10000 + (patch + run);
+            const tagName = `android-v${version}`;
+            const apkFilename = `cyber-rabbit-os-v${version}-release-signed.apk`;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, [
+              `version=${version}`,
+              `version_code=${versionCode}`,
+              `tag_name=${tagName}`,
+              `apk_filename=${apkFilename}`,
+            ].join("\n") + "\n");
+            console.log(`Resolved Android Release: ${version} (versionCode=${versionCode}, tag=${tagName})`);
+          '
+
+      - name: Install dependencies
+        run: |
+          npm install
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets @capacitor/app-launcher
+
+      - name: Run type check
+        run: npm run lint
+
+      - name: Build web application
+        run: npm run build
+
+      - name: Initialize and sync Capacitor Android
+        env:
+          ANDROID_GOOGLE_WEB_CLIENT_ID: ${{ secrets.ANDROID_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          npx cap init "Cyber Rabbit OS" "com.cyberrabbit.os" --web-dir=dist || true
+          rm -rf android
+          npx cap add android
+          npx capacitor-assets generate --android --assetPath resources --iconBackgroundColor '#12071f'
+          npx cap sync android
+          node scripts/configure-android-manifest.mjs
+
+      - name: Prepare and verify fixed release keystore
+        id: keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::고정 서명 키 Secret(ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD)이 누락되어 빌드를 중단합니다."
+            exit 1
+          fi
+
+          ALIAS_NAME="${KEY_ALIAS:-rabbit-key}"
+          K_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+          KS_PATH="android/app/rabbit-release.jks"
+
+          rm -f "$KS_PATH"
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > "$KS_PATH"; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 디코딩에 실패했습니다. Secret 값이 올바른 Base64인지 확인하세요."
+            rm -f "$KS_PATH"
+            exit 1
+          fi
+          chmod 600 "$KS_PATH"
+
+          if [ ! -s "$KS_PATH" ]; then
+            echo "::error::디코딩된 키스토어 파일이 비어 있습니다. ANDROID_KEYSTORE_BASE64 Secret을 확인하세요."
+            rm -f "$KS_PATH"
+            exit 1
+          fi
+
+          VERIFY_OUTPUT="$(
+            VERIFY_KS_PATH="$KS_PATH" \
+            VERIFY_STORE_PASS="$KEYSTORE_PASSWORD" \
+            VERIFY_KEY_ALIAS="$ALIAS_NAME" \
+            VERIFY_KEY_PASS="$K_PASS" \
+            java scripts/VerifyAndroidKeystore.java
+          )"
+
+          SHA1="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^SHA1=/{print $2}')"
+          SHA256="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^SHA256=/{print $2}')"
+          VALID_UNTIL="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^VALID_UNTIL=/{print $2}')"
+          STORE_TYPE="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F= '/^STORE_TYPE=/{print $2}')"
+
+          if [ -z "$SHA1" ] || [ -z "$SHA256" ]; then
+            echo "::error::고정 서명 키에서 SHA-1 / SHA-256 지문을 확인하지 못했습니다."
+            exit 1
+          fi
+
+          echo "=== Fixed Release Keystore Verified ==="
+          echo "Package Name : com.cyberrabbit.os"
+          echo "Key Alias    : ${ALIAS_NAME}"
+          echo "Store Type   : ${STORE_TYPE}"
+          echo "Valid Until  : ${VALID_UNTIL} (UTC)"
+          echo "SHA-1        : ${SHA1}"
+          echo "SHA-256      : ${SHA256}"
+
+          {
+            echo "sha1=${SHA1}"
+            echo "sha256=${SHA256}"
+            echo "alias=${ALIAS_NAME}"
+            echo "valid_until=${VALID_UNTIL}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure Android release signing and version
+        shell: bash
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat >> android/app/build.gradle <<EOF
+
+          android {
+              defaultConfig {
+                  versionCode ${ANDROID_VERSION_CODE}
+                  versionName "${ANDROID_VERSION_NAME}"
+              }
+              signingConfigs {
+                  rabbitRelease {
+                      def ksFile = file('rabbit-release.jks')
+                      def envStorePass = System.getenv('KEYSTORE_PASSWORD')
+                      def envKeyAlias = System.getenv('KEY_ALIAS') ?: 'rabbit-key'
+                      def envKeyPass = System.getenv('KEY_PASSWORD') ?: envStorePass
+                      if (!ksFile.exists() || ksFile.length() == 0) {
+                          throw new GradleException('Fixed release keystore (android/app/rabbit-release.jks) is missing. Aborting build.')
+                      }
+                      if (!envStorePass) {
+                          throw new GradleException('KEYSTORE_PASSWORD environment variable is missing. Aborting build.')
+                      }
+                      storeFile ksFile
+                      storePassword envStorePass
+                      keyAlias envKeyAlias
+                      keyPassword envKeyPass
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.rabbitRelease
+                  }
+              }
+          }
+          EOF
+
+      - name: Build signed release APK
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify signed APK and stage release assets
+        shell: bash
+        env:
+          EXPECTED_SHA1: ${{ steps.keystore.outputs.sha1 }}
+          EXPECTED_SHA256: ${{ steps.keystore.outputs.sha256 }}
+          KEY_ALIAS: ${{ steps.keystore.outputs.alias }}
+          VALID_UNTIL: ${{ steps.keystore.outputs.valid_until }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APK_FILENAME: ${{ steps.version.outputs.apk_filename }}
+        run: |
+          set -euo pipefail
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::빌드된 Release APK를 찾을 수 없습니다: ${APK_PATH}"
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER=""
+          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
+            APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1 || true)"
+          fi
+
+          APK_SHA1_NORM=""
+          APK_SHA256_NORM=""
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            echo "Verifying APK signature with ${APKSIGNER}..."
+            VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
+            echo "$VERIFY_OUT"
+            APK_SHA1_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk -F': ' '!found && /Signer #1 certificate SHA-1 digest:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+            APK_SHA256_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk -F': ' '!found && /Signer #1 certificate SHA-256 digest:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+          else
+            echo "apksigner not found; falling back to keytool -printcert -jarfile..."
+            VERIFY_OUT="$(LC_ALL=C keytool -printcert -jarfile "$APK_PATH")"
+            echo "$VERIFY_OUT"
+            APK_SHA1_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk '!found && /^[[:space:]]*SHA1:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+            APK_SHA256_NORM="$(printf '%s\n' "$VERIFY_OUT" | awk '!found && /^[[:space:]]*SHA256:/{print toupper($2); found=1}' | tr -d '[:space:]:')"
+          fi
+
+          EXP_SHA1_NORM="$(printf '%s' "$EXPECTED_SHA1" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]:')"
+          EXP_SHA256_NORM="$(printf '%s' "$EXPECTED_SHA256" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]:')"
+
+          if [ -z "$APK_SHA1_NORM" ] || [ -z "$APK_SHA256_NORM" ]; then
+            echo "::error::서명된 APK에서 인증서 지문을 추출하지 못했습니다. 서명이 누락되었을 수 있습니다."
+            exit 1
+          fi
+
+          if [ "$APK_SHA1_NORM" != "$EXP_SHA1_NORM" ] || [ "$APK_SHA256_NORM" != "$EXP_SHA256_NORM" ]; then
+            echo "::error::빌드된 APK의 서명 지문이 고정 서명 키와 일치하지 않습니다! 배포를 중단합니다."
+            echo "Expected SHA-1  : ${EXP_SHA1_NORM}"
+            echo "Actual APK SHA-1: ${APK_SHA1_NORM}"
+            exit 1
+          fi
+
+          mkdir -p release-artifacts
+          cp "$APK_PATH" "release-artifacts/${APK_FILENAME}"
+          (
+            cd release-artifacts
+            sha256sum "${APK_FILENAME}" > "${APK_FILENAME}.sha256"
+          )
+
+          echo "=== Signed APK Verified Against Fixed Keystore ==="
+          echo "Version      : ${RELEASE_VERSION} (versionCode ${VERSION_CODE})"
+          echo "APK File     : release-artifacts/${APK_FILENAME}"
+          echo "SHA-1        : ${EXPECTED_SHA1}"
+          echo "SHA-256      : ${EXPECTED_SHA256}"
+
+          {
+            echo "## Android Release APK 서명 검증 및 릴리스 준비 완료"
+            echo ""
+            echo "| 항목 | 값 |"
+            echo "| --- | --- |"
+            echo "| 패키지명 | \`com.cyberrabbit.os\` |"
+            echo "| 릴리스 버전 | \`v${RELEASE_VERSION}\` (\`versionCode ${VERSION_CODE}\`) |"
+            echo "| APK 파일명 | \`${APK_FILENAME}\` |"
+            echo "| Key Alias | \`${KEY_ALIAS}\` |"
+            echo "| 인증서 만료일 (UTC) | \`${VALID_UNTIL}\` |"
+            echo "| **고정 SHA-1** | \`${EXPECTED_SHA1}\` |"
+            echo "| **고정 SHA-256** | \`${EXPECTED_SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: cyber-rabbit-os-android-v${{ steps.version.outputs.version }}
+          path: |
+            release-artifacts/${{ steps.version.outputs.apk_filename }}
+            release-artifacts/${{ steps.version.outputs.apk_filename }}.sha256
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: Cyber Rabbit OS Android v${{ steps.version.outputs.version }}
+          body: |
+            Cyber Rabbit OS Android Release APK (`v${{ steps.version.outputs.version }}`)
+
+            - **Branch**: `${{ github.ref_name }}`
+            - **Commit**: `${{ github.sha }}`
+            - **Package**: `com.cyberrabbit.os`
+            - **Version Code**: `${{ steps.version.outputs.version_code }}`
+            - **Fixed Signing SHA-1**: `${{ steps.keystore.outputs.sha1 }}`
+            - **Fixed Signing SHA-256**: `${{ steps.keystore.outputs.sha256 }}`
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            release-artifacts/${{ steps.version.outputs.apk_filename }}
+            release-artifacts/${{ steps.version.outputs.apk_filename }}.sha256
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clean up decoded release keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f android/app/rabbit-release.jks
+
+  notify-build-failure:
+    name: Send GitHub Failure Notification
+    needs: build-and-release
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+
+    steps:
+      - name: Create GitHub failure notification issue
+        id: notify
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const actor = context.actor;
+            const branch = process.env.GITHUB_REF_NAME || 'release';
+            const sha = context.sha;
+            const shortSha = sha ? sha.slice(0, 7) : 'unknown';
+            const runId = context.runId;
+            const runNumber = context.runNumber;
+            const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
+            const runUrl = `${serverUrl}/${owner}/${repo}/actions/runs/${runId}`;
+            const commitUrl = `${serverUrl}/${owner}/${repo}/commit/${sha}`;
+
+            const labelsToEnsure = [
+              { name: 'build-failure', color: 'd73a4a', description: 'CI/CD 빌드 실패 자동 알림' },
+              { name: 'android', color: '0e8a16', description: 'Android APK 빌드 및 릴리스 관련' },
+            ];
+
+            for (const label of labelsToEnsure) {
+              try {
+                await github.rest.issues.createLabel({
+                  owner,
+                  repo,
+                  name: label.name,
+                  color: label.color,
+                  description: label.description,
+                });
+              } catch (err) {
+                if (err?.status !== 422) {
+                  core.warning(`라벨 생성 건너뜀 (${label.name}): ${err.message}`);
+                }
+              }
+            }
+
+            const title = `[Android Release Build Failure] ${branch} (${shortSha}) - Run #${runNumber}`;
+            const body = [
+              `@${actor} \`${branch}\` 브랜치의 Android 서명 APK 빌드 및 릴리스 생성 작업이 실패했습니다.`,
+              '',
+              '### 실패 상세 정보',
+              '| 항목 | 내용 |',
+              '| --- | --- |',
+              `| **워크플로우** | \`${context.workflow}\` |`,
+              `| **브랜치** | \`${branch}\` |`,
+              `| **커밋** | [\`${shortSha}\`](${commitUrl}) |`,
+              `| **트리거 이벤트** | \`${context.eventName}\` |`,
+              `| **실행자** | @${actor} |`,
+              `| **실행 로그** | [Actions Run #${runNumber} 확인하기](${runUrl}) |`,
+              '',
+              '### 점검 항목',
+              '- [ ] `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` Secret 설정 여부 확인',
+              '- [ ] TypeScript 타입 체크(`npm run lint`) 및 웹 빌드(`npm run build`) 실패 여부 확인',
+              '- [ ] Capacitor Android 동기화 및 Gradle(`assembleRelease`) 빌드 로그 확인',
+              '- [ ] 서명된 APK의 `SHA-1` / `SHA-256` 지문 검증 단계 확인',
+            ].join('\n');
+
+            const issuePayload = {
+              owner,
+              repo,
+              title,
+              body,
+              labels: ['build-failure', 'android'],
+            };
+
+            let issue;
+            try {
+              const res = await github.rest.issues.create({
+                ...issuePayload,
+                assignees: actor ? [actor] : [],
+              });
+              issue = res.data;
+            } catch (assignErr) {
+              core.warning(`담당자 지정(@${actor}) 없이 알림 이슈를 생성합니다: ${assignErr.message}`);
+              const res = await github.rest.issues.create(issuePayload);
+              issue = res.data;
+            }
+
+            core.setOutput('issue_url', issue.html_url);
+            core.setOutput('issue_number', String(issue.number));
+            core.error(`Android Release 빌드가 실패하여 GitHub 알림 이슈(#${issue.number})가 생성되었습니다: ${issue.html_url}`);
+
+      - name: Write failure notification summary
+        shell: bash
+        env:
+          ISSUE_URL: ${{ steps.notify.outputs.issue_url }}
+          ISSUE_NUMBER: ${{ steps.notify.outputs.issue_number }}
+        run: |
+          {
+            echo "## Android Release 빌드 실패 알림 발송 완료"
+            echo ""
+            echo "- 생성된 GitHub 알림 이슈: [#${ISSUE_NUMBER}](${ISSUE_URL})"
+            echo "- 트리거 브랜치: \`${GITHUB_REF_NAME}\`"
+            echo "- 대상 커밋: \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
