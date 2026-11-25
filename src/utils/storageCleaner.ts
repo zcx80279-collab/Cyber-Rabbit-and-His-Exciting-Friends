@@ -96,6 +96,9 @@ function cleanup(options: DeepCleanOptions, automatic: boolean, trimLogs: boolea
 export function runAutoStorageCleanup(automatic = false): CleanupResult {
   return cleanup({cleanLogs: true, cleanCorrupted: true, cleanOrphanedPositions: true, cleanTempMediaCache: false}, automatic, true);
 }
+export function runDeepStorageCleanup(options: DeepCleanOptions): CleanupResult {
+  return cleanup(options, false, false);
+}
 export function initAutoMemoryManager(): void {
   try {if (localStorage.getItem('omnis_autoclean_enabled') !== 'false' && getStorageUsageReport().cleanupCandidatesCount > 0) runAutoStorageCleanup(true);} catch {}
 }
