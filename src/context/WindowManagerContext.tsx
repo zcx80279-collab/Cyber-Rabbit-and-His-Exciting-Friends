@@ -118,7 +118,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     size: { width: 1180, height: 740 },
   },
   convenience: {
-    ...createDefaultFolderWindowState('convenience', '편의성'),
+    ...createDefaultFolderWindowState('convenience', '다이어리'),
     size: { width: 1180, height: 740 },
     position: { x: 0, y: 0 },
   },
@@ -168,7 +168,7 @@ function sanitizeWindowsRecord(
       const normalizedTitle =
         id === 'folder-3' && /^(인물\s*사전|서브\s*보드)$/.test(rawTitle)
           ? '서브 모니터'
-          : rawTitle;
+          : id === 'convenience' && rawTitle === '편의성' ? def.title : rawTitle;
       next[id] = {
         id,
         title: normalizedTitle,

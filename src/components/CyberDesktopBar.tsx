@@ -104,7 +104,7 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
   const resolveTabMeta = (id: string): {id:string;name:string;icon:OSIconKind} => {
     if (id === 'main_os') return {id, name: '사이버토끼OS', icon: 'main'};
     if (id === 'settings') return {id, name: '환경설정', icon: 'settings'};
-    if (id === 'convenience') return {id, name: '편의성', icon: 'convenience'};
+    if (id === 'convenience') return {id, name: '다이어리', icon: 'convenience'};
     if (id === 'creative_ai') return {id, name: '창작 AI', icon: 'creative_ai'};
     if (id === 'image_viewer') return {id, name: '사진첩', icon: 'gallery'};
     if (id === 'lore_archive') return {id, name: '자캐 설정집', icon: 'lorebook'};

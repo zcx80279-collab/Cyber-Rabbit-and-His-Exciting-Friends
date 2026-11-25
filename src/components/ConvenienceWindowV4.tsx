@@ -34,6 +34,8 @@ import {useWindowManager, createDefaultFolderWindowState} from '../context/Windo
 import {useDraggableWindow} from '../hooks/useDraggableWindow';
 import {useResizableWindow} from '../hooks/useResizableWindow';
 import {CyberWindowControls} from './CyberWindowFrame';
+import {OsDiaryRecords} from './OsDiaryRecords';
+import {appendOsDiaryRecord, readOsDiaryRecords, toCalendarEntry, type DiaryRecordInput, type OsDiaryRecord} from '../utils/osDiaryStorage';
 import {
   APP_SHORTCUT_TARGETS,
   TABLET_APP_PRESETS,
@@ -155,7 +157,7 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-art-header nav .cyber-window-controls-group .cyber-window-control:hover{background:rgba(61,29,79,0.72);border-color:#f598ff;color:#ffffff;box-shadow:0 0 10px rgba(235,161,236,0.45),inset 0 0 7px rgba(244,114,182,0.25);}
 .conv-art-header nav .cyber-window-controls-group .cyber-window-control.cyber-window-close{border-color:rgba(232,145,248,0.58);color:#f7d5ee;}
 .conv-art-header nav .cyber-window-controls-group .cyber-window-control.cyber-window-close:hover{background:rgba(154,40,88,0.82);border-color:#ff8fb5;color:#ffffff;box-shadow:0 0 10px rgba(255,143,181,0.5),inset 0 0 7px rgba(255,143,181,0.25);}
-.conv-reference-body{position:relative;z-index:1;flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,0.90fr) minmax(0,1.32fr) minmax(0,1.08fr);grid-template-rows:minmax(130px,0.30fr) minmax(210px,0.70fr);grid-template-areas:'tablet files calendar' 'drop files calendar';gap:clamp(8px,1.1cqw,13px);padding:clamp(8px,1.3cqw,13px) clamp(10px,1.5cqw,17px) 8px;background:transparent;}
+.conv-reference-body{position:relative;z-index:1;flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:minmax(0,0.90fr) minmax(0,1.32fr) minmax(0,1.08fr);grid-template-rows:auto 1fr;grid-template-areas:'tablet files calendar' 'drop files calendar';gap:clamp(8px,1.1cqw,13px);padding:clamp(8px,1.3cqw,13px) clamp(10px,1.5cqw,17px) 8px;background:transparent;align-items:start;}
 .conv-reference .conv-panel{position:relative;min-width:0;min-height:0;padding:clamp(8px,1.1cqw,12px);border:1px solid rgba(176,105,235,0.86);border-radius:4px 15px 4px 15px;background:linear-gradient(125deg,rgba(22,13,44,0.56),rgba(13,10,30,0.54) 70%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:inset 0 0 0 1px rgba(190,136,236,0.22),0 4px 18px rgba(8,4,20,0.34),0 0 10px rgba(142,68,214,0.2);}
 .conv-reference .conv-panel:before,.conv-reference .conv-panel:after{content:'';position:absolute;width:34px;height:3px;border-radius:6px;pointer-events:none;}.conv-reference .conv-panel:before{top:0;left:11px;background:linear-gradient(90deg,#e880f1,#923aff);box-shadow:0 0 10px #b651f5;}.conv-reference .conv-panel:after{right:12px;bottom:0;background:#0de1f0;box-shadow:0 0 10px #24cfff;}
 .conv-reference .conv-panel h2{margin:0;display:flex;align-items:center;gap:7px;color:#fbf2ff;font-size:clamp(12px,1.15cqw,17px);font-weight:750;line-height:1.3;text-shadow:0 1px 4px rgba(8,3,20,0.88);}.conv-reference .conv-panel h2 svg{width:17px;height:17px;color:#dab8f8;filter:drop-shadow(0 0 4px rgba(182,110,245,0.5));}
@@ -183,7 +185,7 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-drop-clear-btn:hover{background:rgba(136,28,70,0.84);border-color:#ff8fb5;color:#fff;}
 .conv-drop-target-name{width:100%;min-width:0;height:27px;display:flex;align-items:center;padding:0 8px;border:1px solid rgba(72,202,235,0.62);border-radius:5px;background:rgba(9,15,34,0.94);color:#e4f9ff;font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .conv-drop-target-bar.is-unset .conv-drop-target-name{color:#bfa6de;border-color:rgba(255,142,208,0.42);}
-.conv-reference .conv-files{grid-area:files;display:flex;flex-direction:column;gap:4px;overflow:hidden;}
+.conv-reference .conv-files{display:flex;flex-direction:column;gap:4px;min-height:310px;overflow:hidden;}
 .conv-files-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0;}
 .conv-icon-btn{width:26px;height:26px;display:grid;place-items:center;border:1px solid rgba(176,115,235,0.58);border-radius:6px;background:rgba(24,13,46,0.72);color:#e9d3ff;transition:background .15s,border-color .15s;}
 .conv-icon-btn:hover{background:rgba(66,28,108,0.82);border-color:#e2a2ff;color:#ffffff;}
@@ -207,7 +209,7 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-path-crumb{font-size:9.5px;color:#8be9ff;font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0;}
 .conv-file-table{flex:1;min-height:165px;display:flex;flex-direction:column;border-top:1px solid rgba(164,108,228,0.34);overflow:hidden;}
 .conv-file-table-head{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(76px,0.85fr) auto;gap:5px;padding:4px 3px;border-bottom:1px solid rgba(164,108,228,0.28);font-size:10px;font-weight:700;color:#cbb5e8;flex-shrink:0;}
-.conv-file-table-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:1px;padding:2px 0;}
+.conv-file-table-body{flex:1;min-height:0;max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:1px;padding:2px 0;}
 .conv-file-row{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(76px,0.85fr) auto;gap:5px;align-items:center;padding:3px 3px;border-radius:4px;border:1px solid transparent;transition:background .14s,border-color .14s;}
 .conv-file-row:hover{background:rgba(146,84,232,0.16);border-color:rgba(186,124,248,0.32);}
 .conv-file-row.is-highlighted{background:rgba(46,216,255,0.16);border-color:rgba(76,228,255,0.58);}
@@ -225,24 +227,33 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-file-empty svg{width:24px;height:24px;color:#9d82c6;opacity:.85;margin-bottom:2px;}
 .conv-file-empty strong{font-size:11.5px;font-weight:700;color:#ebdcff;}
 .conv-file-empty small{font-size:10px;line-height:1.4;color:#aa93cb;}
-.conv-reference .conv-calendar{grid-area:calendar;container:conv-cal / size;display:flex;flex-direction:column;gap:clamp(6px,1.2cqh,10px);overflow:hidden;min-width:0;min-height:0;}
+.conv-reference .conv-calendar{grid-area:calendar;display:flex;flex-direction:column;gap:10px;min-width:0;background:#1a1030;}
+.conv-reference .conv-calendar:before,.conv-reference .conv-calendar:after{display:none;}
+.conv-diary-center{grid-area:files;display:grid;min-width:0;gap:10px;}
+.conv-diary-form,.conv-diary-form label,.conv-diary-group{display:grid;gap:6px;min-width:0;font-size:12px;}
+.conv-diary-records{display:grid;gap:10px;}
+.conv-diary-form input,.conv-diary-form textarea{min-width:0;width:100%;padding:6px;border:1px solid #8053a3;border-radius:5px;background:#130b25;color:#f8e9ff;}
+.conv-diary-form button{justify-self:start;min-height:30px;}
+.conv-diary-group h3{font-weight:700;color:#ede0fc;}
+.conv-diary-group ul{display:grid;gap:6px;max-height:320px;overflow:auto;}
+.conv-diary-group li{padding:8px;border:1px solid #8053a366;border-radius:5px;background:#130b25;overflow-wrap:anywhere;}
+.conv-diary-group time{color:#d0b9e7;font-size:11px;}
+.conv-diary-group p{white-space:pre-wrap;}
+.conv-diary-group img{max-height:180px;max-width:100%;object-fit:contain;margin-top:5px;}
 .conv-reference .conv-month{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0;flex-shrink:0;}.conv-month-nav{display:inline-flex;align-items:center;gap:2px;min-width:0;width:100%;justify-content:space-between;}.conv-reference .conv-month h2{margin:0;font-size:clamp(13px,3.6cqw,19px);white-space:nowrap;}.conv-reference .conv-month-nav button{border:0;background:transparent;color:#efd2ff;padding:4px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;}.conv-reference .conv-month-nav button:hover{background:rgba(199,126,250,0.18);}.conv-month-nav svg{width:16px;height:16px;}
-.conv-reference .conv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:clamp(16px,3.6cqh,22px) repeat(var(--conv-weeks,6),minmax(0,1fr));gap:clamp(2px,0.65cqh,5px) clamp(2px,0.65cqw,5px);flex:1.18 1 0%;min-height:185px;margin:0;text-align:center;}
-.conv-reference .conv-days>b{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;font-size:clamp(10px,2.4cqw,12.5px);font-weight:700;color:#e9d6ff;text-shadow:0 1px 4px rgba(6,3,18,0.92);}
-.conv-reference .conv-days>button{min-width:0;min-height:0;width:100%;height:100%;font-size:clamp(10.5px,2.5cqw,14px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.08;color:#f7f0ff;text-shadow:0 1px 4px rgba(6,3,18,0.92);border:1px solid transparent;background:transparent;padding:2px;border-radius:6px;overflow:hidden;transition:border-color .15s,background .15s;}
+.conv-reference .conv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;}
+.conv-reference .conv-days>b{padding:4px 0;font-size:11px;color:#e9d6ff;}
+.conv-reference .conv-days>button{min-width:0;min-height:38px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;line-height:1.2;color:#f7f0ff;border:1px solid #8053a355;border-radius:4px;background:#201536;}
 .conv-reference .conv-days [data-weekday='0']{color:#ff84c8;}.conv-reference .conv-days [data-weekday='6']{color:#4ae0ff;}
-.conv-reference .conv-days [data-today='true']{color:white;background:linear-gradient(120deg,#a544f0,#8a27dc);border-color:#edc8ff;box-shadow:0 0 10px #af51f777;font-weight:800;}
-.conv-reference .conv-days [aria-pressed='true']:not([data-today='true']){color:#7deaff;border-color:#04bedc;background:rgba(7,55,75,0.75);}
+.conv-reference .conv-days [aria-current='date']{font-weight:800;background:#503068;color:white;}
+.conv-reference .conv-days [aria-pressed='true']{border-color:#7deaff;}
 .conv-reference .conv-days button:not(:disabled):hover{border-color:#c06dec;background:rgba(164,86,238,0.16);}
-.conv-day-top{display:flex;align-items:center;justify-content:center;gap:3px;width:100%;min-width:0;flex-shrink:0;}.conv-day-num{font-weight:650;line-height:1.1;}
-.conv-day-dots{display:inline-flex;align-items:center;justify-content:center;gap:2px;height:4px;flex-shrink:0;}.conv-day-dots i{display:block;width:4px;height:4px;border-radius:50%;}.conv-day-dots i.is-schedule{background:#48e5ff;box-shadow:0 0 4px #48e5ff;}.conv-day-dots i.is-diary{background:#ff8ae2;box-shadow:0 0 4px #ff8ae2;}.conv-day-dots i.is-other{background:#c88bff;box-shadow:0 0 4px #c88bff;}
-.conv-day-items{display:none;flex-direction:column;gap:2px;width:100%;min-width:0;flex:1;min-height:0;overflow:hidden;}
-.conv-day-chip{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:clamp(8.5px,1.85cqw,10.5px);line-height:1.25;padding:1px 4px;border-radius:3px;background:rgba(72,229,255,0.14);border-left:2px solid #48e5ff;color:#eef9ff;}
-.conv-calendar-preview{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px solid rgba(192,110,245,0.52);border-radius:4px 10px 4px 10px;background:rgba(14,8,34,0.72);flex:0.78 1 0%;min-height:108px;max-height:clamp(120px,38cqh,290px);overflow:hidden;}
+.conv-day-count{font-size:9px;color:#9aeafa;}
+.conv-calendar-preview{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px solid rgba(192,110,245,0.52);border-radius:4px 10px 4px 10px;background:rgba(14,8,34,0.72);min-height:66px;max-height:220px;overflow:hidden;}
 .conv-preview-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#e7cfff;flex-shrink:0;padding-bottom:3px;border-bottom:1px solid rgba(182,118,242,0.24);}.conv-preview-head strong{color:#7deaff;font-weight:700;white-space:nowrap;}
 .conv-preview-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;flex:1;min-height:0;overflow-y:auto;align-content:start;padding-right:2px;}
 .conv-preview-item{display:flex;align-items:center;gap:6px;font-size:clamp(10px,2.1cqw,11.5px);line-height:1.35;color:#f5ebff;padding:3px 5px;border-radius:4px;background:rgba(130,72,216,0.12);width:100%;min-width:0;}
-.conv-preview-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}.conv-preview-time{color:#8be9ff;font-family:'JetBrains Mono',monospace;font-size:9.5px;flex-shrink:0;}.conv-preview-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.conv-preview-title.is-done{text-decoration:line-through;opacity:.62;}
+.conv-preview-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}.conv-preview-time{color:#8be9ff;font-family:'JetBrains Mono',monospace;font-size:9.5px;flex-shrink:0;}.conv-preview-title{min-width:0;overflow-wrap:anywhere;}.conv-preview-title.is-done{text-decoration:line-through;opacity:.62;}
 .conv-preview-empty{font-size:10px;color:#bba3dc;margin:4px 0 0;line-height:1.4;}
 .conv-reference .conv-tablet{grid-area:tablet;display:flex;flex-direction:column;gap:clamp(5px,0.8cqh,9px);}.conv-reference .conv-tablet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(6px,0.85cqw,10px);flex:1;height:auto;min-height:70px;}.conv-tablet .conv-shortcut{border-color:rgba(212,102,232,0.85);background:linear-gradient(130deg,rgba(62,18,74,0.52),rgba(32,14,48,0.55));box-shadow:inset 0 0 20px rgba(221,104,239,0.12),0 0 10px rgba(202,76,204,0.2);}.conv-tablet .conv-shortcut-open>svg{color:#f5b4ff;filter:drop-shadow(0 0 9px rgba(239,86,247,0.65));}.conv-tablet .conv-edit{border-color:#9a50b988;background:rgba(40,17,50,0.72);}
 .conv-launch-toast{position:absolute;left:18px;right:18px;bottom:38px;z-index:95;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:8px;border:1px solid #48e5ff;background:rgba(14,9,34,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f3f9ff;font-size:11.5px;line-height:1.45;box-shadow:0 6px 22px rgba(4,2,14,0.68),0 0 14px rgba(72,229,255,0.28);}
@@ -252,12 +263,9 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-notice{position:relative;z-index:1;min-height:28px;flex-shrink:0;max-height:52px;overflow:hidden;display:flex;align-items:center;padding:6px 18px 11px;border-top:0;border-radius:0 0 8px 8px;background:rgba(12,6,26,0.42);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#cabae6;font-size:10px;line-height:1.45;white-space:nowrap;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(6,3,18,0.9);}
 .conv-dialog-backdrop{position:absolute;inset:0;border-radius:8px;background:#03010acb;z-index:100;display:flex;align-items:center;justify-content:center;padding:15px;}.conv-dialog{display:flex;flex-direction:column;gap:12px;background:#160d24;color:#efdff9;border:1px solid #c779ea;border-radius:10px;box-shadow:0 0 25px #c055e344;padding:20px;width:460px;max-width:100%;max-height:100%;overflow:auto;font-size:12px;}.conv-dialog h2{font-size:16px;margin:0;display:flex;align-items:center;gap:7px;}.conv-dialog label{display:flex;flex-direction:column;gap:5px;}.conv-dialog label.conv-check-inline{flex-direction:row;align-items:center;gap:8px;font-size:11.5px;color:#e5d2fb;cursor:pointer;}.conv-dialog input:not([type='radio']):not([type='checkbox']),.conv-dialog select{border:1px solid #8a58ac;background:#0c0817;color:#f8e6ff;padding:8px 10px;border-radius:5px;min-width:0;}.conv-dialog input.conv-mono-input{font-family:'JetBrains Mono',monospace;font-size:11.5px;}.conv-dialog p{color:#bba3d2;line-height:1.55;margin:0;font-size:11px;}.conv-dialog .conv-pkg-hint{color:#7be7ff;font-size:11px;line-height:1.45;margin:-4px 0 0;}.conv-mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:3px;border-radius:7px;background:#0d0719;border:1px solid #59337a;}.conv-mode-tab{padding:6px 10px;border:1px solid transparent;border-radius:5px;background:transparent;color:#cbb4e4;font-size:11.5px;font-weight:600;}.conv-mode-tab.is-active{background:linear-gradient(125deg,#5a258c,#3a1866);border-color:#d888f8;color:#ffffff;box-shadow:0 0 10px rgba(216,136,248,0.28);}
 .conv-preset-block{display:flex;flex-direction:column;gap:7px;}.conv-preset-block>span{font-size:11px;color:#d6b8f2;font-weight:600;}.conv-preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:198px;overflow:auto;padding-right:2px;}.conv-preset-btn{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #6e3e96;border-radius:6px;background:#211136;color:#f4e6ff;text-align:left;transition:background .15s,border-color .15s,box-shadow .15s;min-width:0;}.conv-preset-btn svg{width:15px;height:15px;color:#e7a8ff;flex-shrink:0;}.conv-preset-btn span{display:flex;flex-direction:column;min-width:0;gap:1px;}.conv-preset-btn strong{font-size:11.5px;font-weight:700;color:#fbf2ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.conv-preset-btn small{font:500 9.5px 'JetBrains Mono',monospace;color:#bda2dc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.conv-preset-btn.is-featured{border-color:#eb7af5;background:linear-gradient(125deg,#33134f,#221138);}.conv-preset-btn.is-featured svg{color:#79eeff;}.conv-preset-btn:hover{background:#381c59;border-color:#df94ff;}.conv-preset-btn.is-active{background:linear-gradient(125deg,#5e2791,#3c1b6e);border-color:#7be7ff;color:#ffffff;box-shadow:0 0 10px rgba(123,231,255,0.35);}.conv-preset-btn.is-active small{color:#9cefff;}.conv-dialog .conv-form-error{color:#ff9bb7;line-height:1.45;}.conv-dialog-actions{display:flex;justify-content:flex-end;gap:8px;}.conv-dialog-actions button{padding:8px 17px;background:#321447;color:#f9e5ff;border:1px solid #9e58c5;border-radius:5px;}.conv-dialog-actions button[type='submit']{background:#773393;}.conv-dialog-actions button.is-danger{background:#8b224a;border-color:#ff7eaa;}
-@container conv-cal (min-width:310px) and (min-height:410px){.conv-reference .conv-days>button:not(:disabled){align-items:stretch;justify-content:flex-start;padding:clamp(3px,0.7cqh,5px) clamp(3px,0.85cqw,6px);border-color:rgba(168,108,238,0.24);background:rgba(16,9,38,0.44);}.conv-day-top{justify-content:space-between;}.conv-day-dots{justify-content:flex-start;}.conv-day-items{display:flex;}}
-@container conv-cal (min-width:440px) and (min-height:311px){.conv-preview-list{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:10px;}}
-@container conv-cal (min-width:420px) and (max-height:310px){.conv-reference .conv-calendar{display:grid;grid-template-columns:minmax(220px,1.4fr) minmax(150px,0.9fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:'month month' 'days preview';column-gap:10px;row-gap:6px;}.conv-reference .conv-month{grid-area:month;}.conv-reference .conv-days{grid-area:days;min-height:0;}.conv-calendar-preview{grid-area:preview;max-height:none;min-height:0;height:100%;}}
-@container conv-window (max-height:520px){.conv-art-header{height:46px;}.conv-reference-body{grid-template-rows:minmax(112px,0.30fr) minmax(180px,0.70fr);gap:7px;padding:7px 11px 6px;}.conv-reference .conv-panel{padding:7px 9px;}.conv-shortcut,.conv-shortcut-open{min-height:52px;padding:5px 4px;gap:3px;}.conv-calendar-preview{min-height:84px;}.conv-notice{min-height:24px;padding:4px 12px 6px;}}
-@container conv-window (max-width:860px){.conv-reference-body{grid-template-columns:minmax(0,0.92fr) minmax(0,1.28fr);grid-template-rows:minmax(124px,auto) minmax(220px,1fr) minmax(290px,auto);grid-template-areas:'tablet files' 'drop files' 'calendar calendar';gap:10px;padding:10px 12px 8px;}.conv-reference .conv-panel h2{font-size:12.5px;}.conv-shortcut-open strong{font-size:12px;}.conv-shortcut-open>svg{width:clamp(22px,3.6cqw,32px);height:clamp(22px,3.6cqw,32px);}}
-@container conv-window (max-width:580px){.conv-reference-body{grid-template-columns:1fr;grid-template-rows:auto minmax(280px,auto) minmax(230px,auto) minmax(310px,auto);grid-template-areas:'tablet' 'files' 'drop' 'calendar';}.conv-shortcut-open{min-height:60px;gap:4px;padding:6px;}.conv-shortcut{min-height:60px;}.conv-art-header>img{height:130px;object-fit:cover;object-position:left center;top:-15px;width:630px;}.conv-art-header nav{height:auto;padding:6px 8px;}.conv-notice{font-size:10px;}.conv-preset-grid{grid-template-columns:1fr;}}
+@container conv-window (max-height:520px){.conv-art-header{height:46px;}.conv-reference-body{gap:7px;padding:7px 11px 6px;}.conv-reference .conv-panel{padding:7px 9px;}.conv-shortcut,.conv-shortcut-open{min-height:52px;padding:5px 4px;gap:3px;}.conv-notice{min-height:24px;padding:4px 12px 6px;}}
+@container conv-window (max-width:860px){.conv-reference-body{grid-template-columns:minmax(0,0.92fr) minmax(0,1.28fr);grid-template-rows:auto 1fr auto;grid-template-areas:'tablet files' 'drop files' 'calendar calendar';gap:10px;padding:10px 12px 8px;}.conv-reference .conv-panel h2{font-size:12.5px;}.conv-shortcut-open strong{font-size:12px;}.conv-shortcut-open>svg{width:clamp(22px,3.6cqw,32px);height:clamp(22px,3.6cqw,32px);}}
+@container conv-window (max-width:580px){.conv-reference-body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-template-areas:'tablet' 'drop' 'files' 'calendar';}.conv-shortcut-open{min-height:60px;gap:4px;padding:6px;}.conv-shortcut{min-height:60px;}.conv-art-header>img{height:130px;object-fit:cover;object-position:left center;top:-15px;width:630px;}.conv-art-header nav{height:auto;padding:6px 8px;}.conv-notice{font-size:10px;}.conv-preset-grid{grid-template-columns:1fr;}}
 `;
 
 const SAKURA_PETALS = [
@@ -382,14 +390,54 @@ export function ConvenienceWindow({
 }) {
   const ref=useRef<HTMLElement|null>(null);
   const {windows,bringToFront,getZIndex}=useWindowManager();
-  const state=windows.convenience||createDefaultFolderWindowState('convenience','편의성');
+  const state=windows.convenience||createDefaultFolderWindowState('convenience','다이어리');
   const drag=useDraggableWindow('convenience',ref);
   const resize=useResizableWindow('convenience',ref,{width:300,height:280});
 
   // Calendar & Shortcuts state
   const [month,setMonth]=useState(()=>{const now=new Date();return new Date(now.getFullYear(),now.getMonth(),1);});
   const [selected,setSelected]=useState(()=>getTodayDateKey());
-  const [diaryEntries,setDiaryEntries]=useState<DiaryEntry[]>(()=>readDiaryEntriesSync());
+  const [legacyEntries,setLegacyEntries]=useState<DiaryEntry[]>(()=>readDiaryEntriesSync());
+  const [osDiaryRecords,setOsDiaryRecords]=useState<OsDiaryRecord[]>([]);
+  const [diaryLoadError,setDiaryLoadError]=useState(false);
+  const [scheduleTitle,setScheduleTitle]=useState('');
+  const [scheduleTime,setScheduleTime]=useState('');
+  const [savingSchedule,setSavingSchedule]=useState(false);
+  const [scheduleMessage,setScheduleMessage]=useState('');
+
+  useEffect(()=>{
+    let active=true;
+    // Merge by ID so a save during the initial read cannot be lost from the UI.
+    void readOsDiaryRecords().then(records=>{
+      if(active)setOsDiaryRecords(current=>{
+        const byId=new Map(records.map(record=>[record.id,record]));
+        current.forEach(record=>byId.set(record.id,record));
+        return Array.from(byId.values());
+      });
+    }).catch(()=>{if(active)setDiaryLoadError(true);});
+    return()=>{active=false;};
+  },[]);
+
+  async function saveOsDiaryRecord(input: DiaryRecordInput) {
+    const record=await appendOsDiaryRecord(input);
+    setOsDiaryRecords(current=>current.some(item=>item.id===record.id)?current:[...current,record]);
+  }
+
+  async function saveSchedule(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if(savingSchedule||!scheduleTitle.trim())return;
+    setSavingSchedule(true);
+    try {
+      await saveOsDiaryRecord({kind:'schedule',title:scheduleTitle.trim(),date:selected,time:scheduleTime});
+      setScheduleTitle('');
+      setScheduleTime('');
+      setScheduleMessage('일정을 저장했어요.');
+    } catch {
+      setScheduleMessage('일정을 저장하지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
   const [tablet,setTablet]=useState(()=>readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
@@ -471,7 +519,10 @@ export function ConvenienceWindow({
   );
 
   const days=useMemo(()=>{const first=month.getDay();const total=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();return Array.from({length:Math.ceil((first+total)/7)*7},(_,i)=>i>=first&&i<first+total?i-first+1:0);},[month]);
-  const weekCount=Math.max(4,Math.ceil(days.length/7));
+  const diaryEntries=useMemo(
+    ()=>[...legacyEntries,...osDiaryRecords.filter(record=>record.kind==='schedule').map(toCalendarEntry)],
+    [legacyEntries,osDiaryRecords]
+  );
   const selectedDateKey=useMemo(()=>normalizeDateKey(selected||getTodayDateKey()),[selected]);
   const monthSummary=useMemo(()=>getMonthScheduleSummary(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
   const selectedEntries=useMemo(()=>getEntriesForDate(diaryEntries,selectedDateKey),[diaryEntries,selectedDateKey]);
@@ -523,7 +574,7 @@ export function ConvenienceWindow({
 
   // Sync diary & convenience shortcuts/files across windows/restores
   useEffect(()=>{
-    const syncDiary=()=>{setDiaryEntries(readDiaryEntriesSync());};
+    const syncDiary=()=>{setLegacyEntries(readDiaryEntriesSync());};
     const syncConv=()=>{
       setTablet(readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
       const nextLocs=readConvenienceLocationsSync();
@@ -721,7 +772,13 @@ export function ConvenienceWindow({
   },[dialog]);
 
   if(!state.isOpen||state.isMinimized)return null;
-  const now=new Date();
+  const today=getTodayDateKey();
+  function moveMonth(offset: number) {
+    const next=new Date(month.getFullYear(),month.getMonth()+offset,1);
+    setMonth(next);
+    setSelected(formatDateKey(next.getFullYear(),next.getMonth()+1,1));
+    setScheduleMessage('');
+  }
 
   const handleConnectDrive=async()=>{
     if(busy)return;
@@ -2061,7 +2118,7 @@ export function ConvenienceWindow({
     dropInputRef.current?.click();
   };
 
-  return <section ref={ref} data-window-id="convenience" data-feature-version="1116-FIX06" role="dialog" aria-label="편의성" onPointerDownCapture={()=>bringToFront('convenience')} className="convenience-window conv-reference" style={{...drag.windowStyle,left:state.isMaximized?6:state.position.x||'max(8px, calc((100vw - 1180px) / 2))',top:state.isMaximized?6:topPos,width:state.isMaximized?'auto':state.size.width,height:state.isMaximized?'auto':state.size.height,maxWidth:state.isMaximized?'none':'calc(100vw - 12px)',maxHeight:state.isMaximized?'none':'calc(100dvh - 60px)',right:state.isMaximized?6:undefined,bottom:state.isMaximized?'calc(58px + env(safe-area-inset-bottom, 0px))':undefined,zIndex:getZIndex('convenience')}}>
+  return <section ref={ref} data-window-id="convenience" data-feature-version="1116-FIX06" role="dialog" aria-label="다이어리" onPointerDownCapture={()=>bringToFront('convenience')} className="convenience-window conv-reference" style={{...drag.windowStyle,left:state.isMaximized?6:state.position.x||'max(8px, calc((100vw - 1180px) / 2))',top:state.isMaximized?6:topPos,width:state.isMaximized?'auto':state.size.width,height:state.isMaximized?'auto':state.size.height,maxWidth:state.isMaximized?'none':'calc(100vw - 12px)',maxHeight:state.isMaximized?'none':'calc(100dvh - 60px)',right:state.isMaximized?6:undefined,bottom:state.isMaximized?'calc(58px + env(safe-area-inset-bottom, 0px))':undefined,zIndex:getZIndex('convenience')}}>
     <style data-cyber-feature-style="convenience-v4">{CONVENIENCE_STYLES_V4}</style>
     <input
       ref={dropInputRef}
@@ -2200,7 +2257,7 @@ export function ConvenienceWindow({
       </svg>
       {SAKURA_PETALS.map((p,i)=><span key={i} className="conv-petal" style={{left:p.left,width:p.w,height:p.h,'--petal-d':p.d,'--petal-delay':p.delay,'--petal-x':p.x,'--petal-r':p.r,'--petal-o':p.o} as React.CSSProperties} />)}
     </div>
-    <header {...drag.titleBarProps} className={`conv-art-header ${drag.titleBarProps.className || ''}`}><img src="/assets/aistudio/Screenshot_20261116-182053_17554013.png" alt="" draggable={false}/><h1 className="conv-sr-only">편의성 · Cyber Rabbit OS</h1><nav aria-label="편의성 창 제어" data-no-drag="true" onPointerDown={e=>e.stopPropagation()} onMouseDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()}><CyberWindowControls windowId="convenience" windowLabel="편의성"/></nav></header>
+    <header {...drag.titleBarProps} className={`conv-art-header ${drag.titleBarProps.className || ''}`}><img src="/assets/aistudio/Screenshot_20261116-182053_17554013.png" alt="" draggable={false}/><h1 className="conv-sr-only">다이어리 · Cyber Rabbit OS</h1><nav aria-label="다이어리 창 제어" data-no-drag="true" onPointerDown={e=>e.stopPropagation()} onMouseDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()}><CyberWindowControls windowId="convenience" windowLabel="다이어리"/></nav></header>
     <div className="conv-reference-body">
       <section className="conv-panel conv-tablet" aria-label="태블릿용 바로가기">
         <h2><Smartphone/> 태블릿용 바로가기</h2>
@@ -2284,6 +2341,7 @@ export function ConvenienceWindow({
         </div>
       </section>
 
+      <div className="conv-diary-center">
       <section className="conv-panel conv-files" aria-label="저장한 파일 보기 & 관리">
         <div className="conv-files-head">
           <h2><Folder/> 저장한 파일 보기 &amp; 관리</h2>
@@ -2507,35 +2565,50 @@ export function ConvenienceWindow({
           </div>
         </div>
       </section>
+      {diaryLoadError && <p role="alert">저장된 다이어리를 불러오지 못했어요. 창을 다시 열어 주세요.</p>}
+      <OsDiaryRecords records={osDiaryRecords} onSave={saveOsDiaryRecord}/>
+      </div>
 
-      <section className="conv-panel conv-calendar">
+      <section className="conv-panel conv-calendar" aria-label="월간 달력">
         <div className="conv-month">
           <div className="conv-month-nav">
-            <button type="button" onClick={()=>setMonth(v=>new Date(v.getFullYear(),v.getMonth()-1,1))} aria-label="이전 달"><ChevronLeft/></button>
+            <button type="button" onClick={()=>moveMonth(-1)} aria-label="이전 달"><ChevronLeft/></button>
             <h2>{month.getFullYear()}년 {month.getMonth()+1}월</h2>
-            <button type="button" onClick={()=>setMonth(v=>new Date(v.getFullYear(),v.getMonth()+1,1))} aria-label="다음 달"><ChevronRight/></button>
+            <button type="button" onClick={()=>moveMonth(1)} aria-label="다음 달"><ChevronRight/></button>
           </div>
         </div>
-        <div className="conv-days" style={{'--conv-weeks':String(weekCount)} as React.CSSProperties}>
+        <div className="conv-days">
           {WEEK.map((d,i)=><b key={d} data-weekday={i}>{d}</b>)}
           {days.map((day,i)=>{
-            const key=day?formatDateKey(month.getFullYear(),month.getMonth()+1,day):'';
-            const summary=key?monthSummary[key]:undefined;
-            return <button type="button" disabled={!day} key={i} data-weekday={i%7} data-today={day===now.getDate()&&month.getMonth()===now.getMonth()&&month.getFullYear()===now.getFullYear()} data-has-entry={summary?'true':undefined} aria-pressed={!!day&&selectedDateKey===key} onClick={()=>{if(key)setSelected(key);}} aria-label={day?`${month.getFullYear()}년 ${month.getMonth()+1}월 ${day}일${summary?` (일정·기록 ${summary.total}건)`:''}`:undefined}>
-              <span className="conv-day-top">
-                <span className="conv-day-num">{day||''}</span>
-              </span>
-              {summary&&<span className="conv-day-dots" aria-hidden="true">{summary.hasSchedule&&<i className="is-schedule"/>}{summary.hasDiary&&<i className="is-diary"/>}{!summary.hasSchedule&&!summary.hasDiary&&<i className="is-other"/>}</span>}
-              {summary&&summary.previewTitles.length>0&&<span className="conv-day-items" aria-hidden="true">{summary.previewTitles.slice(0,2).map((titleText,idx)=><span key={idx} className="conv-day-chip">{titleText}</span>)}</span>}
-            </button>;
+            if(!day)return <span key={i} aria-hidden="true"/>;
+            const key=formatDateKey(month.getFullYear(),month.getMonth()+1,day);
+            const summary=monthSummary[key];
+            return (
+              <button
+                type="button" key={i} data-weekday={i%7}
+                aria-current={key===today?'date':undefined}
+                aria-pressed={selectedDateKey===key}
+                onClick={()=>{setSelected(key);setScheduleMessage('');}}
+                aria-label={`${month.getFullYear()}년 ${month.getMonth()+1}월 ${day}일${summary?` (일정·기록 ${summary.total}건)`:''}`}
+              >
+                <span>{day}</span>
+                {summary&&<span className="conv-day-count" aria-hidden="true">{summary.total}건</span>}
+              </button>
+            );
           })}
         </div>
         <div className="conv-calendar-preview" aria-label="선택한 날짜 일정 프리뷰">
           <div className="conv-preview-head">
-            <strong>{selectedDateKey.slice(5).replace('-','.')} ({selectedEntries.length}건)</strong>
+            <strong>{selectedDateKey} ({selectedEntries.length}건)</strong>
           </div>
           {selectedEntries.length>0?<div className="conv-preview-list">{selectedEntries.map(entry=><div key={entry.id} className="conv-preview-item"><span className="conv-preview-dot" style={{backgroundColor:DIARY_CATEGORY_META[entry.category].dotColor}}/>{entry.time&&<span className="conv-preview-time">{entry.time}</span>}<span className={`conv-preview-title${entry.completed?' is-done':''}`}>{entry.title}</span></div>)}</div>:<p className="conv-preview-empty">등록된 일정·다이어리가 없어요.</p>}
         </div>
+        <form className="conv-diary-form" onSubmit={saveSchedule} aria-label="일정 추가">
+          <label>일정 제목<input required maxLength={120} value={scheduleTitle} onChange={event=>setScheduleTitle(event.target.value)} disabled={savingSchedule}/></label>
+          <label>시간 (선택)<input type="time" value={scheduleTime} onChange={event=>setScheduleTime(event.target.value)} disabled={savingSchedule}/></label>
+          <button type="submit" className="conv-action-btn" disabled={savingSchedule||!scheduleTitle.trim()}>일정 추가</button>
+          {scheduleMessage&&<p role="status">{scheduleMessage}</p>}
+        </form>
       </section>
     </div>
 
@@ -2545,7 +2618,7 @@ export function ConvenienceWindow({
         <button type="button" aria-label="안내 닫기" onClick={()=>setLaunchToast(null)}><X/></button>
       </div>
     )}
-    <footer className="conv-notice" role="status">{notice||'편의성 · 태블릿 바로가기 · 파일 드롭 & 관리 · 달력'}</footer>
+    <footer className="conv-notice" role="status">{notice||'다이어리 · 태블릿 바로가기 · 파일 드롭 & 관리 · 달력'}</footer>
     <div className="conv-fg-petals" aria-hidden="true">
       {FG_SAKURA_PETALS.map((p,i)=><span key={i} className="conv-petal conv-petal-fg" style={{left:p.left,width:p.w,height:p.h,'--petal-d':p.d,'--petal-delay':p.delay,'--petal-x':p.x,'--petal-r':p.r,'--petal-o':p.o} as React.CSSProperties} />)}
     </div>

@@ -655,7 +655,7 @@ export default function App() {
     },
     {
       slotKey: 'slot-convenience',
-      label: '편의성',
+      label: '다이어리',
       iconKind: 'convenience',
       defaultId: 'convenience',
       defaultType: 'media_dashboard',
@@ -690,7 +690,7 @@ export default function App() {
       if (matched) {
         usedIds.add(matched.id);
       }
-      const folderObj = isConvenience ? { id: 'convenience', name: '편의성', category: '기본', type: 'media_dashboard' as FolderType } : matched || {
+      const folderObj = isConvenience ? { id: 'convenience', name: '다이어리', category: '기본', type: 'media_dashboard' as FolderType } : matched || {
         id: slot.defaultId,
         name: slot.label,
         category: '기본',
@@ -735,7 +735,7 @@ export default function App() {
       window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
     }},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
-    {id:'convenience', label:'편의성', description:'프로그램 바로가기 · 달력', icon:'convenience', onOpen:()=>openWindow('convenience')},
+    {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
 
@@ -1918,7 +1918,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* 3. 오른쪽: 창작 AI, 편의성, 서브보드, 아카이브 바로가기 */}
+            {/* 3. 오른쪽: 창작 AI, 다이어리, 서브보드, 아카이브 바로가기 */}
             <aside className="w-[72px] sm:w-[80px] shrink-0 h-full flex flex-col items-center justify-between relative z-20">
               <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 1} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
                 {resolvedDashboardFolders.map((slot) => {
@@ -2050,28 +2050,8 @@ export default function App() {
                     </div>
                   );
                 })}
-                <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
-                  <button
-                    type="button"
-                    aria-label="다이어리 (연동 준비 중)"
-                    aria-disabled="true"
-                    title="다이어리 (연동 준비 중)"
-                    onClick={(e) => {
-                      e.preventDefault();
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                    }}
-                    className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 border border-[#e879f9]/80 shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] flex items-center justify-center transition-all duration-200 cursor-default overflow-hidden"
-                  >
-                    <OSIcon
-                      fill
-                      kind="diary"
-                      className="w-full h-full shrink-0 aspect-square flex items-center justify-center"
-                    />
-                  </button>
-                </div>
+                {/* Reserve the former diary slot to keep the other shortcuts in place. */}
+                <div className="os-right-dock-slot pointer-events-none" aria-hidden="true" />
               </div>
 
               {/* 우측 하단 네온 토끼 엠블럼 & 벚꽃 장식 (시안 동일 배치) */}
