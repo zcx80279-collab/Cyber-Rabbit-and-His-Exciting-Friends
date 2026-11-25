@@ -2552,6 +2552,7 @@ export default function App() {
         onMenuOpenChange={setIsStartMenuOpen}
         menuRef={startMenuRef}
         entries={sharedStartEntries}
+        folders={folders}
         onPlaySound={playCyberBlip}
       />
       <AppUpdateModal

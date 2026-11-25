@@ -109,6 +109,14 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
     if (id === 'image_viewer') return {id, name: '사진첩', icon: 'gallery'};
     if (id === 'lore_archive') return {id, name: '자캐 설정집', icon: 'lorebook'};
     const matched = folders?.find(f => f.id === id);
+    if (id === 'folder-3') {
+      const candidate = (matched?.name || windows[id]?.title || '').trim();
+      const resolvedName =
+        !candidate || /^(인물\s*사전|서브\s*보드|서브\s*모니터)$/.test(candidate)
+          ? '서브 모니터'
+          : candidate;
+      return {id, name: resolvedName, icon: matched ? getFolderIconKind(matched) : 'subboard'};
+    }
     if (matched) return {id, name: matched.name, icon: getFolderIconKind(matched)};
     return {id, name: windows[id]?.title || id, icon: 'subboard'};
   };

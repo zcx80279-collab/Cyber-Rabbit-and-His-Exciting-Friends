@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, 
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
+const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -167,6 +168,13 @@ async function start() {
     try { return new URL(event.senderFrame.url).origin === ORIGIN; } catch { return false; }
   };
   createDesktopLocalBackup({
+    app,
+    dialog,
+    ipcMain,
+    getWindow: () => mainWindow,
+    isAuthorized: isAuthorizedMainFrame,
+  });
+  createDesktopConvenienceFiles({
     app,
     dialog,
     ipcMain,

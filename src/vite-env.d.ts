@@ -141,6 +141,82 @@ interface CyberRabbitDesktopGoogleAuthBridge {
   onStateChanged?: (listener: (snapshot: CyberRabbitDesktopGoogleAuthSnapshot) => void) => () => void;
 }
 
+interface CyberRabbitDesktopConvenienceFilesBridge {
+  pickDirectory: (payload?: { title?: string }) => Promise<
+    | { canceled: true }
+    | { canceled: false; dirPath: string; name: string }
+  >;
+  listDirectory: (payload: {
+    rootDir: string;
+    pathSegments?: string[];
+  }) => Promise<{
+    dirPath: string;
+    entries: Array<{
+      name: string;
+      kind: 'file' | 'folder';
+      size: number;
+      modifiedAt: string;
+      fullPath: string;
+    }>;
+  }>;
+  createDirectory: (payload: {
+    rootDir: string;
+    pathSegments?: string[];
+    folderName: string;
+  }) => Promise<{ dirPath: string; name: string }>;
+  renameEntry: (payload: {
+    rootDir: string;
+    pathSegments?: string[];
+    oldName: string;
+    newName: string;
+  }) => Promise<{ fullPath: string; name: string }>;
+  deleteEntry: (payload: {
+    rootDir: string;
+    pathSegments?: string[];
+    entryName: string;
+    isFolder: boolean;
+  }) => Promise<{ deleted: boolean }>;
+  writeFiles: (payload: {
+    destDirPath: string;
+    pathSegments?: string[];
+    files: Array<{ name: string; dataBase64: string }>;
+  }) => Promise<{ count: number; dirPath: string }>;
+  readFile: (payload: {
+    rootDir?: string;
+    pathSegments?: string[];
+    fileName?: string;
+    filePath?: string;
+  }) => Promise<{ fileName: string; filePath: string; size: number; dataBase64: string }>;
+  checkConflict: (payload: {
+    destDirPath: string;
+    pathSegments?: string[];
+    fileName: string;
+  }) => Promise<{
+    exists: boolean;
+    isDirectory: boolean;
+    destDirPath: string;
+    destFilePath: string;
+    dirName: string;
+  }>;
+  moveFile: (payload: {
+    sourceFilePath?: string;
+    sourceRootDir?: string;
+    sourcePathSegments?: string[];
+    sourceFileName?: string;
+    dataBase64?: string;
+    destDirPath: string;
+    destPathSegments?: string[];
+    fileName: string;
+    overwrite?: boolean;
+  }) => Promise<{
+    destDirPath: string;
+    destFilePath: string;
+    dirName: string;
+    size: number;
+    modifiedAt: string;
+  }>;
+}
+
 interface CyberRabbitDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -154,6 +230,7 @@ interface CyberRabbitDesktopBridge {
   onUpdateProgress?: (listener: (progress: {percent: number}) => void) => () => void;
   localBackup?: CyberRabbitDesktopLocalBackupBridge;
   googleAuth?: CyberRabbitDesktopGoogleAuthBridge;
+  convenienceFiles?: CyberRabbitDesktopConvenienceFilesBridge;
 }
 
 interface Window {

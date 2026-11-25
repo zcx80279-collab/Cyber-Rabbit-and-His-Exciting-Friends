@@ -75,37 +75,42 @@ import {
   type ConvenienceRegisteredFile,
   DEFAULT_VAULT_LOCATION_ID,
   addFilesToVault,
+  applyMovedFileRegistrationUpdate,
+  base64ToFile,
+  blobToBase64,
   canUseNativeDirectoryPicker,
   canUseNativeOpenFilePicker,
+  checkAndroidDeviceEntryExists,
+  checkDeviceDirectoryEntryExists,
   checkHandlePermission,
   createAndroidDeviceSubfolder,
   createDeviceSubfolder,
   createDriveFolder,
   createVaultSubfolder,
   deleteAndroidDeviceEntry,
+  deleteConvenienceBlob,
   deleteConvenienceHandle,
   deleteDeviceEntry,
   deleteVaultEntry,
+  downloadDriveFileAsFile,
   formatFileTypeAndDate,
-  getDropTargetDisplayLabel,
-  getLocationDropdownLabel,
   hydrateConvenienceFileStorage,
   hydrateDropTarget,
   importFallbackDeviceFolderFiles,
   isAndroidDeviceFolderRuntime,
+  isElectronDesktopFilesRuntime,
   isUsableDirectoryHandle,
+  isUsableFileHandle,
   listAndroidDeviceDirectoryItems,
+  listDesktopDeviceDirectoryItems,
   listDeviceDirectoryItems,
   listDriveFolderItems,
   listVaultItems,
-  moveAndroidDeviceFile,
-  moveDeviceFileToSubfolder,
-  moveDriveItem,
-  moveVaultEntry,
   openConvenienceBrowserItem,
   pickAndroidDeviceFolder,
   readActiveLocationIdSync,
   readAndroidDeviceFileAsBlob,
+  readConvenienceBlob,
   readConvenienceFilesSync,
   readConvenienceHandle,
   readConvenienceLocationsSync,
@@ -116,10 +121,13 @@ import {
   renameDeviceEntry,
   renameDriveItem,
   renameVaultEntry,
+  resolveDeviceDirectory,
   saveActiveLocationId,
+  saveConvenienceFiles,
   saveConvenienceHandle,
   saveConvenienceLocations,
   saveDropTarget,
+  supportsDirectoryPicker,
   trashDriveItem,
   uploadFilesToDriveFolder,
   writeFilesToAndroidDeviceDirectory,
@@ -173,9 +181,8 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-drop-clear-btn{width:23px;height:23px;display:grid;place-items:center;border:1px solid rgba(228,136,248,0.48);border-radius:5px;background:rgba(34,14,56,0.76);color:#e7c8ff;}
 .conv-drop-clear-btn svg{width:11.5px;height:11.5px;}
 .conv-drop-clear-btn:hover{background:rgba(136,28,70,0.84);border-color:#ff8fb5;color:#fff;}
-.conv-drop-target-select{width:100%;min-width:0;height:27px;padding:0 8px;border:1px solid rgba(72,202,235,0.62);border-radius:5px;background:rgba(9,15,34,0.94);color:#e4f9ff;font-size:11px;font-weight:600;}
-.conv-drop-target-select option,.conv-drop-target-select optgroup{background:#120a26;color:#f3eaff;}
-.conv-drop-target-note{font-size:9.5px;line-height:1.3;color:#a9cde8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-drop-target-name{width:100%;min-width:0;height:27px;display:flex;align-items:center;padding:0 8px;border:1px solid rgba(72,202,235,0.62);border-radius:5px;background:rgba(9,15,34,0.94);color:#e4f9ff;font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conv-drop-target-bar.is-unset .conv-drop-target-name{color:#bfa6de;border-color:rgba(255,142,208,0.42);}
 .conv-reference .conv-files{grid-area:files;display:flex;flex-direction:column;gap:4px;overflow:hidden;}
 .conv-files-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0;}
 .conv-icon-btn{width:26px;height:26px;display:grid;place-items:center;border:1px solid rgba(176,115,235,0.58);border-radius:6px;background:rgba(24,13,46,0.72);color:#e9d3ff;transition:background .15s,border-color .15s;}
@@ -190,15 +197,13 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-action-btn.is-connected svg{color:#62eeff;}
 .conv-file-hint{margin:0;font-size:9.5px;line-height:1.3;color:#bfa6de;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .conv-dropdown-row{display:flex;align-items:center;gap:4px;flex-shrink:0;}
-.conv-location-select{flex:1;min-width:0;height:28px;padding:0 8px;border:1px solid rgba(164,108,228,0.68);border-radius:5px;background:rgba(14,8,30,0.88);color:#f7edff;font-size:11px;font-weight:600;}
-.conv-location-select option,.conv-location-select optgroup{background:#150a2a;color:#f5e9ff;}
+.conv-location-name-bar{flex:1;min-width:0;height:28px;display:flex;align-items:center;padding:0 9px;border:1px solid rgba(164,108,228,0.68);border-radius:5px;background:rgba(14,8,30,0.88);color:#f7edff;font-size:11px;font-weight:600;overflow:hidden;}
+.conv-location-name-bar span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .conv-file-subbar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex-shrink:0;}
 .conv-sub-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:23px;padding:0 6px;border:1px solid rgba(154,104,218,0.48);border-radius:4px;background:rgba(22,12,42,0.76);color:#e7d4fb;font-size:10px;font-weight:600;}
 .conv-sub-btn svg{width:11px;height:11px;}
 .conv-sub-btn:hover:not(:disabled){background:rgba(64,28,104,0.82);border-color:#de98ff;color:#fff;}
 .conv-sub-btn.is-accent{border-color:rgba(62,226,255,0.78);background:rgba(12,52,74,0.82);color:#9bf3ff;}
-.conv-registered-select{flex:1;min-width:120px;height:24px;padding:0 6px;border:1px solid rgba(72,202,235,0.62);border-radius:4px;background:rgba(10,16,38,0.92);color:#dcf8ff;font-size:10.5px;font-weight:600;}
-.conv-registered-select option,.conv-registered-select optgroup{background:#120a26;color:#f3eaff;}
 .conv-path-crumb{font-size:9.5px;color:#8be9ff;font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0;}
 .conv-file-table{flex:1;min-height:165px;display:flex;flex-direction:column;border-top:1px solid rgba(164,108,228,0.34);overflow:hidden;}
 .conv-file-table-head{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(76px,0.85fr) auto;gap:5px;padding:4px 3px;border-bottom:1px solid rgba(164,108,228,0.28);font-size:10px;font-weight:700;color:#cbb5e8;flex-shrink:0;}
@@ -252,7 +257,7 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 @container conv-cal (min-width:420px) and (max-height:310px){.conv-reference .conv-calendar{display:grid;grid-template-columns:minmax(220px,1.4fr) minmax(150px,0.9fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:'month month' 'days preview';column-gap:10px;row-gap:6px;}.conv-reference .conv-month{grid-area:month;}.conv-reference .conv-days{grid-area:days;min-height:0;}.conv-calendar-preview{grid-area:preview;max-height:none;min-height:0;height:100%;}}
 @container conv-window (max-height:520px){.conv-art-header{height:46px;}.conv-reference-body{grid-template-rows:minmax(112px,0.30fr) minmax(180px,0.70fr);gap:7px;padding:7px 11px 6px;}.conv-reference .conv-panel{padding:7px 9px;}.conv-shortcut,.conv-shortcut-open{min-height:52px;padding:5px 4px;gap:3px;}.conv-calendar-preview{min-height:84px;}.conv-notice{min-height:24px;padding:4px 12px 6px;}}
 @container conv-window (max-width:860px){.conv-reference-body{grid-template-columns:minmax(0,0.92fr) minmax(0,1.28fr);grid-template-rows:minmax(124px,auto) minmax(220px,1fr) minmax(290px,auto);grid-template-areas:'tablet files' 'drop files' 'calendar calendar';gap:10px;padding:10px 12px 8px;}.conv-reference .conv-panel h2{font-size:12.5px;}.conv-shortcut-open strong{font-size:12px;}.conv-shortcut-open>svg{width:clamp(22px,3.6cqw,32px);height:clamp(22px,3.6cqw,32px);}}
-@container conv-window (max-width:580px){.conv-reference-body{grid-template-columns:1fr;grid-template-rows:auto minmax(280px,auto) minmax(230px,auto) minmax(310px,auto);grid-template-areas:'tablet' 'files' 'drop' 'calendar';}.conv-shortcut-open{min-height:60px;gap:4px;padding:6px;}.conv-shortcut{min-height:60px;}.conv-art-header>img{height:130px;object-fit:cover;object-position:left center;top:-15px;width:630px;}.conv-art-header nav{height:auto;padding:6px 8px;}.conv-notice{font-size:10px;}.conv-preset-grid{grid-template-columns:1fr;}.conv-registered-select{max-width:100%;margin-left:0;}}
+@container conv-window (max-width:580px){.conv-reference-body{grid-template-columns:1fr;grid-template-rows:auto minmax(280px,auto) minmax(230px,auto) minmax(310px,auto);grid-template-areas:'tablet' 'files' 'drop' 'calendar';}.conv-shortcut-open{min-height:60px;gap:4px;padding:6px;}.conv-shortcut{min-height:60px;}.conv-art-header>img{height:130px;object-fit:cover;object-position:left center;top:-15px;width:630px;}.conv-art-header nav{height:auto;padding:6px 8px;}.conv-notice{font-size:10px;}.conv-preset-grid{grid-template-columns:1fr;}}
 `;
 
 const SAKURA_PETALS = [
@@ -294,12 +299,23 @@ interface PathSegmentEntry {
   name: string;
 }
 
+interface PendingRealFolderMove {
+  item: ConvenienceBrowserItem;
+  sourceLocation: ResolvedConvenienceLocation | null;
+  sourcePathSegments: string[];
+  destKind: 'desktop' | 'android' | 'fsa';
+  destDirPath?: string;
+  destTreeUri?: string;
+  destDirHandle?: FileSystemDirectoryHandle;
+  destDirName: string;
+}
+
 type ConvenienceDialog =
   | null
   | {kind:'shortcut';index:number}
   | {kind:'new-folder'}
   | {kind:'rename-item';item:ConvenienceBrowserItem}
-  | {kind:'move-item';item:ConvenienceBrowserItem}
+  | {kind:'confirm-move-overwrite';pending:PendingRealFolderMove}
   | {kind:'delete-item';item:ConvenienceBrowserItem}
   | {kind:'remove-location';location:ConvenienceLocation};
 
@@ -400,14 +416,12 @@ export function ConvenienceWindow({
 
   // Independent File Drop target location state (decoupled from Saved Files viewer)
   const [dropTarget,setDropTarget]=useState<ConvenienceDropTarget|null>(()=>readDropTargetSync());
-  const [newMoveFolderName,setNewMoveFolderName]=useState('');
 
   // Dialog states
   const [dialog,setDialog]=useState<ConvenienceDialog>(null);
   const [formName,setFormName]=useState('');
   const [formTarget,setFormTarget]=useState('');
   const [shortcutMode,setShortcutMode]=useState<'external'|'os'>('external');
-  const [moveDestination,setMoveDestination]=useState('');
   const [nameTouched,setNameTouched]=useState(false);
   const [formError,setFormError]=useState('');
   const [launchToast,setLaunchToast]=useState<null|{tone:'info'|'warn';text:string}>(null);
@@ -610,6 +624,15 @@ export function ConvenienceWindow({
           }
           return;
         }
+        // Windows Electron desktop filesystem folder
+        if(loc.desktopPath&&isElectronDesktopFilesRuntime()){
+          const items=await listDesktopDeviceDirectoryItems(loc.desktopPath,stack.map(s=>s.name));
+          if(seq===loadSeqRef.current){
+            setBrowserItems(items);
+            setDeviceNeedsPermission(false);
+          }
+          return;
+        }
         // Fallback IndexedDB device folder (non-Chromium web)
         if(!loc.handleKey){
           const items=listVaultItems(vaultSource,loc.id,stack.map(s=>s.name));
@@ -697,139 +720,8 @@ export function ConvenienceWindow({
     return()=>{window.removeEventListener('keydown',escape);previous?.focus();};
   },[dialog]);
 
-  // Registered & current folder file lists for visual dropdown component
-  const locationNameMap=useMemo(()=>{
-    const map=new Map<string,string>();
-    for(const loc of effectiveLocations){
-      map.set(loc.id,loc.isOsFolder?`OS · ${loc.name}`:loc.name);
-    }
-    return map;
-  },[effectiveLocations]);
-
-  const currentFolderDropdownFiles=useMemo(
-    ()=>browserItems.filter(item=>item.kind==='file'),
-    [browserItems]
-  );
-
-  const allRegisteredDropdownFiles=useMemo(
-    ()=>registeredFiles
-      .filter(f=>f.kind==='file')
-      .map(f=>({
-        record:f,
-        folderLabel:locationNameMap.get(f.locationId)||'등록 파일 보관함',
-        displayName:f.folderPath?`${f.folderPath}/${f.name}`:f.name,
-      })),
-    [registeredFiles,locationNameMap]
-  );
-
-  const dropdownSummaryCount=useMemo(()=>{
-    if(activeLocation?.kind==='device'||activeLocation?.kind==='drive'){
-      return currentFolderDropdownFiles.length+allRegisteredDropdownFiles.length;
-    }
-    return Math.max(currentFolderDropdownFiles.length,allRegisteredDropdownFiles.length);
-  },[activeLocation,currentFolderDropdownFiles.length,allRegisteredDropdownFiles.length]);
-
-  const allVaultDesignatedCount=useMemo(
-    ()=>registeredFiles.filter(f=>f.locationId===DEFAULT_VAULT_LOCATION_ID&&f.kind==='file').length,
-    [registeredFiles]
-  );
-
-  const moveOptions=useMemo(()=>{
-    if(!dialog||dialog.kind!=='move-item'||!activeLocation)return [];
-    const options:Array<{value:string;label:string}>=[];
-    const isRealDevice=activeLocation.kind==='device'&&Boolean(activeLocation.handleKey||activeLocation.treeUri);
-
-    if(isRealDevice){
-      if(pathStack.length>0){
-        options.push({value:'rel::..',label:'↑ 상위 폴더'});
-      }
-      for(const entry of browserItems){
-        if(entry.kind==='folder'&&entry.name!==dialog.item.name){
-          options.push({value:`rel::${entry.name}`,label:`하위 폴더 · ${entry.name}`});
-        }
-      }
-      options.push({value:'newsub::',label:'+ 새 하위 폴더 만들어서 이동…'});
-      // Other connected real device folders of the same platform
-      for(const other of locations){
-        if(other.kind!=='device'||other.id===activeLocation.id)continue;
-        if(activeLocation.treeUri&&other.treeUri){
-          options.push({value:`devloc::${other.id}`,label:`기기 폴더 · ${other.name}`});
-        }else if(activeLocation.handleKey&&other.handleKey){
-          options.push({value:`devloc::${other.id}`,label:`기기 폴더 · ${other.name}`});
-        }
-      }
-      // OS folders & Vault destinations (copy to vault/OS + delete original)
-      for(const loc of effectiveLocations){
-        if(loc.kind==='vault'){
-          const label=loc.isOsFolder?`OS · ${loc.name}`:getLocationDropdownLabel(loc);
-          options.push({value:`vaultloc::${loc.id}::`,label:`${label}`});
-        }
-      }
-      return options;
-    }
-
-    if(activeLocation.kind==='drive'){
-      if(pathStack.length>0){
-        const parentId=pathStack.length>=2?pathStack[pathStack.length-2].id:(activeLocation.driveFolderId||'root');
-        options.push({value:`drive::${parentId}`,label:'↑ 상위 폴더'});
-      }
-      for(const entry of browserItems){
-        if(entry.kind==='folder'&&entry.refId!==dialog.item.refId){
-          options.push({value:`drive::${entry.refId}`,label:`하위 폴더 · ${entry.name}`});
-        }
-      }
-      options.push({value:'newsub::',label:'+ 새 하위 폴더 만들어서 이동…'});
-      for(const loc of locations){
-        if(loc.kind==='drive'&&loc.driveFolderId&&loc.id!==activeLocation.id){
-          options.push({value:`drive::${loc.driveFolderId}`,label:`Drive · ${loc.name}`});
-        }
-      }
-      return options;
-    }
-
-    // Vault, OS folder, and web-fallback device folders
-    if(pathStack.length>0){
-      const parentPath=pathStack.slice(0,-1).map(s=>s.name).join('/');
-      options.push({value:`vaultloc::${activeLocation.id}::${parentPath}`,label:'↑ 상위 폴더'});
-    }
-    options.push({value:'newsub::',label:'+ 새 하위 폴더 만들어서 이동…'});
-    for(const loc of effectiveLocations){
-      if(loc.kind==='vault'||(loc.kind==='device'&&!loc.handleKey&&!loc.treeUri)){
-        const label=loc.isOsFolder?`OS · ${loc.name}`:getLocationDropdownLabel(loc);
-        options.push({value:`vaultloc::${loc.id}::`,label:`${label} (최상위)`});
-        const subfolders=registeredFiles.filter(f=>f.locationId===loc.id&&f.kind==='folder');
-        for(const sf of subfolders){
-          const fullPath=sf.folderPath?`${sf.folderPath}/${sf.name}`:sf.name;
-          options.push({value:`vaultloc::${loc.id}::${fullPath}`,label:`${label} / ${fullPath}`});
-        }
-      }
-    }
-    return options;
-  },[dialog,activeLocation,pathStack,browserItems,locations,effectiveLocations,registeredFiles]);
-
-  const dropTargetSelectValue=useMemo(()=>{
-    if(!dropTarget)return '';
-    if(dropTarget.kind==='device')return 'device::current';
-    if(dropTarget.kind==='os-folder')return `os::${dropTarget.id}`;
-    if(dropTarget.kind==='drive')return `drive::${dropTarget.driveFolderId||'root'}::${dropTarget.name}`;
-    return `vault::${DEFAULT_VAULT_LOCATION_ID}`;
-  },[dropTarget]);
-
   if(!state.isOpen||state.isMinimized)return null;
   const now=new Date();
-
-  const handleSelectLocation=(nextId:string)=>{
-    setActiveLocationId(nextId);
-    saveActiveLocationId(nextId);
-    setPathStack([]);
-    setHighlightedItemId(null);
-    const matched=effectiveLocations.find(l=>l.id===nextId);
-    if(matched){
-      const label=matched.isOsFolder?`OS 폴더 · ${matched.name}`:matched.kind==='device'?`기기 폴더 · ${matched.name}`:matched.kind==='drive'?`Drive · ${matched.name}`:matched.name;
-      showLaunchToast(`[시스템 전환] "${label}" 공간을 열었습니다.`, 'info');
-      setNotice(`"${label}" (으)로 이동했어요.`);
-    }
-  };
 
   const handleConnectDrive=async()=>{
     if(busy)return;
@@ -889,13 +781,52 @@ export function ConvenienceWindow({
       return;
     }
 
-    // 2. Web browsers without File System Access API or inside cross-origin iframe -> webkitdirectory fallback
+    // 2. Native Electron Windows Desktop folder picker (supports C:, D:, external drives)
+    if(isElectronDesktopFilesRuntime()){
+      setBusy(true);
+      try {
+        const bridge=window.cyberRabbitDesktop!.convenienceFiles!;
+        const picked=await bridge.pickDirectory({title:'연결할 기기 폴더 선택'});
+        if(picked.canceled)return;
+        const folderName=picked.name||'기기 폴더';
+        const existingSame=locations.find(l=>l.kind==='device'&&l.desktopPath===picked.dirPath);
+        const nextLoc:ConvenienceLocation=existingSame
+          ? {...existingSame,name:folderName}
+          : {
+              id:`device-desktop-${Date.now()}`,
+              kind:'device',
+              name:folderName,
+              desktopPath:picked.dirPath,
+              createdAt:new Date().toISOString(),
+            };
+        const nextList=existingSame
+          ? locations.map(l=>l.id===existingSame.id?nextLoc:l)
+          : [nextLoc,...locations];
+        const saved=await saveConvenienceLocations(nextList);
+        setLocations(saved);
+        setActiveLocationId(nextLoc.id);
+        saveActiveLocationId(nextLoc.id);
+        setPathStack([]);
+        setDeviceNeedsPermission(false);
+        setNotice(`기기 폴더 「${nextLoc.name}」을(를) 열었어요.`);
+        showLaunchToast(`[기기 폴더] "${nextLoc.name}" 목록을 불러왔습니다.`,'info');
+        await refreshCurrentLocation({locationOverride:nextLoc,pathOverride:[],silentNotice:true});
+      }catch(error:any){
+        setNotice(error?.message||'기기 폴더를 연결하지 못했어요.');
+        showLaunchToast(error?.message||'기기 폴더를 연결하지 못했어요.','warn');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 3. Web browsers without File System Access API or inside cross-origin iframe -> webkitdirectory fallback
     if(!canUseNativeDirectoryPicker()){
       deviceFallbackInputRef.current?.click();
       return;
     }
 
-    // 3. Desktop Chromium / Electron File System Access API
+    // 4. Desktop Chromium File System Access API
     setBusy(true);
     try {
       const dirHandle=await (window as any).showDirectoryPicker({mode:'readwrite'}) as FileSystemDirectoryHandle;
@@ -1006,6 +937,33 @@ export function ConvenienceWindow({
       return;
     }
 
+    if(isElectronDesktopFilesRuntime()){
+      setBusy(true);
+      try {
+        const bridge=window.cyberRabbitDesktop!.convenienceFiles!;
+        const picked=await bridge.pickDirectory({title:'파일 드롭 저장 위치 선택'});
+        if(picked.canceled)return;
+        const folderName=picked.name||'기기 폴더';
+        const nextTarget:ConvenienceDropTarget={
+          kind:'device',
+          id:`drop-desktop-${Date.now()}`,
+          name:folderName,
+          desktopPath:picked.dirPath,
+          updatedAt:new Date().toISOString(),
+        };
+        const saved=await saveDropTarget(nextTarget);
+        setDropTarget(saved);
+        setNotice(`파일 드롭 저장 위치를 「${folderName}」(으)로 지정했어요.`);
+        showLaunchToast(`[파일 드롭 위치] "${folderName}"으로 지정했습니다.`,'info');
+      }catch(error:any){
+        setNotice(error?.message||'파일 드롭 위치를 지정하지 못했어요.');
+        showLaunchToast(error?.message||'파일 드롭 위치를 지정하지 못했어요.','warn');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+
     if(!canUseNativeDirectoryPicker()){
       dropDeviceFallbackInputRef.current?.click();
       return;
@@ -1026,8 +984,8 @@ export function ConvenienceWindow({
       };
       const saved=await saveDropTarget(nextTarget);
       setDropTarget(saved);
-      setNotice(`파일 드롭 저장 위치를 「기기 · ${folderName}」(으)로 지정했어요.`);
-      showLaunchToast(`[파일 드롭 위치] "기기 · ${folderName}"으로 독립 지정했습니다.`,'info');
+      setNotice(`파일 드롭 저장 위치를 「${folderName}」(으)로 지정했어요.`);
+      showLaunchToast(`[파일 드롭 위치] "${folderName}"으로 지정했습니다.`,'info');
     }catch(error:any){
       if(error?.name==='AbortError')return;
       if(error?.name==='SecurityError'||error?.name==='NotAllowedError'){
@@ -1057,69 +1015,13 @@ export function ConvenienceWindow({
       };
       const saved=await saveDropTarget(nextTarget);
       setDropTarget(saved);
-      setNotice(`파일 드롭 저장 위치를 「기기 · ${folderName}」(으)로 지정했어요.`);
-      showLaunchToast(`[파일 드롭 위치] "기기 · ${folderName}"으로 독립 지정했습니다.`,'info');
+      setNotice(`파일 드롭 저장 위치를 「${folderName}」(으)로 지정했어요.`);
+      showLaunchToast(`[파일 드롭 위치] "${folderName}"으로 지정했습니다.`,'info');
     }catch(error:any){
       setNotice(error?.message||'파일 드롭 위치를 지정하지 못했어요.');
       showLaunchToast(error?.message||'파일 드롭 위치를 지정하지 못했어요.','warn');
     }finally{
       setBusy(false);
-    }
-  };
-
-  const handleSelectDropTargetOption=async(rawValue:string)=>{
-    if(!rawValue){
-      await handleClearDropTarget();
-      return;
-    }
-    if(rawValue==='device::current'){
-      return;
-    }
-    if(rawValue.startsWith('os::')){
-      const folderId=rawValue.slice(4);
-      const found=folders.find(f=>f.id===folderId);
-      if(!found)return;
-      const nextTarget:ConvenienceDropTarget={
-        kind:'os-folder',
-        id:found.id,
-        name:found.name,
-        updatedAt:new Date().toISOString(),
-      };
-      const saved=await saveDropTarget(nextTarget);
-      setDropTarget(saved);
-      setNotice(`파일 드롭 저장 위치를 「OS · ${found.name}」(으)로 지정했어요.`);
-      showLaunchToast(`[파일 드롭 위치] "OS · ${found.name}"으로 독립 지정했습니다.`,'info');
-      return;
-    }
-    if(rawValue.startsWith('drive::')){
-      const rest=rawValue.slice(7);
-      const sep=rest.indexOf('::');
-      const driveFolderId=sep>=0?rest.slice(0,sep):rest;
-      const name=sep>=0?rest.slice(sep+2):'내 드라이브';
-      const nextTarget:ConvenienceDropTarget={
-        kind:'drive',
-        id:`drop-drive-${driveFolderId}`,
-        name,
-        driveFolderId,
-        updatedAt:new Date().toISOString(),
-      };
-      const saved=await saveDropTarget(nextTarget);
-      setDropTarget(saved);
-      setNotice(`파일 드롭 저장 위치를 「Drive · ${name}」(으)로 지정했어요.`);
-      showLaunchToast(`[파일 드롭 위치] "Drive · ${name}"으로 독립 지정했습니다.`,'info');
-      return;
-    }
-    if(rawValue===`vault::${DEFAULT_VAULT_LOCATION_ID}`){
-      const nextTarget:ConvenienceDropTarget={
-        kind:'vault',
-        id:DEFAULT_VAULT_LOCATION_ID,
-        name:'등록 파일 보관함',
-        updatedAt:new Date().toISOString(),
-      };
-      const saved=await saveDropTarget(nextTarget);
-      setDropTarget(saved);
-      setNotice('파일 드롭 저장 위치를 「등록 파일 보관함」으로 지정했어요.');
-      showLaunchToast('[파일 드롭 위치] "등록 파일 보관함"으로 독립 지정했습니다.','info');
     }
   };
 
@@ -1140,13 +1042,13 @@ export function ConvenienceWindow({
   const handleDropZoneUpload=async(files:File[])=>{
     if(files.length===0||busy)return;
     if(!dropTarget){
-      const msg='파일 드롭 저장 위치를 먼저 지정해 주세요. 아래 「위치 지정」 버튼 또는 드롭다운에서 선택할 수 있어요.';
+      const msg='파일 드롭 저장 위치를 먼저 지정해 주세요. 아래 「위치 지정」 버튼으로 폴더를 선택할 수 있어요.';
       setNotice(msg);
       showLaunchToast(msg,'warn');
       return;
     }
 
-    const label=getDropTargetDisplayLabel(dropTarget);
+    const label=dropTarget.name;
     setBusy(true);
     try {
       if(dropTarget.kind==='device'&&dropTarget.treeUri){
@@ -1154,6 +1056,24 @@ export function ConvenienceWindow({
         setNotice(`파일 드롭 · 「${label}」에 파일 ${count}개를 저장했어요.`);
         showLaunchToast(`[파일 드롭 완료] "${label}"에 파일 ${count}개를 저장했습니다.`,'info');
         if(activeLocation?.kind==='device'&&activeLocation.treeUri===dropTarget.treeUri){
+          await refreshCurrentLocation({silentNotice:true});
+        }
+        return;
+      }
+
+      if(dropTarget.kind==='device'&&dropTarget.desktopPath&&isElectronDesktopFilesRuntime()){
+        const bridge=window.cyberRabbitDesktop!.convenienceFiles!;
+        const payloadFiles=await Promise.all(
+          files.map(async file=>({name:file.name,dataBase64:await blobToBase64(file)}))
+        );
+        const {count}=await bridge.writeFiles({
+          destDirPath:dropTarget.desktopPath,
+          pathSegments:[],
+          files:payloadFiles,
+        });
+        setNotice(`파일 드롭 · 「${label}」에 파일 ${count}개를 저장했어요.`);
+        showLaunchToast(`[파일 드롭 완료] "${label}"에 파일 ${count}개를 저장했습니다.`,'info');
+        if(activeLocation?.kind==='device'&&activeLocation.desktopPath===dropTarget.desktopPath){
           await refreshCurrentLocation({silentNotice:true});
         }
         return;
@@ -1275,7 +1195,7 @@ export function ConvenienceWindow({
 
     setBusy(true);
     try {
-      if(loc.kind==='vault'||(loc.kind==='device'&&!loc.handleKey&&!loc.treeUri)){
+      if(loc.kind==='vault'||(loc.kind==='device'&&!loc.handleKey&&!loc.treeUri&&!loc.desktopPath)){
         const targetPath=options?.forceVault&&activeLocation?.kind!=='vault'?[]:pathStack;
         const savedFiles=await addFilesToVault({
           existingFiles:registeredFiles,
@@ -1302,6 +1222,21 @@ export function ConvenienceWindow({
       if(loc.kind==='device'&&loc.treeUri){
         const count=await writeFilesToAndroidDeviceDirectory(loc.treeUri,pathStack.map(s=>s.name),files);
         setNotice(`핸드폰 내부 폴더 「${loc.name}」에 파일 ${count}개를 저장했어요.`);
+        await refreshCurrentLocation({silentNotice:true});
+        return;
+      }
+
+      if(loc.kind==='device'&&loc.desktopPath&&isElectronDesktopFilesRuntime()){
+        const bridge=window.cyberRabbitDesktop!.convenienceFiles!;
+        const payloadFiles=await Promise.all(
+          files.map(async file=>({name:file.name,dataBase64:await blobToBase64(file)}))
+        );
+        const {count}=await bridge.writeFiles({
+          destDirPath:loc.desktopPath,
+          pathSegments:pathStack.map(s=>s.name),
+          files:payloadFiles,
+        });
+        setNotice(`기기 폴더 「${loc.name}」에 파일 ${count}개를 저장했어요.`);
         await refreshCurrentLocation({silentNotice:true});
         return;
       }
@@ -1359,46 +1294,6 @@ export function ConvenienceWindow({
     }
   };
 
-  const handleQuickDropdownPick=(rawSelection:string)=>{
-    if(!rawSelection)return;
-    if(rawSelection.startsWith('cur::')){
-      const itemId=rawSelection.slice(5);
-      const found=currentFolderDropdownFiles.find(item=>item.id===itemId);
-      if(!found)return;
-      setHighlightedItemId(found.id);
-      void handleOpenItem(found);
-      return;
-    }
-    if(rawSelection.startsWith('reg::')){
-      const fileId=rawSelection.slice(5);
-      const entry=registeredFiles.find(f=>f.id===fileId&&f.kind==='file');
-      if(!entry)return;
-      const targetStack=entry.folderPath
-        ? entry.folderPath.split('/').filter(Boolean).map(seg=>({id:seg,name:seg}))
-        : [];
-      const targetLoc=effectiveLocations.find(l=>l.id===entry.locationId)||null;
-      if(targetLoc&&activeLocationId!==entry.locationId){
-        setActiveLocationId(entry.locationId);
-        saveActiveLocationId(entry.locationId);
-      }
-      setPathStack(targetStack);
-      setHighlightedItemId(entry.id);
-      const browserItem:ConvenienceBrowserItem={
-        id:entry.id,
-        name:entry.name,
-        kind:'file',
-        mimeType:entry.mimeType,
-        size:entry.size,
-        modifiedAt:entry.modifiedAt,
-        source:'vault',
-        refId:entry.id,
-        webViewLink:entry.webViewLink,
-        vaultRecord:entry,
-      };
-      void handleOpenItem(browserItem);
-    }
-  };
-
   const openNewFolderDialog=()=>{
     setFormName('');
     setFormError('');
@@ -1411,11 +1306,501 @@ export function ConvenienceWindow({
     setDialog({kind:'rename-item',item});
   };
 
-  const openMoveDialog=(item:ConvenienceBrowserItem)=>{
-    setMoveDestination('');
-    setNewMoveFolderName('');
-    setFormError('');
-    setDialog({kind:'move-item',item});
+  const normalizeOsDirPath=(raw:string)=>raw.replace(/[\\/]+$/,'').toLowerCase();
+  const extractParentOsDirPath=(raw:string)=>raw.replace(/[\\/][^\\/]+$/,'');
+
+  const readSourceFileForRealMove=async(pending:PendingRealFolderMove):Promise<File>=>{
+    const {item,sourceLocation,sourcePathSegments}=pending;
+    if(item.source==='device'&&item.desktopPath&&isElectronDesktopFilesRuntime()){
+      const res=await window.cyberRabbitDesktop!.convenienceFiles!.readFile({filePath:item.desktopPath});
+      return base64ToFile(res.dataBase64,item.name,item.mimeType||'application/octet-stream');
+    }
+    if(item.source==='device'&&sourceLocation?.desktopPath&&isElectronDesktopFilesRuntime()){
+      const res=await window.cyberRabbitDesktop!.convenienceFiles!.readFile({
+        rootDir:sourceLocation.desktopPath,
+        pathSegments:sourcePathSegments,
+        fileName:item.name,
+      });
+      return base64ToFile(res.dataBase64,item.name,item.mimeType||'application/octet-stream');
+    }
+    if(item.source==='device'&&sourceLocation?.treeUri){
+      const blob=await readAndroidDeviceFileAsBlob(
+        sourceLocation.treeUri,
+        item.androidDocId||item.refId,
+        item.mimeType
+      );
+      return new File([blob],item.name,{type:item.mimeType||'application/octet-stream'});
+    }
+    if(item.source==='device'){
+      if(item.deviceHandle&&isUsableFileHandle(item.deviceHandle)){
+        return item.deviceHandle.getFile();
+      }
+      if(!sourceLocation)throw new Error('원본 폴더 정보를 찾을 수 없어요.');
+      const handle=await getDeviceHandle(sourceLocation);
+      if(!handle)throw new Error('원본 기기 폴더 접근 권한이 필요해요.');
+      const perm=await checkHandlePermission(handle,'readwrite',true);
+      if(perm!=='granted')throw new Error('원본 기기 폴더 권한이 필요해요.');
+      return readDeviceFileAsFile(handle,sourcePathSegments,item.name);
+    }
+    if(item.source==='drive'){
+      const token=await getAccessToken();
+      if(!token)throw new Error('Google Drive 인증이 필요해요.');
+      return downloadDriveFileAsFile(token,item.refId,item.name,item.mimeType);
+    }
+    if(item.vaultRecord){
+      if(item.vaultRecord.desktopPath&&isElectronDesktopFilesRuntime()){
+        const res=await window.cyberRabbitDesktop!.convenienceFiles!.readFile({
+          filePath:item.vaultRecord.desktopPath,
+        });
+        return base64ToFile(res.dataBase64,item.name,item.mimeType||'application/octet-stream');
+      }
+      if(item.vaultRecord.storageKind==='handle'&&item.vaultRecord.storageRef){
+        const handle=await readConvenienceHandle(item.vaultRecord.storageRef);
+        if(handle&&isUsableFileHandle(handle)){
+          const perm=await checkHandlePermission(handle,'read',true);
+          if(perm==='granted'){
+            return handle.getFile();
+          }
+        }
+      }
+      if(item.vaultRecord.storageRef){
+        const blob=await readConvenienceBlob(item.vaultRecord.storageRef);
+        if(blob){
+          return new File([blob],item.name,{type:item.mimeType||'application/octet-stream'});
+        }
+      }
+    }
+    throw new Error('이동할 원본 파일 데이터를 읽을 수 없어요.');
+  };
+
+  const deleteSourceAfterRealMove=async(pending:PendingRealFolderMove)=>{
+    const {item,sourceLocation,sourcePathSegments}=pending;
+    if(item.source==='device'&&sourceLocation?.treeUri){
+      await deleteAndroidDeviceEntry(sourceLocation.treeUri,item.androidDocId||item.refId);
+      return;
+    }
+    if(item.source==='device'&&sourceLocation?.desktopPath&&isElectronDesktopFilesRuntime()){
+      await window.cyberRabbitDesktop!.convenienceFiles!.deleteEntry({
+        rootDir:sourceLocation.desktopPath,
+        pathSegments:sourcePathSegments,
+        entryName:item.name,
+        isFolder:false,
+      });
+      return;
+    }
+    if(item.source==='device'){
+      if(!sourceLocation)return;
+      const handle=await getDeviceHandle(sourceLocation);
+      if(!handle)throw new Error('원본 기기 폴더 쓰기 권한이 필요해요.');
+      await deleteDeviceEntry(handle,sourcePathSegments,item.name,false);
+      return;
+    }
+    if(item.source==='drive'){
+      const token=await getAccessToken();
+      if(!token)throw new Error('Google Drive 인증이 필요해요.');
+      await trashDriveItem(token,item.refId);
+      return;
+    }
+    if(item.vaultRecord?.storageRef){
+      if(item.vaultRecord.storageKind==='handle'){
+        const oldHandle=await readConvenienceHandle(item.vaultRecord.storageRef);
+        if(oldHandle&&typeof (oldHandle as any).remove==='function'){
+          try {
+            const perm=await checkHandlePermission(oldHandle,'readwrite',false);
+            if(perm==='granted'){
+              await (oldHandle as any).remove();
+            }
+          }catch{
+            // Browser may disallow FileSystemFileHandle.remove(); registration still updates cleanly
+          }
+        }
+        await deleteConvenienceHandle(item.vaultRecord.storageRef);
+      }
+      await deleteConvenienceBlob(item.vaultRecord.storageRef);
+    }
+  };
+
+  const upsertDestinationDeviceLocation=async(params:{
+    destKind:'desktop'|'android'|'fsa';
+    destDirPath?:string;
+    destTreeUri?:string;
+    destDirHandle?:FileSystemDirectoryHandle;
+    destDirName:string;
+  }):Promise<{location:ConvenienceLocation;locationsList:ConvenienceLocation[]}>=>{
+    if(params.destKind==='desktop'&&params.destDirPath){
+      const normalizedDest=normalizeOsDirPath(params.destDirPath);
+      const existing=locations.find(
+        l=>l.kind==='device'&&l.desktopPath&&normalizeOsDirPath(l.desktopPath)===normalizedDest
+      );
+      if(existing){
+        return {location:existing,locationsList:locations};
+      }
+      const nextLoc:ConvenienceLocation={
+        id:`device-desktop-${Date.now()}`,
+        kind:'device',
+        name:params.destDirName||'기기 폴더',
+        desktopPath:params.destDirPath,
+        createdAt:new Date().toISOString(),
+      };
+      const saved=await saveConvenienceLocations([nextLoc,...locations]);
+      setLocations(saved);
+      return {location:nextLoc,locationsList:saved};
+    }
+
+    if(params.destKind==='android'&&params.destTreeUri){
+      const existing=locations.find(l=>l.kind==='device'&&l.treeUri===params.destTreeUri);
+      if(existing){
+        return {location:existing,locationsList:locations};
+      }
+      const nextLoc:ConvenienceLocation={
+        id:`device-android-${Date.now()}`,
+        kind:'device',
+        name:params.destDirName||'내부 폴더',
+        treeUri:params.destTreeUri,
+        createdAt:new Date().toISOString(),
+      };
+      const saved=await saveConvenienceLocations([nextLoc,...locations]);
+      setLocations(saved);
+      return {location:nextLoc,locationsList:saved};
+    }
+
+    if(params.destKind==='fsa'&&params.destDirHandle){
+      for(const loc of locations){
+        if(loc.kind==='device'&&loc.handleKey){
+          const h=await getDeviceHandle(loc);
+          if(h&&typeof (h as any).isSameEntry==='function'){
+            try {
+              if(await (h as any).isSameEntry(params.destDirHandle)){
+                return {location:loc,locationsList:locations};
+              }
+            }catch{
+              // Ignore comparison errors
+            }
+          }
+        }
+      }
+      const handleKey=`device-dir-${Date.now()}`;
+      await saveConvenienceHandle(handleKey,params.destDirHandle);
+      deviceHandlesRef.current.set(handleKey,params.destDirHandle);
+      const nextLoc:ConvenienceLocation={
+        id:`device-${Date.now()}`,
+        kind:'device',
+        name:params.destDirName||params.destDirHandle.name||'선택한 폴더',
+        handleKey,
+        createdAt:new Date().toISOString(),
+      };
+      const saved=await saveConvenienceLocations([nextLoc,...locations]);
+      setLocations(saved);
+      return {location:nextLoc,locationsList:saved};
+    }
+
+    throw new Error('이동 대상 폴더 정보를 확인할 수 없어요.');
+  };
+
+  const executeRealFolderMove=async(pending:PendingRealFolderMove,overwrite:boolean)=>{
+    const {item,sourceLocation,sourcePathSegments}=pending;
+    let movedSize=item.size;
+    let movedModifiedAt=new Date().toISOString();
+    let destDesktopPath:string|undefined;
+    let newStorageRef:string|undefined;
+    let newStorageKind:'handle'|'idb'='handle';
+
+    if(pending.destKind==='desktop'&&pending.destDirPath){
+      const bridge=window.cyberRabbitDesktop?.convenienceFiles;
+      if(!bridge)throw new Error('데스크톱 파일 시스템을 사용할 수 없어요.');
+      const directSourceFilePath=
+        item.desktopPath||
+        (item.source==='vault'?item.vaultRecord?.desktopPath:undefined);
+
+      if(sourceLocation?.kind==='device'&&sourceLocation.desktopPath){
+        const moveRes=await bridge.moveFile({
+          sourceRootDir:sourceLocation.desktopPath,
+          sourcePathSegments,
+          sourceFileName:item.name,
+          destDirPath:pending.destDirPath,
+          fileName:item.name,
+          overwrite,
+        });
+        destDesktopPath=moveRes.destFilePath;
+        movedSize=moveRes.size;
+        movedModifiedAt=moveRes.modifiedAt;
+      }else if(directSourceFilePath){
+        const moveRes=await bridge.moveFile({
+          sourceFilePath:directSourceFilePath,
+          destDirPath:pending.destDirPath,
+          fileName:item.name,
+          overwrite,
+        });
+        destDesktopPath=moveRes.destFilePath;
+        movedSize=moveRes.size;
+        movedModifiedAt=moveRes.modifiedAt;
+        if(item.vaultRecord?.storageRef){
+          await deleteConvenienceHandle(item.vaultRecord.storageRef);
+          await deleteConvenienceBlob(item.vaultRecord.storageRef);
+        }
+      }else{
+        const file=await readSourceFileForRealMove(pending);
+        const dataBase64=await blobToBase64(file);
+        const moveRes=await bridge.moveFile({
+          dataBase64,
+          destDirPath:pending.destDirPath,
+          fileName:item.name,
+          overwrite,
+        });
+        destDesktopPath=moveRes.destFilePath;
+        movedSize=moveRes.size;
+        movedModifiedAt=moveRes.modifiedAt;
+        await deleteSourceAfterRealMove(pending);
+      }
+    }else if(pending.destKind==='fsa'&&pending.destDirHandle){
+      if(!overwrite){
+        const conflict=await checkDeviceDirectoryEntryExists(pending.destDirHandle,item.name);
+        if(conflict.exists){
+          if(conflict.isDirectory){
+            throw new Error('대상 폴더에 같은 이름의 하위 폴더가 있어 이동할 수 없어요.');
+          }
+          throw new Error('대상 폴더에 같은 이름의 파일이 이미 존재해요.');
+        }
+      }
+      const file=await readSourceFileForRealMove(pending);
+      const dstFileHandle=await pending.destDirHandle.getFileHandle(item.name,{create:true});
+      const writable=await dstFileHandle.createWritable();
+      await writable.write(file);
+      await writable.close();
+      movedSize=file.size;
+
+      await deleteSourceAfterRealMove(pending);
+
+      if(item.source==='vault'&&item.vaultRecord){
+        newStorageRef=`moved-${item.vaultRecord.id}-${Date.now()}`;
+        await saveConvenienceHandle(newStorageRef,dstFileHandle);
+        newStorageKind='handle';
+      }
+    }else if(pending.destKind==='android'&&pending.destTreeUri){
+      if(!overwrite){
+        const conflict=await checkAndroidDeviceEntryExists(pending.destTreeUri,[],item.name);
+        if(conflict.exists){
+          if(conflict.isDirectory){
+            throw new Error('대상 폴더에 같은 이름의 하위 폴더가 있어 이동할 수 없어요.');
+          }
+          throw new Error('대상 폴더에 같은 이름의 파일이 이미 존재해요.');
+        }
+      }
+      const file=await readSourceFileForRealMove(pending);
+      await writeFilesToAndroidDeviceDirectory(pending.destTreeUri,[],[file]);
+      movedSize=file.size;
+      await deleteSourceAfterRealMove(pending);
+      newStorageKind='idb';
+    }
+
+    const {location:destLoc}=await upsertDestinationDeviceLocation({
+      destKind:pending.destKind,
+      destDirPath:pending.destDirPath,
+      destTreeUri:pending.destTreeUri,
+      destDirHandle:pending.destDirHandle,
+      destDirName:pending.destDirName,
+    });
+
+    const regUpdate=applyMovedFileRegistrationUpdate({
+      existingFiles:registeredFiles,
+      movedItem:item,
+      sourceLocationId:sourceLocation?.id,
+      destLocationId:destLoc.id,
+      destFolderPath:'',
+      destFileName:item.name,
+      destDesktopPath,
+      destStorageKind:newStorageKind,
+      destStorageRef:newStorageRef!==undefined?newStorageRef:(destDesktopPath?'':undefined),
+      size:movedSize,
+      modifiedAt:movedModifiedAt,
+    });
+
+    let latestFiles=registeredFiles;
+    if(regUpdate.updated){
+      latestFiles=await saveConvenienceFiles(regUpdate.nextFiles);
+      setRegisteredFiles(latestFiles);
+    }
+
+    setNotice(`「${item.name}」을(를) 「${destLoc.name}」 폴더로 이동했어요.`);
+    showLaunchToast(`[이동 완료] "${item.name}"을(를) "${destLoc.name}"(으)로 이동했습니다.`,'info');
+    await refreshCurrentLocation({vaultFilesOverride:latestFiles,silentNotice:true});
+  };
+
+  const handleRequestRealFolderMove=async(item:ConvenienceBrowserItem)=>{
+    if(busy||item.kind!=='file')return;
+    if(item.source==='drive'&&item.mimeType.startsWith('application/vnd.google-apps.')){
+      const msg='Google 문서·스프레드시트 등 온라인 전용 파일은 일반 폴더로 직접 이동할 수 없어요.';
+      setNotice(msg);
+      showLaunchToast(msg,'warn');
+      return;
+    }
+
+    // 1. Electron Desktop: native OS folder dialog supporting C:, D:, external drives
+    if(isElectronDesktopFilesRuntime()){
+      setBusy(true);
+      try {
+        const bridge=window.cyberRabbitDesktop!.convenienceFiles!;
+        const picked=await bridge.pickDirectory({title:`「${item.name}」 이동할 폴더 선택`});
+        if(picked.canceled)return;
+
+        const sourceKnownFilePath=
+          item.desktopPath||(item.source==='vault'?item.vaultRecord?.desktopPath:undefined);
+        if(sourceKnownFilePath){
+          const parentDir=normalizeOsDirPath(extractParentOsDirPath(sourceKnownFilePath));
+          if(parentDir&&parentDir===normalizeOsDirPath(picked.dirPath)){
+            const sameMsg='이미 같은 폴더에 있는 파일이에요.';
+            setNotice(sameMsg);
+            showLaunchToast(sameMsg,'warn');
+            return;
+          }
+        }
+
+        const conflict=await bridge.checkConflict({
+          destDirPath:picked.dirPath,
+          fileName:item.name,
+        });
+        if(conflict.exists&&conflict.isDirectory){
+          const dirMsg='대상 폴더에 같은 이름의 하위 폴더가 있어 이동할 수 없어요.';
+          setNotice(dirMsg);
+          showLaunchToast(dirMsg,'warn');
+          return;
+        }
+
+        const pending:PendingRealFolderMove={
+          item,
+          sourceLocation:activeLocation,
+          sourcePathSegments:pathStack.map(s=>s.name),
+          destKind:'desktop',
+          destDirPath:picked.dirPath,
+          destDirName:picked.name||conflict.dirName||'선택한 폴더',
+        };
+
+        if(conflict.exists){
+          setFormError('');
+          setDialog({kind:'confirm-move-overwrite',pending});
+          return;
+        }
+
+        await executeRealFolderMove(pending,false);
+      }catch(error:any){
+        setNotice(error?.message||'파일을 이동하지 못했어요.');
+        showLaunchToast(error?.message||'파일을 이동하지 못했어요.','warn');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 2. Android Native SAF folder picker
+    if(isAndroidDeviceFolderRuntime()){
+      setBusy(true);
+      try {
+        const picked=await pickAndroidDeviceFolder();
+        if(picked.canceled||!picked.treeUri)return;
+
+        if(item.source==='device'&&item.androidTreeUri===picked.treeUri&&pathStack.length===0){
+          const sameMsg='이미 같은 폴더에 있는 파일이에요.';
+          setNotice(sameMsg);
+          showLaunchToast(sameMsg,'warn');
+          return;
+        }
+
+        const conflict=await checkAndroidDeviceEntryExists(picked.treeUri,[],item.name);
+        if(conflict.exists&&conflict.isDirectory){
+          const dirMsg='대상 폴더에 같은 이름의 하위 폴더가 있어 이동할 수 없어요.';
+          setNotice(dirMsg);
+          showLaunchToast(dirMsg,'warn');
+          return;
+        }
+
+        const pending:PendingRealFolderMove={
+          item,
+          sourceLocation:activeLocation,
+          sourcePathSegments:pathStack.map(s=>s.name),
+          destKind:'android',
+          destTreeUri:picked.treeUri,
+          destDirName:picked.name||'내부 폴더',
+        };
+
+        if(conflict.exists){
+          setFormError('');
+          setDialog({kind:'confirm-move-overwrite',pending});
+          return;
+        }
+
+        await executeRealFolderMove(pending,false);
+      }catch(error:any){
+        setNotice(error?.message||'파일을 이동하지 못했어요.');
+        showLaunchToast(error?.message||'파일을 이동하지 못했어요.','warn');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 3. Chromium Browser File System Access API
+    if(canUseNativeDirectoryPicker()){
+      setBusy(true);
+      try {
+        const destHandle=await (window as any).showDirectoryPicker({mode:'readwrite'}) as FileSystemDirectoryHandle;
+        const perm=await checkHandlePermission(destHandle,'readwrite',true);
+        if(perm!=='granted'){
+          throw new Error('선택한 폴더의 쓰기 권한이 허용되지 않았어요.');
+        }
+
+        if(activeLocation?.kind==='device'&&activeLocation.handleKey){
+          const srcRoot=await getDeviceHandle(activeLocation);
+          if(srcRoot){
+            const srcDir=await resolveDeviceDirectory(srcRoot,pathStack.map(s=>s.name));
+            if(typeof (srcDir as any).isSameEntry==='function'&&await (srcDir as any).isSameEntry(destHandle)){
+              const sameMsg='이미 같은 폴더에 있는 파일이에요.';
+              setNotice(sameMsg);
+              showLaunchToast(sameMsg,'warn');
+              return;
+            }
+          }
+        }
+
+        const conflict=await checkDeviceDirectoryEntryExists(destHandle,item.name);
+        if(conflict.exists&&conflict.isDirectory){
+          const dirMsg='대상 폴더에 같은 이름의 하위 폴더가 있어 이동할 수 없어요.';
+          setNotice(dirMsg);
+          showLaunchToast(dirMsg,'warn');
+          return;
+        }
+
+        const pending:PendingRealFolderMove={
+          item,
+          sourceLocation:activeLocation,
+          sourcePathSegments:pathStack.map(s=>s.name),
+          destKind:'fsa',
+          destDirHandle:destHandle,
+          destDirName:destHandle.name||'선택한 폴더',
+        };
+
+        if(conflict.exists){
+          setFormError('');
+          setDialog({kind:'confirm-move-overwrite',pending});
+          return;
+        }
+
+        await executeRealFolderMove(pending,false);
+      }catch(error:any){
+        if(error?.name==='AbortError')return;
+        setNotice(error?.message||'파일을 이동하지 못했어요.');
+        showLaunchToast(error?.message||'파일을 이동하지 못했어요.','warn');
+      }finally{
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 4. Environment cannot open real OS folder picker -> explain honestly instead of faking internal-only move
+    const unsupportedMsg=supportsDirectoryPicker()
+      ? '보안상 현재 iframe 환경에서는 컴퓨터의 실제 폴더 선택 창을 열 수 없어요. 데스크톱 앱이나 독립 브라우저 창에서 이용해 주세요.'
+      : '현재 브라우저에서는 컴퓨터의 실제 폴더 선택(File System Access API)을 지원하지 않아 실제 저장 위치로 이동할 수 없어요. 데스크톱 앱 또는 Chrome/Edge에서 이용해 주세요.';
+    setNotice(unsupportedMsg);
+    showLaunchToast(unsupportedMsg,'warn');
   };
 
   const editShortcut=(index:number)=>{
@@ -1473,7 +1858,7 @@ export function ConvenienceWindow({
       if(dialog.kind==='new-folder'&&activeLocation){
         const name=formName.trim();
         if(!name)throw new Error('새 폴더 이름을 입력해 주세요.');
-        if(activeLocation.kind==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+        if(activeLocation.kind==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri&&!activeLocation.desktopPath)){
           const saved=await createVaultSubfolder(registeredFiles,activeLocation.id,pathStack.map(s=>s.name),name);
           setRegisteredFiles(saved);
           setNotice(`「${name}」 폴더를 만들었어요.`);
@@ -1484,6 +1869,17 @@ export function ConvenienceWindow({
         if(activeLocation.kind==='device'&&activeLocation.treeUri){
           await createAndroidDeviceSubfolder(activeLocation.treeUri,pathStack.map(s=>s.name),name);
           setNotice(`핸드폰 내부 폴더에 「${name}」을(를) 만들었어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(activeLocation.kind==='device'&&activeLocation.desktopPath&&isElectronDesktopFilesRuntime()){
+          await window.cyberRabbitDesktop!.convenienceFiles!.createDirectory({
+            rootDir:activeLocation.desktopPath,
+            pathSegments:pathStack.map(s=>s.name),
+            folderName:name,
+          });
+          setNotice(`기기 폴더에 「${name}」을(를) 만들었어요.`);
           setDialog(null);
           await refreshCurrentLocation({silentNotice:true});
           return;
@@ -1517,7 +1913,7 @@ export function ConvenienceWindow({
         const newName=formName.trim();
         if(!newName)throw new Error('새 이름을 입력해 주세요.');
         const target=dialog.item;
-        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri&&!activeLocation.desktopPath)){
           const saved=await renameVaultEntry(registeredFiles,target.refId,newName);
           setRegisteredFiles(saved);
           setNotice(`이름을 「${newName}」(으)로 변경했어요.`);
@@ -1527,6 +1923,18 @@ export function ConvenienceWindow({
         }
         if(target.source==='device'&&activeLocation.treeUri){
           await renameAndroidDeviceEntry(activeLocation.treeUri,target.androidDocId||target.refId,newName);
+          setNotice(`이름을 「${newName}」(으)로 변경했어요.`);
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(target.source==='device'&&activeLocation.desktopPath&&isElectronDesktopFilesRuntime()){
+          await window.cyberRabbitDesktop!.convenienceFiles!.renameEntry({
+            rootDir:activeLocation.desktopPath,
+            pathSegments:pathStack.map(s=>s.name),
+            oldName:target.name,
+            newName,
+          });
           setNotice(`이름을 「${newName}」(으)로 변경했어요.`);
           setDialog(null);
           await refreshCurrentLocation({silentNotice:true});
@@ -1552,141 +1960,15 @@ export function ConvenienceWindow({
         return;
       }
 
-      if(dialog.kind==='move-item'&&activeLocation){
-        const dest=moveDestination||moveOptions[0]?.value||'';
-        if(!dest)throw new Error('이동할 대상 폴더를 선택해 주세요.');
-        const target=dialog.item;
-        const currentSegs=pathStack.map(s=>s.name);
-        const isNewSub=dest==='newsub::';
-        const createdSubName=isNewSub?newMoveFolderName.trim():'';
-        if(isNewSub&&!createdSubName){
-          throw new Error('새로 만들 하위 폴더 이름을 입력해 주세요.');
-        }
-
-        // 1. Vault, OS folder, and web-fallback device folders
-        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
-          let workingFiles=registeredFiles;
-          let destLocId=activeLocation.id;
-          let destPath='';
-          if(isNewSub){
-            workingFiles=await createVaultSubfolder(workingFiles,activeLocation.id,currentSegs,createdSubName);
-            destPath=[...currentSegs,createdSubName].join('/');
-          }else if(dest.startsWith('vaultloc::')){
-            const rest=dest.slice('vaultloc::'.length);
-            const sep=rest.indexOf('::');
-            destLocId=sep>=0?rest.slice(0,sep):rest;
-            destPath=sep>=0?rest.slice(sep+2):'';
-          }
-          const saved=await moveVaultEntry(workingFiles,target.refId,destLocId,destPath);
-          setRegisteredFiles(saved);
-          setNotice(`「${target.name}」을(를) 이동했어요.`);
-          showLaunchToast(`[이동 완료] "${target.name}"을(를) 이동했습니다.`,'info');
-          setDialog(null);
-          await refreshCurrentLocation({vaultFilesOverride:saved,silentNotice:true});
-          return;
-        }
-
-        // 2. Android SAF internal device folder
-        if(target.source==='device'&&activeLocation.treeUri){
-          if(isNewSub){
-            await createAndroidDeviceSubfolder(activeLocation.treeUri,currentSegs,createdSubName);
-            await moveAndroidDeviceFile(activeLocation.treeUri,currentSegs,target,createdSubName);
-          }else if(dest.startsWith('rel::')){
-            await moveAndroidDeviceFile(activeLocation.treeUri,currentSegs,target,dest.slice(5));
-          }else if(dest.startsWith('devloc::')){
-            const destLocId=dest.slice('devloc::'.length);
-            const destLoc=locations.find(l=>l.id===destLocId&&l.treeUri);
-            if(!destLoc?.treeUri)throw new Error('이동할 대상 기기 폴더를 찾지 못했어요.');
-            const blob=await readAndroidDeviceFileAsBlob(activeLocation.treeUri,target.androidDocId||target.refId,target.mimeType);
-            const file=new File([blob],target.name,{type:target.mimeType||'application/octet-stream'});
-            await writeFilesToAndroidDeviceDirectory(destLoc.treeUri,[],[file]);
-            await deleteAndroidDeviceEntry(activeLocation.treeUri,target.androidDocId||target.refId);
-          }else if(dest.startsWith('vaultloc::')){
-            const rest=dest.slice('vaultloc::'.length);
-            const sep=rest.indexOf('::');
-            const destLocId=sep>=0?rest.slice(0,sep):rest;
-            const destPath=sep>=0?rest.slice(sep+2):'';
-            const blob=await readAndroidDeviceFileAsBlob(activeLocation.treeUri,target.androidDocId||target.refId,target.mimeType);
-            const file=new File([blob],target.name,{type:target.mimeType||'application/octet-stream'});
-            const saved=await addFilesToVault({
-              existingFiles:registeredFiles,
-              locationId:destLocId,
-              pathSegments:destPath?destPath.split('/').filter(Boolean):[],
-              files:[file],
-            });
-            setRegisteredFiles(saved);
-            await deleteAndroidDeviceEntry(activeLocation.treeUri,target.androidDocId||target.refId);
-          }
-          setNotice(`「${target.name}」을(를) 이동했어요.`);
-          showLaunchToast(`[이동 완료] "${target.name}"을(를) 이동했습니다.`,'info');
-          setDialog(null);
-          await refreshCurrentLocation({silentNotice:true});
-          return;
-        }
-
-        // 3. Desktop File System Access API device folder
-        if(target.source==='device'){
-          const handle=await getDeviceHandle(activeLocation);
-          if(!handle)throw new Error('기기 폴더 접근 권한이 필요해요.');
-          const perm=await checkHandlePermission(handle,'readwrite',true);
-          if(perm!=='granted')throw new Error('기기 폴더 쓰기 권한이 필요해요.');
-          if(isNewSub){
-            await createDeviceSubfolder(handle,currentSegs,createdSubName);
-            await moveDeviceFileToSubfolder(handle,currentSegs,target.name,createdSubName);
-          }else if(dest.startsWith('rel::')){
-            await moveDeviceFileToSubfolder(handle,currentSegs,target.name,dest.slice(5));
-          }else if(dest.startsWith('devloc::')){
-            const destLocId=dest.slice('devloc::'.length);
-            const destLoc=locations.find(l=>l.id===destLocId&&l.handleKey);
-            const destHandle=destLoc?await getDeviceHandle(destLoc):null;
-            if(!destHandle)throw new Error('이동할 대상 기기 폴더 접근 권한이 필요해요.');
-            const destPerm=await checkHandlePermission(destHandle,'readwrite',true);
-            if(destPerm!=='granted')throw new Error('대상 기기 폴더 쓰기 권한이 필요해요.');
-            const file=await readDeviceFileAsFile(handle,currentSegs,target.name);
-            await writeFilesToDeviceDirectory(destHandle,[],[file]);
-            await deleteDeviceEntry(handle,currentSegs,target.name,false);
-          }else if(dest.startsWith('vaultloc::')){
-            const rest=dest.slice('vaultloc::'.length);
-            const sep=rest.indexOf('::');
-            const destLocId=sep>=0?rest.slice(0,sep):rest;
-            const destPath=sep>=0?rest.slice(sep+2):'';
-            const file=await readDeviceFileAsFile(handle,currentSegs,target.name);
-            const saved=await addFilesToVault({
-              existingFiles:registeredFiles,
-              locationId:destLocId,
-              pathSegments:destPath?destPath.split('/').filter(Boolean):[],
-              files:[file],
-            });
-            setRegisteredFiles(saved);
-            await deleteDeviceEntry(handle,currentSegs,target.name,false);
-          }
-          setNotice(`「${target.name}」을(를) 이동했어요.`);
-          showLaunchToast(`[이동 완료] "${target.name}"을(를) 이동했습니다.`,'info');
-          setDialog(null);
-          await refreshCurrentLocation({silentNotice:true});
-          return;
-        }
-
-        // 4. Google Drive
-        const token=await getAccessToken();
-        if(!token)throw new Error('Google Drive 인증이 필요해요.');
-        const currentParentId=pathStack.length>0?pathStack[pathStack.length-1].id:(activeLocation.driveFolderId||'root');
-        let targetDriveFolderId=dest.startsWith('drive::')?dest.slice(7):dest;
-        if(isNewSub){
-          const created=await createDriveFolder(token,currentParentId,createdSubName);
-          targetDriveFolderId=created.id;
-        }
-        await moveDriveItem(token,target.refId,currentParentId,targetDriveFolderId);
-        setNotice(`「${target.name}」을(를) 이동했어요.`);
-        showLaunchToast(`[이동 완료] "${target.name}"을(를) 이동했습니다.`,'info');
+      if(dialog.kind==='confirm-move-overwrite'){
+        await executeRealFolderMove(dialog.pending,true);
         setDialog(null);
-        await refreshCurrentLocation({silentNotice:true});
         return;
       }
 
       if(dialog.kind==='delete-item'&&activeLocation){
         const target=dialog.item;
-        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri)){
+        if(target.source==='vault'||(activeLocation.kind==='device'&&!activeLocation.handleKey&&!activeLocation.treeUri&&!activeLocation.desktopPath)){
           const saved=await deleteVaultEntry(registeredFiles,target.refId);
           setRegisteredFiles(saved);
           setNotice(`「${target.name}」을(를) 삭제했어요.`);
@@ -1698,6 +1980,19 @@ export function ConvenienceWindow({
         if(target.source==='device'&&activeLocation.treeUri){
           await deleteAndroidDeviceEntry(activeLocation.treeUri,target.androidDocId||target.refId);
           setNotice(`핸드폰 내부 폴더에서 「${target.name}」을(를) 삭제했어요.`);
+          showLaunchToast(`[삭제 완료] "${target.name}"을(를) 삭제했습니다.`,'info');
+          setDialog(null);
+          await refreshCurrentLocation({silentNotice:true});
+          return;
+        }
+        if(target.source==='device'&&activeLocation.desktopPath&&isElectronDesktopFilesRuntime()){
+          await window.cyberRabbitDesktop!.convenienceFiles!.deleteEntry({
+            rootDir:activeLocation.desktopPath,
+            pathSegments:pathStack.map(s=>s.name),
+            entryName:target.name,
+            isFolder:target.kind==='folder',
+          });
+          setNotice(`기기 폴더에서 「${target.name}」을(를) 삭제했어요.`);
           showLaunchToast(`[삭제 완료] "${target.name}"을(를) 삭제했습니다.`,'info');
           setDialog(null);
           await refreshCurrentLocation({silentNotice:true});
@@ -1753,17 +2048,12 @@ export function ConvenienceWindow({
   };
 
   const topPos = state.position.y || 12;
-  const activeLocationLabel=activeLocation
-    ? (activeLocation.isOsFolder?`OS · ${activeLocation.name}`:getLocationDropdownLabel(activeLocation))
-    : '지정 파일 · 등록 파일 보관함';
+  const activeLocationLabel=activeLocation ? activeLocation.name : '등록 파일 보관함';
   const currentSubpathLabel=pathStack.length>0?` / ${pathStack.map(s=>s.name).join(' / ')}`:'';
-  const deviceLocations=effectiveLocations.filter(l=>l.kind==='device');
-  const driveLocations=effectiveLocations.filter(l=>l.kind==='drive');
-  const vaultLocations=effectiveLocations.filter(l=>l.kind==='vault'&&!l.isOsFolder);
 
   const handleDropZoneClick=()=>{
     if(!dropTarget){
-      const msg='파일 드롭의 저장 위치를 먼저 지정해 주세요. 아래 「위치 지정」 버튼 또는 드롭다운에서 선택할 수 있어요.';
+      const msg='파일 드롭의 저장 위치를 먼저 지정해 주세요. 아래 「위치 지정」 버튼으로 폴더를 선택할 수 있어요.';
       setNotice(msg);
       showLaunchToast(msg,'warn');
       return;
@@ -1965,7 +2255,7 @@ export function ConvenienceWindow({
                 type="button"
                 className="conv-drop-pick-btn"
                 disabled={busy}
-                title="파일 드롭 전용 기기 폴더 직접 지정"
+                title="파일 드롭 저장 위치 지정"
                 onClick={()=>{void handlePickDropDeviceFolder();}}
               >
                 <FolderOpen />
@@ -1985,48 +2275,12 @@ export function ConvenienceWindow({
               )}
             </div>
           </div>
-          <select
-            className="conv-drop-target-select"
-            aria-label="파일 드롭 독립 저장 위치 선택"
-            value={dropTargetSelectValue}
-            onChange={e=>{void handleSelectDropTargetOption(e.target.value);}}
+          <div
+            className="conv-drop-target-name"
+            title={dropTarget ? dropTarget.name : '위치 미지정'}
           >
-            <option value="">저장 위치 선택 (미지정)</option>
-            {dropTarget?.kind==='device'&&(
-              <optgroup label="지정된 기기 폴더">
-                <option value="device::current">{`기기 · ${dropTarget.name}`}</option>
-              </optgroup>
-            )}
-            {osFolderLocations.length>0&&(
-              <optgroup label="OS 폴더">
-                {osFolderLocations.map(loc=>(
-                  <option key={`drop-os-${loc.id}`} value={`os::${loc.id}`}>{`OS · ${loc.name}`}</option>
-                ))}
-              </optgroup>
-            )}
-            {(driveAuth.hasValidToken||driveLocations.length>0)&&(
-              <optgroup label="Google Drive">
-                {driveLocations.length>0
-                  ? driveLocations.map(loc=>(
-                      <option
-                        key={`drop-drive-${loc.id}`}
-                        value={`drive::${loc.driveFolderId||'root'}::${loc.name}`}
-                      >
-                        {`Drive · ${loc.name}`}
-                      </option>
-                    ))
-                  : <option value="drive::root::내 드라이브">Drive · 내 드라이브</option>}
-              </optgroup>
-            )}
-            <optgroup label="보관함">
-              <option value={`vault::${DEFAULT_VAULT_LOCATION_ID}`}>보관함 · 등록 파일 보관함</option>
-            </optgroup>
-          </select>
-          <span className="conv-drop-target-note" title={getDropTargetDisplayLabel(dropTarget)}>
-            {dropTarget
-              ? `저장 대상: ${getDropTargetDisplayLabel(dropTarget)}`
-              : '파일 보기와 별개로 드롭 전용 위치를 지정해 사용하세요.'}
-          </span>
+            {dropTarget ? dropTarget.name : '위치 미지정'}
+          </div>
         </div>
       </section>
 
@@ -2077,52 +2331,18 @@ export function ConvenienceWindow({
 
         <p className="conv-file-hint">
           {driveAuth.hasValidToken&&driveAuth.account?.email
-            ? `Drive 연결됨 (${driveAuth.account.email}) · 드롭다운에서 OS 폴더, 기기 내부 폴더, 등록 파일을 확인하세요.`
-            : '기기 내부 폴더 연결 및 OS 폴더·등록 파일 목록을 드롭다운에서 바로 선택할 수 있어요.'}
+            ? `Drive 연결됨 (${driveAuth.account.email}) · 연결된 폴더와 등록된 파일을 확인하고 관리하세요.`
+            : '기기 폴더 연결 또는 파일 등록으로 저장된 파일을 확인하고 관리할 수 있어요.'}
         </p>
 
         <div className="conv-dropdown-row">
-          <select
-            className="conv-location-select"
-            aria-label="폴더 및 저장 위치 선택"
-            value={activeLocation?.id||DEFAULT_VAULT_LOCATION_ID}
-            onChange={e=>handleSelectLocation(e.target.value)}
+          <div
+            className="conv-location-name-bar"
+            aria-label="현재 파일 보관 위치"
+            title={activeLocation?activeLocation.name:'등록 파일 보관함'}
           >
-            {osFolderLocations.length>0&&(
-              <optgroup label="OS 폴더 (사이버토끼OS)">
-                {osFolderLocations.map(loc=>{
-                  const count=registeredFiles.filter(f=>f.locationId===loc.id&&f.kind==='file').length;
-                  return (
-                    <option key={loc.id} value={loc.id}>
-                      {`OS · ${loc.name}${count>0?` (${count})`:''}`}
-                    </option>
-                  );
-                })}
-              </optgroup>
-            )}
-            {deviceLocations.length>0&&(
-              <optgroup label="기기 내부 폴더">
-                {deviceLocations.map(loc=>(
-                  <option key={loc.id} value={loc.id}>{getLocationDropdownLabel(loc)}</option>
-                ))}
-              </optgroup>
-            )}
-            {driveLocations.length>0&&(
-              <optgroup label="Google Drive 폴더">
-                {driveLocations.map(loc=>(
-                  <option key={loc.id} value={loc.id}>{getLocationDropdownLabel(loc)}</option>
-                ))}
-              </optgroup>
-            )}
-            <optgroup label="등록 파일 보관함">
-              {vaultLocations.map(loc=>(
-                <option key={loc.id} value={loc.id}>
-                  {getLocationDropdownLabel(loc)}
-                  {loc.id===DEFAULT_VAULT_LOCATION_ID&&allVaultDesignatedCount>0?` (${allVaultDesignatedCount})`:''}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+            <span>{activeLocation?activeLocation.name:'등록 파일 보관함'}</span>
+          </div>
           {activeLocation?.isOsFolder&&onOpenFolder&&(
             <button
               type="button"
@@ -2175,42 +2395,6 @@ export function ConvenienceWindow({
               <span>권한 허용</span>
             </button>
           )}
-          <select
-            className="conv-registered-select"
-            aria-label="등록 파일 목록 확인"
-            value={
-              highlightedItemId&&currentFolderDropdownFiles.some(item=>item.id===highlightedItemId)
-                ? `cur::${highlightedItemId}`
-                : highlightedItemId&&allRegisteredDropdownFiles.some(entry=>entry.record.id===highlightedItemId)
-                  ? `reg::${highlightedItemId}`
-                  : ''
-            }
-            onChange={e=>{
-              handleQuickDropdownPick(e.target.value);
-            }}
-          >
-            <option value="">
-              등록 파일 목록 ({dropdownSummaryCount})
-            </option>
-            {currentFolderDropdownFiles.length>0&&(
-              <optgroup label={`현재 폴더 파일 (${currentFolderDropdownFiles.length})`}>
-                {currentFolderDropdownFiles.map(file=>(
-                  <option key={`cur-${file.id}`} value={`cur::${file.id}`}>
-                    {file.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {allRegisteredDropdownFiles.length>0&&(
-              <optgroup label={`전체 등록 파일 (${allRegisteredDropdownFiles.length})`}>
-                {allRegisteredDropdownFiles.map(({record,folderLabel,displayName})=>(
-                  <option key={`reg-${record.id}`} value={`reg::${record.id}`}>
-                    {`[${folderLabel}] ${displayName}`}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
         </div>
 
         {pathStack.length>0&&(
@@ -2227,7 +2411,15 @@ export function ConvenienceWindow({
           </div>
           <div className="conv-file-table-body">
             {browserItems.length>0?(
-              browserItems.map(item=>(
+              browserItems.map(item=>{
+                const isLocalComputerFile=
+                  item.kind==='file'&&
+                  ((item.source==='device'&&
+                    !item.androidTreeUri&&
+                    Boolean(item.deviceHandle||item.desktopPath||activeLocation?.desktopPath))||
+                    (item.source==='vault'&&
+                      (item.vaultRecord?.storageKind==='handle'||Boolean(item.vaultRecord?.desktopPath))));
+                return (
                 <div
                   key={item.id}
                   className={`conv-file-row${highlightedItemId===item.id?' is-highlighted':''}`}
@@ -2251,15 +2443,17 @@ export function ConvenienceWindow({
                     {formatFileTypeAndDate(item)}
                   </span>
                   <div className="conv-file-row-actions">
-                    <button
-                      type="button"
-                      className="conv-row-btn"
-                      title={item.kind==='folder'?'폴더 열기':item.source==='drive'?'Drive에서 열기':'파일 다운로드'}
-                      aria-label={`${item.name} 열기`}
-                      onClick={()=>{void handleOpenItem(item);}}
-                    >
-                      {item.kind==='folder'?<FolderOpen/>:item.source==='drive'?<ExternalLink/>:<Download/>}
-                    </button>
+                    {!isLocalComputerFile&&(
+                      <button
+                        type="button"
+                        className="conv-row-btn"
+                        title={item.kind==='folder'?'폴더 열기':item.source==='drive'?'Drive에서 열기':'파일 다운로드'}
+                        aria-label={`${item.name} 열기`}
+                        onClick={()=>{void handleOpenItem(item);}}
+                      >
+                        {item.kind==='folder'?<FolderOpen/>:item.source==='drive'?<ExternalLink/>:<Download/>}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="conv-row-btn"
@@ -2273,9 +2467,9 @@ export function ConvenienceWindow({
                       <button
                         type="button"
                         className="conv-row-btn"
-                        title="이동"
+                        title="실제 폴더로 이동"
                         aria-label={`${item.name} 이동`}
-                        onClick={()=>openMoveDialog(item)}
+                        onClick={()=>{void handleRequestRealFolderMove(item);}}
                       >
                         <FolderInput />
                       </button>
@@ -2291,7 +2485,8 @@ export function ConvenienceWindow({
                     </button>
                   </div>
                 </div>
-              ))
+                );
+              })
             ):(
               <div className="conv-file-empty">
                 <Folder />
@@ -2304,8 +2499,8 @@ export function ConvenienceWindow({
                 </strong>
                 <small>
                   {deviceNeedsPermission
-                    ? '「권한 허용」 또는 「기기 폴더 연결」을 눌러 다시 선택해 주세요.'
-                    : 'Drive 파일은 Google Drive에서 열고, 기기 파일은 다운로드로 열어요.'}
+                    ? '「권한 허용」 또는 「기기 폴더」를 눌러 다시 선택해 주세요.'
+                    : 'Drive 파일은 Google Drive에서 열 수 있고, 로컬 컴퓨터 파일은 바로 이동·관리할 수 있어요.'}
                 </small>
               </div>
             )}
@@ -2527,39 +2722,13 @@ export function ConvenienceWindow({
               </>
             )}
 
-            {dialog.kind==='move-item'&&(
+            {dialog.kind==='confirm-move-overwrite'&&(
               <>
-                <h2 id="conv-dialog-title"><FolderInput size={18}/> 파일 이동</h2>
-                <p>「{dialog.item.name}」을(를) 이동할 대상 폴더를 선택해 주세요.</p>
-                {moveOptions.length>0?(
-                  <>
-                    <label>
-                      이동할 폴더
-                      <select
-                        value={moveDestination||moveOptions[0].value}
-                        onChange={e=>setMoveDestination(e.target.value)}
-                      >
-                        {moveOptions.map(opt=>(
-                          <option key={opt.value} value={opt.value}>{opt.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    {(moveDestination||moveOptions[0].value)==='newsub::'&&(
-                      <label>
-                        새로 만들 하위 폴더 이름
-                        <input
-                          value={newMoveFolderName}
-                          required
-                          maxLength={120}
-                          placeholder="예: 정리됨"
-                          onChange={e=>setNewMoveFolderName(e.target.value)}
-                        />
-                      </label>
-                    )}
-                  </>
-                ):(
-                  <p className="conv-form-error">이동할 수 있는 다른 폴더가 없어요. 「새 폴더」로 먼저 폴더를 만들어 주세요.</p>
-                )}
+                <h2 id="conv-dialog-title"><FolderInput size={18}/> 같은 이름의 파일이 이미 존재해요</h2>
+                <p>
+                  대상 폴더 「{dialog.pending.destDirName}」에 이미 <b>{dialog.pending.item.name}</b> 파일이 있어요.
+                  기존 파일을 덮어쓰고 이동할까요? 취소를 누르면 원본 파일과 기존 등록 정보가 그대로 유지됩니다.
+                </p>
               </>
             )}
 
@@ -2576,7 +2745,7 @@ export function ConvenienceWindow({
               <>
                 <h2 id="conv-dialog-title"><Trash2 size={18}/> 폴더 등록 해제</h2>
                 <p>
-                  「{dialog.location.name}」을(를) 드롭다운 목록에서 제거할까요? 실제 기기나 Google Drive의 원본 파일은 삭제되지 않아요.
+                  「{dialog.location.name}」 연결을 목록에서 해제할까요? 실제 기기나 Google Drive의 원본 파일은 삭제되지 않아요.
                 </p>
               </>
             )}
@@ -2586,8 +2755,8 @@ export function ConvenienceWindow({
               <button type="button" disabled={busy} onClick={()=>setDialog(null)}>취소</button>
               <button
                 type="submit"
-                disabled={busy||(dialog.kind==='move-item'&&moveOptions.length===0)}
-                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'?'is-danger':undefined}
+                disabled={busy}
+                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'||dialog.kind==='confirm-move-overwrite'?'is-danger':undefined}
               >
                 {busy
                   ? '처리 중…'
@@ -2595,8 +2764,8 @@ export function ConvenienceWindow({
                     ? (dialog.item.source==='drive'?'휴지통 이동':'삭제')
                     : dialog.kind==='remove-location'
                       ? '등록 해제'
-                      : dialog.kind==='move-item'
-                        ? '이동'
+                      : dialog.kind==='confirm-move-overwrite'
+                        ? '덮어쓰고 이동'
                         : '저장'}
               </button>
             </div>

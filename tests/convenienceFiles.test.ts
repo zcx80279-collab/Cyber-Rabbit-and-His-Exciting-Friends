@@ -8,6 +8,7 @@ import {
   CONVENIENCE_FOLDERS_KEY,
   DEFAULT_VAULT_LOCATION_ID,
   type CapacitorDeviceFolderPlugin,
+  applyMovedFileRegistrationUpdate,
   createAndroidDeviceSubfolder,
   createVaultSubfolder,
   deleteAndroidDeviceEntry,
@@ -482,3 +483,69 @@ test('readAndroidDeviceFileAsBlob streams multi-chunk data and closes read sessi
   assert.equal(await blob.text(), 'hello cyber world');
   assert.equal(closedReadId, 'read-42');
 });
+
+test('desktopPath is preserved by sanitizers and applyMovedFileRegistrationUpdate refreshes registered file path after move', () => {
+  const locs = sanitizeConvenienceLocations([
+    {
+      id: 'dev-d-drive',
+      kind: 'device',
+      name: 'WorkFiles',
+      desktopPath: 'D:\\WorkFiles',
+      createdAt: '2026-11-24T00:00:00.000Z',
+    },
+  ]);
+  const matchedLoc = locs.find((l) => l.id === 'dev-d-drive');
+  assert.equal(matchedLoc?.desktopPath, 'D:\\WorkFiles');
+
+  const dropTarget = sanitizeConvenienceDropTarget({
+    kind: 'device',
+    id: 'drop-1',
+    name: 'DropOut',
+    desktopPath: 'D:\\DropOut',
+  });
+  assert.equal(dropTarget?.desktopPath, 'D:\\DropOut');
+
+  const existingFiles = sanitizeConvenienceFiles([
+    {
+      id: 'reg-file-1',
+      locationId: DEFAULT_VAULT_LOCATION_ID,
+      folderPath: '초안',
+      name: 'script.txt',
+      kind: 'file',
+      mimeType: 'text/plain',
+      size: 128,
+      modifiedAt: '2026-11-24T00:00:00.000Z',
+      storageKind: 'handle',
+      storageRef: 'old-ref',
+    },
+  ]);
+
+  const result = applyMovedFileRegistrationUpdate({
+    existingFiles,
+    movedItem: {
+      id: 'reg-file-1',
+      name: 'script.txt',
+      kind: 'file',
+      mimeType: 'text/plain',
+      size: 128,
+      modifiedAt: '2026-11-24T00:00:00.000Z',
+      source: 'vault',
+      refId: 'reg-file-1',
+      vaultRecord: existingFiles[0],
+    },
+    sourceLocationId: DEFAULT_VAULT_LOCATION_ID,
+    destLocationId: 'dev-d-drive',
+    destFolderPath: '',
+    destDesktopPath: 'D:\\WorkFiles\\script.txt',
+    destStorageKind: 'handle',
+    destStorageRef: '',
+    size: 128,
+  });
+
+  assert.equal(result.updated, true);
+  assert.equal(result.nextFiles[0].locationId, 'dev-d-drive');
+  assert.equal(result.nextFiles[0].folderPath, '');
+  assert.equal(result.nextFiles[0].desktopPath, 'D:\\WorkFiles\\script.txt');
+  assert.equal(result.nextFiles[0].storageRef, undefined);
+});
+

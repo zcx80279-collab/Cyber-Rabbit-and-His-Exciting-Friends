@@ -95,4 +95,55 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('magicrabbit-google-auth-state-changed', handler);
     },
   }),
+  convenienceFiles: Object.freeze({
+    pickDirectory: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-pick-directory', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    listDirectory: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-list-directory', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    createDirectory: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-create-directory', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    renameEntry: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-rename-entry', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    deleteEntry: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-delete-entry', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    writeFiles: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-write-files', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    readFile: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-read-file', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    checkConflict: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-check-conflict', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    moveFile: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-move-file', payload);
+      if (!result.ok) {
+        const err = new Error(result.error);
+        if (result.code) err.code = result.code;
+        throw err;
+      }
+      return result.value;
+    },
+  }),
 }));

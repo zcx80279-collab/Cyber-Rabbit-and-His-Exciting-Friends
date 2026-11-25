@@ -129,7 +129,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
   },
   'folder-1': createDefaultFolderWindowState('folder-1', '세계관 설정집'),
   'folder-2': createDefaultFolderWindowState('folder-2', '메인 스토리'),
-  'folder-3': createDefaultFolderWindowState('folder-3', '인물 사전'),
+  'folder-3': createDefaultFolderWindowState('folder-3', '서브 모니터'),
   'folder-4': {
     ...createDefaultFolderWindowState('folder-4', '아카이브'),
     size: { width: 1200, height: 780 },
@@ -164,9 +164,14 @@ function sanitizeWindowsRecord(
       const safeX = id === 'main_os' ? 0 : fitted.x;
       const safeY = id === 'main_os' ? 0 : fitted.y;
 
+      const rawTitle = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : def.title;
+      const normalizedTitle =
+        id === 'folder-3' && /^(인물\s*사전|서브\s*보드)$/.test(rawTitle)
+          ? '서브 모니터'
+          : rawTitle;
       next[id] = {
         id,
-        title: typeof item.title === 'string' && item.title.trim() ? item.title : def.title,
+        title: normalizedTitle,
         isOpen: id === 'main_os' && forceMainOsOpen ? true : typeof item.isOpen === 'boolean' ? item.isOpen : def.isOpen,
         isMinimized: id === 'main_os' && forceMainOsOpen ? false : typeof item.isMinimized === 'boolean' ? item.isMinimized : def.isMinimized,
         isMaximized: typeof item.isMaximized === 'boolean' ? item.isMaximized : def.isMaximized,

@@ -39,6 +39,7 @@ export interface ConvenienceLocation {
   driveFolderId?: string;
   handleKey?: string;
   treeUri?: string;
+  desktopPath?: string;
   createdAt: string;
 }
 
@@ -50,6 +51,7 @@ export interface ConvenienceDropTarget {
   name: string;
   handleKey?: string;
   treeUri?: string;
+  desktopPath?: string;
   driveFolderId?: string;
   updatedAt: string;
 }
@@ -65,6 +67,7 @@ export interface ConvenienceRegisteredFile {
   modifiedAt: string;
   storageKind: 'handle' | 'idb' | 'drive';
   storageRef?: string;
+  desktopPath?: string;
   webViewLink?: string;
 }
 
@@ -78,6 +81,7 @@ export interface ConvenienceBrowserItem {
   source: ConvenienceLocationKind;
   refId: string;
   webViewLink?: string;
+  desktopPath?: string;
   deviceHandle?: FileSystemHandle;
   androidTreeUri?: string;
   androidDocId?: string;
@@ -179,6 +183,11 @@ export function sanitizeConvenienceLocations(raw: unknown): ConvenienceLocation[
           ? rec.treeUri.trim()
           : undefined;
 
+      const desktopPath =
+        kind === 'device' && typeof rec.desktopPath === 'string' && rec.desktopPath.trim()
+          ? rec.desktopPath.trim()
+          : undefined;
+
       seen.add(id);
       list.push({
         id,
@@ -187,6 +196,7 @@ export function sanitizeConvenienceLocations(raw: unknown): ConvenienceLocation[
         ...(driveFolderId ? { driveFolderId } : {}),
         ...(handleKey ? { handleKey } : {}),
         ...(treeUri ? { treeUri } : {}),
+        ...(desktopPath ? { desktopPath } : {}),
         createdAt:
           typeof rec.createdAt === 'string' && rec.createdAt
             ? rec.createdAt
@@ -247,6 +257,10 @@ export function sanitizeConvenienceFiles(raw: unknown): ConvenienceRegisteredFil
           : new Date().toISOString(),
       storageKind,
       storageRef: typeof rec.storageRef === 'string' && rec.storageRef ? rec.storageRef : undefined,
+      desktopPath:
+        typeof rec.desktopPath === 'string' && rec.desktopPath.trim()
+          ? rec.desktopPath.trim()
+          : undefined,
       webViewLink: typeof rec.webViewLink === 'string' && rec.webViewLink ? rec.webViewLink : undefined,
     });
   }
@@ -373,6 +387,10 @@ export function sanitizeConvenienceDropTarget(raw: unknown): ConvenienceDropTarg
     kind === 'device' && typeof rec.treeUri === 'string' && rec.treeUri.trim()
       ? rec.treeUri.trim()
       : undefined;
+  const desktopPath =
+    kind === 'device' && typeof rec.desktopPath === 'string' && rec.desktopPath.trim()
+      ? rec.desktopPath.trim()
+      : undefined;
   const driveFolderId =
     kind === 'drive' && typeof rec.driveFolderId === 'string' && rec.driveFolderId.trim()
       ? rec.driveFolderId.trim()
@@ -386,6 +404,7 @@ export function sanitizeConvenienceDropTarget(raw: unknown): ConvenienceDropTarg
     name,
     ...(handleKey ? { handleKey } : {}),
     ...(treeUri ? { treeUri } : {}),
+    ...(desktopPath ? { desktopPath } : {}),
     ...(driveFolderId ? { driveFolderId } : {}),
     updatedAt:
       typeof rec.updatedAt === 'string' && rec.updatedAt
@@ -685,6 +704,13 @@ function isCrossOriginSubframe(): boolean {
   } catch {
     return true;
   }
+}
+
+export function isElectronDesktopFilesRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.cyberRabbitDesktop?.convenienceFiles)
+  );
 }
 
 export function canUseNativeDirectoryPicker(): boolean {
@@ -1228,6 +1254,163 @@ export async function moveDeviceFileToSubfolder(
   await writable.write(file);
   await writable.close();
   await currentDir.removeEntry(fileName);
+}
+
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return uint8ArrayToBase64(bytes);
+}
+
+export function base64ToFile(base64: string, name: string, mimeType = 'application/octet-stream'): File {
+  const bytes = base64ToUint8Array(base64);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new File([copy.buffer], name, { type: mimeType });
+}
+
+export async function checkDeviceDirectoryEntryExists(
+  dirHandle: FileSystemDirectoryHandle,
+  entryName: string
+): Promise<{ exists: boolean; isDirectory: boolean }> {
+  try {
+    await dirHandle.getFileHandle(entryName, { create: false });
+    return { exists: true, isDirectory: false };
+  } catch (err: any) {
+    if (err?.name === 'TypeMismatchError') {
+      return { exists: true, isDirectory: true };
+    }
+  }
+  try {
+    await dirHandle.getDirectoryHandle(entryName, { create: false });
+    return { exists: true, isDirectory: true };
+  } catch {
+    return { exists: false, isDirectory: false };
+  }
+}
+
+export async function checkAndroidDeviceEntryExists(
+  treeUri: string,
+  pathSegments: string[],
+  entryName: string,
+  plugin: CapacitorDeviceFolderPlugin = AndroidDeviceFolder
+): Promise<{ exists: boolean; isDirectory: boolean }> {
+  const entries = await listAndroidDeviceDirectoryItems(treeUri, pathSegments, plugin);
+  const normalizedTarget = entryName.trim().toLowerCase();
+  const matched = entries.find((item) => item.name.trim().toLowerCase() === normalizedTarget);
+  if (!matched) {
+    return { exists: false, isDirectory: false };
+  }
+  return { exists: true, isDirectory: matched.kind === 'folder' };
+}
+
+export async function listDesktopDeviceDirectoryItems(
+  rootDir: string,
+  pathSegments: string[]
+): Promise<ConvenienceBrowserItem[]> {
+  const bridge = typeof window !== 'undefined' ? window.cyberRabbitDesktop?.convenienceFiles : undefined;
+  if (!bridge) {
+    throw new Error('Windows PC 앱 파일 시스템을 사용할 수 없어요.');
+  }
+  const res = await bridge.listDirectory({ rootDir, pathSegments });
+  const items: ConvenienceBrowserItem[] = (res.entries || []).map((entry) => ({
+    id: `desktop-${entry.fullPath}`,
+    name: entry.name,
+    kind: entry.kind === 'folder' ? 'folder' : 'file',
+    mimeType: entry.kind === 'folder' ? DRIVE_FOLDER_MIME : 'application/octet-stream',
+    size: Number(entry.size) || 0,
+    modifiedAt: entry.modifiedAt || '',
+    source: 'device',
+    refId: entry.name,
+    desktopPath: entry.fullPath,
+  }));
+  return sortBrowserItems(items);
+}
+
+export async function downloadDriveFileAsFile(
+  accessToken: string,
+  fileId: string,
+  fileName: string,
+  mimeType = 'application/octet-stream'
+): Promise<File> {
+  if (mimeType.startsWith('application/vnd.google-apps.')) {
+    throw new Error('Google 문서·스프레드시트 등 온라인 전용 파일은 일반 폴더로 직접 이동할 수 없어요.');
+  }
+  const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
+  const res = await driveApiFetch(url, accessToken, { method: 'GET' });
+  const blob = await res.blob();
+  return new File([blob], fileName, {
+    type: blob.type || mimeType || 'application/octet-stream',
+  });
+}
+
+export function applyMovedFileRegistrationUpdate(options: {
+  existingFiles: ConvenienceRegisteredFile[];
+  movedItem: ConvenienceBrowserItem;
+  sourceLocationId?: string;
+  destLocationId: string;
+  destFolderPath?: string;
+  destFileName?: string;
+  destDesktopPath?: string;
+  destStorageKind?: 'handle' | 'idb' | 'drive';
+  destStorageRef?: string;
+  size?: number;
+  modifiedAt?: string;
+}): { nextFiles: ConvenienceRegisteredFile[]; updated: boolean } {
+  const cleanDestPath = sanitizeFolderPath(options.destFolderPath || '');
+  const nextName = (options.destFileName || options.movedItem.name).trim() || options.movedItem.name;
+  const nowIso = options.modifiedAt || new Date().toISOString();
+  let updated = false;
+
+  const matchesMovedItem = (entry: ConvenienceRegisteredFile): boolean => {
+    if (options.movedItem.vaultRecord && entry.id === options.movedItem.vaultRecord.id) {
+      return true;
+    }
+    if (entry.id === options.movedItem.refId) {
+      return true;
+    }
+    if (
+      options.movedItem.desktopPath &&
+      entry.desktopPath &&
+      entry.desktopPath === options.movedItem.desktopPath
+    ) {
+      return true;
+    }
+    if (
+      options.sourceLocationId &&
+      entry.locationId === options.sourceLocationId &&
+      entry.kind === 'file' &&
+      entry.name === options.movedItem.name
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const nextFiles = options.existingFiles.map((entry) => {
+    if (!matchesMovedItem(entry)) return entry;
+    updated = true;
+    const nextStorageRef =
+      options.destStorageRef !== undefined
+        ? options.destStorageRef.trim() || undefined
+        : entry.storageRef;
+    const nextDesktopPath =
+      options.destDesktopPath !== undefined
+        ? options.destDesktopPath.trim() || undefined
+        : entry.desktopPath;
+    return {
+      ...entry,
+      locationId: options.destLocationId,
+      folderPath: cleanDestPath,
+      name: nextName,
+      size: typeof options.size === 'number' && Number.isFinite(options.size) ? options.size : entry.size,
+      modifiedAt: nowIso,
+      storageKind: options.destStorageKind ?? entry.storageKind,
+      storageRef: nextStorageRef,
+      desktopPath: nextDesktopPath,
+    };
+  });
+
+  return { nextFiles, updated };
 }
 
 // --- Vault / Designated Files (Offline Cross-Platform) ---

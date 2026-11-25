@@ -2,6 +2,7 @@ import { loadAppState, saveAppState } from './idbStorage';
 import {
   clearCrossPlatformMemoryCache,
   hasIndexedDb,
+  hasLocalStorage,
   readIdbAppData,
   safeReadLocalJson,
   safeWriteLocalJson,
@@ -461,6 +462,53 @@ export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Prom
     }
   }
 
+  emitDiaryEvent('omnis-diary-updated', merged);
+  return merged;
+}
+
+export async function refreshDiaryFromStorage(): Promise<DiaryEntry[]> {
+  let localRaw: unknown = null;
+  if (hasLocalStorage()) {
+    try {
+      const rawText = localStorage.getItem(DIARY_STORAGE_KEY);
+      if (rawText !== null) {
+        localRaw = JSON.parse(rawText);
+      }
+    } catch {
+      localRaw = null;
+    }
+  } else {
+    localRaw = safeReadLocalJson<unknown>(DIARY_STORAGE_KEY);
+  }
+  const localList = sanitizeDiaryEntries(localRaw);
+
+  let dedicatedIdbList: DiaryEntry[] = [];
+  let appStateIdbList: DiaryEntry[] = [];
+  if (hasIndexedDb()) {
+    try {
+      dedicatedIdbList = sanitizeDiaryEntries(await readIdbAppData<unknown>(DIARY_IDB_KEY));
+    } catch {}
+    try {
+      const appState = await loadAppState();
+      if (appState?.diaryEntries) {
+        appStateIdbList = sanitizeDiaryEntries(appState.diaryEntries);
+      }
+    } catch {}
+  }
+
+  const byId = new Map<string, DiaryEntry>();
+  for (const list of [localList, appStateIdbList, dedicatedIdbList]) {
+    for (const item of list) {
+      const existing = byId.get(item.id);
+      if (!existing || item.updatedAt >= existing.updatedAt) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+
+  const merged = sortDiaryEntries(Array.from(byId.values()));
+  diaryMemoryCache = merged;
+  safeWriteLocalJson(DIARY_STORAGE_KEY, merged);
   emitDiaryEvent('omnis-diary-updated', merged);
   return merged;
 }

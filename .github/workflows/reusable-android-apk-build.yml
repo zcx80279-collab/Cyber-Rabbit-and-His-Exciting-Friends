@@ -60,6 +60,7 @@ on:
 permissions:
   contents: write
   issues: write
+  actions: read
 
 jobs:
   build-and-release:

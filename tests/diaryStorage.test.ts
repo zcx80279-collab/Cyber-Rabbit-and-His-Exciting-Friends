@@ -13,6 +13,7 @@ import {
   readConvenienceShortcutsSync,
   readDiaryEntriesSync,
   readSelectedDiaryDate,
+  refreshDiaryFromStorage,
   resetDiaryMemoryCacheForTests,
   sanitizeConvenienceShortcuts,
   sanitizeDiaryEntries,
@@ -271,4 +272,51 @@ test('tablet shortcuts persist across OS updates via native SharedPreferences an
     assert.equal(readConvenienceShortcutsSync('tablet')[0].target, 'com.droiddeck.launcher');
   });
 });
+
+test('refreshDiaryFromStorage reads latest diary schedule data without overwriting external records', async () => {
+  await withMockBrowserEnv(async ({ storage, events }) => {
+    await upsertDiaryEntry({
+      id: 'initial-1',
+      date: '2026-11-24',
+      time: '09:00',
+      title: '기존 일정',
+      content: '초기 캐시',
+      category: 'schedule',
+    });
+    assert.equal(readDiaryEntriesSync().length, 1);
+
+    // Simulate external diary update persisted directly into localStorage while memory cache holds old entries
+    const externalEntries = [
+      {
+        id: 'initial-1',
+        date: '2026-11-24',
+        time: '09:00',
+        title: '기존 일정',
+        content: '초기 캐시',
+        category: 'schedule',
+        completed: false,
+        updatedAt: '2026-11-24T01:00:00.000Z',
+      },
+      {
+        id: 'diary-latest-2',
+        date: '2026-11-25',
+        time: '15:30',
+        title: '다이어리 최신 일정',
+        content: '편의성 달력 갱신 확인',
+        category: 'schedule',
+        completed: false,
+        updatedAt: '2026-11-24T05:00:00.000Z',
+      },
+    ];
+    storage.set('omnis_diary_entries_v1', JSON.stringify(externalEntries));
+    events.length = 0;
+
+    const refreshed = await refreshDiaryFromStorage();
+    assert.equal(refreshed.length, 2);
+    assert.ok(refreshed.some((entry) => entry.id === 'diary-latest-2' && entry.title === '다이어리 최신 일정'));
+    assert.equal(readDiaryEntriesSync().length, 2);
+    assert.ok(events.some((e) => e.type === 'omnis-diary-updated'));
+  });
+});
+
 
