@@ -169,6 +169,12 @@ function ensureLocalStorageObserver(): void {
   }
 }
 
+export function subscribeLocalStorageChanges(listener: (key: string) => void): () => void {
+  ensureLocalStorageObserver();
+  localStorageChangeCallbacks.add(listener);
+  return () => { localStorageChangeCallbacks.delete(listener); };
+}
+
 export class LocalBackupManager {
   private driver: LocalBackupPlatformDriver;
   private storageAdapter?: LocalBackupStorageAdapter;
@@ -306,10 +312,7 @@ export class LocalBackupManager {
   private attachObservers(): void {
     if (this.cleanupFns.length > 0 || typeof window === 'undefined') return;
 
-    ensureLocalStorageObserver();
-    const onLocalChange = () => this.notifyDataChanged();
-    localStorageChangeCallbacks.add(onLocalChange);
-    this.cleanupFns.push(() => localStorageChangeCallbacks.delete(onLocalChange));
+    this.cleanupFns.push(subscribeLocalStorageChanges(() => this.notifyDataChanged()));
 
     const onEvent = () => this.notifyDataChanged();
     for (const eventName of APP_DATA_CHANGE_EVENTS) {

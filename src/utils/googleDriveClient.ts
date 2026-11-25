@@ -25,6 +25,8 @@ export class GoogleDriveAuthError extends Error {
   }
 }
 
+export class DriveFileNotFoundError extends Error {}
+
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
@@ -297,7 +299,9 @@ export async function downloadDriveBackupFileContent(
   const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
   const res = await driveFetch(url, accessToken, { method: 'GET' });
   if (!res.ok) {
-    throw new Error(await parseDriveErrorMessage(res));
+    const message = await parseDriveErrorMessage(res);
+    if (res.status === 404) throw new DriveFileNotFoundError(message);
+    throw new Error(message);
   }
   const content = await res.text();
   console.info('[GoogleDriveClient] Downloaded backup file content', {
@@ -321,4 +325,56 @@ export async function deleteDriveBackupFile(
     throw new Error(await parseDriveErrorMessage(res));
   }
   console.info('[GoogleDriveClient] Deleted Drive backup file', { fileId });
+}
+
+/** Resolves each exact folder name beneath its parent, leaving Drive untouched on reads. */
+export async function resolveDriveFolderPath(
+  token: string, path: readonly string[], create: boolean
+): Promise<string | null> {
+  let parent = 'root';
+  const literal = (value: string) => value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  for (const name of path) {
+    const query = new URLSearchParams({
+      q: `mimeType='${FOLDER_MIME_TYPE}' and name='${literal(name)}' and '${literal(parent)}' in parents and trashed=false`,
+      fields: 'nextPageToken,files(id)', pageSize: '2', spaces: 'drive',
+    });
+    const response = await driveFetch(`${DRIVE_API_BASE}/files?${query}`, token);
+    if (!response.ok) throw new Error(await parseDriveErrorMessage(response));
+    const {files = [], nextPageToken} = await response.json() as {files?: {id: string}[]; nextPageToken?: string};
+    if (files.length > 1 || nextPageToken) throw new Error(`Google Drive에서 이름이 같은 폴더가 여러 개 있어요: ${name}`);
+    if (files[0]?.id) {
+      parent = files[0].id;
+      continue;
+    }
+    if (!create) return null;
+    const created = await driveFetch(`${DRIVE_API_BASE}/files?fields=id`, token, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, mimeType: FOLDER_MIME_TYPE, parents: [parent]}),
+    });
+    if (!created.ok) throw new Error(await parseDriveErrorMessage(created));
+    const {id} = await created.json() as {id?: string};
+    if (!id) throw new Error('Google Drive 폴더 ID를 확인하지 못했어요.');
+    parent = id;
+  }
+  return parent;
+}
+
+export async function listDriveJsonFiles(token: string, folderId: string, prefix: string): Promise<{id: string; name: string}[]> {
+  const literal = (value: string) => value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const query = new URLSearchParams({
+    q: `'${literal(folderId)}' in parents and trashed=false and name contains '${literal(prefix)}'`,
+    fields: 'nextPageToken,files(id,name)', pageSize: '1000', spaces: 'drive',
+  });
+  const result: {id: string; name: string}[] = [];
+  let nextPageToken: string | undefined;
+  do {
+    if (nextPageToken) query.set('pageToken', nextPageToken);
+    const response = await driveFetch(`${DRIVE_API_BASE}/files?${query}`, token);
+    if (!response.ok) throw new Error(await parseDriveErrorMessage(response));
+    const page = await response.json() as {files?: typeof result; nextPageToken?: string};
+    result.push(...(page.files ?? []));
+    nextPageToken = page.nextPageToken;
+  } while (nextPageToken);
+  return result;
 }
