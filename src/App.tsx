@@ -736,7 +736,7 @@ export default function App() {
     }},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
     {id:'convenience', label:'편의성', description:'프로그램 바로가기 · 달력', icon:'convenience', onOpen:()=>openWindow('convenience')},
-    {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · AI 연결 관리', icon:'settings', onOpen:()=>openWindow('settings')},
+    {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
 
   // 전역 드래그 앤 드롭 상태 (화면 어디든 폴더/이미지 드롭 시 공용 로더 인식)

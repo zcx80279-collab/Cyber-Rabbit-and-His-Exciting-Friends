@@ -461,7 +461,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <AlertTriangle size={14} className="shrink-0 mt-0.5 text-[#fbbf24]" />
               <span>
-                Windows 데스크톱 앱에서 Google Drive 백업을 사용하려면 먼저 <strong className="text-white">Google 연동</strong> 메뉴에 기존 데스크톱 OAuth 클라이언트 ID를 등록해 주세요.
+                Windows 데스크톱 앱에서 Google Drive 백업을 사용하려면 먼저 <strong className="text-white">연동 관리</strong> 메뉴에 기존 데스크톱 OAuth 클라이언트 ID를 등록해 주세요.
               </span>
             </div>
             <button
@@ -469,7 +469,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
               onClick={openGoogleSettingsSection}
               className="shrink-0 rounded border border-[#fbbf2488] bg-[#3b250e] px-2.5 py-1 text-[10.5px] font-semibold text-[#fef3c7] hover:bg-[#523414] cursor-pointer"
             >
-              Google 연동 설정으로 이동
+              Google 계정 설정으로 이동
             </button>
           </div>
         )}

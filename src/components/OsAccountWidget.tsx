@@ -335,7 +335,7 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
           }}
         >
           <ExternalLink size={12} />
-          <span>환경설정 › Google 연동 열기</span>
+          <span>환경설정 › 연동 관리 › Google 계정</span>
         </button>
       </div>
     </div>

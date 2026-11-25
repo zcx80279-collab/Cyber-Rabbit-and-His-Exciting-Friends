@@ -369,7 +369,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
     >
       <header>
         <Link2 size={18} />
-        <h3>프로그램 연동 관리</h3>
+        <h3>프로그램 연동</h3>
         <small>GOOGLE PROGRAM LINK // V2</small>
       </header>
 
@@ -566,7 +566,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
                 className="rounded-lg border border-[#b085cd33] bg-[#140c22] p-3 space-y-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold ${getCategoryBadgeStyle(
                         meta.targetCategory
@@ -672,6 +672,10 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
               </div>
             );
           })}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#b085cd33] bg-[#140c22] p-3">
+            <span className="font-bold text-[#f5e9ff]">라비</span>
+            <span className="text-[#a58cb9]">연동 미지원</span>
+          </div>
         </div>
       </div>
 
@@ -713,7 +717,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
             <div className="text-[11px] font-bold text-[#80e5ee]">
               다른 기기(다이어리 · 러비러비톡 · 서브 OS)에서 발급된 고정 6자리 고유번호 등록
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
               <label className="space-y-1">
                 <span className="text-[10px] font-mono text-[#bae6fd]">프로그램 종류</span>
                 <select
@@ -787,7 +791,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
         {!isGoogleConnected ? (
           <div className="rounded border border-[#b085cd26] bg-[#140c22] p-4 text-center text-[11px] text-[#a58cb9] space-y-2">
             <div>
-              [Google 연동] 메뉴에서 Google 계정을 연결하면 계정에 등록된 프로그램 목록이 표시됩니다.
+              이 페이지의 Google 계정 · Drive 연동에서 계정을 연결하면 계정에 등록된 프로그램 목록이 표시됩니다.
             </div>
             <button
               type="button"

@@ -1,10 +1,9 @@
 import {OSIcon} from './OSIconV4';
 import React, {useRef, useState, useEffect} from 'react';
-import {Cloud, Download, HardDrive, Image as ImageIcon, KeyRound, Link2, RefreshCw, Upload} from 'lucide-react';
+import {ArrowLeft, Download, HardDrive, Image as ImageIcon, Link2, RefreshCw, Upload} from 'lucide-react';
 import type {ZoneImages} from '../utils/idbStorage';
 import {useWindowManager} from '../context/WindowManagerContext';
 import {CyberFrameFooter, CyberFrameOrnaments, CyberWindowControls} from './CyberWindowFrame';
-import {GeminiApiSettings} from './GeminiApiSettings';
 import {GoogleAccountSection} from './GoogleAccountSection';
 import {LocalBackupSection} from './LocalBackupSection';
 import {GoogleProgramLinkSection} from './GoogleProgramLinkSection';
@@ -39,23 +38,36 @@ interface SettingsModalProps {
 
 const SECTIONS = [
   {id: 'images', label: '화면 이미지', icon: ImageIcon},
-  {id: 'program_link', label: '프로그램 연동 관리', icon: Link2},
+  {id: 'integrations', label: '연동 관리', icon: Link2},
   {id: 'backup', label: '로컬 백업', icon: HardDrive},
-  {id: 'google', label: 'Google 연동', icon: Cloud},
-  {id: 'api', label: 'Gemini API', icon: KeyRound},
   {id: 'update', label: '버전 · 업데이트', icon: RefreshCw},
 ] as const;
 
-/** Streamlined settings window focusing on images, API connection, and updates. */
+
 export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   const {windows} = useWindowManager();
   const contentRef = useRef<HTMLDivElement>(null);
+  const integrationsRef = useRef<HTMLElement>(null);
+  const integrationsButtonRef = useRef<HTMLButtonElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef(false);
+  const [showIntegrations, setShowIntegrations] = useState(false);
   const pendingSectionRef = useRef<string | null>(null);
   const [selected, setSelected] = useState<string>('images');
   const [localNotice, setLocalNotice] = useState(props.settingsNotice || '');
   useEffect(() => { setLocalNotice(props.settingsNotice || ''); }, [props.settingsNotice]);
 
   useEffect(() => {
+    if (showIntegrations) {
+      backButtonRef.current?.focus({preventScroll: true});
+    } else if (returnFocusRef.current && integrationsButtonRef.current) {
+      integrationsButtonRef.current.focus({preventScroll: true});
+      returnFocusRef.current = false;
+    }
+  }, [showIntegrations, props.isOpen, windows.settings?.isMinimized]);
+
+  useEffect(() => {
+    if (showIntegrations) return;
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -75,17 +87,23 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
     sections?.forEach((section) => observer.observe(section));
 
     return () => observer.disconnect();
-  }, [props.isOpen, windows.settings?.isMinimized]);
+  }, [props.isOpen, windows.settings?.isMinimized, showIntegrations]);
 
   useEffect(() => {
     let scrollTimer: ReturnType<typeof setTimeout> | undefined;
     const scrollToSection = (sectionId: string) => {
-      if (!sectionId) return;
-      setSelected(sectionId);
+      const isIntegration = sectionId === 'google' || sectionId === 'program_link';
+      if (!isIntegration && !SECTIONS.some(({id}) => id === sectionId)) return;
+      setShowIntegrations(isIntegration || sectionId === 'integrations');
+      if (!isIntegration && sectionId !== 'integrations') setSelected(sectionId);
       if (scrollTimer) clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
-        contentRef.current
-          ?.querySelector(`[data-settings-section="${sectionId}"]`)
+        if (sectionId === 'integrations') {
+          integrationsRef.current?.scrollTo({top: 0});
+          return;
+        }
+        const root = isIntegration ? integrationsRef.current : contentRef.current;
+        root?.querySelector(`[data-settings-section="${sectionId}"]`)
           ?.scrollIntoView?.({behavior: 'smooth', block: 'start'});
       }, 60);
     };
@@ -104,7 +122,6 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
         scrollToSection(section);
       } else {
         pendingSectionRef.current = section;
-        setSelected(section);
       }
     };
 
@@ -124,6 +141,10 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   if (!props.isOpen || windows.settings?.isMinimized) return null;
 
   const jump = (id: string) => {
+    if (id === 'integrations') {
+      setShowIntegrations(true);
+      return;
+    }
     setSelected(id);
     contentRef.current?.querySelector(`[data-settings-section="${id}"]`)?.scrollIntoView?.({behavior: 'smooth', block: 'start'});
   };
@@ -136,12 +157,24 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
     <div className="cyber-window-shell cyber-settings-shell" data-frame="settings" data-focused={props.isFocused}>
       <CyberFrameOrnaments kind="dashboard"/>
       <div {...props.titleBarProps} className={`cyber-window-titlebar cyber-settings-titlebar ${props.titleBarProps.className || ''}`}>
-        <div className="cyber-settings-title"><OSIcon kind="settings"/><div><div className="cyber-window-eyebrow">OMNIS_CORE <span>// SYSTEM SETTINGS</span></div><h2 className="cyber-window-name">환경설정</h2></div></div>
+        <div className="cyber-settings-title"><OSIcon kind="settings"/><div><div className="cyber-window-eyebrow">OMNIS_CORE <span>// SYSTEM SETTINGS</span></div><h2 className="cyber-window-name" id="cyber-settings-heading">{showIntegrations ? '연동 관리' : '환경설정'}</h2></div></div>
         <CyberWindowControls windowId="settings" windowLabel="환경설정" onClose={props.onClose} className="cyber-settings-window-controls" />
       </div>
       <div className="cyber-settings-body">
-        <aside className="cyber-settings-navigation"><span>SYSTEM CONTROL</span><nav aria-label="환경설정 메뉴">{SECTIONS.map(({id, label, icon: Icon}) => <button key={id} type="button" aria-current={selected === id ? 'location' : undefined} onClick={() => jump(id)}><Icon size={16}/><span>{label}</span></button>)}</nav><small>CYBER RABBIT OS<br/>v{props.appVersion}</small></aside>
-        <div ref={contentRef} className="cyber-settings-content cyber-themed-content">
+        {!showIntegrations && (
+          <aside className="cyber-settings-navigation">
+            <span>SYSTEM CONTROL</span>
+            <nav aria-label="환경설정 메뉴">
+              {SECTIONS.map(({id, label, icon: Icon}) => (
+                <button key={id} ref={id === 'integrations' ? integrationsButtonRef : undefined} type="button" aria-current={selected === id ? 'location' : undefined} onClick={() => jump(id)}>
+                  <Icon size={16}/><span>{label}</span>
+                </button>
+              ))}
+            </nav>
+            <small>CYBER RABBIT OS<br/>v{props.appVersion}</small>
+          </aside>
+        )}
+        <div ref={contentRef} hidden={showIntegrations} className="cyber-settings-content cyber-themed-content">
           {localNotice && <p className="cyber-settings-notice" role="status">{localNotice}</p>}
 
           <section data-settings-section="images" data-active={selected === 'images'} className="cyber-settings-card">
@@ -152,10 +185,7 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
               <div className="cyber-settings-actions"><button type="button" aria-label={`${slot.label} 이미지 선택`} onClick={() => props.triggerZoneUpload(slot.key)}><Upload size={14}/>이미지 / 영상 선택</button><button type="button" aria-label={`${slot.label} 이미지 삭제`} disabled={!slot.custom} onClick={() => props.clearZoneImage(slot.key)}>기본값 복원</button></div>
             </article>)}</div>
           </section>
-          <GoogleProgramLinkSection active={selected === 'program_link'} onNotice={setLocalNotice} />
           <LocalBackupSection active={selected === 'backup'} onNotice={setLocalNotice} />
-          <GoogleAccountSection active={selected === 'google'} onNotice={setLocalNotice} />
-          <section data-settings-section="api" data-active={selected === 'api'} className="cyber-settings-card"><header><KeyRound size={18}/><h3>AI 연결</h3></header><GeminiApiSettings inline/></section>
           <section data-settings-section="update" data-active={selected === 'update'} className="cyber-settings-card">
             <header><RefreshCw size={18}/><h3>앱 버전 · 자동 업데이트</h3><small>AUTO UPDATE</small></header>
             <p>GitHub 저장소(zcx80279-collab/Magic-Rabbit)의 최신 릴리스를 확인해 기기 환경에 맞는 업데이트를 진행합니다.</p>
@@ -178,6 +208,23 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
           </section>
           <footer className="cyber-settings-content-footer">CYBER RABBIT OS · v{props.appVersion}</footer>
         </div>
+        <section ref={integrationsRef} hidden={!showIntegrations} aria-labelledby="cyber-settings-heading" className="cyber-settings-content cyber-themed-content [overflow-wrap:anywhere] scroll-pt-11">
+          <button
+            ref={backButtonRef}
+            type="button"
+            className="sticky top-0 z-10 mb-3 inline-flex items-center gap-2 rounded border border-[#b085cd66] bg-[#241532] px-3 py-2 text-xs text-[#ecd6f5] hover:border-[#e5a2ff] hover:bg-[#3c224e]"
+            onClick={() => {
+              if (integrationsRef.current) integrationsRef.current.scrollTop = 0;
+              returnFocusRef.current = true;
+              setShowIntegrations(false);
+            }}
+          >
+            <ArrowLeft size={16} aria-hidden="true"/>환경설정으로 돌아가기
+          </button>
+          {showIntegrations && localNotice && <p className="cyber-settings-notice" role="status">{localNotice}</p>}
+          <GoogleAccountSection active={showIntegrations} onNotice={setLocalNotice} />
+          <GoogleProgramLinkSection onNotice={setLocalNotice} />
+        </section>
       </div>
       <CyberFrameFooter kind="dashboard"/>
     </div>
