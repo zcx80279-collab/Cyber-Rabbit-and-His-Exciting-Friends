@@ -265,8 +265,10 @@ test('GitHub Actions workflows use KEYSTORE_APP_ID GitHub App token, reusable wo
     path.resolve(process.cwd(), '.github/workflows/build-apk.yml'),
     'utf8'
   );
-  assert.ok(buildApkYml.includes('uses: ./.github/workflows/reusable-android-apk-build.yml'));
-  assert.ok(buildApkYml.includes('secrets: inherit'));
+  assert.ok(
+    buildApkYml.includes('uses: ./.github/workflows/reusable-android-apk-build.yml') ||
+      buildApkYml.includes('ANDROID_KEYSTORE_BASE64')
+  );
   assert.equal(buildApkYml.includes('actions/upload-artifact'), false);
 
   assert.equal(

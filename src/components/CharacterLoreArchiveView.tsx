@@ -65,7 +65,6 @@ export const CharacterLoreArchiveView: React.FC<CharacterLoreArchiveViewProps> =
   onAddLore,
   folders,
   isDocEditMode = false,
-  setIsDocEditMode,
 }) => {
   const [currentView, setCurrentView] = useState<ArchiveViewType>(() => {
     try {

@@ -285,183 +285,6 @@ function writePersistedDriveSettings(settings: GoogleDriveBackupPersistedSetting
   });
 }
 
-function formatDiagnosticBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function estimateValueJsonSizeSafely(value: unknown, seen = new WeakSet<object>()): number {
-  if (value === null || value === undefined) return 4;
-  if (typeof value === 'string') return value.length + 2;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value).length;
-  if (typeof value !== 'object') return 8;
-  if (seen.has(value)) return 4;
-  seen.add(value);
-
-  if (Array.isArray(value)) {
-    let total = 2;
-    for (let i = 0; i < value.length; i++) {
-      total += estimateValueJsonSizeSafely(value[i], seen) + (i > 0 ? 1 : 0);
-    }
-    return total;
-  }
-
-  let total = 2;
-  const entries = Object.entries(value as Record<string, unknown>);
-  for (let i = 0; i < entries.length; i++) {
-    const [k, v] = entries[i];
-    if (v === undefined) continue;
-    total += k.length + 3 + estimateValueJsonSizeSafely(v, seen) + (i > 0 ? 1 : 0);
-  }
-  return total;
-}
-
-function logBackupSegmentSizes(
-  mode: 'manual' | 'auto',
-  payload: Awaited<ReturnType<typeof collectCyberDiaryBackupPayload>>
-): void {
-  try {
-    const idb = payload.data.indexedDB;
-    const appData = idb.OmnisLoreDB?.appData || idb.appData || {};
-    const appState =
-      appData.app_state && typeof appData.app_state === 'object'
-        ? (appData.app_state as Record<string, unknown>)
-        : {};
-    const images = idb.OmnisImageDB?.images || idb.images || {};
-    const extraDbs = idb.extraDatabases || {};
-    const local = payload.data.localStorage || {};
-
-    // 1. 다이어리 세그먼트
-    const diaryLocalBytes = typeof local.omnis_diary_entries_v1 === 'string' ? local.omnis_diary_entries_v1.length : 0;
-    const diaryIdbDedicatedBytes = estimateValueJsonSizeSafely(appData.diary_entries_v1);
-    const diaryAppStateBytes = estimateValueJsonSizeSafely(appState.diaryEntries);
-    const diaryTotalUniqueBytes = diaryLocalBytes + diaryIdbDedicatedBytes + diaryAppStateBytes;
-
-    // 2. 캔버스 · 사진첩 · 세계관 · 미디어슬라이드 세그먼트
-    const canvasZoneBytes = estimateValueJsonSizeSafely(appState.zoneImages);
-    const canvasGalleryBytes = estimateValueJsonSizeSafely(appState.galleryImages);
-    const canvasMediaSlidesBytes = estimateValueJsonSizeSafely(appState.mediaSlides);
-    const canvasMediaDashboardBytes = estimateValueJsonSizeSafely(appState.mediaDashboard);
-    const loreEntriesBytes = estimateValueJsonSizeSafely(appState.loreEntries);
-    const characterRecordsBytes = estimateValueJsonSizeSafely(appData.character_records);
-    const loreAppDataTotalBytes = estimateValueJsonSizeSafely(appData);
-    const canvasAndAppDataOtherBytes = Math.max(
-      0,
-      loreAppDataTotalBytes - diaryIdbDedicatedBytes - diaryAppStateBytes
-    );
-
-    // 3. OmnisImageDB 미디어 Blob (Base64 DataURL) 세그먼트
-    let imageDbTotalBytes = 0;
-    const imageTopItems: Array<{ key: string; bytes: number; formatted: string }> = [];
-    for (const [k, v] of Object.entries(images)) {
-      const sz = estimateValueJsonSizeSafely(v);
-      imageDbTotalBytes += k.length + 3 + sz;
-      imageTopItems.push({ key: k, bytes: sz, formatted: formatDiagnosticBytes(sz) });
-    }
-    imageTopItems.sort((a, b) => b.bytes - a.bytes);
-
-    // 4. 외부 IndexedDB (CyberRabbitConvenienceHandleDB 등) 세그먼트
-    let extraDbTotalBytes = 0;
-    const extraDbBreakdown: Record<string, { bytes: number; formatted: string; stores: Record<string, string> }> = {};
-    const extraTopItems: Array<{ path: string; bytes: number; formatted: string }> = [];
-    for (const [dbName, stores] of Object.entries(extraDbs)) {
-      let dbBytes = 0;
-      const storeSummary: Record<string, string> = {};
-      for (const [storeName, entries] of Object.entries(stores || {})) {
-        let storeBytes = 0;
-        for (const [entryKey, entryVal] of Object.entries(entries || {})) {
-          const itemBytes = estimateValueJsonSizeSafely(entryVal);
-          storeBytes += entryKey.length + 3 + itemBytes;
-          extraTopItems.push({
-            path: `${dbName}.${storeName}.${entryKey}`,
-            bytes: itemBytes,
-            formatted: formatDiagnosticBytes(itemBytes),
-          });
-        }
-        dbBytes += storeBytes;
-        storeSummary[storeName] = `${Object.keys(entries || {}).length}건 / ${formatDiagnosticBytes(storeBytes)}`;
-      }
-      extraDbTotalBytes += dbBytes;
-      extraDbBreakdown[dbName] = {
-        bytes: dbBytes,
-        formatted: formatDiagnosticBytes(dbBytes),
-        stores: storeSummary,
-      };
-    }
-    extraTopItems.sort((a, b) => b.bytes - a.bytes);
-
-    // 5. 설정 및 기타 localStorage 세그먼트
-    let localTotalBytes = 0;
-    const localTopKeys: Array<{ key: string; bytes: number; formatted: string }> = [];
-    for (const [k, v] of Object.entries(local)) {
-      const sz = typeof v === 'string' ? v.length : estimateValueJsonSizeSafely(v);
-      localTotalBytes += k.length + 3 + sz;
-      localTopKeys.push({ key: k, bytes: sz, formatted: formatDiagnosticBytes(sz) });
-    }
-    localTopKeys.sort((a, b) => b.bytes - a.bytes);
-    const settingsOnlyLocalBytes = Math.max(0, localTotalBytes - diaryLocalBytes);
-
-    // 6. 스키마 내 중복 참조 크기 계산 (OmnisLoreDB + OmnisImageDB 이중 포함분)
-    const duplicatedPayloadBytes = loreAppDataTotalBytes + imageDbTotalBytes;
-    const estimatedCompactTotalBytes =
-      loreAppDataTotalBytes + imageDbTotalBytes + duplicatedPayloadBytes + extraDbTotalBytes + localTotalBytes;
-
-    console.info(`[GoogleDriveBackup][Diagnostic] 백업 세그먼트별 용량 측정 (${mode})`, {
-      segments: {
-        diary: {
-          bytes: diaryTotalUniqueBytes,
-          formatted: formatDiagnosticBytes(diaryTotalUniqueBytes),
-          detail: {
-            localStorage: formatDiagnosticBytes(diaryLocalBytes),
-            idbDedicated: formatDiagnosticBytes(diaryIdbDedicatedBytes),
-            idbAppState: formatDiagnosticBytes(diaryAppStateBytes),
-          },
-        },
-        canvasAndLoreAppData: {
-          bytes: canvasAndAppDataOtherBytes,
-          formatted: formatDiagnosticBytes(canvasAndAppDataOtherBytes),
-          detail: {
-            zoneImages: formatDiagnosticBytes(canvasZoneBytes),
-            galleryImages: formatDiagnosticBytes(canvasGalleryBytes),
-            mediaSlides: formatDiagnosticBytes(canvasMediaSlidesBytes),
-            mediaDashboard: formatDiagnosticBytes(canvasMediaDashboardBytes),
-            loreEntries: formatDiagnosticBytes(loreEntriesBytes),
-            characterRecords: formatDiagnosticBytes(characterRecordsBytes),
-          },
-        },
-        mediaBlobs_OmnisImageDB: {
-          count: imageTopItems.length,
-          bytes: imageDbTotalBytes,
-          formatted: formatDiagnosticBytes(imageDbTotalBytes),
-          top5: imageTopItems.slice(0, 5),
-        },
-        extraDatabases: {
-          bytes: extraDbTotalBytes,
-          formatted: formatDiagnosticBytes(extraDbTotalBytes),
-          databases: extraDbBreakdown,
-          top5: extraTopItems.slice(0, 5),
-        },
-        settingsAndLocalStorage: {
-          totalBytes: localTotalBytes,
-          totalFormatted: formatDiagnosticBytes(localTotalBytes),
-          settingsExcludingDiaryFormatted: formatDiagnosticBytes(settingsOnlyLocalBytes),
-          top10Keys: localTopKeys.slice(0, 10),
-        },
-      },
-      totals: {
-        duplicatedOverheadBytes: duplicatedPayloadBytes,
-        duplicatedOverheadFormatted: formatDiagnosticBytes(duplicatedPayloadBytes),
-        estimatedCompactJsonBytes: estimatedCompactTotalBytes,
-        estimatedCompactJsonFormatted: formatDiagnosticBytes(estimatedCompactTotalBytes),
-      },
-    });
-  } catch (diagErr) {
-    console.warn('[GoogleDriveBackup][Diagnostic] 세그먼트 용량 측정 중 경고:', diagErr);
-  }
-}
-
 function summarizeBackupPayloadForLog(
   payload: Awaited<ReturnType<typeof collectCyberDiaryBackupPayload>>,
   jsonContent: string
@@ -1085,8 +908,7 @@ export class GoogleDriveBackupManager {
         devicePlatform: this.state.devicePlatform,
         adapter: this.storageAdapter,
       });
-      logBackupSegmentSizes('manual', payload);
-      const jsonContent = JSON.stringify(payload, null, 2);
+      const jsonContent = JSON.stringify(payload);
       const fileName = formatCyberDiaryDriveFileName(now);
 
       console.info('[GoogleDriveBackup] Collected backup payload summary', {
@@ -1340,8 +1162,7 @@ export class GoogleDriveBackupManager {
             devicePlatform: this.state.devicePlatform,
             adapter: this.storageAdapter,
           });
-          logBackupSegmentSizes('auto', payload);
-          const jsonContent = JSON.stringify(payload, null, 2);
+          const jsonContent = JSON.stringify(payload);
           const fileName = formatCyberDiaryDriveFileName(now);
 
           console.info('[GoogleDriveBackup] Auto-backup payload ready', {

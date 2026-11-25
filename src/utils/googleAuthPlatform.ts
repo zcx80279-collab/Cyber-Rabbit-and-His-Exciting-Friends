@@ -30,13 +30,6 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.profile',
 ] as const;
 
-export const REQUIRED_MOBILE_OAUTH_SCOPES = [
-  'openid',
-  'email',
-  'profile',
-  'https://www.googleapis.com/auth/drive.file',
-] as const;
-
 export const GOOGLE_DRIVE_SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
 
 const GOOGLE_OAUTH_CLIENT_ID_PATTERN = /^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;

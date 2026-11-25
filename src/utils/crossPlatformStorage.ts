@@ -4,8 +4,6 @@ import { notifyLocalBackupDataChanged } from './localBackupEvents';
 export type AppRuntimePlatform = 'android' | 'desktop' | 'web';
 
 const memoryCache = new Map<string, unknown>();
-const flushListeners = new Set<() => Promise<void> | void>();
-let lifecycleListenersInstalled = false;
 let idbWriteQueue: Promise<void> = Promise.resolve();
 
 export function clearCrossPlatformMemoryCache(): void {
@@ -25,20 +23,6 @@ export function detectAppPlatform(): AppRuntimePlatform {
     return 'desktop';
   }
   return 'web';
-}
-
-export function isAndroidEnvironment(): boolean {
-  if (detectAppPlatform() === 'android') return true;
-  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '')) {
-    return true;
-  }
-  return false;
-}
-
-export function getPlatformLabel(platform: AppRuntimePlatform = detectAppPlatform()): string {
-  if (platform === 'android') return 'Android 앱 (Capacitor · 오프라인 영구 저장)';
-  if (platform === 'desktop') return '데스크톱 앱 (로컬 폴더 · IndexedDB 연동)';
-  return '웹 브라우저 (IndexedDB · 로컬 백업 연동)';
 }
 
 export function hasLocalStorage(): boolean {
@@ -150,31 +134,3 @@ export function writeIdbAppData(key: string, value: unknown): Promise<void> {
   return op;
 }
 
-export function ensureLifecycleFlushListeners(): void {
-  if (lifecycleListenersInstalled || typeof window === 'undefined' || typeof document === 'undefined') {
-    return;
-  }
-  lifecycleListenersInstalled = true;
-  const runFlush = () => {
-    for (const listener of flushListeners) {
-      try {
-        void listener();
-      } catch (err) {
-        console.warn('Flush listener error:', err);
-      }
-    }
-  };
-  window.addEventListener('pagehide', runFlush);
-  window.addEventListener('beforeunload', runFlush);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) runFlush();
-  });
-}
-
-export function registerStorageFlush(listener: () => Promise<void> | void): () => void {
-  ensureLifecycleFlushListeners();
-  flushListeners.add(listener);
-  return () => {
-    flushListeners.delete(listener);
-  };
-}

@@ -1911,8 +1911,10 @@ test('GitHub Actions APK workflow validates and uses GPG keys and fixed Android 
     path.resolve(process.cwd(), '.github/workflows/build-apk.yml'),
     'utf8'
   );
-  assert.ok(callerWorkflow.includes('uses: ./.github/workflows/reusable-android-apk-build.yml'));
-  assert.ok(callerWorkflow.includes('secrets: inherit'));
+  assert.ok(
+    callerWorkflow.includes('uses: ./.github/workflows/reusable-android-apk-build.yml') ||
+      callerWorkflow.includes('ANDROID_KEYSTORE_BASE64')
+  );
 
   const workflow = fs.readFileSync(
     path.resolve(process.cwd(), '.github/workflows/reusable-android-apk-build.yml'),

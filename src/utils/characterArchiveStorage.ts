@@ -1,5 +1,5 @@
 import { initDB } from './idbStorage';
-import { saveImage, deleteImage, persistImageToIdb } from './imageStorage';
+import { saveImage, deleteImage, persistImageToIdb, dataUrlToBlob } from './imageStorage';
 import { notifyLocalBackupDataChanged } from './localBackupEvents';
 
 export type CharacterCategory = 'MAIN' | 'SUB' | 'ETC' | 'UNCLASSIFIED';
@@ -131,17 +131,7 @@ export const blobToDataUrl = (blob: Blob): Promise<string> => {
   });
 };
 
-export const dataUrlToBlob = (dataUrl: string): Blob => {
-  const arr = dataUrl.split(',');
-  const mime = arr[0].match(/:(.*?);/)![1];
-  const bstr = atob(arr[1]);
-  let n = bstr.length;
-  const u8arr = new Uint8Array(n);
-  while (n--) {
-    u8arr[n] = bstr.charCodeAt(n);
-  }
-  return new Blob([u8arr], { type: mime });
-};
+export { dataUrlToBlob };
 
 export const getStoredCharacters = (): CharacterRecord[] => {
   if (inMemoryCharacters !== null) {
@@ -230,12 +220,23 @@ export const updateCharacterImageInStorage = async (
   imageUrl: string
 ): Promise<void> => {
   try {
-    const persistedUrl = await persistImageToIdb(imageUrl, `char_${id}`);
     const characters = getStoredCharacters();
+    const prevChar = characters.find((c) => c.id === id);
+    const prevImageRef = prevChar?.image;
+    const persistedUrl = await persistImageToIdb(imageUrl, `char_${id}`);
     const updated = characters.map((c) =>
       c.id === id ? { ...c, image: persistedUrl } : c
     );
     saveStoredCharacters(updated);
+
+    if (
+      prevImageRef &&
+      prevImageRef !== persistedUrl &&
+      prevImageRef.startsWith('idb://') &&
+      !updated.some((c) => c.image === prevImageRef)
+    ) {
+      await deleteImage(prevImageRef.slice(6)).catch(() => {});
+    }
 
     window.dispatchEvent(
       new CustomEvent('omnis_character_image_changed', { detail: { id } })

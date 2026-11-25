@@ -70,10 +70,6 @@ export function setGlobalSoundMuted(muted: boolean) {
   isMuted = muted;
 }
 
-export function isGlobalSoundMuted(): boolean {
-  return isMuted;
-}
-
 /**
  * Plays the global cyber UI click sound with deduplication and mute check
  */

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -28,7 +28,6 @@ import {
   readDiaryEntriesSync,
   refreshDiaryFromStorage,
   saveDiaryEntries,
-  sanitizeDiaryEntries,
   extractAndSanitizeDiaryEntries,
   sortDiaryEntries,
   type DiaryEntry,

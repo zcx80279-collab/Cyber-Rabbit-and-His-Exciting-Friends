@@ -53,17 +53,12 @@ export interface CharacterProfileViewProps {
 }
 
 export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
-  folderName,
   characterId = 'siriana',
   characterImageUrl,
   onUpdateCharacterImage,
   onPlaySound,
-  onAddBookmark,
-  onAddLore,
-  folders,
   onBackToIndex,
   onBackToCatalog,
-  onSelectCharacter,
 }) => {
   const { genre } = useGenre();
   const config = GENRE_CONFIG[genre];

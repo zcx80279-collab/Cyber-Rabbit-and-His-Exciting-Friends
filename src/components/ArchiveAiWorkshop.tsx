@@ -10,7 +10,7 @@ function Fold({label, icon: Icon, children}: {label: string; icon: typeof Users;
   const [open, setOpen] = useState(true);
   return <section className="ai-fold"><button type="button" className="ai-fold-title" aria-expanded={open} onClick={() => setOpen(v => !v)}><Icon size={17}/><span>{label}</span><ChevronDown size={16} className={open ? 'ai-fold-open' : ''}/></button>{open && <div className="ai-fold-content">{children}</div>}</section>;
 }
-export function ArchiveAiWorkshop({mode, onBack, onEditWorld, onOpenDocuments}: {mode: AiMode; onBack: () => void; onEditWorld?: () => void; onOpenDocuments?: () => void}) {
+export function ArchiveAiWorkshop({mode, onBack, onEditWorld}: {mode: AiMode; onBack: () => void; onEditWorld?: () => void; onOpenDocuments?: () => void}) {
   const [workspace, setWorkspace] = useState<AiWorkspace>(() => readWorkspace(mode)), current = useRef(workspace);
   const [sources, setSources] = useState<Awaited<ReturnType<typeof collectArchiveSources>>>({characters: [], planets: [], context: ''});
   const [loading, setLoading] = useState(true), [tab, setTab] = useState<'create' | 'history' | 'saved' | 'review' | 'documents'>('create');

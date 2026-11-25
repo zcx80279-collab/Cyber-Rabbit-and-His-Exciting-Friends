@@ -5,8 +5,6 @@ import {
   hasIndexedDb,
   hasLocalStorage,
 } from './crossPlatformStorage';
-import { initDB } from './idbStorage';
-import { initImageDB } from './imageStorage';
 import { runWithoutBackupDirtyNotification } from './localBackupEvents';
 import {
   isValidDataUrl,
@@ -80,6 +78,7 @@ export type CyberDiaryBackupValidationResult =
 const EXCLUDED_INDEXED_DB_NAMES = new Set<string>([
   'OmnisLoreDB',
   'OmnisImageDB',
+  'CyberRabbitConvenienceHandleDB',
   'CyberRabbitLocalBackupHandleDB',
   'CyberRabbitSecureAuthDB',
   'firebaseLocalStorageDb',
@@ -380,8 +379,6 @@ export async function collectCyberDiaryBackupPayload(options?: {
         OmnisImageDB: {
           images: serializedImages,
         },
-        appData: filteredAppData,
-        images: serializedImages,
         ...(Object.keys(extraDatabases).length > 0 ? { extraDatabases } : {}),
       },
       localStorage: filteredLocal,

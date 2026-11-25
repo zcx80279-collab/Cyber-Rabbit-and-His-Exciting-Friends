@@ -132,8 +132,6 @@ export const FolderUnclassifiedScrapView: React.FC<FolderUnclassifiedScrapViewPr
   folderId,
   folderName = '미분류',
   folders = [],
-  minimal = false,
-  onChangeFolderType,
   onAddBookmark,
   onAddLore,
   onPlaySound,

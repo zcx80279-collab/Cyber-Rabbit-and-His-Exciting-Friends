@@ -57,7 +57,8 @@ import { MechanicalImageViewerModal } from './components/MechanicalImageViewerMo
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { CreativeAiWindow } from './components/CreativeAiWindow';
 import { StoredImage } from './components/StoredImage';
-import { persistImageToIdb } from './utils/imageStorage';
+import { deleteImage, persistImageToIdb, pruneOrphanedImages } from './utils/imageStorage';
+import { getStoredCharacters } from './utils/characterArchiveStorage';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import {
   checkForAppUpdate,
@@ -1068,6 +1069,7 @@ export default function App() {
       reader.onloadend = async () => {
         const result = reader.result as string;
         if (!result) return;
+        const previousRef = zoneImages[targetZone];
         let storedRef = result;
         if (result.startsWith('data:image/')) {
           try {
@@ -1087,6 +1089,14 @@ export default function App() {
               localStorage.setItem('omnis_banner_image', storedRef);
             }
           } catch {}
+          if (
+            previousRef &&
+            previousRef !== storedRef &&
+            previousRef.startsWith('idb://') &&
+            !Object.values(next).includes(previousRef)
+          ) {
+            void deleteImage(previousRef.slice(6)).catch(() => {});
+          }
           return next;
         });
         if (targetZone === 'main') {
@@ -1102,6 +1112,7 @@ export default function App() {
   const clearZoneImage = (
     zone: keyof ZoneImages
   ) => {
+    const previousRef = zoneImages[zone];
     setZoneImages((prev) => {
       const next = {
         ...prev,
@@ -1113,6 +1124,13 @@ export default function App() {
           localStorage.removeItem('omnis_banner_image');
         }
       } catch {}
+      if (
+        previousRef &&
+        previousRef.startsWith('idb://') &&
+        !Object.values(next).includes(previousRef)
+      ) {
+        void deleteImage(previousRef.slice(6)).catch(() => {});
+      }
       return next;
     });
     if (zone === 'main') {
@@ -1368,6 +1386,38 @@ export default function App() {
         };
         await saveAppState(defaults);
       }
+      // Prune unreferenced orphaned blobs in OmnisImageDB while preserving all active references
+      try {
+        const activeRefs = new Set<string>();
+        const z = savedState?.zoneImages || zoneImages;
+        if (z && typeof z === 'object') {
+          for (const val of Object.values(z)) {
+            if (typeof val === 'string') activeRefs.add(val);
+          }
+        }
+        if (typeof savedState?.loreImage === 'string') activeRefs.add(savedState.loreImage);
+        if (typeof savedState?.bannerImage === 'string') activeRefs.add(savedState.bannerImage);
+        for (const char of getStoredCharacters()) {
+          if (typeof char.image === 'string') activeRefs.add(char.image);
+        }
+        for (const trk of savedState?.tracks || tracks) {
+          if (typeof trk?.url === 'string') activeRefs.add(trk.url);
+        }
+        for (const slide of savedState?.mediaSlides || mediaSlides) {
+          if (typeof slide === 'string') activeRefs.add(slide);
+        }
+        for (const item of savedState?.mediaDashboard?.mediaItems || mediaDashboardState.mediaItems || []) {
+          if (typeof item?.url === 'string') activeRefs.add(item.url);
+        }
+        for (const g of savedState?.galleryImages || galleryImages) {
+          if (typeof g?.url === 'string') activeRefs.add(g.url);
+        }
+        for (const l of savedState?.loreEntries || loreEntries) {
+          if (typeof l?.imageUrl === 'string') activeRefs.add(l.imageUrl);
+        }
+        void pruneOrphanedImages(activeRefs);
+      } catch {}
+
       setIsHydrated(true);
     };
 

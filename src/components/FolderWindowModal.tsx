@@ -120,11 +120,8 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
   onDeleteMediaSlide,
   onPlaySound,
   autoSlideEnabled,
-  onToggleAutoSlide,
   slideInterval,
-  onSelectSlideInterval,
   mediaSlides,
-  onTriggerMediaAdd,
   folders,
 }) => {
   const {

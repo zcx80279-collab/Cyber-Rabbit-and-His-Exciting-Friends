@@ -1229,33 +1229,6 @@ export async function readDeviceFileAsFile(
   return srcHandle.getFile();
 }
 
-export async function moveDeviceFileToSubfolder(
-  rootHandle: FileSystemDirectoryHandle,
-  pathSegments: string[],
-  fileName: string,
-  targetFolderName: string
-): Promise<void> {
-  const currentDir = await resolveDeviceDirectory(rootHandle, pathSegments);
-  const targetDir =
-    targetFolderName === '..'
-      ? await resolveDeviceDirectory(rootHandle, pathSegments.slice(0, -1))
-      : await currentDir.getDirectoryHandle(targetFolderName);
-
-  const srcHandle = await currentDir.getFileHandle(fileName);
-  const anyHandle = srcHandle as any;
-  if (typeof anyHandle.move === 'function') {
-    await anyHandle.move(targetDir, fileName);
-    return;
-  }
-
-  const file = await srcHandle.getFile();
-  const dstHandle = await targetDir.getFileHandle(fileName, { create: true });
-  const writable = await dstHandle.createWritable();
-  await writable.write(file);
-  await writable.close();
-  await currentDir.removeEntry(fileName);
-}
-
 export async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   return uint8ArrayToBase64(bytes);
@@ -1827,30 +1800,6 @@ async function driveApiFetch(
   return res;
 }
 
-export async function verifyDriveFolderMeta(
-  accessToken: string,
-  folderId: string
-): Promise<{ id: string; name: string }> {
-  if (folderId === 'root') {
-    return { id: 'root', name: '내 드라이브' };
-  }
-  const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(folderId)}?fields=id,name,mimeType,trashed`;
-  const res = await driveApiFetch(url, accessToken, { method: 'GET' });
-  const data = (await res.json()) as {
-    id?: string;
-    name?: string;
-    mimeType?: string;
-    trashed?: boolean;
-  };
-  if (!data?.id || data.trashed) {
-    throw new ConvenienceDriveError('유효한 Google Drive 폴더를 찾지 못했어요.', 404);
-  }
-  if (data.mimeType && data.mimeType !== DRIVE_FOLDER_MIME) {
-    throw new ConvenienceDriveError('입력한 ID는 폴더가 아니에요.', 400);
-  }
-  return { id: data.id, name: data.name || 'Drive 폴더' };
-}
-
 export async function listDriveFolderItems(
   accessToken: string,
   folderId: string
@@ -1961,20 +1910,6 @@ export async function renameDriveItem(
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
     body: JSON.stringify({ name: trimmed }),
   });
-}
-
-export async function moveDriveItem(
-  accessToken: string,
-  fileId: string,
-  fromParentId: string,
-  toParentId: string
-): Promise<void> {
-  const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(
-    fileId
-  )}?addParents=${encodeURIComponent(toParentId)}&removeParents=${encodeURIComponent(
-    fromParentId
-  )}&fields=id,parents`;
-  await driveApiFetch(url, accessToken, { method: 'PATCH' });
 }
 
 export async function trashDriveItem(accessToken: string, fileId: string): Promise<void> {
