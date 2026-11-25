@@ -410,22 +410,69 @@ export async function deleteDiaryEntry(id: string): Promise<DiaryEntry[]> {
   return saveDiaryEntries(nextList);
 }
 
+function parseSafeDiaryEntries(raw: unknown): DiaryEntry[] {
+  try {
+    let parsed: unknown = raw;
+    if (typeof parsed === 'string') {
+      const trimmed = parsed.trim();
+      if (!trimmed) return [];
+      parsed = JSON.parse(trimmed);
+    }
+
+    // Verify parsed value is an object (or array); primitives/null initialize to []
+    if (parsed === null || typeof parsed !== 'object') {
+      return [];
+    }
+
+    // If an explicit `entries` property exists on a plain object, ensure it is an array
+    if (!Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>;
+      if ('entries' in rec && rec.entries !== undefined && !Array.isArray(rec.entries)) {
+        return [];
+      }
+    }
+
+    const container = ensureDiaryEntriesContainer(parsed);
+    const entries = Array.isArray(container.entries) ? container.entries : [];
+    return sanitizeDiaryEntries(entries);
+  } catch {
+    return [];
+  }
+}
+
 export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Promise<DiaryEntry[]> {
-  let idbList = extractAndSanitizeDiaryEntries(preloadedFromAppState);
+  let idbList = parseSafeDiaryEntries(preloadedFromAppState);
+
   if (idbList.length === 0 && hasIndexedDb()) {
-    const dedicated = await readIdbAppData<unknown>(DIARY_IDB_KEY);
-    idbList = extractAndSanitizeDiaryEntries(dedicated);
+    try {
+      const dedicated = await readIdbAppData<unknown>(DIARY_IDB_KEY);
+      idbList = parseSafeDiaryEntries(dedicated);
+    } catch {
+      idbList = [];
+    }
+
     if (idbList.length === 0 && preloadedFromAppState === undefined) {
       try {
         const appState = await loadAppState();
-        if (appState?.diaryEntries) {
-          idbList = extractAndSanitizeDiaryEntries(appState.diaryEntries);
+        if (appState && typeof appState === 'object' && 'diaryEntries' in appState) {
+          idbList = parseSafeDiaryEntries(appState.diaryEntries);
         }
-      } catch {}
+      } catch {
+        idbList = [];
+      }
     }
   }
 
-  const localList = extractAndSanitizeDiaryEntries(safeReadLocalJson<unknown>(DIARY_STORAGE_KEY));
+  let localList: DiaryEntry[] = [];
+  try {
+    const rawLocal =
+      hasLocalStorage() && localStorage.getItem(DIARY_STORAGE_KEY) !== null
+        ? localStorage.getItem(DIARY_STORAGE_KEY)
+        : safeReadLocalJson<unknown>(DIARY_STORAGE_KEY);
+    localList = parseSafeDiaryEntries(rawLocal);
+  } catch {
+    localList = [];
+  }
 
   let merged: DiaryEntry[];
   if (idbList.length > 0 && localList.length === 0) {
@@ -803,57 +850,97 @@ export function resetDiaryMemoryCacheForTests(): void {
   clearCrossPlatformMemoryCache();
 }
 
-export function extractAndSanitizeDiaryEntries(raw: unknown): DiaryEntry[] {
+export function ensureDiaryEntriesContainer(raw: unknown): { entries: unknown[] } {
   let data: unknown = raw;
   if (typeof data === 'string') {
+    const trimmed = data.trim();
+    if (!trimmed) return { entries: [] };
     try {
-      data = JSON.parse(data);
+      data = JSON.parse(trimmed);
     } catch {
-      return [];
+      return { entries: [] };
     }
   }
 
   if (Array.isArray(data)) {
-    return sanitizeDiaryEntries(data);
+    return { entries: data };
   }
 
   if (data && typeof data === 'object') {
     const rec = data as Record<string, unknown>;
-
-    for (const key of ['diaryEntries', 'entries', 'schedules', 'items', 'list', 'data']) {
-      const val = rec[key];
-      if (Array.isArray(val)) {
-        const sanitized = sanitizeDiaryEntries(val);
-        if (sanitized.length > 0) return sanitized;
+    const candidateKeys = ['entries', 'diaryEntries', 'schedules', 'items', 'list', 'records'] as const;
+    for (const key of candidateKeys) {
+      if (Array.isArray(rec[key])) {
+        return { entries: rec[key] as unknown[] };
       }
-      if (val && typeof val === 'object') {
-        const subRec = val as Record<string, unknown>;
-        for (const subKey of ['diaryEntries', 'entries', 'schedules', 'items', 'list', 'diary_entries_v1']) {
-          if (Array.isArray(subRec[subKey])) {
-            const sanitized = sanitizeDiaryEntries(subRec[subKey]);
-            if (sanitized.length > 0) return sanitized;
+    }
+
+    if (rec.data !== undefined) {
+      if (Array.isArray(rec.data)) {
+        return { entries: rec.data };
+      }
+      if (rec.data && typeof rec.data === 'object') {
+        const dataRec = rec.data as Record<string, unknown>;
+        for (const subKey of ['entries', 'diaryEntries', 'schedules', 'items', 'list', 'records', 'diary_entries_v1']) {
+          if (Array.isArray(dataRec[subKey])) {
+            return { entries: dataRec[subKey] as unknown[] };
+          }
+        }
+        if (dataRec.localStorage && typeof dataRec.localStorage === 'object') {
+          const lsRec = dataRec.localStorage as Record<string, unknown>;
+          for (const lsKey of [DIARY_STORAGE_KEY, 'omnis_diary_entries_v1']) {
+            if (typeof lsRec[lsKey] === 'string') {
+              const nested = ensureDiaryEntriesContainer(lsRec[lsKey]);
+              if (nested.entries.length > 0) return nested;
+            }
           }
         }
       }
     }
 
-    if (rec.data && typeof rec.data === 'object') {
-      const dataRec = rec.data as Record<string, unknown>;
-      if (dataRec.localStorage && typeof dataRec.localStorage === 'object') {
-        const lsRec = dataRec.localStorage as Record<string, unknown>;
-        for (const lsKey of [DIARY_STORAGE_KEY, 'omnis_diary_entries_v1']) {
-          if (typeof lsRec[lsKey] === 'string') {
-            try {
-              const parsedLs = JSON.parse(lsRec[lsKey] as string);
-              const sanitized = sanitizeDiaryEntries(parsedLs);
-              if (sanitized.length > 0) return sanitized;
-            } catch {}
+    // Legacy date-keyed map: { "2026-11-24": [ ... ] }
+    const dateEntries: unknown[] = [];
+    for (const [k, v] of Object.entries(rec)) {
+      if (/^\d{4}[-./]\d{1,2}[-./]\d{1,2}$/.test(k)) {
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            if (item && typeof item === 'object') {
+              dateEntries.push({ date: k, ...(item as Record<string, unknown>) });
+            }
           }
+        } else if (v && typeof v === 'object') {
+          dateEntries.push({ date: k, ...(v as Record<string, unknown>) });
         }
       }
     }
+    if (dateEntries.length > 0) {
+      return { entries: dateEntries };
+    }
+
+    // Single legacy entry object wrapped into an array
+    if (
+      typeof rec.title === 'string' ||
+      typeof rec.content === 'string' ||
+      typeof rec.summary === 'string' ||
+      typeof rec.name === 'string'
+    ) {
+      return { entries: [rec] };
+    }
+
+    // Required field ('entries') missing -> initialize to empty array
+    return { entries: [] };
   }
 
-  return sanitizeDiaryEntries(data);
+  return { entries: [] };
+}
+
+export function extractAndSanitizeDiaryEntries(raw: unknown): DiaryEntry[] {
+  try {
+    const normalized = ensureDiaryEntriesContainer(raw);
+    const entries = Array.isArray(normalized.entries) ? normalized.entries : [];
+    return sanitizeDiaryEntries(entries);
+  } catch {
+    return [];
+  }
 }
 

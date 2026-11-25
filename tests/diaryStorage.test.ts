@@ -319,4 +319,58 @@ test('refreshDiaryFromStorage reads latest diary schedule data without overwriti
   });
 });
 
+test('hydrateDiaryStorage defensively handles missing entries field and legacy JSON formats while preserving array storage format', async () => {
+  await withMockBrowserEnv(async ({ storage }) => {
+    // 1. Object missing required `entries` field or invalid non-array `entries` initializes safely to []
+    storage.set('omnis_diary_entries_v1', JSON.stringify({ version: 1 }));
+    const emptyHydrated = await hydrateDiaryStorage({ version: 1, entries: undefined });
+    assert.deepEqual(emptyHydrated, []);
+    assert.deepEqual(JSON.parse(storage.get('omnis_diary_entries_v1') || 'null'), []);
+
+    resetDiaryMemoryCacheForTests();
+    storage.set('omnis_diary_entries_v1', JSON.stringify({ entries: 'invalid-string' }));
+    const invalidEntriesHydrated = await hydrateDiaryStorage({ entries: 42 });
+    assert.deepEqual(invalidEntriesHydrated, []);
+    assert.deepEqual(JSON.parse(storage.get('omnis_diary_entries_v1') || 'null'), []);
+
+    // 2. JSON primitives / null / malformed JSON strings do not throw and initialize safely to []
+    for (const badRaw of ['123', 'true', 'null', '"hello"', '{broken-json']) {
+      resetDiaryMemoryCacheForTests();
+      storage.set('omnis_diary_entries_v1', badRaw);
+      const safeHydrated = await hydrateDiaryStorage(badRaw);
+      assert.deepEqual(safeHydrated, []);
+      assert.deepEqual(JSON.parse(storage.get('omnis_diary_entries_v1') || 'null'), []);
+    }
+
+    // 3. Legacy `{ entries: [...] }` wrapper and date-keyed legacy map hydrate and merge while saving as standard array
+    resetDiaryMemoryCacheForTests();
+    storage.set(
+      'omnis_diary_entries_v1',
+      JSON.stringify({
+        '2026-11-20': [{ title: '과거 날짜별 기록', content: '레거시 맵' }],
+      })
+    );
+    const legacyHydrated = await hydrateDiaryStorage({
+      entries: [
+        {
+          id: 'legacy-wrapper-1',
+          date: '2026-11-21',
+          title: '과거 entries 래퍼 일정',
+          content: '래퍼 형식',
+          category: 'schedule',
+        },
+      ],
+    });
+    assert.equal(legacyHydrated.length, 2);
+    assert.ok(legacyHydrated.some((e) => e.title === '과거 날짜별 기록' && e.date === '2026-11-20'));
+    assert.ok(legacyHydrated.some((e) => e.id === 'legacy-wrapper-1' && e.title === '과거 entries 래퍼 일정'));
+
+    // Saved JSON format remains standard DiaryEntry[] array
+    const persisted = JSON.parse(storage.get('omnis_diary_entries_v1') || 'null');
+    assert.equal(Array.isArray(persisted), true);
+    assert.equal(persisted.length, 2);
+  });
+});
+
+
 
