@@ -24,6 +24,7 @@ import {
   type GoogleOAuthClientIdSource,
 } from '../utils/googleAuthPlatform';
 import { formatBytes } from '../utils/storageCleaner';
+import { GoogleProgramLinkSection } from './GoogleProgramLinkSection';
 
 function formatTimestamp(iso: string | undefined): string {
   if (!iso) return '기록 없음';
@@ -588,6 +589,9 @@ export function GoogleAccountSection({ active, onNotice }: GoogleAccountSectionP
           )}
         </div>
       )}
+
+      {/* Google 계정 기반 공통 프로그램 연동 V2 관리 */}
+      <GoogleProgramLinkSection onNotice={onNotice} />
 
       {/* Cyberpunk OS UI Themed Google Login / Integration Status Modal */}
       {showStatusModal && (
