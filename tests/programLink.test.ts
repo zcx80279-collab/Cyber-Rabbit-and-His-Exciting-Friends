@@ -580,3 +580,74 @@ test('8 & 9 & 10. 동일 기능 다중 기기 중복 호출 방지, 기능별 �
   pcDiary.destroy();
   tabletDiary.destroy();
 });
+
+test('11. 인증번호 숫자 6자리 형식 통일, 영문·하이픈·특수문자 거부 및 앞자리 0 보존 검증', async () => {
+  setupMockStorage();
+  const relayHub = new ProgramLinkRelayHub();
+  const mockFetch = createRelayMockFetch(relayHub);
+
+  const osManager = new ProgramLinkManager({
+    programId: 'cyber_rabbit_os',
+    programName: 'CyberRabbit OS',
+    deviceId: 'dev_os_num_otp',
+    deviceName: 'OS 데스크톱',
+    storageNamespace: 'os_num_otp',
+    fetchFn: mockFetch,
+    enableBroadcastChannel: false,
+  });
+
+  const diaryManager = new ProgramLinkManager({
+    programId: 'diary',
+    programName: '다이어리',
+    deviceId: 'dev_diary_num_otp',
+    deviceName: '모바일 다이어리',
+    storageNamespace: 'diary_num_otp',
+    fetchFn: mockFetch,
+    enableBroadcastChannel: false,
+  });
+
+  // 11-1. 생성되는 인증번호는 항상 하이픈/영문/특수문자 없는 숫자 6자리여야 함
+  for (let i = 0; i < 20; i++) {
+    const generated = await osManager.generateOneTimeAuthCode();
+    assert.match(generated.code, /^\d{6}$/, 'code는 숫자 6자리여야 합니다.');
+    assert.equal(generated.formattedCode, generated.code, 'formattedCode에도 하이픈이 포함되면 안 됩니다.');
+  }
+
+  // 11-2. 영문, 하이픈, 특수문자, 6자리 미만/초과 입력 시 AUTH_CODE_INVALID 반환
+  for (const invalidCode of ['482-910', 'A82910', '48291!', '48291', '4829101', '']) {
+    await assert.rejects(
+      () => diaryManager.requestConnectionWithCode(invalidCode, { timeoutMs: 500 }),
+      (err: any) => err?.code === 'AUTH_CODE_INVALID'
+    );
+  }
+
+  // 11-3. 앞자리가 0인 숫자 6자리 인증번호(예: 004829) 등록 및 연결 요청/수락 정상 처리 확인
+  const leadingZeroOtp = '004829';
+  const now = Date.now();
+  relayHub.registerOtp({
+    code: leadingZeroOtp,
+    formattedCode: leadingZeroOtp,
+    issuer: diaryManager.getLocalEndpoint(),
+    issuedAt: now,
+    expiresAt: now + 300_000,
+  });
+
+  const pairingReq = relayHub.requestConnection({
+    code: leadingZeroOtp,
+    requester: osManager.getLocalEndpoint(),
+  });
+  assert.equal(pairingReq.code, '004829');
+  assert.equal(pairingReq.status, 'PENDING');
+
+  const accepted = relayHub.decidePairingRequest({
+    requestId: pairingReq.requestId,
+    issuerDeviceId: diaryManager.getLocalEndpoint().deviceId,
+    accept: true,
+  });
+  assert.equal(accepted.status, 'ACCEPTED');
+  assert.ok(accepted.connectionId);
+  assert.ok(accepted.authToken);
+
+  osManager.destroy();
+  diaryManager.destroy();
+});

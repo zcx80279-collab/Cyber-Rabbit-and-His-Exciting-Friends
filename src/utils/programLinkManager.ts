@@ -293,19 +293,18 @@ function emitToInProcessBus(msg: LocalBusMessage): void {
   }
 }
 
+export const OTP_CODE_REGEX = /^\d{6}$/;
+
 export function normalizeOtpCode(raw: string): string {
-  return String(raw || '')
-    .toUpperCase()
-    .replace(/[\s\-_]/g, '')
-    .trim();
+  return String(raw ?? '').trim();
 }
 
 export function formatOtpCode(code: string): string {
-  const clean = normalizeOtpCode(code);
-  if (clean.length === 6) {
-    return `${clean.slice(0, 3)}-${clean.slice(3)}`;
-  }
-  return clean;
+  return normalizeOtpCode(code);
+}
+
+export function isValidNumericOtpCode(code: string): boolean {
+  return OTP_CODE_REGEX.test(normalizeOtpCode(code));
 }
 
 export function isCompatibleProtocolVersion(version: string): boolean {
@@ -326,16 +325,16 @@ function randomHex(bytes = 6): string {
   return out;
 }
 
-function generateSixCharOtp(): string {
-  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+function generateSixDigitOtp(): string {
+  const digits = '0123456789';
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const arr = new Uint8Array(6);
     crypto.getRandomValues(arr);
-    return Array.from(arr, (b) => alphabet[b % alphabet.length]).join('');
+    return Array.from(arr, (b) => digits[b % 10]).join('');
   }
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    code += digits[Math.floor(Math.random() * 10)];
   }
   return code;
 }
@@ -760,11 +759,11 @@ export class ProgramLinkManager {
       }
     }
 
-    const rawCode = generateSixCharOtp();
+    const rawCode = generateSixDigitOtp();
     const now = this.nowFn();
     const otp: OneTimeAuthCodeState = {
       code: rawCode,
-      formattedCode: formatOtpCode(rawCode),
+      formattedCode: rawCode,
       issuer: this.getLocalEndpoint(),
       issuedAt: now,
       expiresAt: now + Math.max(1000, ttlMs),
@@ -790,10 +789,10 @@ export class ProgramLinkManager {
     options: { timeoutMs?: number } = {}
   ): Promise<PairedProgramConnection> {
     const cleanCode = normalizeOtpCode(inputCode);
-    if (!cleanCode || cleanCode.length < 4) {
+    if (!OTP_CODE_REGEX.test(cleanCode)) {
       throw {
         code: 'AUTH_CODE_INVALID' as ProgramLinkErrorCode,
-        message: '올바른 일회용 인증번호를 입력해 주세요.',
+        message: '숫자 6자리 일회용 인증번호를 입력해 주세요.',
       };
     }
 

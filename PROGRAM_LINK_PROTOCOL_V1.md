@@ -62,7 +62,7 @@
 
 ### 3.1 일회용 인증번호 (`OneTimeAuthCode`)
 
-- **형식**: 영문 대문자+숫자 6자리(표시 형식 예: `A7K-92M` 또는 `482-910`, 입력 시 하이픈/공백 무시 및 대소문자 정규화)
+- **형식**: 숫자 6자리 문자열(표시 및 입력 형식 예: `482910`, `048291` — 앞자리 `0` 포함 6자리 유지, 영문·특수문자·하이픈 미사용)
 - **유효시간 (TTL)**: 기본 **300초 (5분)** (`expiresAt = issuedAt + 300000`)
 - **재사용 금지 (Single-Use)**:
   - 상태 전이: `ACTIVE` -> `REQUESTED` (연결 요청 접수됨) -> `CONSUMED` (수락 또는 거절 완료) / `EXPIRED` (유효시간 만료)
@@ -71,8 +71,8 @@
 
 ```json
 {
-  "code": "849204",
-  "formattedCode": "849-204",
+  "code": "482910",
+  "formattedCode": "482910",
   "issuer": {
     "programId": "cyber_rabbit_os",
     "programName": "CyberRabbit OS",

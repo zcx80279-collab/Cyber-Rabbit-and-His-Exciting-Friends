@@ -179,7 +179,7 @@ export function ProgramLinkSection({ active = false, onNotice }: ProgramLinkSect
     if (!activeOtp) return;
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(activeOtp.formattedCode);
+        await navigator.clipboard.writeText(activeOtp.code);
         setCopiedOtp(true);
         setTimeout(() => setCopiedOtp(false), 2000);
       }
@@ -190,8 +190,9 @@ export function ProgramLinkSection({ active = false, onNotice }: ProgramLinkSect
 
   const handleRequestConnection = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!inputCode.trim()) {
-      reportFeedback('error', '상대 프로그램에서 생성한 일회용 인증번호를 입력해 주세요.');
+    const cleanCode = inputCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      reportFeedback('error', '숫자 6자리 일회용 인증번호를 입력해 주세요.');
       return;
     }
     setIsRequestingLink(true);
@@ -592,10 +593,12 @@ export function ProgramLinkSection({ active = false, onNotice }: ProgramLinkSect
             <div className="mb-2.5">
               <input
                 type="text"
+                inputMode="numeric"
+                pattern="\d{6}"
                 value={inputCode}
-                onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-                placeholder="인증번호 입력 (예: 482-910)"
-                maxLength={12}
+                onChange={(e) => setInputCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="인증번호 6자리 입력 (예: 482910)"
+                maxLength={6}
                 aria-label="일회용 인증번호 입력"
                 className="h-[44px] w-full rounded border border-[#b085cd66] bg-[#160e24] px-3 font-mono text-sm tracking-wider text-[#f5e8ff] outline-none focus:border-[#80e5ee]"
               />

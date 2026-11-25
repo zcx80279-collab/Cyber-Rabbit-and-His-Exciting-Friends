@@ -97,11 +97,10 @@ export interface RelayResponseEnvelope {
   } | null;
 }
 
+export const OTP_CODE_REGEX = /^\d{6}$/;
+
 export function normalizeOtpCode(raw: string): string {
-  return String(raw || '')
-    .toUpperCase()
-    .replace(/[\s\-_]/g, '')
-    .trim();
+  return String(raw ?? '').trim();
 }
 
 export function isCompatibleProtocolVersion(version: string): boolean {
@@ -160,8 +159,8 @@ export class ProgramLinkRelayHub {
   }): RelayOtpRecord {
     this.pruneExpired();
     const normalized = normalizeOtpCode(params.code);
-    if (!normalized || normalized.length < 4) {
-      throw { code: 'AUTH_CODE_INVALID' as ProgramLinkErrorCode, message: '유효하지 않은 인증번호 형식입니다.' };
+    if (!OTP_CODE_REGEX.test(normalized)) {
+      throw { code: 'AUTH_CODE_INVALID' as ProgramLinkErrorCode, message: '인증번호는 숫자 6자리여야 합니다.' };
     }
     if (!isCompatibleProtocolVersion(params.issuer?.protocolVersion || '1.0.0')) {
       throw { code: 'VERSION_INCOMPATIBLE' as ProgramLinkErrorCode, message: '호환되지 않는 프로토콜 버전입니다.' };
@@ -169,7 +168,7 @@ export class ProgramLinkRelayHub {
     this.touchPresence(params.issuer);
     const record: RelayOtpRecord = {
       code: normalized,
-      formattedCode: params.formattedCode || normalized,
+      formattedCode: normalized,
       issuer: params.issuer,
       issuedAt: params.issuedAt ?? this.nowFn(),
       expiresAt: params.expiresAt,
@@ -186,6 +185,9 @@ export class ProgramLinkRelayHub {
   }): RelayPairingRequest {
     this.pruneExpired();
     const normalized = normalizeOtpCode(params.code);
+    if (!OTP_CODE_REGEX.test(normalized)) {
+      throw { code: 'AUTH_CODE_INVALID' as ProgramLinkErrorCode, message: '숫자 6자리 일회용 인증번호를 입력해 주세요.' };
+    }
     const otp = this.otps.get(normalized);
     if (!otp) {
       throw { code: 'AUTH_CODE_INVALID' as ProgramLinkErrorCode, message: '일치하는 인증번호를 찾을 수 없습니다.' };
