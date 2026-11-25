@@ -1,3 +1,4 @@
+import {loadSharedDataManually, saveSharedDataManually} from '../utils/sharedData';
 import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   CloudUpload,
@@ -248,6 +249,20 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   const isLocalBusy =
     localPending || localState.isBusy || localState.status === 'saving' || localState.isRestoring;
 
+  const [sharedBusy, setSharedBusy] = useState<'save' | 'load' | null>(null);
+  const sharedLock = useRef(false);
+  async function handleShared(action: 'save' | 'load') {
+    if (sharedLock.current) return;
+    sharedLock.current = true;
+    setSharedBusy(action);
+    try {
+      await (action === 'save' ? saveSharedDataManually() : loadSharedDataManually());
+    } finally {
+      sharedLock.current = false;
+      setSharedBusy(null);
+    }
+  }
+
   const handleDriveBackup = async () => {
     if (driveLockRef.current || isDriveBusy) return;
     driveLockRef.current = true;
@@ -341,6 +356,14 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
               <FolderSync size={13} className="shrink-0" />
             )}
             <span>{isLocalBusy ? '폴더 백업 중…' : '내장 폴더 백업'}</span>
+          </button>
+          <button type="button" className="tray-account-btn tray-account-backup-btn"
+            disabled={Boolean(sharedBusy)} aria-busy={sharedBusy === 'save'} onClick={() => void handleShared('save')}>
+            <span>{sharedBusy === 'save' ? '공동 데이터 저장 중…' : '공동 데이터 저장'}</span>
+          </button>
+          <button type="button" className="tray-account-btn tray-account-backup-btn"
+            disabled={Boolean(sharedBusy)} aria-busy={sharedBusy === 'load'} onClick={() => void handleShared('load')}>
+            <span>{sharedBusy === 'load' ? '공동 데이터 불러오는 중…' : '공동 데이터 불러오기'}</span>
           </button>
         </div>
       </div>

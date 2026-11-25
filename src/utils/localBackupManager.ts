@@ -93,7 +93,8 @@ const APP_DATA_CHANGE_EVENTS = [
 ];
 
 let localStorageObserverInstalled = false;
-const localStorageChangeCallbacks = new Set<(key: string) => void>();
+type LocalStorageChange = (key: string, before: string | null, after: string | null) => void;
+const localStorageChangeCallbacks = new Set<LocalStorageChange>();
 
 function ensureLocalStorageObserver(): void {
   if (localStorageObserverInstalled || typeof window === 'undefined' || typeof Storage === 'undefined') {
@@ -122,7 +123,7 @@ function ensureLocalStorageObserver(): void {
         prevValue !== String(value)
       ) {
         for (const cb of localStorageChangeCallbacks) {
-          try { cb(key); } catch {}
+          try { cb(key, prevValue, String(value)); } catch {}
         }
       }
       return result;
@@ -130,22 +131,22 @@ function ensureLocalStorageObserver(): void {
 
     proto.removeItem = function patchedRemoveItem(this: Storage, key: string) {
       let isLocal = false;
-      let hadKey = false;
+      let prevValue: string | null = null;
       try {
         isLocal = this === window.localStorage;
-        if (isLocal) hadKey = this.getItem(key) !== null;
+        if (isLocal) prevValue = this.getItem(key);
       } catch {}
 
       const result = origRemoveItem.call(this, key);
 
       if (
         isLocal &&
-        hadKey &&
+        prevValue !== null &&
         !isBackupDirtyNotificationSuppressed() &&
         !shouldExcludeLocalStorageKey(key)
       ) {
         for (const cb of localStorageChangeCallbacks) {
-          try { cb(key); } catch {}
+          try { cb(key, prevValue, null); } catch {}
         }
       }
       return result;
@@ -157,7 +158,7 @@ function ensureLocalStorageObserver(): void {
       const result = origClear.call(this);
       if (isLocal && !isBackupDirtyNotificationSuppressed()) {
         for (const cb of localStorageChangeCallbacks) {
-          try { cb('*'); } catch {}
+          try { cb('*', null, null); } catch {}
         }
       }
       return result;
@@ -169,7 +170,7 @@ function ensureLocalStorageObserver(): void {
   }
 }
 
-export function subscribeLocalStorageChanges(listener: (key: string) => void): () => void {
+export function subscribeLocalStorageChanges(listener: LocalStorageChange): () => void {
   ensureLocalStorageObserver();
   localStorageChangeCallbacks.add(listener);
   return () => { localStorageChangeCallbacks.delete(listener); };

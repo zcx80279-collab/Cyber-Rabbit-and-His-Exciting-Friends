@@ -1,27 +1,61 @@
-import {getStoredCharacters, hydrateCharacterStorage, persistCharacterRecords, type CharacterRecord} from './characterArchiveStorage';
-import {DriveFileNotFoundError, downloadDriveBackupFileContent, listDriveJsonFiles, resolveDriveFolderPath, uploadBackupJsonMultipart} from './googleDriveClient';
-import {deleteImage, getImage, saveImage} from './imageStorage';
-import {runWithoutBackupDirtyNotification} from './localBackupEvents';
-import {blobToDataUrlSafe, dataUrlToBlobSafe} from './localBackupStorage';
+import {getStoredCharacters} from './characterArchiveStorage';
+import {initImageDB} from './imageStorage';
+import {readSharedState, updateSharedState} from './sharedStorageConfig';
+import {blobToDataUrlSafe} from './localBackupStorage';
 
-const PATH = ['매직토끼의 두근두근 데이터', '사이버토끼 OS'];
-const PREFIX = 'CyberRabbit_Archive_';
-const SNAPSHOT_NAME = /^CyberRabbit_Archive_\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/i;
+export const ARCHIVE_MANUSCRIPT_KEY = 'omnis_story_writing_chapters';
+const MANUSCRIPT_DRAFT_STATE = 'archive-manuscript-draft';
+type DraftBase = {value: string | null};
+let draftBase: DraftBase | null | undefined;
+let draftQueue: Promise<unknown> = Promise.resolve();
+
+function trackDraft(work: () => Promise<unknown>) {
+  draftQueue = draftQueue.then(work).catch(error => console.warn('Archive draft checkpoint:', error));
+}
+
+export function rememberArchiveManuscriptDraft() {
+  if (draftBase) return;
+  const prior = {value: localStorage.getItem(ARCHIVE_MANUSCRIPT_KEY)};
+  draftBase = prior;
+  trackDraft(async () => {
+    const saved = await updateSharedState<DraftBase>(MANUSCRIPT_DRAFT_STATE, previous => previous ?? prior);
+    if (draftBase === prior) draftBase = saved;
+  });
+}
+
+export function finishArchiveManuscriptDraft() {
+  draftBase = null;
+  trackDraft(() => updateSharedState<null>(MANUSCRIPT_DRAFT_STATE, () => null));
+}
+
+const SCRAPS = 'omnis_unclassified_scraps';
 const CHARACTERS = 'omnis_characters_list_v2';
-const INITIALIZED = 'omnis_characters_initialized_v2';
 const COVER_IMAGES = ['index_hero_image', 'world_main_image'];
 const KEYS = new Set([
-  CHARACTERS, INITIALIZED,
+  CHARACTERS,
   'omnis_index_hero_image', 'omnis_world_setting_image', 'omnis_lore_categories',
   'omnis_multiverse_dimensions_v1', 'omnis_world_planets', 'omnis_world_setting_records_v1',
-  'omnis_unclassified_scraps', 'omnis_story_library_items', 'omnis_story_setting_notes',
-  'omnis_story_writing_chapters', 'omnis_ai_workspace_world', 'omnis_ai_workspace_substory',
+  SCRAPS, 'omnis_story_library_items', 'omnis_story_setting_notes',
+  ARCHIVE_MANUSCRIPT_KEY,
 ]);
 const PROFILE_PREFIXES = ['omnis_profile_document_', 'omnis_subtabs_'];
 const PREFIXES = ['omnis_lore_items_', ...PROFILE_PREFIXES];
 
-export function isSharedArchiveKey(key: string): boolean {
+function isSharedArchiveKey(key: string): boolean {
   return KEYS.has(key) || PREFIXES.some(prefix => key.startsWith(prefix));
+}
+
+function archiveScraps(raw: string | null): string {
+  const all: unknown = JSON.parse(raw ?? '[]');
+  if (!Array.isArray(all)) throw new Error('스크랩의 형식을 확인해 주세요.');
+  return JSON.stringify(all.filter(item => Array.isArray(item?.tags) && item.tags.includes('#아카이브')));
+}
+
+export function isSharedArchiveCommit(key: string, before: string | null, after: string | null): boolean {
+  if (!isSharedArchiveKey(key) || key === CHARACTERS) return false;
+  if (key !== SCRAPS) return true;
+  try { return archiveScraps(before) !== archiveScraps(after); }
+  catch { return false; }
 }
 
 function localEntries(): Record<string, string> {
@@ -30,7 +64,7 @@ function localEntries(): Record<string, string> {
     const key = localStorage.key(i);
     if (!key || !isSharedArchiveKey(key)) continue;
     const value = localStorage.getItem(key);
-    if (value !== null) entries[key] = value;
+    if (value !== null) entries[key] = key === SCRAPS ? archiveScraps(value) : value;
   }
   return entries;
 }
@@ -51,130 +85,48 @@ export function isSharedArchiveImage(id: string): boolean {
   return imageKeys(localEntries()).has(id);
 }
 
-type ArchiveData = {records: Record<string, string>; images: Record<string, string>};
-export type ArchiveSnapshot = {format: 'cyberrabbit-shared-archive-v1'; id: string; savedAt: string; data: ArchiveData};
+export type ArchiveData = {records: Record<string, string>; images: Record<string, string>};
 
-function filename(snapshot: Pick<ArchiveSnapshot, 'id' | 'savedAt'>): string {
-  return `${PREFIX}${snapshot.savedAt}_${snapshot.id}.json`;
-}
-
-function stringMap(value: unknown): value is Record<string, string> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value)
-    && Object.values(value).every(item => typeof item === 'string'));
-}
-
-function readCharacters(entries: Record<string, string>): CharacterRecord[] {
-  const parsed: unknown = JSON.parse(entries[CHARACTERS] ?? '[]');
-  if (!Array.isArray(parsed) || parsed.some(item => !item || typeof item.id !== 'string' || typeof item.name !== 'string')) {
-    throw new Error('아카이브 캐릭터 데이터 형식이 올바르지 않아요.');
-  }
-  return parsed;
-}
-
-function decodeSnapshot(raw: string, name: string): ArchiveSnapshot | null {
-  try {
-    const snapshot = JSON.parse(raw) as ArchiveSnapshot;
-    if (snapshot?.format !== 'cyberrabbit-shared-archive-v1' ||
-        typeof snapshot.id !== 'string' || !SNAPSHOT_NAME.test(name) ||
-        typeof snapshot.savedAt !== 'string' || new Date(snapshot.savedAt).toISOString() !== snapshot.savedAt ||
-        filename(snapshot) !== name || !stringMap(snapshot.data?.records) || !stringMap(snapshot.data?.images)) return null;
-    const {records, images} = snapshot.data;
-    if (!Object.keys(records).every(isSharedArchiveKey)) return null;
-    for (const [key, value] of Object.entries(records)) {
-      if (key === INITIALIZED || key === 'omnis_index_hero_image' || key === 'omnis_world_setting_image') continue;
-      const parsed: unknown = JSON.parse(value);
-      const objectKey = key.startsWith('omnis_profile_document_') || key.startsWith('omnis_subtabs_') || key.startsWith('omnis_ai_workspace_');
-      if (objectKey ? (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) : !Array.isArray(parsed)) return null;
-    }
-    readCharacters(records);
-    const allowed = imageKeys(records);
-    for (const [id, value] of Object.entries(images)) {
-      if (!allowed.has(id) || !value.startsWith('data:')) return null;
-      dataUrlToBlobSafe(value);
-    }
-    return snapshot;
-  } catch {
-    return null;
-  }
-}
-
-export async function appendSharedArchiveSnapshot(token: string): Promise<ArchiveSnapshot> {
+export async function collectSharedArchive(includeDraft = false): Promise<ArchiveData> {
   const characters = getStoredCharacters();
   const records = localEntries();
+  if (!includeDraft) {
+    await draftQueue;
+    const beforeDraft = draftBase === undefined
+      ? await readSharedState<DraftBase>(MANUSCRIPT_DRAFT_STATE) : draftBase;
+    if (beforeDraft?.value != null) records[ARCHIVE_MANUSCRIPT_KEY] = beforeDraft.value;
+    else if (beforeDraft) delete records[ARCHIVE_MANUSCRIPT_KEY];
+  }
   const characterIds = new Set(characters.map(character => character.id));
   for (const key of Object.keys(records)) {
     const prefix = PROFILE_PREFIXES.find(value => key.startsWith(value));
     if (prefix && !characterIds.has(key.slice(prefix.length))) delete records[key];
   }
   records[CHARACTERS] = JSON.stringify(characters);
-  const snapshot: ArchiveSnapshot = {
-    format: 'cyberrabbit-shared-archive-v1', id: crypto.randomUUID(),
-    savedAt: new Date().toISOString(), data: {records, images: {}},
-  };
-  for (const id of imageKeys(records)) {
-    const blob = await getImage(id);
-    if (blob) snapshot.data.images[id] = await blobToDataUrlSafe(blob);
+  for (const [key, raw] of Object.entries(records)) {
+    if (key === 'omnis_index_hero_image' || key === 'omnis_world_setting_image') continue;
+    const parsed: unknown = JSON.parse(raw);
+    if (PROFILE_PREFIXES.some(prefix => key.startsWith(prefix))
+      ? (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      : !Array.isArray(parsed)) throw new Error(`아카이브 자료의 형식을 확인해 주세요: ${key}`);
   }
-  if (!decodeSnapshot(JSON.stringify(snapshot), filename(snapshot))) throw new Error('저장할 아카이브 데이터 형식이 올바르지 않아요.');
-  const folderId = await resolveDriveFolderPath(token, PATH, true);
-  if (!folderId) throw new Error('아카이브 공유 폴더를 찾을 수 없어요.');
-  await uploadBackupJsonMultipart({accessToken: token, folderId, fileName: filename(snapshot), jsonContent: JSON.stringify(snapshot)});
-  return snapshot;
-}
-
-export async function readLatestSharedArchiveSnapshot(token: string): Promise<ArchiveSnapshot | null> {
-  const folder = await resolveDriveFolderPath(token, PATH, false);
-  if (!folder) return null;
-  const files = await listDriveJsonFiles(token, folder, PREFIX);
-  for (const file of files.filter(file => SNAPSHOT_NAME.test(file.name))
-    .sort((a, b) => b.name.localeCompare(a.name) || b.id.localeCompare(a.id))) {
-    try {
-      const snapshot = decodeSnapshot(await downloadDriveBackupFileContent(token, file.id), file.name);
-      if (snapshot) return snapshot;
-    } catch (error) {
-      if (!(error instanceof DriveFileNotFoundError)) throw error;
+  const db = await initImageDB();
+  const blobs = await new Promise<Map<string, Blob>>((resolve, reject) => {
+    const transaction = db.transaction('images', 'readonly');
+    const store = transaction.objectStore('images');
+    const found = new Map<string, Blob>();
+    for (const id of imageKeys(records)) {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (request.result instanceof Blob) found.set(id, request.result);
+        else if (!COVER_IMAGES.includes(id)) transaction.abort();
+      };
     }
-  }
-  return null;
-}
-
-function replaceRecords(records: Record<string, string>) {
-  for (const key of Object.keys(localEntries())) {
-    if (!(key in records)) localStorage.removeItem(key);
-  }
-  for (const [key, value] of Object.entries(records)) localStorage.setItem(key, value);
-}
-
-export async function applySharedArchiveSnapshot(snapshot: ArchiveSnapshot): Promise<void> {
-  const {records, images} = snapshot.data;
-  const nextCharacters = readCharacters(records);
-  const previousCharacters = getStoredCharacters();
-  const previousRecords = localEntries();
-  const nextRecords = {...records, [CHARACTERS]: JSON.stringify(nextCharacters), [INITIALIZED]: 'true'};
-  const nextBlobs = new Map(Object.entries(images).map(([id, url]) => [id, dataUrlToBlobSafe(url)]));
-  const affectedImages = new Set([...imageKeys(previousRecords), ...imageKeys(nextRecords)]);
-  const previousBlobs = new Map(await Promise.all(
-    Array.from(affectedImages, async id => [id, await getImage(id)] as const)
-  ));
-  await runWithoutBackupDirtyNotification(async () => {
-    try {
-      for (const id of affectedImages) {
-        const blob = nextBlobs.get(id);
-        if (blob) await saveImage(id, blob);
-        else if (previousBlobs.get(id)) await deleteImage(id);
-      }
-      await persistCharacterRecords(nextCharacters);
-      replaceRecords(nextRecords);
-      await hydrateCharacterStorage();
-    } catch (error) {
-      for (const [id, blob] of previousBlobs) {
-        if (blob) await saveImage(id, blob);
-        else if (nextBlobs.has(id)) await deleteImage(id);
-      }
-      await persistCharacterRecords(previousCharacters);
-      replaceRecords(previousRecords);
-      await hydrateCharacterStorage();
-      throw error;
-    }
+    transaction.oncomplete = () => resolve(found);
+    transaction.onabort = () => reject(transaction.error ?? new Error('아카이브 첨부 이미지가 누락되었어요.'));
   });
+  const images = Object.fromEntries(await Promise.all(
+    Array.from(blobs, async ([id, blob]) => [id, await blobToDataUrlSafe(blob)])
+  ));
+  return {records, images};
 }

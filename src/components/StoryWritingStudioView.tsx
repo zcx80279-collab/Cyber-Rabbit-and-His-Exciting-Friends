@@ -1,3 +1,5 @@
+import {ARCHIVE_MANUSCRIPT_KEY, finishArchiveManuscriptDraft, rememberArchiveManuscriptDraft} from '../utils/sharedArchiveSnapshots';
+import {withoutSharedArchiveNotification} from '../utils/sharedData';
 import {readStoredList, persistStoredList} from '../utils/storedList';
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -193,8 +195,18 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
   const [loaded] = useState(() => ({chapters: storyReaders.chapters(), notes: storyReaders.notes(), library: storyReaders.library()}));
   const issues = useRef<Record<string, string>>({'omnis_story_writing_chapters': loaded.chapters.issue, 'omnis_story_setting_notes': loaded.notes.issue, 'omnis_story_library_items': loaded.library.issue});
   const [storageIssue, setStorageIssue] = useState(Object.values(issues.current).filter(Boolean).join(' · '));
-  const saveStoryList = (key: string, data: unknown) => {
-    try {persistStoredList(key, data, issues.current[key]); setStorageIssue(Object.values(issues.current).filter(Boolean).join(' · '));}
+  const saveStoryList = (key: string, data: unknown, draft = false) => {
+    try {
+      const write = () => persistStoredList(key, data, issues.current[key]);
+      if (draft) {
+        rememberArchiveManuscriptDraft();
+        withoutSharedArchiveNotification(write);
+      } else {
+        write();
+        if (key === ARCHIVE_MANUSCRIPT_KEY) finishArchiveManuscriptDraft();
+      }
+      setStorageIssue(Object.values(issues.current).filter(Boolean).join(' · '));
+    }
     catch (error) {setStorageIssue(error instanceof Error ? error.message : '원고 저장에 실패했어요.'); throw error;}
   };
   const [chapters, setChapters] = useState<ChapterItem[]>(() => loaded.chapters.items.length ? loaded.chapters.items : [emptyChapter]);
@@ -238,6 +250,7 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
   const [showWorkToolsDropdown, setShowWorkToolsDropdown] = useState<boolean>(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const manuscriptEdited = useRef(false);
 
   const playBlip = (freq = 720, dur = 0.08) => {
     if (onPlaySound) onPlaySound(freq, dur);
@@ -286,7 +299,7 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
     const v = pendingDraft.current;
     if (!v.isAutoSave || v.chapters.find(c => c.id === v.currentChapterId)?.content === v.text) return;
     const next = v.chapters.map(c => c.id === v.currentChapterId ? {...c, content: v.text, wordCount: v.text.trim().length} : c);
-    try {persistStoredList('omnis_story_writing_chapters', next, issues.current.omnis_story_writing_chapters);}
+    try {rememberArchiveManuscriptDraft(); withoutSharedArchiveNotification(() => persistStoredList(ARCHIVE_MANUSCRIPT_KEY, next, issues.current[ARCHIVE_MANUSCRIPT_KEY]));}
     catch (error) {window.dispatchEvent(new CustomEvent('omnis-save-error', {detail: error instanceof Error ? error.message : '원고 저장 실패'}));}
   }, []);
   useEffect(() => {
@@ -294,7 +307,7 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
     const timer = setTimeout(() => {
       const now = new Date().toLocaleTimeString('ko-KR', {hour12: false});
       const next = chapters.map(c => c.id === currentChapterId ? {...c, content: text, wordCount: text.trim().length, lastSaved: now} : c);
-      try {saveStoryList('omnis_story_writing_chapters', next); setChapters(next); setLastSavedTime(now);} catch {}
+      try {saveStoryList(ARCHIVE_MANUSCRIPT_KEY, next, true); setChapters(next); setLastSavedTime(now);} catch {}
     }, 1500);
     return () => clearTimeout(timer);
   }, [text, isAutoSave, currentChapterId, chapters]);
@@ -449,6 +462,7 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
   const handleInsertNoteToEditor = (note: SettingNote) => {
     playBlip(850, 0.08);
     const noteText = `\n\n[참고 메모: ${note.title}]\n${note.content}\n`;
+    manuscriptEdited.current = true;
     setText((prev) => prev + noteText);
     setActiveTab('write');
     setActiveTab('write');
@@ -997,7 +1011,20 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
                 <textarea
                   ref={textareaRef}
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => { manuscriptEdited.current = true; setText(e.target.value); }}
+                  onBlur={() => {
+                    if (!manuscriptEdited.current || !isAutoSave) return;
+                    const now = new Date().toLocaleTimeString('ko-KR', {hour12: false});
+                    const next = chapters.map(chapter => chapter.id === currentChapterId
+                      ? {...chapter, content: text, wordCount: text.trim().length, lastSaved: now} : chapter);
+                    try {
+                      withoutSharedArchiveNotification(() => saveStoryList(ARCHIVE_MANUSCRIPT_KEY, next));
+                      setChapters(next);
+                      setLastSavedTime(now);
+                      manuscriptEdited.current = false;
+                      window.dispatchEvent(new Event('cyberrabbit-archive-record-committed'));
+                    } catch {}
+                  }}
                   placeholder="여기에 이야기를 작성하세요..."
                   className="w-full h-full bg-transparent text-emerald-100 placeholder-emerald-800 font-mono text-sm leading-relaxed focus:outline-none resize-none z-10 custom-scrollbar"
                 />

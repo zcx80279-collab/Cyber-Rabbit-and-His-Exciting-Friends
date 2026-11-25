@@ -1,3 +1,4 @@
+import {startSharedData} from './utils/sharedData';
 import {StartupScreen} from './components/StartupScreen';
 import {clearRetiredBrowserStorage, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeLegacyStorage} from './utils/storageSanitizer';
@@ -1261,6 +1262,7 @@ export default function App() {
   };
 
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  useEffect(() => { if (isHydrated) return startSharedData(); }, [isHydrated]);
   const migrateCollectionWindow = (items: typeof DEFAULT_FOLDERS) => items.map(folder =>
     folder.id === 'folder-2' ? {...folder, type: 'link' as FolderType, name: folder.name.trim() === '메인 스토리' ? '자료수집' : folder.name} : folder
   );

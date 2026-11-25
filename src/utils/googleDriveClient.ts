@@ -138,6 +138,8 @@ export async function uploadBackupJsonMultipart(options: {
   folderId: string;
   fileName: string;
   jsonContent: string;
+  fileId?: string;
+  properties?: Record<string, string>;
 }): Promise<DriveUploadResult> {
   const { accessToken, folderId, fileName, jsonContent } = options;
 
@@ -149,6 +151,8 @@ export async function uploadBackupJsonMultipart(options: {
     name: fileName,
     mimeType: 'application/json',
     parents: [folderId],
+    ...(options.fileId ? {id: options.fileId} : {}),
+    ...(options.properties ? {properties: options.properties} : {}),
   };
 
   const preamble =
@@ -171,7 +175,7 @@ export async function uploadBackupJsonMultipart(options: {
     multipartBytes: multipartBlob.size,
   });
 
-  const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id,name,size,createdTime,modifiedTime`;
+  const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
 
   const uploadRes = await driveFetch(uploadUrl, accessToken, {
     method: 'POST',
@@ -205,7 +209,7 @@ export async function uploadBackupJsonMultipart(options: {
   // Secondary metadata verification check to guarantee the file exists in Drive
   const verifyUrl = `${DRIVE_API_BASE}/files/${encodeURIComponent(
     uploaded.id
-  )}?fields=id,name,size,createdTime,trashed`;
+  )}?${options.fileId ? 'supportsAllDrives=true&' : ''}fields=id,name,size,createdTime,trashed`;
   const verifyRes = await driveFetch(verifyUrl, accessToken, { method: 'GET' });
   if (!verifyRes.ok) {
     throw new Error('업로드된 백업 파일 검증 요청에 실패했어요.');
@@ -293,10 +297,11 @@ export async function listDriveBackupFiles(
  */
 export async function downloadDriveBackupFileContent(
   accessToken: string,
-  fileId: string
+  fileId: string,
+  shared = false
 ): Promise<string> {
   console.info('[GoogleDriveClient] Downloading backup file content', { fileId });
-  const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
+  const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media${shared ? '&supportsAllDrives=true' : ''}`;
   const res = await driveFetch(url, accessToken, { method: 'GET' });
   if (!res.ok) {
     const message = await parseDriveErrorMessage(res);
@@ -327,54 +332,54 @@ export async function deleteDriveBackupFile(
   console.info('[GoogleDriveClient] Deleted Drive backup file', { fileId });
 }
 
-/** Resolves each exact folder name beneath its parent, leaving Drive untouched on reads. */
-export async function resolveDriveFolderPath(
-  token: string, path: readonly string[], create: boolean
-): Promise<string | null> {
-  let parent = 'root';
-  const literal = (value: string) => value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  for (const name of path) {
-    const query = new URLSearchParams({
-      q: `mimeType='${FOLDER_MIME_TYPE}' and name='${literal(name)}' and '${literal(parent)}' in parents and trashed=false`,
-      fields: 'nextPageToken,files(id)', pageSize: '2', spaces: 'drive',
-    });
-    const response = await driveFetch(`${DRIVE_API_BASE}/files?${query}`, token);
-    if (!response.ok) throw new Error(await parseDriveErrorMessage(response));
-    const {files = [], nextPageToken} = await response.json() as {files?: {id: string}[]; nextPageToken?: string};
-    if (files.length > 1 || nextPageToken) throw new Error(`Google Drive에서 이름이 같은 폴더가 여러 개 있어요: ${name}`);
-    if (files[0]?.id) {
-      parent = files[0].id;
-      continue;
-    }
-    if (!create) return null;
-    const created = await driveFetch(`${DRIVE_API_BASE}/files?fields=id`, token, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name, mimeType: FOLDER_MIME_TYPE, parents: [parent]}),
-    });
-    if (!created.ok) throw new Error(await parseDriveErrorMessage(created));
-    const {id} = await created.json() as {id?: string};
-    if (!id) throw new Error('Google Drive 폴더 ID를 확인하지 못했어요.');
-    parent = id;
-  }
-  return parent;
+const SHARED_FOLDER_FIELDS = 'id,name,mimeType,trashed,capabilities(canAddChildren,canListChildren)';
+
+export type SharedDriveFolder = {
+  id: string; name: string; mimeType: string; trashed?: boolean;
+  capabilities?: {canAddChildren?: boolean; canListChildren?: boolean};
+};
+
+async function readDriveJson<T>(token: string, resource: string): Promise<T> {
+  const response = await driveFetch(`${DRIVE_API_BASE}/${resource}`, token);
+  if (!response.ok) throw new Error(await parseDriveErrorMessage(response));
+  return response.json() as Promise<T>;
 }
 
-export async function listDriveJsonFiles(token: string, folderId: string, prefix: string): Promise<{id: string; name: string}[]> {
-  const literal = (value: string) => value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const query = new URLSearchParams({
-    q: `'${literal(folderId)}' in parents and trashed=false and name contains '${literal(prefix)}'`,
-    fields: 'nextPageToken,files(id,name)', pageSize: '1000', spaces: 'drive',
-  });
-  const result: {id: string; name: string}[] = [];
-  let nextPageToken: string | undefined;
+async function listDriveEntries<T>(token: string, q: string, fields: string): Promise<T[]> {
+  const query = new URLSearchParams({q, fields: `nextPageToken,files(${fields})`, pageSize: '100', spaces: 'drive', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true'});
+  const files: T[] = [];
+  let next: string | undefined;
   do {
-    if (nextPageToken) query.set('pageToken', nextPageToken);
-    const response = await driveFetch(`${DRIVE_API_BASE}/files?${query}`, token);
-    if (!response.ok) throw new Error(await parseDriveErrorMessage(response));
-    const page = await response.json() as {files?: typeof result; nextPageToken?: string};
-    result.push(...(page.files ?? []));
-    nextPageToken = page.nextPageToken;
-  } while (nextPageToken);
-  return result;
+    if (next) query.set('pageToken', next);
+    const page = await readDriveJson<{files?: T[]; nextPageToken?: string}>(token, `files?${query}`);
+    files.push(...(page.files ?? []));
+    next = page.nextPageToken;
+  } while (next);
+  return files;
+}
+
+export function listSharedDriveFolders(token: string): Promise<SharedDriveFolder[]> {
+  return listDriveEntries(token, `mimeType='${FOLDER_MIME_TYPE}' and trashed=false`, SHARED_FOLDER_FIELDS);
+}
+
+export async function checkSharedDriveFolder(token: string, id: string, writable: boolean): Promise<SharedDriveFolder> {
+  if (!/^[\w-]+$/.test(id)) throw new Error('올바른 Google Drive 폴더 ID를 선택해 주세요.');
+  const folder = await readDriveJson<SharedDriveFolder>(token, `files/${id}?supportsAllDrives=true&fields=${SHARED_FOLDER_FIELDS}`);
+  if (folder.id !== id || folder.trashed || folder.mimeType !== FOLDER_MIME_TYPE || !folder.capabilities?.canListChildren ||
+      (writable && !folder.capabilities.canAddChildren)) throw new Error('선택한 폴더의 읽기 또는 쓰기 권한을 확인할 수 없어요.');
+  await readDriveJson(token, `files?${new URLSearchParams({q: `'${id}' in parents and trashed=false`, pageSize: '1', fields: 'files(id)', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true'})}`);
+  return folder;
+}
+
+export type SharedDriveFile = {id: string; name: string; properties?: Record<string, string>};
+
+export function listSharedDriveFiles(token: string, folderId: string): Promise<SharedDriveFile[]> {
+  if (!/^[\w-]+$/.test(folderId)) throw new Error('올바른 Google Drive 폴더 ID가 아니에요.');
+  return listDriveEntries(token, `'${folderId}' in parents and trashed=false and properties has { key='cyberRabbitShared' and value='1' }`, 'id,name,properties');
+}
+
+export async function reserveSharedDriveFileId(token: string): Promise<string> {
+  const {ids} = await readDriveJson<{ids?: string[]}>(token, 'files/generateIds?count=1&space=drive&type=files');
+  if (!ids?.[0]) throw new Error('Google Drive 파일 ID를 발급받지 못했어요.');
+  return ids[0];
 }

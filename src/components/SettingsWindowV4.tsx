@@ -1,3 +1,4 @@
+import {SharedStoragePage} from './SharedStoragePage';
 import {OSIcon} from './OSIconV4';
 import React, {useRef, useState, useEffect} from 'react';
 import {ArrowLeft, Download, HardDrive, Image as ImageIcon, Link2, RefreshCw, Upload} from 'lucide-react';
@@ -39,6 +40,7 @@ interface SettingsModalProps {
 const SECTIONS = [
   {id: 'images', label: '화면 이미지', icon: ImageIcon},
   {id: 'integrations', label: '연동 관리', icon: Link2},
+  {id: 'shared', label: '공동 저장소', icon: HardDrive},
   {id: 'backup', label: '로컬 백업', icon: HardDrive},
   {id: 'update', label: '버전 · 업데이트', icon: RefreshCw},
 ] as const;
@@ -48,26 +50,27 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   const {windows} = useWindowManager();
   const contentRef = useRef<HTMLDivElement>(null);
   const integrationsRef = useRef<HTMLElement>(null);
-  const integrationsButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsMenuRef = useRef<HTMLElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
-  const returnFocusRef = useRef(false);
-  const [showIntegrations, setShowIntegrations] = useState(false);
+  const returnFocusRef = useRef<'integrations' | 'shared' | null>(null);
+  const [page, setPage] = useState<'integrations' | 'shared' | null>(null);
+  const showIntegrations = page === 'integrations';
   const pendingSectionRef = useRef<string | null>(null);
   const [selected, setSelected] = useState<string>('images');
   const [localNotice, setLocalNotice] = useState(props.settingsNotice || '');
   useEffect(() => { setLocalNotice(props.settingsNotice || ''); }, [props.settingsNotice]);
 
   useEffect(() => {
-    if (showIntegrations) {
+    if (page) {
       backButtonRef.current?.focus({preventScroll: true});
-    } else if (returnFocusRef.current && integrationsButtonRef.current) {
-      integrationsButtonRef.current.focus({preventScroll: true});
-      returnFocusRef.current = false;
+    } else if (returnFocusRef.current) {
+      settingsMenuRef.current?.querySelector<HTMLButtonElement>(`[data-settings-menu="${returnFocusRef.current}"]`)?.focus({preventScroll: true});
+      returnFocusRef.current = null;
     }
-  }, [showIntegrations, props.isOpen, windows.settings?.isMinimized]);
+  }, [page, props.isOpen, windows.settings?.isMinimized]);
 
   useEffect(() => {
-    if (showIntegrations) return;
+    if (page) return;
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -87,18 +90,18 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
     sections?.forEach((section) => observer.observe(section));
 
     return () => observer.disconnect();
-  }, [props.isOpen, windows.settings?.isMinimized, showIntegrations]);
+  }, [props.isOpen, windows.settings?.isMinimized, page]);
 
   useEffect(() => {
     let scrollTimer: ReturnType<typeof setTimeout> | undefined;
     const scrollToSection = (sectionId: string) => {
       const isIntegration = sectionId === 'google' || sectionId === 'program_link';
       if (!isIntegration && !SECTIONS.some(({id}) => id === sectionId)) return;
-      setShowIntegrations(isIntegration || sectionId === 'integrations');
-      if (!isIntegration && sectionId !== 'integrations') setSelected(sectionId);
+      setPage(isIntegration || sectionId === 'integrations' ? 'integrations' : sectionId === 'shared' ? 'shared' : null);
+      if (!isIntegration && sectionId !== 'integrations' && sectionId !== 'shared') setSelected(sectionId);
       if (scrollTimer) clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
-        if (sectionId === 'integrations') {
+        if (sectionId === 'integrations' || sectionId === 'shared') {
           integrationsRef.current?.scrollTo({top: 0});
           return;
         }
@@ -141,8 +144,8 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   if (!props.isOpen || windows.settings?.isMinimized) return null;
 
   const jump = (id: string) => {
-    if (id === 'integrations') {
-      setShowIntegrations(true);
+    if (id === 'integrations' || id === 'shared') {
+      setPage(id);
       return;
     }
     setSelected(id);
@@ -157,16 +160,16 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
     <div className="cyber-window-shell cyber-settings-shell" data-frame="settings" data-focused={props.isFocused}>
       <CyberFrameOrnaments kind="dashboard"/>
       <div {...props.titleBarProps} className={`cyber-window-titlebar cyber-settings-titlebar ${props.titleBarProps.className || ''}`}>
-        <div className="cyber-settings-title"><OSIcon kind="settings"/><div><div className="cyber-window-eyebrow">OMNIS_CORE <span>// SYSTEM SETTINGS</span></div><h2 className="cyber-window-name" id="cyber-settings-heading">{showIntegrations ? '연동 관리' : '환경설정'}</h2></div></div>
+        <div className="cyber-settings-title"><OSIcon kind="settings"/><div><div className="cyber-window-eyebrow">OMNIS_CORE <span>// SYSTEM SETTINGS</span></div><h2 className="cyber-window-name" id="cyber-settings-heading">{page === 'shared' ? '공동 저장소' : showIntegrations ? '연동 관리' : '환경설정'}</h2></div></div>
         <CyberWindowControls windowId="settings" windowLabel="환경설정" onClose={props.onClose} className="cyber-settings-window-controls" />
       </div>
       <div className="cyber-settings-body">
-        {!showIntegrations && (
+        {!page && (
           <aside className="cyber-settings-navigation">
             <span>SYSTEM CONTROL</span>
-            <nav aria-label="환경설정 메뉴">
+            <nav ref={settingsMenuRef} aria-label="환경설정 메뉴">
               {SECTIONS.map(({id, label, icon: Icon}) => (
-                <button key={id} ref={id === 'integrations' ? integrationsButtonRef : undefined} type="button" aria-current={selected === id ? 'location' : undefined} onClick={() => jump(id)}>
+                <button key={id} type="button" data-settings-menu={id} aria-current={selected === id ? 'location' : undefined} onClick={() => jump(id)}>
                   <Icon size={16}/><span>{label}</span>
                 </button>
               ))}
@@ -174,7 +177,7 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
             <small>CYBER RABBIT OS<br/>v{props.appVersion}</small>
           </aside>
         )}
-        <div ref={contentRef} hidden={showIntegrations} className="cyber-settings-content cyber-themed-content">
+        <div ref={contentRef} hidden={Boolean(page)} className="cyber-settings-content cyber-themed-content">
           {localNotice && <p className="cyber-settings-notice" role="status">{localNotice}</p>}
 
           <section data-settings-section="images" data-active={selected === 'images'} className="cyber-settings-card">
@@ -208,22 +211,25 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
           </section>
           <footer className="cyber-settings-content-footer">CYBER RABBIT OS · v{props.appVersion}</footer>
         </div>
-        <section ref={integrationsRef} hidden={!showIntegrations} aria-labelledby="cyber-settings-heading" className="cyber-settings-content cyber-themed-content [overflow-wrap:anywhere] scroll-pt-11">
+        <section ref={integrationsRef} hidden={!page} aria-labelledby="cyber-settings-heading" className="cyber-settings-content cyber-themed-content [overflow-wrap:anywhere] scroll-pt-11">
           <button
             ref={backButtonRef}
             type="button"
             className="sticky top-0 z-10 mb-3 inline-flex items-center gap-2 rounded border border-[#b085cd66] bg-[#241532] px-3 py-2 text-xs text-[#ecd6f5] hover:border-[#e5a2ff] hover:bg-[#3c224e]"
             onClick={() => {
               if (integrationsRef.current) integrationsRef.current.scrollTop = 0;
-              returnFocusRef.current = true;
-              setShowIntegrations(false);
+              returnFocusRef.current = page;
+              setPage(null);
             }}
           >
             <ArrowLeft size={16} aria-hidden="true"/>환경설정으로 돌아가기
           </button>
           {showIntegrations && localNotice && <p className="cyber-settings-notice" role="status">{localNotice}</p>}
-          <GoogleAccountSection active={showIntegrations} onNotice={setLocalNotice} />
-          <GoogleProgramLinkSection onNotice={setLocalNotice} />
+          <div hidden={!showIntegrations}>
+            <GoogleAccountSection active={showIntegrations} onNotice={setLocalNotice} />
+            <GoogleProgramLinkSection onNotice={setLocalNotice} />
+          </div>
+          {page === 'shared' && <SharedStoragePage/>}
         </section>
       </div>
       <CyberFrameFooter kind="dashboard"/>

@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { getStoredCharacters } from '../utils/characterArchiveStorage';
-import {SharedArchiveControls} from './SharedArchiveControls';
 import {ArchiveAiWorkshop} from './ArchiveAiWorkshop';
 import { ArchiveIndexView } from './ArchiveIndexView';
 import { CharacterProfileView } from './CharacterProfileView';
@@ -102,21 +101,10 @@ export const CharacterLoreArchiveView: React.FC<CharacterLoreArchiveViewProps> =
   }, []);
   const [selectedCharacterId, setSelectedCharacterId] = useState<string>(() => { const chars = getStoredCharacters(); return chars.find(c => c.id === 'siriana')?.id || chars[0]?.id || 'siriana'; });
 
-  const [applyingSnapshot, setApplyingSnapshot] = useState(false);
-  const [snapshotRevision, setSnapshotRevision] = useState(0);
-  const handleSnapshotLoaded = useCallback(() => {
-    const characters = getStoredCharacters();
-    setSelectedCharacterId(characters[0]?.id ?? '');
-    setCurrentView('index');
-    setSnapshotRevision(revision => revision + 1);
-  }, []);
-
   const isCategoryView = ['STORY', 'world_documents', 'CHARACTER', 'SCRAP', 'GALLERY', 'EVENTS', 'PERSONA'].includes(currentView);
 
   return (
-    <div className="w-full h-full flex-1 flex flex-col min-h-0 overflow-hidden bg-[#06020c]">
-      <SharedArchiveControls onApplying={setApplyingSnapshot} onLoaded={handleSnapshotLoaded}/>
-      <div key={`${currentView}:${snapshotRevision}`} inert={applyingSnapshot} className="w-full flex-1 flex flex-col min-h-0 overflow-hidden animate-hologram-appear">
+    <div key={currentView} className="w-full h-full flex-1 flex flex-col min-h-0 overflow-hidden bg-[#06020c] animate-hologram-appear">
       {currentView === 'multiverse' && (
         <MultiverseWorldArchiveView
           onNavigateView={(view: ArchiveViewType) => setCurrentView(view)}
@@ -211,7 +199,6 @@ export const CharacterLoreArchiveView: React.FC<CharacterLoreArchiveViewProps> =
           isDocEditMode={isDocEditMode}
         />
       )}
-      </div>
     </div>
   );
 };

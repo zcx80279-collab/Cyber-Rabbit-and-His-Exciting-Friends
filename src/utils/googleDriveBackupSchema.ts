@@ -81,6 +81,7 @@ const EXCLUDED_INDEXED_DB_NAMES = new Set<string>([
   'CyberRabbitConvenienceHandleDB',
   'CyberRabbitLocalBackupHandleDB',
   'CyberRabbitSecureAuthDB',
+  'CyberRabbitSharedStorage',
   'firebaseLocalStorageDb',
   'firebase-installations-database',
   'firebase-heartbeat-database',
