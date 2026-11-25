@@ -29,6 +29,7 @@ import {
   refreshDiaryFromStorage,
   saveDiaryEntries,
   sanitizeDiaryEntries,
+  extractAndSanitizeDiaryEntries,
   sortDiaryEntries,
   type DiaryEntry,
 } from '../utils/diaryStorage';
@@ -37,17 +38,7 @@ async function handleImportCalendarFile(file: File, onNotice?: (message: string)
   try {
     const text = await file.text();
     const raw = JSON.parse(text);
-    let entriesData: unknown = raw;
-    if (raw && typeof raw === 'object') {
-      if (Array.isArray((raw as any).diaryEntries)) {
-        entriesData = (raw as any).diaryEntries;
-      } else if (Array.isArray((raw as any).entries)) {
-        entriesData = (raw as any).entries;
-      } else if (Array.isArray((raw as any).schedules)) {
-        entriesData = (raw as any).schedules;
-      }
-    }
-    const sanitized = sanitizeDiaryEntries(entriesData);
+    const sanitized = extractAndSanitizeDiaryEntries(raw);
     if (sanitized.length === 0) {
       alert('선택한 파일에서 유효한 달력·일정 데이터를 찾을 수 없어요.');
       return;

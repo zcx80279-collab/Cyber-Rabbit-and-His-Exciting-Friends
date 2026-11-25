@@ -1,5 +1,7 @@
 import { isRetiredStorageKey, withoutRetiredFeatures } from './retiredFeatures';
 import { LEGACY_STORAGE_KEYS, LEGACY_STORAGE_PREFIXES } from './storageSanitizer';
+import { extractAndSanitizeDiaryEntries, DIARY_STORAGE_KEY } from './diaryStorage';
+
 
 export const LOCAL_BACKUP_FORMAT = 'cyberrabbit-os-local-backup' as const;
 export const LOCAL_BACKUP_SCHEMA_VERSION = 1 as const;
@@ -244,6 +246,35 @@ export function validateLocalBackupJson(
     }
 
     if (parsed.format !== LOCAL_BACKUP_FORMAT) {
+      const extractedDiary = extractAndSanitizeDiaryEntries(parsed);
+      if (extractedDiary.length > 0) {
+        const syntheticPayload: LocalBackupPayload = {
+          format: LOCAL_BACKUP_FORMAT,
+          version: LOCAL_BACKUP_SCHEMA_VERSION,
+          appVersion: typeof (parsed as any)?.appVersion === 'string' ? (parsed as any).appVersion : '1.0.1',
+          exportedAt: typeof (parsed as any)?.exportedAt === 'string' ? (parsed as any).exportedAt : new Date().toISOString(),
+          data: {
+            localStorage: {
+              [DIARY_STORAGE_KEY]: JSON.stringify(extractedDiary),
+            },
+            idb: {
+              appData: {
+                diary_entries_v1: extractedDiary,
+              },
+              images: {},
+            },
+          },
+        };
+        const estimatedBytes =
+          typeof knownByteLength === 'number' && Number.isFinite(knownByteLength) && knownByteLength >= 0
+            ? knownByteLength
+            : typeof Blob !== 'undefined'
+              ? new Blob([rawText]).size
+              : rawText.length;
+        const summary = summarizeLocalBackup(syntheticPayload, estimatedBytes);
+        return { ok: true, payload: syntheticPayload, summary };
+      }
+
       return { ok: false, error: 'CyberRabbit OS 로컬 백업 파일이 아니에요.' };
     }
 

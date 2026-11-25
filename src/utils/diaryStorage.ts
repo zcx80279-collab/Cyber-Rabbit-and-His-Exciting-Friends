@@ -315,7 +315,7 @@ export function readDiaryEntriesSync(): DiaryEntry[] {
     return diaryMemoryCache;
   }
   const localRaw = safeReadLocalJson<unknown>(DIARY_STORAGE_KEY);
-  const sanitized = sanitizeDiaryEntries(localRaw);
+  const sanitized = extractAndSanitizeDiaryEntries(localRaw);
   diaryMemoryCache = sanitized;
   return sanitized;
 }
@@ -411,21 +411,21 @@ export async function deleteDiaryEntry(id: string): Promise<DiaryEntry[]> {
 }
 
 export async function hydrateDiaryStorage(preloadedFromAppState?: unknown): Promise<DiaryEntry[]> {
-  let idbList = sanitizeDiaryEntries(preloadedFromAppState);
+  let idbList = extractAndSanitizeDiaryEntries(preloadedFromAppState);
   if (idbList.length === 0 && hasIndexedDb()) {
     const dedicated = await readIdbAppData<unknown>(DIARY_IDB_KEY);
-    idbList = sanitizeDiaryEntries(dedicated);
+    idbList = extractAndSanitizeDiaryEntries(dedicated);
     if (idbList.length === 0 && preloadedFromAppState === undefined) {
       try {
         const appState = await loadAppState();
         if (appState?.diaryEntries) {
-          idbList = sanitizeDiaryEntries(appState.diaryEntries);
+          idbList = extractAndSanitizeDiaryEntries(appState.diaryEntries);
         }
       } catch {}
     }
   }
 
-  const localList = sanitizeDiaryEntries(safeReadLocalJson<unknown>(DIARY_STORAGE_KEY));
+  const localList = extractAndSanitizeDiaryEntries(safeReadLocalJson<unknown>(DIARY_STORAGE_KEY));
 
   let merged: DiaryEntry[];
   if (idbList.length > 0 && localList.length === 0) {
@@ -480,18 +480,18 @@ export async function refreshDiaryFromStorage(): Promise<DiaryEntry[]> {
   } else {
     localRaw = safeReadLocalJson<unknown>(DIARY_STORAGE_KEY);
   }
-  const localList = sanitizeDiaryEntries(localRaw);
+  const localList = extractAndSanitizeDiaryEntries(localRaw);
 
   let dedicatedIdbList: DiaryEntry[] = [];
   let appStateIdbList: DiaryEntry[] = [];
   if (hasIndexedDb()) {
     try {
-      dedicatedIdbList = sanitizeDiaryEntries(await readIdbAppData<unknown>(DIARY_IDB_KEY));
+      dedicatedIdbList = extractAndSanitizeDiaryEntries(await readIdbAppData<unknown>(DIARY_IDB_KEY));
     } catch {}
     try {
       const appState = await loadAppState();
       if (appState?.diaryEntries) {
-        appStateIdbList = sanitizeDiaryEntries(appState.diaryEntries);
+        appStateIdbList = extractAndSanitizeDiaryEntries(appState.diaryEntries);
       }
     } catch {}
   }
@@ -802,3 +802,58 @@ export function resetDiaryMemoryCacheForTests(): void {
   diaryMemoryCache = null;
   clearCrossPlatformMemoryCache();
 }
+
+export function extractAndSanitizeDiaryEntries(raw: unknown): DiaryEntry[] {
+  let data: unknown = raw;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return [];
+    }
+  }
+
+  if (Array.isArray(data)) {
+    return sanitizeDiaryEntries(data);
+  }
+
+  if (data && typeof data === 'object') {
+    const rec = data as Record<string, unknown>;
+
+    for (const key of ['diaryEntries', 'entries', 'schedules', 'items', 'list', 'data']) {
+      const val = rec[key];
+      if (Array.isArray(val)) {
+        const sanitized = sanitizeDiaryEntries(val);
+        if (sanitized.length > 0) return sanitized;
+      }
+      if (val && typeof val === 'object') {
+        const subRec = val as Record<string, unknown>;
+        for (const subKey of ['diaryEntries', 'entries', 'schedules', 'items', 'list', 'diary_entries_v1']) {
+          if (Array.isArray(subRec[subKey])) {
+            const sanitized = sanitizeDiaryEntries(subRec[subKey]);
+            if (sanitized.length > 0) return sanitized;
+          }
+        }
+      }
+    }
+
+    if (rec.data && typeof rec.data === 'object') {
+      const dataRec = rec.data as Record<string, unknown>;
+      if (dataRec.localStorage && typeof dataRec.localStorage === 'object') {
+        const lsRec = dataRec.localStorage as Record<string, unknown>;
+        for (const lsKey of [DIARY_STORAGE_KEY, 'omnis_diary_entries_v1']) {
+          if (typeof lsRec[lsKey] === 'string') {
+            try {
+              const parsedLs = JSON.parse(lsRec[lsKey] as string);
+              const sanitized = sanitizeDiaryEntries(parsedLs);
+              if (sanitized.length > 0) return sanitized;
+            } catch {}
+          }
+        }
+      }
+    }
+  }
+
+  return sanitizeDiaryEntries(data);
+}
+
