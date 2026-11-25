@@ -1398,7 +1398,7 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 .tray-account-dot[data-auth-tone="busy"] { background: #80e5ee; box-shadow: 0 0 6px rgba(128, 229, 238, 0.8); }
 .tray-account-dot[data-auth-tone="error"] { background: #fb7185; box-shadow: 0 0 6px rgba(251, 113, 133, 0.7); }
 .tray-account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; }
-.tray-account-popover { width: 268px; }
+.tray-account-popover { width: 296px; max-width: calc(100vw - 24px); }
 .tray-account-profile { display: flex; align-items: center; gap: 10px; margin: 9px 0; padding: 8px; border: 1px solid rgba(176, 133, 205, 0.28); border-radius: 5px; background: rgba(12, 7, 22, 0.72); }
 .tray-account-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(195, 140, 217, 0.22); }
 .tray-account-btn-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -1406,6 +1406,13 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 .tray-account-btn:hover:not(:disabled) { background: rgba(60, 34, 78, 0.95); border-color: #e5a2ff; color: #fff4ff; }
 .tray-account-btn:disabled { opacity: 0.45; cursor: default; }
 .tray-account-btn-primary { background: rgba(74, 41, 92, 0.95); border-color: rgba(229, 162, 255, 0.75); color: #fff0ff; }
+.tray-account-backup-row { align-items: stretch; }
+.tray-account-backup-btn { width: 100%; height: 36px; min-height: 36px; padding: 0 7px; border-radius: 5px; font-size: 10.5px; line-height: 1.2; white-space: nowrap; transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease; }
+.tray-account-backup-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tray-account-backup-btn-drive { background: linear-gradient(135deg, rgba(24, 52, 76, 0.92), rgba(44, 24, 72, 0.94)); border-color: rgba(125, 234, 255, 0.56); color: #dffaff; }
+.tray-account-backup-btn-drive:hover:not(:disabled) { background: linear-gradient(135deg, rgba(30, 74, 102, 0.96), rgba(66, 32, 104, 0.96)); border-color: #7deaff; box-shadow: 0 0 12px rgba(125, 234, 255, 0.28); color: #ffffff; }
+.tray-account-backup-btn-local { background: linear-gradient(135deg, rgba(16, 56, 48, 0.92), rgba(40, 22, 66, 0.94)); border-color: rgba(110, 231, 183, 0.54); color: #dcfff1; }
+.tray-account-backup-btn-local:hover:not(:disabled) { background: linear-gradient(135deg, rgba(20, 78, 64, 0.96), rgba(62, 30, 96, 0.96)); border-color: #6ee7b7; box-shadow: 0 0 12px rgba(0, 255, 157, 0.26); color: #ffffff; }
 @media (max-width: 620px) {
   .cyber-taskbar { gap: 6px; padding: 5px 15px; }
   .cyber-start-button { min-width: 82px; gap: 4px; }

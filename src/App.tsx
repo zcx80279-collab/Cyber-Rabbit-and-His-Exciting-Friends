@@ -72,6 +72,11 @@ import {
 } from './utils/localBackupManager';
 import { getGoogleAuthManager } from './utils/googleAuthManager';
 import { getGoogleDriveBackupManager } from './utils/googleDriveBackupManager';
+import {
+  OS_BACKUP_TOAST_EVENT,
+  type OsBackupToastDetail,
+  type OsBackupToastTone,
+} from './utils/trayQuickBackup';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(() => {
@@ -1039,17 +1044,29 @@ export default function App() {
   }, []);
 
   const [backupToastNotice, setBackupToastNotice] = useState<string | null>(null);
+  const [backupToastTone, setBackupToastTone] = useState<OsBackupToastTone>('success');
   const backupToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showBackupToast = (message: string) => {
+  const showBackupToast = (message: string, tone: OsBackupToastTone = 'success') => {
+    setBackupToastTone(tone);
     setBackupToastNotice(message);
     if (backupToastTimerRef.current) {
       clearTimeout(backupToastTimerRef.current);
     }
     backupToastTimerRef.current = setTimeout(() => {
       setBackupToastNotice(null);
-    }, 3500);
+    }, tone === 'error' ? 4500 : 3500);
   };
+
+  useEffect(() => {
+    const handleOsBackupToast = (event: Event) => {
+      const detail = (event as CustomEvent<OsBackupToastDetail>).detail;
+      if (!detail?.message) return;
+      showBackupToast(detail.message, detail.tone ?? 'info');
+    };
+    window.addEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
+    return () => window.removeEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -1517,10 +1534,30 @@ export default function App() {
 
       {/* 백업/복원 완료 네온 알림 토스트 (Neon Feedback Toast) */}
       {backupToastNotice && (
-        <div className="fixed top-4 right-4 z-[120] pointer-events-none animate-bounce">
-          <div className="px-4 py-2.5 rounded-lg bg-[#071510]/95 border-2 border-[#00ff9d] text-[#00ff9d] font-mono text-xs sm:text-sm font-extrabold tracking-wider shadow-[0_0_25px_rgba(0,255,157,0.55)] flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#00ff9d] animate-ping" />
-            <span>{backupToastNotice}</span>
+        <div
+          className="fixed top-4 right-4 z-[10050] max-w-[min(420px,calc(100vw-24px))] pointer-events-none"
+          role="status"
+          aria-live="polite"
+        >
+          <div
+            className={
+              backupToastTone === 'error'
+                ? 'px-4 py-2.5 rounded-lg bg-[#1d0b14]/95 border-2 border-[#fb7185] text-[#fecdd3] font-mono text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_0_25px_rgba(251,113,133,0.48)] flex items-center gap-2'
+                : backupToastTone === 'info'
+                ? 'px-4 py-2.5 rounded-lg bg-[#0a1622]/95 border-2 border-[#7deaff] text-[#cff7ff] font-mono text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_0_25px_rgba(125,234,255,0.45)] flex items-center gap-2'
+                : 'px-4 py-2.5 rounded-lg bg-[#071510]/95 border-2 border-[#00ff9d] text-[#00ff9d] font-mono text-xs sm:text-sm font-extrabold tracking-wider shadow-[0_0_25px_rgba(0,255,157,0.55)] flex items-center gap-2'
+            }
+          >
+            <span
+              className={
+                backupToastTone === 'error'
+                  ? 'w-2 h-2 rounded-full bg-[#fb7185] shrink-0 animate-ping'
+                  : backupToastTone === 'info'
+                  ? 'w-2 h-2 rounded-full bg-[#7deaff] shrink-0 animate-ping'
+                  : 'w-2 h-2 rounded-full bg-[#00ff9d] shrink-0 animate-ping'
+              }
+            />
+            <span className="leading-snug">{backupToastNotice}</span>
           </div>
         </div>
       )}

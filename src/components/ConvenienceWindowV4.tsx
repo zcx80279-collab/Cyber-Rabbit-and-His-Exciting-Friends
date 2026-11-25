@@ -61,6 +61,11 @@ import {
   saveConvenienceShortcuts,
 } from '../utils/diaryStorage';
 import {
+  buildCalendarCellDisplay,
+  computeCalendarCellMaxSlots,
+  groupMonthEntriesByDate,
+} from '../utils/calendarCellDisplay';
+import {
   getAccessToken,
   googleSignIn,
   initAuth,
@@ -250,14 +255,19 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-diary-group p{white-space:pre-wrap;}
 .conv-diary-group img{max-height:180px;max-width:100%;object-fit:contain;margin-top:5px;}
 .conv-reference .conv-month{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0;flex-shrink:0;}.conv-month-nav{display:inline-flex;align-items:center;gap:2px;min-width:0;width:100%;justify-content:space-between;}.conv-reference .conv-month h2{margin:0;font-size:clamp(13px,3.6cqw,19px);white-space:nowrap;}.conv-reference .conv-month-nav button{border:0;background:transparent;color:#efd2ff;padding:4px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;}.conv-reference .conv-month-nav button:hover{background:rgba(199,126,250,0.18);}.conv-month-nav svg{width:16px;height:16px;}
-.conv-reference .conv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(32px,1fr);flex:1;gap:2px;text-align:center;}
+.conv-reference .conv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:auto;grid-auto-rows:minmax(52px,1fr);flex:1;gap:2px;text-align:center;}
 .conv-reference .conv-days>b{padding:4px 0;font-size:11px;color:#e9d6ff;}
-.conv-reference .conv-days>button{min-width:0;min-height:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;line-height:1.2;color:#f7f0ff;border:1px solid #8053a355;border-radius:4px;background:#201536;}
-.conv-reference .conv-days [data-weekday='0']{color:#ff84c8;}.conv-reference .conv-days [data-weekday='6']{color:#4ae0ff;}
+.conv-reference .conv-days>button{min-width:0;max-width:100%;min-height:52px;padding:3px 4px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:2px;text-align:left;overflow:hidden;font-size:11px;line-height:1.2;color:#f7f0ff;border:1px solid #8053a355;border-radius:4px;background:#201536;}
+.conv-reference .conv-days>b[data-weekday='0'],.conv-reference .conv-days>button[data-weekday='0'] .conv-day-num{color:#ff84c8;}.conv-reference .conv-days>b[data-weekday='6'],.conv-reference .conv-days>button[data-weekday='6'] .conv-day-num{color:#4ae0ff;}
 .conv-reference .conv-days [aria-current='date']{font-weight:800;background:#503068;color:white;}
-.conv-reference .conv-days [aria-pressed='true']{border-color:#7deaff;}
+.conv-reference .conv-days [aria-current='date'] .conv-day-num{color:white;font-weight:800;}
+.conv-reference .conv-days [aria-pressed='true']{border-color:#7deaff;box-shadow:inset 0 0 0 1px rgba(125,234,255,0.35);}
 .conv-reference .conv-days button:not(:disabled):hover{border-color:#c06dec;background:rgba(164,86,238,0.16);}
-.conv-day-count{font-size:9px;color:#9aeafa;}
+.conv-day-num{align-self:flex-start;text-align:left;font-size:11px;font-weight:700;line-height:1.15;flex-shrink:0;}
+.conv-day-list{display:flex;flex-direction:column;gap:2px;min-width:0;width:100%;overflow:hidden;}
+.conv-day-item{display:block;width:100%;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9.5px;font-weight:500;line-height:1.25;padding:1px 3px;border-radius:3px;background:rgba(130,72,216,0.28);border-left:2px solid var(--entry-dot,#7deaff);color:#f5ebff;}
+.conv-day-item.is-done{text-decoration:line-through;opacity:.62;}
+.conv-day-more{display:block;width:100%;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;font-weight:700;line-height:1.15;padding:0 2px;color:#9aeafa;}
 .conv-calendar-preview{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px solid rgba(192,110,245,0.52);border-radius:4px 10px 4px 10px;background:rgba(14,8,34,0.72);flex:0 0 clamp(66px,22cqh,170px);overflow:hidden;}
 .conv-preview-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#e7cfff;flex-shrink:0;padding-bottom:3px;border-bottom:1px solid rgba(182,118,242,0.24);}.conv-preview-head strong{color:#7deaff;font-weight:700;white-space:nowrap;}
 .conv-preview-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;flex:1;min-height:0;overflow-y:auto;align-content:start;padding-right:2px;}
@@ -514,14 +524,35 @@ export function ConvenienceWindow({
     [effectiveLocations,activeLocationId]
   );
 
+  const calendarGridRef=useRef<HTMLDivElement>(null);
+  const [calendarMaxSlots,setCalendarMaxSlots]=useState<number>(2);
   const days=useMemo(()=>{const first=month.getDay();const total=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();return Array.from({length:Math.ceil((first+total)/7)*7},(_,i)=>i>=first&&i<first+total?i-first+1:0);},[month]);
+  const weekRowCount=Math.max(1,Math.ceil(days.length/7));
   const diaryEntries=useMemo(
     ()=>[...legacyEntries,...osDiaryRecords.filter(record=>record.kind==='schedule').map(toCalendarEntry)],
     [legacyEntries,osDiaryRecords]
   );
   const selectedDateKey=useMemo(()=>normalizeDateKey(selected||getTodayDateKey()),[selected]);
   const monthSummary=useMemo(()=>getMonthScheduleSummary(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
+  const monthEntriesByDate=useMemo(()=>groupMonthEntriesByDate(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
   const selectedEntries=useMemo(()=>getEntriesForDate(diaryEntries,selectedDateKey),[diaryEntries,selectedDateKey]);
+
+  useEffect(()=>{
+    const gridEl=calendarGridRef.current;
+    if(!gridEl)return;
+    const measure=()=>{
+      const headerCell=gridEl.querySelector('b');
+      const headerHeight=headerCell?headerCell.getBoundingClientRect().height:22;
+      const availableHeight=Math.max(0,gridEl.clientHeight-headerHeight-(weekRowCount*2));
+      const approxCellHeight=availableHeight/weekRowCount;
+      setCalendarMaxSlots(computeCalendarCellMaxSlots(approxCellHeight));
+    };
+    measure();
+    if(typeof ResizeObserver==='undefined')return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(gridEl);
+    return()=>observer.disconnect();
+  },[weekRowCount]);
 
   const showLaunchToast=useCallback((text:string,tone:'info'|'warn'='info')=>{
     if(toastTimerRef.current)clearTimeout(toastTimerRef.current);
@@ -2577,12 +2608,14 @@ export function ConvenienceWindow({
             <button type="button" onClick={()=>moveMonth(1)} aria-label="다음 달"><ChevronRight/></button>
           </div>
         </div>
-        <div className="conv-days">
+        <div className="conv-days" ref={calendarGridRef}>
           {WEEK.map((d,i)=><b key={d} data-weekday={i}>{d}</b>)}
           {days.map((day,i)=>{
             if(!day)return <span key={i} aria-hidden="true"/>;
             const key=formatDateKey(month.getFullYear(),month.getMonth()+1,day);
             const summary=monthSummary[key];
+            const dayEntries=monthEntriesByDate[key]||[];
+            const cellDisplay=buildCalendarCellDisplay(dayEntries,calendarMaxSlots);
             return (
               <button
                 type="button" key={i} data-weekday={i%7}
@@ -2591,8 +2624,24 @@ export function ConvenienceWindow({
                 onClick={()=>setSelected(key)}
                 aria-label={`${month.getFullYear()}년 ${month.getMonth()+1}월 ${day}일${summary?` (일정·기록 ${summary.total}건)`:''}`}
               >
-                <span>{day}</span>
-                {summary&&<span className="conv-day-count" aria-hidden="true">{summary.total}건</span>}
+                <span className="conv-day-num">{day}</span>
+                {cellDisplay.visible.length>0&&(
+                  <div className="conv-day-list" aria-hidden="true">
+                    {cellDisplay.visible.map(entry=>(
+                      <span
+                        key={entry.id}
+                        className={`conv-day-item${entry.completed?' is-done':''}`}
+                        style={{'--entry-dot':DIARY_CATEGORY_META[entry.category].dotColor} as React.CSSProperties}
+                        title={entry.time?`${entry.time} ${entry.title}`:entry.title}
+                      >
+                        {entry.title}
+                      </span>
+                    ))}
+                    {cellDisplay.overflowCount>0&&(
+                      <span className="conv-day-more">{cellDisplay.overflowLabel}</span>
+                    )}
+                  </div>
+                )}
               </button>
             );
           })}

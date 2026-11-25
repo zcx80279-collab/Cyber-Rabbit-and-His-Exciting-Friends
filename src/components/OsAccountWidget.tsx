@@ -1,16 +1,22 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ExternalLink,
+  CloudUpload,
+  FolderSync,
   Loader2,
-  RefreshCw,
-  ShieldCheck,
-  Unlink,
   UserCheck,
   UserRound,
 } from 'lucide-react';
 import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
-import { getGoogleAuthPlatformLabel } from '../utils/googleAuthPlatform';
+import {
+  getGoogleDriveBackupManager,
+  type GoogleDriveBackupState,
+} from '../utils/googleDriveBackupManager';
+import { getLocalBackupManager, type LocalBackupState } from '../utils/localBackupManager';
+import {
+  emitOsBackupToast,
+  runTrayGoogleDriveBackup,
+  runTrayLocalFolderBackup,
+} from '../utils/trayQuickBackup';
 
 export const CYBER_OPEN_SETTINGS_SECTION_EVENT = 'cyber-open-settings-section';
 
@@ -206,14 +212,69 @@ interface OsTrayAccountPopoverProps {
 export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   authState,
   popoverRef,
-  onClose,
-  onOpenAccountSettings,
   onPlaySound,
 }: OsTrayAccountPopoverProps) {
-  const manager = getGoogleAuthManager();
+  const driveManager = getGoogleDriveBackupManager();
+  const localManager = getLocalBackupManager();
+
+  const [driveState, setDriveState] = useState<GoogleDriveBackupState>(() =>
+    driveManager.getState()
+  );
+  const [localState, setLocalState] = useState<LocalBackupState>(() =>
+    localManager.getState()
+  );
+  const [drivePending, setDrivePending] = useState(false);
+  const [localPending, setLocalPending] = useState(false);
+
+  const driveLockRef = useRef(false);
+  const localLockRef = useRef(false);
+
+  useEffect(() => {
+    const unsubDrive = driveManager.subscribe((next) => setDriveState(next));
+    const unsubLocal = localManager.subscribe((next) => setLocalState(next));
+    if (!localManager.getState().initialized) {
+      void localManager.initialize();
+    }
+    return () => {
+      unsubDrive();
+      unsubLocal();
+    };
+  }, [driveManager, localManager]);
+
   const badge = getAccountBadgeMeta(authState);
   const account = authState.account;
-  const driveVerified = Boolean(authState.driveAccess?.verified && !authState.needsReauth);
+
+  const isDriveBusy = drivePending || driveState.isBusy || driveState.isRestoring;
+  const isLocalBusy =
+    localPending || localState.isBusy || localState.status === 'saving' || localState.isRestoring;
+
+  const handleDriveBackup = async () => {
+    if (driveLockRef.current || isDriveBusy) return;
+    driveLockRef.current = true;
+    setDrivePending(true);
+    onPlaySound?.(660, 0.05);
+    try {
+      const result = await runTrayGoogleDriveBackup();
+      emitOsBackupToast(result.message, result.tone);
+    } finally {
+      driveLockRef.current = false;
+      setDrivePending(false);
+    }
+  };
+
+  const handleLocalBackup = async () => {
+    if (localLockRef.current || isLocalBusy) return;
+    localLockRef.current = true;
+    setLocalPending(true);
+    onPlaySound?.(620, 0.05);
+    try {
+      const result = await runTrayLocalFolderBackup();
+      emitOsBackupToast(result.message, result.tone);
+    } finally {
+      localLockRef.current = false;
+      setLocalPending(false);
+    }
+  };
 
   return (
     <div
@@ -241,102 +302,47 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
             {account?.displayName || '연결된 계정 없음'}
           </div>
           <div className="text-[10.5px] font-mono text-[#cbb4da] truncate">
-            {account?.email || 'Google 계정을 연결하면 실시간 동기화됩니다'}
+            {account?.email || '연결된 Google 계정이 없어요'}
           </div>
         </div>
       </div>
 
-      <dl className="tray-hud-popover-grid">
-        <div>
-          <dt>인증 방식</dt>
-          <dd>{getGoogleAuthPlatformLabel(authState.platform)}</dd>
-        </div>
-        <div>
-          <dt>Drive 권한</dt>
-          <dd>
-            {!account
-              ? '미연결'
-              : driveVerified
-              ? '정상 확인됨'
-              : authState.needsReauth
-              ? '재인증 필요'
-              : '확인 대기'}
-          </dd>
-        </div>
-      </dl>
-
-      {authState.lastError && (
-        <div className="mt-2 rounded border border-[#f8717177] bg-[#2a1019] px-2 py-1.5 text-[10px] leading-snug text-[#fecaca] flex items-start gap-1.5">
-          <AlertTriangle size={12} className="shrink-0 mt-0.5 text-[#fca5a5]" />
-          <span>{authState.lastError}</span>
-        </div>
-      )}
-
       <div className="tray-account-actions">
-        {!account ? (
+        <div className="tray-account-btn-row tray-account-backup-row">
           <button
             type="button"
-            className="tray-account-btn tray-account-btn-primary"
-            disabled={authState.isBusy || !authState.clientConfigured}
+            className="tray-account-btn tray-account-backup-btn tray-account-backup-btn-drive"
+            disabled={isDriveBusy}
+            aria-busy={isDriveBusy}
             onClick={() => {
-              onPlaySound?.(680, 0.06);
-              void manager.signIn();
+              void handleDriveBackup();
             }}
           >
-            {authState.busyAction === 'signin' ? (
-              <Loader2 size={12} className="animate-spin" />
+            {isDriveBusy ? (
+              <Loader2 size={13} className="animate-spin shrink-0" />
             ) : (
-              <UserCheck size={12} />
+              <CloudUpload size={13} className="shrink-0" />
             )}
-            <span>{authState.busyAction === 'signin' ? '로그인 중…' : 'Google 계정 연결'}</span>
+            <span>{isDriveBusy ? 'Drive 백업 중…' : 'Google Drive 백업'}</span>
           </button>
-        ) : (
-          <div className="tray-account-btn-row">
-            <button
-              type="button"
-              className="tray-account-btn tray-account-btn-primary"
-              disabled={authState.isBusy}
-              onClick={() => {
-                onPlaySound?.(640, 0.05);
-                void manager.verifyDriveAccess();
-              }}
-            >
-              {authState.busyAction === 'verify-drive' ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : driveVerified ? (
-                <ShieldCheck size={12} />
-              ) : (
-                <RefreshCw size={12} />
-              )}
-              <span>{authState.needsReauth ? '권한 재인증' : '권한 확인'}</span>
-            </button>
-            <button
-              type="button"
-              className="tray-account-btn"
-              disabled={authState.isBusy}
-              onClick={() => {
-                onPlaySound?.(360, 0.06);
-                void manager.disconnect();
-              }}
-            >
-              <Unlink size={12} />
-              <span>연결 해제</span>
-            </button>
-          </div>
-        )}
 
-        <button
-          type="button"
-          className="tray-account-btn"
-          onClick={() => {
-            onPlaySound?.(580, 0.05);
-            onOpenAccountSettings();
-            onClose();
-          }}
-        >
-          <ExternalLink size={12} />
-          <span>환경설정 › 연동 관리 › Google 계정</span>
-        </button>
+          <button
+            type="button"
+            className="tray-account-btn tray-account-backup-btn tray-account-backup-btn-local"
+            disabled={isLocalBusy}
+            aria-busy={isLocalBusy}
+            onClick={() => {
+              void handleLocalBackup();
+            }}
+          >
+            {isLocalBusy ? (
+              <Loader2 size={13} className="animate-spin shrink-0" />
+            ) : (
+              <FolderSync size={13} className="shrink-0" />
+            )}
+            <span>{isLocalBusy ? '폴더 백업 중…' : '내장 폴더 백업'}</span>
+          </button>
+        </div>
       </div>
     </div>
   );
