@@ -78,10 +78,12 @@ function OsPlatformIcon({ platform }: { platform: RabbitOsPlatform }) {
 }
 
 export interface GoogleProgramLinkSectionProps {
+  active?: boolean;
   onNotice?: (message: string) => void;
 }
 
 export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> = ({
+  active = false,
   onNotice,
 }) => {
   const authManager = getGoogleAuthManager();
@@ -359,25 +361,30 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
   };
 
   return (
-    <div
+    <section
+      data-settings-section="program_link"
+      data-active={active}
       data-testid="google-program-link-v2-section"
-      className="mt-4 rounded-xl border border-[#b085cd55] bg-[#110a1d] p-4 space-y-4 text-xs text-[#ead8f6]"
+      className="cyber-settings-card space-y-4 text-xs text-[#ead8f6]"
     >
+      <header>
+        <Link2 size={18} />
+        <h3>프로그램 연동 관리</h3>
+        <small>GOOGLE PROGRAM LINK // V2</small>
+      </header>
+
       {/* 헤더: Google 계정 기반 프로그램 연동 V2 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b085cd33] pb-3">
-        <div className="flex items-center gap-2">
-          <Link2 size={16} className="text-[#80e5ee]" />
-          <div>
-            <h4 className="text-sm font-bold text-[#f5e9ff] flex items-center gap-2">
-              <span>Google 계정 기반 프로그램 연동 V2</span>
-              <span className="rounded border border-[#80e5ee66] bg-[#0c2530] px-1.5 py-0.5 font-mono text-[10px] text-[#80e5ee]">
-                고정 6자리 고유번호
-              </span>
-            </h4>
-            <p className="text-[11px] text-[#b39bc6] mt-0.5">
-              일회용 인증번호 없이 Google 계정에 등록된 고정 6자리 고유번호로 CyberRabbit OS · 다이어리 · 러비러비톡을 연결합니다.
-            </p>
-          </div>
+        <div>
+          <h4 className="text-sm font-bold text-[#f5e9ff] flex items-center gap-2">
+            <span>Google 계정 기반 프로그램 연동 V2</span>
+            <span className="rounded border border-[#80e5ee66] bg-[#0c2530] px-1.5 py-0.5 font-mono text-[10px] text-[#80e5ee]">
+              고정 6자리 고유번호
+            </span>
+          </h4>
+          <p className="text-[11px] text-[#b39bc6] mt-0.5">
+            Google 계정에 등록된 고정 6자리 고유번호로 CyberRabbit OS · 다이어리 · 러비러비톡을 연결합니다.
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -778,8 +785,19 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
         )}
 
         {!isGoogleConnected ? (
-          <div className="rounded border border-[#b085cd26] bg-[#140c22] p-4 text-center text-[11px] text-[#a58cb9]">
-            상단의 [Sign in with Google · 계정 연결]을 완료하면 Google 계정에 등록된 프로그램 목록이 표시됩니다.
+          <div className="rounded border border-[#b085cd26] bg-[#140c22] p-4 text-center text-[11px] text-[#a58cb9] space-y-2">
+            <div>
+              [Google 연동] 메뉴에서 Google 계정을 연결하면 계정에 등록된 프로그램 목록이 표시됩니다.
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: 'google' }))
+              }
+              className="inline-flex items-center gap-1.5 rounded border border-[#e5a2ff] bg-[#432357] px-3 py-1.5 text-[11px] font-bold text-[#fff0ff] hover:bg-[#582e71] cursor-pointer"
+            >
+              Google 연동 설정으로 이동
+            </button>
           </div>
         ) : deviceGroups.length === 0 ? (
           <div className="rounded border border-[#b085cd26] bg-[#140c22] p-4 text-center text-[11px] text-[#a58cb9]">
@@ -953,6 +971,6 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };

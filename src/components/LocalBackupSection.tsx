@@ -32,7 +32,6 @@ import {
   sortDiaryEntries,
   type DiaryEntry,
 } from '../utils/diaryStorage';
-import { getProgramLinkManager } from '../utils/programLinkManager';
 
 async function handleImportCalendarFile(file: File, onNotice?: (message: string) => void) {
   try {
@@ -413,16 +412,6 @@ export function LocalBackupSection({ active, onNotice }: LocalBackupSectionProps
     setRefreshingCalendar(true);
     setCalendarRefreshNotice(null);
     try {
-      const linkManager = getProgramLinkManager();
-      const diaryTarget = linkManager.getFeatureTargetConnection('diary.calendar.read');
-      if (diaryTarget) {
-        const linkedResult = await linkManager.fetchConnectedDiaryCalendarData();
-        if (linkedResult.ok) {
-          setCalendarRefreshNotice(linkedResult.message);
-          onNotice?.(linkedResult.message);
-          return;
-        }
-      }
       const entries = await refreshDiaryFromStorage();
       const msg =
         entries.length > 0
