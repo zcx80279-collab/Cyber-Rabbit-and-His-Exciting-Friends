@@ -3,8 +3,9 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const OWNER = 'zcx80279-collab';
-const REPO = 'Magic-Rabbit';
+const REPO = 'Cyber-Rabbit-and-His-Exciting-Friends';
 const RELEASES = `https://github.com/${OWNER}/${REPO}/releases`;
+const UPDATE_FEED = `https://raw.githubusercontent.com/${OWNER}/${REPO}/update-feeds/cyberrabbit-os/windows`;
 
 function createCredentialStore(safeStorage, directory) {
   const filename = path.join(directory, 'private', 'github-update-connection.bin');
@@ -97,13 +98,11 @@ function createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeS
 
   async function check(manual = false) {
     if (busy || !app.isPackaged) return;
-    const token = credentials.read();
-    if (!token) { if (manual) openSettings(); return; }
     busy = true;
     try {
       if (downloaded) { if (manual) await installPrompt(); return; }
       if (!updater) {
-        updater = new NsisUpdater({provider: 'github', owner: OWNER, repo: REPO, private: true, token});
+        updater = new NsisUpdater({provider: 'generic', url: UPDATE_FEED});
         updater.autoDownload = false;
         updater.autoInstallOnAppQuit = false;
         updater.allowDowngrade = false;

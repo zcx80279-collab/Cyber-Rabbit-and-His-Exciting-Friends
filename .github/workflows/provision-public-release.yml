@@ -1,0 +1,53 @@
+name: Provision Public CyberRabbit OS Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    name: Provision public release environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate existing private configuration
+        env:
+          APP_ID: ${{ secrets.KEYSTORE_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.KEYSTORE_APP_PRIVATE_KEY }}
+          VAULT_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_OAUTH_CLIENT_ID: ${{ secrets.ANDROID_GOOGLE_WEB_CLIENT_ID }}
+          DESKTOP_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_OAUTH_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          for name in APP_ID APP_PRIVATE_KEY VAULT_PASSPHRASE ANDROID_OAUTH_CLIENT_ID DESKTOP_OAUTH_CLIENT_ID; do
+            test -n "${!name}" || { echo "::error::Private configuration ${name} is missing."; exit 1; }
+          done
+
+      - name: Generate Keystore-Sync installation token
+        id: keystore_sync
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.KEYSTORE_APP_ID }}
+          private-key: ${{ secrets.KEYSTORE_APP_PRIVATE_KEY }}
+          owner: zcx80279-collab
+          repositories: Cyber-Rabbit-and-His-Exciting-Friends
+          permission-environments: write
+          permission-secrets: write
+          permission-metadata: read
+
+      - name: Register release environment values
+        env:
+          GH_TOKEN: ${{ steps.keystore_sync.outputs.token }}
+          TARGET_REPOSITORY: zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends
+          TARGET_ENVIRONMENT: cyberrabbit-os-release
+          VAULT_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_OAUTH_CLIENT_ID: ${{ secrets.ANDROID_GOOGLE_WEB_CLIENT_ID }}
+          DESKTOP_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_OAUTH_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$VAULT_PASSPHRASE" | gh secret set CYBERRABBIT_VAULT_PASSPHRASE --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT"
+          gh variable set ANDROID_GOOGLE_WEB_CLIENT_ID --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT" --body "$ANDROID_OAUTH_CLIENT_ID"
+          gh variable set GOOGLE_DESKTOP_OAUTH_CLIENT_ID --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT" --body "$DESKTOP_OAUTH_CLIENT_ID"
+          echo "Public CyberRabbit OS release environment provisioned."

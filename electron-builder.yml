@@ -16,8 +16,8 @@ npmRebuild: false
 publish:
   provider: github
   owner: zcx80279-collab
-  repo: Magic-Rabbit
-  private: true
+  repo: Cyber-Rabbit-and-His-Exciting-Friends
+  private: false
   releaseType: release
 win:
   target:
