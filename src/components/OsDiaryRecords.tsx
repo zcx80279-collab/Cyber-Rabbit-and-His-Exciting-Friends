@@ -149,7 +149,7 @@ function DiaryRecordSection({kind, records, onSave}: {
   return (
     <>
       <form className="conv-diary-form" onSubmit={save}>
-        <label>내용<textarea value={text} onChange={event => setText(event.target.value)} disabled={saving} rows={3}/></label>
+        <label>내용<textarea value={text} onChange={event => setText(event.target.value)} disabled={saving} rows={2}/></label>
         {journal && <label>사진 첨부<input type="file" accept="image/*" disabled={saving} onChange={event => setPhoto(event.target.files?.[0] ?? null)}/></label>}
         <button type="submit" disabled={saving || (!text.trim() && !photo)} className="conv-action-btn">저장</button>
         {message && <p role="status">{message}</p>}

@@ -229,16 +229,20 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-file-empty small{font-size:10px;line-height:1.4;color:#aa93cb;}
 .conv-reference .conv-calendar{grid-area:calendar;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:auto;background:#1a1030;}
 .conv-reference .conv-calendar:before,.conv-reference .conv-calendar:after{display:none;}
-.conv-diary-center{grid-area:files;display:grid;grid-template-rows:repeat(2,minmax(0,1fr));min-width:0;min-height:0;gap:10px;}
-.conv-diary-form,.conv-diary-form label,.conv-diary-group{display:grid;gap:6px;min-width:0;font-size:12px;}
-.conv-diary-records{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;}
+.conv-diary-center{grid-area:files;display:grid;grid-template-rows:minmax(0,7fr) minmax(0,3fr);min-width:0;min-height:0;gap:10px;}
+.conv-diary-group{display:grid;gap:6px;min-width:0;font-size:12px;}
+.conv-reference .conv-diary-records{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;padding:6px 8px;}
+.conv-diary-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:4px 6px;font-size:11px;}
+.conv-diary-form label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:4px;min-width:0;}
+.conv-diary-form:has(input[type="file"]) label:first-child,.conv-diary-form label:has(input[type="date"]),.conv-diary-form [role="status"]{grid-column:1 / -1;}
 .conv-diary-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;}
-.conv-diary-tabs button{min-width:0;min-height:30px;padding:4px 2px;border:1px solid #8053a3;border-radius:5px;background:#201536;color:#e9d6ff;font-size:11px;}
+.conv-diary-tabs button{min-width:0;min-height:26px;padding:4px 2px;border:1px solid #8053a3;border-radius:5px;background:#201536;color:#e9d6ff;font-size:11px;}
 .conv-diary-tabs [aria-selected="true"]{border-color:#d3a1fa;background:#503068;color:white;}
 .conv-diary-tab-panel{min-height:0;overflow:auto;padding:2px;scrollbar-gutter:stable;}
 .conv-diary-tab-panel .conv-diary-group{margin-top:10px;}
-.conv-diary-form input,.conv-diary-form textarea{min-width:0;width:100%;padding:6px;border:1px solid #8053a3;border-radius:5px;background:#130b25;color:#f8e9ff;}
-.conv-diary-form button{justify-self:start;min-height:30px;}
+.conv-diary-form input,.conv-diary-form textarea{min-width:0;width:100%;padding:3px 5px;border:1px solid #8053a3;border-radius:5px;background:#130b25;color:#f8e9ff;}
+.conv-diary-form textarea{resize:vertical;}
+.conv-diary-form button{justify-self:start;min-height:26px;}
 .conv-diary-group h3{font-weight:700;color:#ede0fc;}
 .conv-diary-group ul{display:grid;gap:6px;}
 .conv-diary-group li{padding:8px;border:1px solid #8053a366;border-radius:5px;background:#130b25;overflow-wrap:anywhere;}
