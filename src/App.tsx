@@ -2003,7 +2003,7 @@ export default function App() {
                         className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
                       >
                         <OSIcon fill
-                          kind={isCreativeAi ? 'creative_ai' : isConvenience ? 'convenience' : slot.iconKind}
+                          kind={isCreativeAi ? 'creative_ai' : isConvenience ? 'diary_dock' : slot.iconKind}
                           className="w-full h-full shrink-0 aspect-square flex items-center justify-center transition-transform duration-200 group-hover:scale-105"
                         />
                       </button>
