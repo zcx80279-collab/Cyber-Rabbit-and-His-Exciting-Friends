@@ -1,6 +1,5 @@
 import {creativeReviewInstruction} from './src/utils/creativeAiReview';
 import {getGeminiKey, installGeminiTools, callGeminiWithRetry} from './server/geminiTools';
-import {installProgramLinkRelay} from './server/programLinkRelay';
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
@@ -124,10 +123,6 @@ export async function startServer(options: { port?: number; host?: string; distP
   // Desktop requests carry a per-launch secret injected by the app's network session.
   if (options.desktopToken) {
     app.use((req, res, next) => {
-      if (req.path.startsWith('/api/program-link')) {
-        next();
-        return;
-      }
       if (req.headers['x-magic-rabbit-desktop'] !== options.desktopToken) {
         res.status(403).json({ error: 'Desktop session required.' });
         return;
@@ -141,7 +136,6 @@ export async function startServer(options: { port?: number; host?: string; distP
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
   installGeminiTools(app);
-  installProgramLinkRelay(app);
 
   app.post('/api/gemini/review', async (req, res) => {
     try {

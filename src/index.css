@@ -399,13 +399,13 @@ button:active {
   }
 }
 
-/* Custom Cyberpunk Neon Multi-Ring Targeting Cursor */
+/* Custom Cyberpunk Neon Crosshair Cursor */
 html, body, #root, * {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Ccircle cx='16' cy='16' r='12' stroke='%2300f3ff' stroke-width='1' stroke-dasharray='4 4' opacity='0.85'/%3E%3Ccircle cx='16' cy='16' r='8' stroke='%23ff7af6' stroke-width='1.5' stroke-dasharray='6 3'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff'/%3E%3Cpath d='M16 2v4M16 26v4M2 16h4M26 16h4' stroke='%2300f3ff' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 16 16, crosshair !important;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' fill='none'%3E%3Ccircle cx='14' cy='14' r='10' stroke='%2300f3ff' stroke-width='1.5' stroke-dasharray='8 4'/%3E%3Ccircle cx='14' cy='14' r='2' fill='%23ffffff'/%3E%3Cline x1='14' y1='1' x2='14' y2='7' stroke='%2300f3ff' stroke-width='1.5'/%3E%3Cline x1='14' y1='21' x2='14' y2='27' stroke='%2300f3ff' stroke-width='1.5'/%3E%3Cline x1='1' y1='14' x2='7' y2='14' stroke='%2300f3ff' stroke-width='1.5'/%3E%3Cline x1='21' y1='14' x2='27' y2='14' stroke='%2300f3ff' stroke-width='1.5'/%3E%3C/svg%3E") 14 14, crosshair !important;
 }
 
 button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Ccircle cx='16' cy='16' r='13' stroke='%23ff7af6' stroke-width='2' stroke-dasharray='8 2'/%3E%3Ccircle cx='16' cy='16' r='9' stroke='%2300f3ff' stroke-width='1.2'/%3E%3Cpath d='M10 10l12 12M22 10L10 22' stroke='%23ff7af6' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffffff'/%3E%3C/svg%3E") 16 16, pointer !important;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' fill='none'%3E%3Ccircle cx='14' cy='14' r='11' stroke='%23f472b6' stroke-width='1.8'/%3E%3Cpath d='M8 12V8h4M16 8h4v4M20 16v4h-4M12 20H8v-4' stroke='%23f472b6' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='14' cy='14' r='2.5' fill='%23ffffff'/%3E%3C/svg%3E") 14 14, pointer !important;
 }
 
 /* Cyber Click Target Pulse Animations */
