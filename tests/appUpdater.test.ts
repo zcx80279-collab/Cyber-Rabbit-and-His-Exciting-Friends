@@ -4,8 +4,12 @@ import {
   compareVersions,
   detectUpdatePlatform,
   extractVersionTuple,
+  GITHUB_REPO,
   normalizeVersionString,
+  OS_ANDROID_TAG_PREFIX,
+  OS_WINDOWS_TAG_PREFIX,
   parseGitHubReleasePayload,
+  pickLatestOsRelease,
   selectAssetForPlatform,
 } from '../src/utils/appUpdater.ts';
 
@@ -103,4 +107,20 @@ test('selectAssetForPlatform picks .apk for android-app, .exe for windows-deskto
   assert.equal(selectAssetForPlatform(release.assets, 'android-app')?.name, 'CyberRabbitOS-release.apk');
   assert.equal(selectAssetForPlatform(release.assets, 'windows-desktop')?.name, 'CyberRabbitOS-Setup-1.0.20.exe');
   assert.equal(selectAssetForPlatform(release.assets, 'web'), null);
+});
+
+test('release lookup targets the shared repository and only CyberRabbit OS releases', () => {
+  assert.equal(GITHUB_REPO, 'Cyber-Rabbit-and-His-Exciting-Friends');
+  const list = [
+    {tag_name: 'diary-system/android/v1.0.84', draft: false},
+    {tag_name: 'cyberrabbit-os/windows/v1.0.96', draft: false},
+    {tag_name: 'cyberrabbit-os/android/v1.0.110', draft: true},
+    {tag_name: 'cyberrabbit-os/android/v1.0.109', draft: false},
+    {tag_name: 'diary-system/windows/v1.0.1', draft: false},
+  ];
+  assert.equal(pickLatestOsRelease(list, 'android-app').tag_name, 'cyberrabbit-os/android/v1.0.109');
+  assert.equal(pickLatestOsRelease(list, 'windows-desktop').tag_name, 'cyberrabbit-os/windows/v1.0.96');
+  assert.equal(pickLatestOsRelease(list, 'web').tag_name, 'cyberrabbit-os/windows/v1.0.96');
+  assert.equal(pickLatestOsRelease([{tag_name: 'diary-system/android/v1.0.84'}], 'android-app'), null);
+  assert.ok(OS_ANDROID_TAG_PREFIX.startsWith('cyberrabbit-os/') && OS_WINDOWS_TAG_PREFIX.startsWith('cyberrabbit-os/'));
 });

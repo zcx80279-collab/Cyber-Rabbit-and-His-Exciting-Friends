@@ -1,7 +1,17 @@
 export const GITHUB_OWNER = 'zcx80279-collab';
-export const GITHUB_REPO = 'Magic-Rabbit';
+export const GITHUB_REPO = 'Cyber-Rabbit-and-His-Exciting-Friends';
 export const GITHUB_RELEASES_LATEST_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
-export const GITHUB_RELEASES_LIST_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=1`;
+// The shared public repository also hosts other programs, so list enough releases to find CyberRabbit OS ones.
+export const GITHUB_RELEASES_LIST_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=50`;
+export const OS_RELEASE_TAG_PREFIX = 'cyberrabbit-os/';
+export const OS_ANDROID_TAG_PREFIX = 'cyberrabbit-os/android/';
+export const OS_WINDOWS_TAG_PREFIX = 'cyberrabbit-os/windows/';
+
+export function getOsReleaseTagPrefix(platform?: 'android-app' | 'windows-desktop' | 'web'): string {
+  if (platform === 'android-app') return OS_ANDROID_TAG_PREFIX;
+  if (platform === 'windows-desktop') return OS_WINDOWS_TAG_PREFIX;
+  return OS_RELEASE_TAG_PREFIX;
+}
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
 export const FALLBACK_APP_VERSION = '1.0.1';
 
@@ -214,31 +224,30 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<Res
   }
 }
 
-export async function fetchLatestMagicRabbitRelease(): Promise<ReleaseInfo> {
+export function pickLatestOsRelease(list: unknown, platform?: UpdatePlatform): any | null {
+  if (!Array.isArray(list)) return null;
+  const prefix = getOsReleaseTagPrefix(platform);
+  return list.find((item: any) =>
+    item && !item.draft && String(item.tag_name || '').startsWith(prefix)
+  ) || null;
+}
+
+export async function fetchLatestMagicRabbitRelease(platform?: UpdatePlatform): Promise<ReleaseInfo> {
   if (typeof window !== 'undefined' && window.cyberRabbitDesktop?.checkRelease) {
     return await window.cyberRabbitDesktop.checkRelease();
   }
 
-  let response = await fetchJsonWithTimeout(GITHUB_RELEASES_LATEST_URL);
-  if (response.status === 404) {
-    const listResponse = await fetchJsonWithTimeout(GITHUB_RELEASES_LIST_URL);
-    if (!listResponse.ok) {
-      throw new Error(`릴리스 정보를 불러오지 못했어요. (HTTP ${listResponse.status})`);
-    }
-    const list = await listResponse.json();
-    const first = Array.isArray(list) ? list.find((item: any) => item && !item.draft) : null;
-    if (!first) {
-      throw new Error('아직 게시된 릴리스 버전이 없어요.');
-    }
-    return parseGitHubReleasePayload(first);
+  // The shared repository hosts several programs; /releases/latest could return another program's release,
+  // so only CyberRabbit OS releases (cyberrabbit-os/<platform>/ tags) are considered.
+  const listResponse = await fetchJsonWithTimeout(GITHUB_RELEASES_LIST_URL);
+  if (!listResponse.ok) {
+    throw new Error(`릴리스 정보를 불러오지 못했어요. (HTTP ${listResponse.status})`);
   }
-
-  if (!response.ok) {
-    throw new Error(`릴리스 정보를 불러오지 못했어요. (HTTP ${response.status})`);
+  const first = pickLatestOsRelease(await listResponse.json(), platform);
+  if (!first) {
+    throw new Error('아직 게시된 릴리스 버전이 없어요.');
   }
-
-  const data = await response.json();
-  return parseGitHubReleasePayload(data);
+  return parseGitHubReleasePayload(first);
 }
 
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
@@ -246,7 +255,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const platform = detectUpdatePlatform();
 
   try {
-    const release = await fetchLatestMagicRabbitRelease();
+    const release = await fetchLatestMagicRabbitRelease(platform);
     const isNewer = compareVersions(release.version, currentVersion) > 0;
     const matchedAsset = selectAssetForPlatform(release.assets, platform);
 

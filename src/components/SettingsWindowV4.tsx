@@ -191,7 +191,7 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
           <LocalBackupSection active={selected === 'backup'} onNotice={setLocalNotice} />
           <section data-settings-section="update" data-active={selected === 'update'} className="cyber-settings-card">
             <header><RefreshCw size={18}/><h3>앱 버전 · 자동 업데이트</h3><small>AUTO UPDATE</small></header>
-            <p>GitHub 저장소(zcx80279-collab/Magic-Rabbit)의 최신 릴리스를 확인해 기기 환경에 맞는 업데이트를 진행합니다.</p>
+            <p>GitHub 공동 저장소(zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends)의 CyberRabbit OS 최신 릴리스를 확인해 기기 환경에 맞는 업데이트를 진행합니다.</p>
             <div className="cyber-settings-version-grid">
               <div className="cyber-settings-version-item"><span>현재 설치 버전</span><strong>v{props.appVersion}</strong></div>
               <div className="cyber-settings-version-item"><span>실행 환경</span><strong>{getPlatformDisplayLabel(props.updatePlatform)}</strong></div>
