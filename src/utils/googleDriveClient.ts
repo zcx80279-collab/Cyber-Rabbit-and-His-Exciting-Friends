@@ -42,6 +42,8 @@ async function parseDriveErrorMessage(res: Response): Promise<string> {
   return `Google Drive API 요청 실패 (HTTP ${res.status})`;
 }
 
+const DRIVE_FETCH_TIMEOUT_MS = 15000;
+
 async function driveFetch(
   url: string,
   accessToken: string,
@@ -49,10 +51,24 @@ async function driveFetch(
 ): Promise<Response> {
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${accessToken}`);
-  const res = await fetch(url, {
-    ...init,
-    headers,
-  });
+
+  const controller = !init.signal ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), DRIVE_FETCH_TIMEOUT_MS) : null;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers,
+      signal: init.signal ?? controller?.signal,
+    });
+  } catch (err) {
+    if (controller && err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Google Drive 응답 시간이 초과되었어요. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (res.status === 401 || res.status === 403) {
     const errText = await parseDriveErrorMessage(res);
@@ -459,10 +475,16 @@ async function readDriveJson<T>(token: string, resource: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function listDriveEntries<T>(token: string, q: string, fields: string): Promise<T[]> {
+async function listDriveEntries<T>(
+  token: string,
+  q: string,
+  fields: string,
+  maxPages = 2
+): Promise<T[]> {
   const query = new URLSearchParams({
     q,
     fields: `nextPageToken,files(${fields})`,
+    orderBy: 'modifiedTime desc',
     pageSize: '100',
     spaces: 'drive',
     supportsAllDrives: 'true',
@@ -470,12 +492,14 @@ async function listDriveEntries<T>(token: string, q: string, fields: string): Pr
   });
   const files: T[] = [];
   let next: string | undefined;
+  let pageCount = 0;
   do {
     if (next) query.set('pageToken', next);
     const page = await readDriveJson<{ files?: T[]; nextPageToken?: string }>(token, `files?${query}`);
     files.push(...(page.files ?? []));
     next = page.nextPageToken;
-  } while (next);
+    pageCount += 1;
+  } while (next && pageCount < maxPages);
   return files;
 }
 

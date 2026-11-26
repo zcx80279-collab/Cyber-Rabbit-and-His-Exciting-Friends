@@ -57,6 +57,7 @@ export function SharedStoragePage() {
   const [inspections, setInspections] = useState<Partial<Record<SharedProgram, SharedTargetInspection>>>({});
   const [editing, setEditing] = useState<SharedProgram | null>(null);
   const [options, setOptions] = useState<SelectableDriveOption[]>([]);
+  const [loadingTargets, setLoadingTargets] = useState(false);
   const [selected, setSelected] = useState('');
   const [manualInput, setManualInput] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
@@ -173,69 +174,80 @@ export function SharedStoragePage() {
   }
 
   async function loadSelectableTargets(program: SharedProgram) {
-    const {visibleFolders, visibleFiles} = await requireDriveAction(async token => {
-      const [driveFolders, driveFiles] = await Promise.all([
-        listSharedDriveFolders(token),
-        listSharedDriveJsonFiles(token).catch(() => [] as SharedDriveFileEntry[]),
-      ]);
-      return {visibleFolders: driveFolders, visibleFiles: driveFiles};
-    });
-
-    if (sharedAccount() !== account) {
-      throw new Error('계정이 바뀌었어요. 지정 화면을 다시 열어 주세요.');
-    }
-
-    const folderMap = new Map<string, SharedDriveFolder>();
-    for (const f of visibleFolders) {
-      folderMap.set(f.id, f);
-    }
-
-    const folderOptions: SelectableDriveOption[] = visibleFolders
-      .slice()
-      .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
-      .map(option => {
-        const readable = Boolean(option.capabilities?.canListChildren);
-        const writable = Boolean(option.capabilities?.canAddChildren);
-        const disabled = !readable || (program === 'os' && !writable);
-        const detail = !readable
-          ? '읽기 권한 없음'
-          : program === 'os' && !writable
-            ? '쓰기 권한 없음'
-            : `${option.id}`;
-        return {
-          id: option.id,
-          name: option.name,
-          kind: 'folder',
-          disabled,
-          detail,
-        };
+    setLoadingTargets(true);
+    try {
+      const {visibleFolders, visibleFiles} = await requireDriveAction(async token => {
+        const [driveFolders, driveFiles] = await Promise.all([
+          listSharedDriveFolders(token),
+          listSharedDriveJsonFiles(token).catch(() => [] as SharedDriveFileEntry[]),
+        ]);
+        return {visibleFolders: driveFolders, visibleFiles: driveFiles};
       });
 
-    const fileOptions: SelectableDriveOption[] = visibleFiles
-      .slice()
-      .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
-      .map(file => {
-        const parent = file.parents?.[0] ? folderMap.get(file.parents[0]) : undefined;
-        const parentBlocked =
-          program === 'os' && parent && !parent.capabilities?.canAddChildren;
-        return {
-          id: file.id,
-          name: file.name,
-          kind: 'file',
-          disabled: Boolean(parentBlocked),
-          detail: parent ? `${parent.name} · ${file.id}` : file.id,
-        };
-      });
+      if (sharedAccount() !== account) {
+        throw new Error('계정이 바뀌었어요. 지정 화면을 다시 열어 주세요.');
+      }
 
-    setOptions([...folderOptions, ...fileOptions]);
+      const folderMap = new Map<string, SharedDriveFolder>();
+      for (const f of visibleFolders) {
+        folderMap.set(f.id, f);
+      }
+
+      const folderOptions: SelectableDriveOption[] = visibleFolders
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
+        .map(option => {
+          const readable = Boolean(option.capabilities?.canListChildren);
+          const writable = Boolean(option.capabilities?.canAddChildren);
+          const disabled = !readable || (program === 'os' && !writable);
+          const detail = !readable
+            ? '읽기 권한 없음'
+            : program === 'os' && !writable
+              ? '쓰기 권한 없음'
+              : `${option.id}`;
+          return {
+            id: option.id,
+            name: option.name,
+            kind: 'folder',
+            disabled,
+            detail,
+          };
+        });
+
+      const fileOptions: SelectableDriveOption[] = visibleFiles
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
+        .map(file => {
+          const parent = file.parents?.[0] ? folderMap.get(file.parents[0]) : undefined;
+          const parentBlocked =
+            program === 'os' && parent && !parent.capabilities?.canAddChildren;
+          return {
+            id: file.id,
+            name: file.name,
+            kind: 'file',
+            disabled: Boolean(parentBlocked),
+            detail: parent ? `${parent.name} · ${file.id}` : file.id,
+          };
+        });
+
+      setOptions([...folderOptions, ...fileOptions]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setNotice(message);
+      emitOsBackupToast(message, 'error');
+    } finally {
+      setLoadingTargets(false);
+    }
   }
 
-  async function choose(program: SharedProgram) {
+  function choose(program: SharedProgram) {
     setNewFolderName(defaultFolderNameFor(program));
     setManualInput('');
     setSelected(folders[program]?.id ?? '');
-    await loadSelectableTargets(program);
+    setOptions([]);
+    setNotice('');
     setEditing(program);
+    void loadSelectableTargets(program);
   }
 
   async function assignTarget(program: SharedProgram, idOrUrl: string) {
@@ -408,7 +420,7 @@ export function SharedStoragePage() {
                 <button
                   type="button"
                   disabled={busy || !account}
-                  onClick={() => void run(() => choose(program))}
+                  onClick={() => choose(program)}
                 >
                   {target ? '파일·위치 변경' : '파일·폴더 지정'}
                 </button>
@@ -531,14 +543,17 @@ export function SharedStoragePage() {
                     <select
                       id={`shared-select-${program}`}
                       aria-label={`${SHARED_PROGRAMS[program]} Drive 폴더 또는 파일`}
-                      className="w-full min-w-0 rounded border border-[#b085cd55] bg-[#1c112b] p-2 text-xs text-[#f7e6fe]"
+                      disabled={busy || loadingTargets}
+                      className="w-full min-w-0 rounded border border-[#b085cd55] bg-[#1c112b] p-2 text-xs text-[#f7e6fe] disabled:opacity-60"
                       value={selected}
                       onChange={event => setSelected(event.target.value)}
                     >
                       <option value="">
-                        {options.length > 0
-                          ? 'Google Drive 폴더 또는 파일 선택'
-                          : '표시할 기존 폴더/파일이 없어요 — 위에서 새 폴더를 만들거나 아래에 링크·ID를 입력하세요'}
+                        {loadingTargets
+                          ? 'Google Drive 목록 불러오는 중…'
+                          : options.length > 0
+                            ? 'Google Drive 폴더 또는 파일 선택'
+                            : '표시할 기존 폴더/파일이 없어요 — 위에서 새 폴더를 만들거나 아래에 링크·ID를 입력하세요'}
                       </option>
                       {options.map(option => (
                         <option key={`${option.kind}:${option.id}`} value={option.id} disabled={option.disabled}>
@@ -556,10 +571,10 @@ export function SharedStoragePage() {
                       </button>
                       <button
                         type="button"
-                        disabled={busy}
-                        onClick={() => void run(() => loadSelectableTargets(program))}
+                        disabled={busy || loadingTargets}
+                        onClick={() => void loadSelectableTargets(program)}
                       >
-                        목록 새로고침
+                        {loadingTargets ? '불러오는 중…' : '목록 새로고침'}
                       </button>
                     </div>
                   </div>
