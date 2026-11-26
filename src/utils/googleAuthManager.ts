@@ -54,6 +54,7 @@ export class GoogleAuthManager {
   private state: GoogleAuthState;
   private unsubscribeExternal: (() => void) | null = null;
   private disposed = false;
+  private pendingRefresh: Promise<GoogleAuthState> | null = null;
 
   constructor(options: GoogleAuthManagerOptions = {}) {
     this.driver = options.driver ?? detectGoogleAuthDriver();
@@ -143,44 +144,63 @@ export class GoogleAuthManager {
     if (this.disposed) return this.state;
     this.ensureExternalStateSubscribed();
 
-    this.setState({
-      isBusy: true,
-      busyAction: 'init',
-    });
-
-    try {
-      const snap = await this.driver.getStatus(options);
-      this.setState({
-        initialized: true,
-        platform: snap.platform,
-        clientConfigured: snap.clientConfigured,
-        configuredClientId: snap.configuredClientId,
-        clientIdSource: snap.clientIdSource,
-        configFilePath: snap.configFilePath,
-        hasEnvClientIdOverride: Boolean(snap.hasEnvClientIdOverride),
-        status: snap.status,
-        account: snap.account,
-        driveAccess: snap.driveAccess,
-        needsReauth: snap.needsReauth,
-        lastError: snap.lastError,
-        lastErrorCode: snap.lastError ? this.state.lastErrorCode : null,
-        returnFailed: false,
-        setupGuideHint: snap.setupGuideHint,
-        diagnosticInfo: snap.diagnosticInfo,
-        isBusy: false,
-        busyAction: null,
-      });
-    } catch (err: any) {
-      this.setState({
-        initialized: true,
-        status: 'error',
-        lastError: err?.message || 'Google 연결 상태를 불러오지 못했어요.',
-        isBusy: false,
-        busyAction: null,
-      });
+    if (!options?.verifyDrive && this.pendingRefresh) {
+      return this.pendingRefresh;
+    }
+    if (options?.verifyDrive && this.pendingRefresh) {
+      await this.pendingRefresh.catch(() => {});
+      if (this.disposed) return this.state;
     }
 
-    return this.state;
+    const job = (async (): Promise<GoogleAuthState> => {
+      this.setState({
+        isBusy: true,
+        busyAction: 'init',
+      });
+
+      try {
+        const snap = await this.driver.getStatus(options);
+        this.setState({
+          initialized: true,
+          platform: snap.platform,
+          clientConfigured: snap.clientConfigured,
+          configuredClientId: snap.configuredClientId,
+          clientIdSource: snap.clientIdSource,
+          configFilePath: snap.configFilePath,
+          hasEnvClientIdOverride: Boolean(snap.hasEnvClientIdOverride),
+          status: snap.status,
+          account: snap.account,
+          driveAccess: snap.driveAccess,
+          needsReauth: snap.needsReauth,
+          lastError: snap.lastError,
+          lastErrorCode: snap.lastError ? this.state.lastErrorCode : null,
+          returnFailed: false,
+          setupGuideHint: snap.setupGuideHint,
+          diagnosticInfo: snap.diagnosticInfo,
+          isBusy: false,
+          busyAction: null,
+        });
+      } catch (err: any) {
+        this.setState({
+          initialized: true,
+          status: 'error',
+          lastError: err?.message || 'Google 연결 상태를 불러오지 못했어요.',
+          isBusy: false,
+          busyAction: null,
+        });
+      }
+
+      return this.state;
+    })();
+
+    this.pendingRefresh = job;
+    try {
+      return await job;
+    } finally {
+      if (this.pendingRefresh === job) {
+        this.pendingRefresh = null;
+      }
+    }
   }
 
   async signIn(): Promise<boolean> {

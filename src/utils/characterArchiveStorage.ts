@@ -122,6 +122,40 @@ export const persistCharacterRecords = async (records: CharacterRecord[]): Promi
   });
 };
 
+export const replaceStoredCharactersFromSnapshot = async (
+  characters: CharacterRecord[]
+): Promise<CharacterRecord[]> => {
+  const seenIds = new Set<string>();
+  const sanitized = (Array.isArray(characters) ? characters : []).map((c, index) => {
+    let charId = c?.id && typeof c.id === 'string' ? c.id.trim() : `char_${Date.now()}_${index}`;
+    if (seenIds.has(charId)) {
+      charId = `${charId}_dup_${index}_${Math.random().toString(36).substring(2, 6)}`;
+    }
+    seenIds.add(charId);
+    return {
+      ...c,
+      id: charId,
+      name: String(c?.name || '이름 없음'),
+      role: String(c?.role || ''),
+      tags: Array.isArray(c?.tags) ? c.tags.map(String) : [],
+    };
+  });
+
+  inMemoryCharacters = sanitized;
+  characterRevision++;
+  try {
+    localStorage.setItem(STORAGE_KEY_CHARACTERS, JSON.stringify(sanitized));
+    localStorage.setItem(STORAGE_KEY_INITIALIZED, 'true');
+  } catch (error) {
+    console.warn('Character local cache full; using IndexedDB:', error);
+  }
+  await persistCharacterRecords(sanitized);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('omnis_characters_changed', { detail: sanitized }));
+  }
+  return sanitized;
+};
+
 export const blobToDataUrl = (blob: Blob): Promise<string> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

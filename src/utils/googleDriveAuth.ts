@@ -629,16 +629,61 @@ export const ensureGoogleDriveAccessToken = async (options?: {
   return signedIn?.accessToken ?? null;
 };
 
-export const invalidateCachedAccessToken = (): void => {
+export const invalidateCachedAccessTokenAsync = async (): Promise<void> => {
   cachedAccessToken = null;
   cachedTokenExpiresAt = 0;
   setCachedWebAccessToken(null);
   const platform = detectDriveAuthPlatform();
   if (platform === 'windows-electron' || platform === 'android-native') {
-    void getGoogleAuthTokenVault().clearToken(platform).catch(() => {});
+    await getGoogleAuthTokenVault().clearToken(platform).catch(() => {});
   }
   emitAuthState();
 };
+
+export const invalidateCachedAccessToken = (): void => {
+  void invalidateCachedAccessTokenAsync();
+};
+
+export async function withGoogleDriveTokenRetry<T>(
+  options: { interactive?: boolean; account?: string; verifyAccount?: () => boolean },
+  work: (token: string) => Promise<T>
+): Promise<T | null> {
+  const interactive = options.interactive !== false;
+  const checkAccount = () => {
+    if (options.verifyAccount && !options.verifyAccount()) {
+      throw new Error('Google 계정이 바뀌었어요.');
+    }
+    if (options.account !== undefined) {
+      const current = getCurrentGoogleAccountInfo()?.email.trim().toLowerCase() ?? '';
+      if (current !== options.account.trim().toLowerCase()) {
+        throw new Error('Google 계정이 바뀌었어요.');
+      }
+    }
+  };
+
+  let token = await ensureGoogleDriveAccessToken({ interactive });
+  checkAccount();
+  if (!token) return null;
+
+  try {
+    return await work(token);
+  } catch (err: any) {
+    if (err?.name !== 'GoogleDriveAuthError') {
+      throw err;
+    }
+    await invalidateCachedAccessTokenAsync();
+    const platform = detectDriveAuthPlatform();
+    if (platform === 'windows-electron' || platform === 'android-native') {
+      await getGoogleAuthManager().refreshStatus({ verifyDrive: false }).catch(() => {});
+    }
+    const retryToken = await ensureGoogleDriveAccessToken({ interactive });
+    checkAccount();
+    if (!retryToken || retryToken === token) {
+      throw err;
+    }
+    return await work(retryToken);
+  }
+}
 
 export const logout = async (): Promise<void> => {
   try {
