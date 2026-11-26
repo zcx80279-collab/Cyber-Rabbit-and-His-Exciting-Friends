@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {EventEmitter} from 'node:events';
 const require = createRequire(import.meta.url);
 const {createCredentialStore, createDesktopUpdater} = require('../desktop/updater.cjs');
-const TOKEN = 'github_pat_desktop_test_only_1234567890';
+const TOKEN = 'github_pat_TEST_ONLY_NOT_A_REAL_TOKEN_1234567890';
 const storage = {
   isEncryptionAvailable: () => true,
   encryptString: (value: string) => Buffer.from([...Buffer.from(value)].map(n => n ^ 0xa5)),
