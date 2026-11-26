@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   provision:
@@ -12,6 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check out private release tooling
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - name: Validate existing private configuration
         env:
           APP_ID: ${{ secrets.KEYSTORE_APP_ID }}
@@ -40,6 +45,7 @@ jobs:
       - name: Register release environment values
         env:
           GH_TOKEN: ${{ steps.keystore_sync.outputs.token }}
+          PRIVATE_REPOSITORY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_REPOSITORY: zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends
           TARGET_ENVIRONMENT: cyberrabbit-os-release
           VAULT_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
@@ -47,7 +53,17 @@ jobs:
           DESKTOP_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_OAUTH_CLIENT_ID }}
         run: |
           set -euo pipefail
+          stage="${RUNNER_TEMP}/cyberrabbit-public-provision"
+          install -d -m 700 "$stage"
+          release_json=$(GH_TOKEN="$PRIVATE_REPOSITORY_TOKEN" gh api 'repos/zcx80279-collab/Magic-Rabbit/releases?per_page=100')
+          asset_id=$(jq -r '.[] | select(.tag_name=="android-signing-vault" and .draft==true) | .assets[] | select(.name=="cyberrabbit-keystore.vault.enc") | .id' <<<"$release_json" | head -n 1)
+          test -n "$asset_id" || { echo "::error::Existing encrypted vault asset was not found."; exit 1; }
+          GH_TOKEN="$PRIVATE_REPOSITORY_TOKEN" gh api -H 'Accept: application/octet-stream' "repos/zcx80279-collab/Magic-Rabbit/releases/assets/$asset_id" > "$stage/vault.enc"
+          test -s "$stage/vault.enc"
+          VAULT_INPUT_PATH="$stage/vault.enc" node scripts/android-keystore-vault.mjs inspect >/dev/null
+          base64 -w 0 "$stage/vault.enc" | gh secret set CYBERRABBIT_VAULT_BASE64 --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT"
           printf '%s' "$VAULT_PASSPHRASE" | gh secret set CYBERRABBIT_VAULT_PASSPHRASE --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT"
           gh variable set ANDROID_GOOGLE_WEB_CLIENT_ID --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT" --body "$ANDROID_OAUTH_CLIENT_ID"
           gh variable set GOOGLE_DESKTOP_OAUTH_CLIENT_ID --repo "$TARGET_REPOSITORY" --env "$TARGET_ENVIRONMENT" --body "$DESKTOP_OAUTH_CLIENT_ID"
+          rm -rf -- "$stage"
           echo "Public CyberRabbit OS release environment provisioned."
