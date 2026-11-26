@@ -1,6 +1,7 @@
 package com.cyberrabbit.os;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -412,5 +414,74 @@ public class TabletAppLauncherPlugin extends Plugin {
         result.put("identityPayload", identityPayload != null ? identityPayload : "");
         result.put("registryPayload", registryPayload != null ? registryPayload : "");
         call.resolve(result);
+    }
+
+    /**
+     * Downloads a verified Android APK release via Android DownloadManager with explicit
+     * `.apk` filename and `application/vnd.android.package-archive` MIME type so mobile browsers
+     * cannot misname GitHub redirect responses as `.pem`, `.bin`, or `.zip`.
+     */
+    @PluginMethod
+    public void downloadApkUpdate(PluginCall call) {
+        String rawUrl = call.getString("url", "").trim();
+        String rawFileName = call.getString("fileName", "").trim();
+
+        if (rawUrl.isEmpty()) {
+            call.reject("다운로드할 APK 주소가 비어 있어요.");
+            return;
+        }
+
+        Uri uri;
+        try {
+            uri = Uri.parse(rawUrl);
+        } catch (Exception e) {
+            call.reject("유효한 APK 다운로드 주소가 아니에요.");
+            return;
+        }
+
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+        boolean trustedHost =
+            host.equals("github.com")
+                || host.endsWith(".github.com")
+                || host.equals("githubusercontent.com")
+                || host.endsWith(".githubusercontent.com");
+        if (!"https".equals(scheme) || !trustedHost) {
+            call.reject("신뢰할 수 있는 GitHub APK 다운로드 주소가 아니에요.");
+            return;
+        }
+
+        String safeFileName = rawFileName.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").trim();
+        if (safeFileName.isEmpty()) {
+            String lastSegment = uri.getLastPathSegment();
+            safeFileName = lastSegment != null ? lastSegment.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").trim() : "";
+        }
+        if (!safeFileName.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+            call.reject("APK 파일(.apk)만 다운로드할 수 있어요.");
+            return;
+        }
+
+        try {
+            DownloadManager dm = (DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                call.reject("Android DownloadManager를 사용할 수 없어요.");
+                return;
+            }
+            DownloadManager.Request request = new DownloadManager.Request(uri);
+            request.setTitle(safeFileName);
+            request.setDescription("사이버토끼 OS 업데이트 APK 다운로드");
+            request.setMimeType("application/vnd.android.package-archive");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName);
+            long downloadId = dm.enqueue(request);
+
+            JSObject result = new JSObject();
+            result.put("started", true);
+            result.put("downloadId", downloadId);
+            result.put("fileName", safeFileName);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("APK 다운로드를 시작하지 못했어요: " + e.getMessage());
+        }
     }
 }

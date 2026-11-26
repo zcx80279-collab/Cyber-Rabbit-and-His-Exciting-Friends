@@ -1,10 +1,11 @@
 import {SharedStoragePage} from './SharedStoragePage';
 import {OSIcon} from './OSIconV4';
 import React, {useRef, useState, useEffect} from 'react';
-import {ArrowLeft, Download, HardDrive, Image as ImageIcon, Link2, RefreshCw, Upload} from 'lucide-react';
+import {ArrowLeft, Download, HardDrive, Image as ImageIcon, KeyRound, Link2, RefreshCw, Upload} from 'lucide-react';
 import type {ZoneImages} from '../utils/idbStorage';
 import {useWindowManager} from '../context/WindowManagerContext';
 import {CyberFrameFooter, CyberFrameOrnaments, CyberWindowControls} from './CyberWindowFrame';
+import {GeminiApiSettings} from './GeminiApiSettings';
 import {GoogleAccountSection} from './GoogleAccountSection';
 import {LocalBackupSection} from './LocalBackupSection';
 import {GoogleProgramLinkSection} from './GoogleProgramLinkSection';
@@ -39,6 +40,7 @@ interface SettingsModalProps {
 
 const SECTIONS = [
   {id: 'images', label: '화면 이미지', icon: ImageIcon},
+  {id: 'ai', label: 'AI API 설정', icon: KeyRound},
   {id: 'integrations', label: '연동 관리', icon: Link2},
   {id: 'shared', label: '공동 저장소', icon: HardDrive},
   {id: 'backup', label: '로컬 백업', icon: HardDrive},
@@ -187,6 +189,10 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
               <div className="cyber-settings-image-preview">{slot.src ? /^(data:video)|\.(mp4|webm)(\?|$)/i.test(slot.src) ? <video src={slot.src} muted playsInline controls preload="metadata" aria-label={`${slot.label} 영상 미리보기`}/> : <StoredImage src={slot.src} alt={`${slot.label} 미리보기`}/> : <span>기본 배경 사용 중</span>}</div>
               <div className="cyber-settings-actions"><button type="button" aria-label={`${slot.label} 이미지 선택`} onClick={() => props.triggerZoneUpload(slot.key)}><Upload size={14}/>이미지 / 영상 선택</button><button type="button" aria-label={`${slot.label} 이미지 삭제`} disabled={!slot.custom} onClick={() => props.clearZoneImage(slot.key)}>기본값 복원</button></div>
             </article>)}</div>
+          </section>
+          <section data-settings-section="ai" data-active={selected === 'ai'} className="cyber-settings-card">
+            <header><KeyRound size={18}/><h3>AI API 키 · 모델 설정</h3><small>GEMINI API</small></header>
+            <GeminiApiSettings inline />
           </section>
           <LocalBackupSection active={selected === 'backup'} onNotice={setLocalNotice} />
           <section data-settings-section="update" data-active={selected === 'update'} className="cyber-settings-card">

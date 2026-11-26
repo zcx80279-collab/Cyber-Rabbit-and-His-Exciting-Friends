@@ -4,8 +4,10 @@ import {
   checkSharedDriveTarget,
   createSharedDriveFolder,
   SHARED_DEFAULT_FOLDER_NAME,
+  SHARED_WORK_OS_FOLDER_PATH,
   type SharedDriveTargetKind,
 } from './googleDriveClient';
+import {runWithoutBackupDirtyNotification} from './localBackupEvents';
 
 export const SHARED_PROGRAMS = {os: 'Cyber Rabbit OS', diary: '다이어리', talk: '러비러비톡', lavi: '라비'} as const;
 export type SharedProgram = keyof typeof SHARED_PROGRAMS;
@@ -13,6 +15,7 @@ export const EXTERNAL_PROGRAMS = ['diary', 'talk', 'lavi'] as const;
 export type SharedFolder = {
   id: string;
   name: string;
+  path?: string;
   kind?: SharedDriveTargetKind;
   parentFolderId?: string;
   parentFolderName?: string;
@@ -23,6 +26,35 @@ export type SharedFolders = Partial<Record<SharedProgram, SharedFolder>>;
 const STORE = 'state';
 const connect = createDatabaseConnection('CyberRabbitSharedStorage', STORE, 1);
 export const SHARED_FOLDERS_CHANGED = 'cyberrabbit-shared-folders-changed';
+const LOCAL_MIRROR_PREFIX = 'cyberrabbit_shared_folders_v1:';
+
+function localMirrorKey(normalizedAccount: string): string {
+  return `${LOCAL_MIRROR_PREFIX}${normalizedAccount}`;
+}
+
+function readLocalFoldersMirror(normalizedAccount: string): SharedFolders | null {
+  if (!normalizedAccount || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(localMirrorKey(normalizedAccount));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as SharedFolders;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalFoldersMirror(normalizedAccount: string, folders: SharedFolders): void {
+  if (!normalizedAccount || typeof localStorage === 'undefined') return;
+  runWithoutBackupDirtyNotification(() => {
+    try {
+      localStorage.setItem(localMirrorKey(normalizedAccount), JSON.stringify(folders));
+    } catch {
+      // Ignore storage quota / private mode failures
+    }
+  });
+}
 
 export function sharedAccount(): string {
   return getCurrentGoogleAccountInfo()?.email.trim().toLowerCase() ?? '';
@@ -64,7 +96,20 @@ export async function updateSharedState<T>(key: string, update: (previous: T | n
 
 export async function readSharedFolders(account: string): Promise<SharedFolders> {
   const normalized = String(account || '').trim().toLowerCase();
-  return normalized ? (await readSharedState<SharedFolders>(`folders:${normalized}`)) ?? {} : {};
+  if (!normalized) return {};
+  const fromIdb = await readSharedState<SharedFolders>(`folders:${normalized}`).catch(() => null);
+  const mirror = readLocalFoldersMirror(normalized);
+  if (fromIdb && Object.keys(fromIdb).length > 0) {
+    if (!mirror || JSON.stringify(mirror) !== JSON.stringify(fromIdb)) {
+      writeLocalFoldersMirror(normalized, fromIdb);
+    }
+    return fromIdb;
+  }
+  if (mirror && Object.keys(mirror).length > 0) {
+    await updateSharedState<SharedFolders>(`folders:${normalized}`, () => ({...mirror})).catch(() => {});
+    return mirror;
+  }
+  return fromIdb ?? {};
 }
 
 async function saveSharedTargetEntry(
@@ -85,6 +130,7 @@ async function saveSharedTargetEntry(
     }
     return next;
   });
+  writeLocalFoldersMirror(normalized, folders);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(SHARED_FOLDERS_CHANGED));
   }
@@ -113,6 +159,7 @@ export async function changeSharedFolder(
     ? {
         id: target.id,
         name: target.name,
+        path: target.path || target.name,
         kind: target.kind,
         ...(target.parentFolderId ? {parentFolderId: target.parentFolderId} : {}),
         ...(target.parentFolderName ? {parentFolderName: target.parentFolderName} : {}),
@@ -126,7 +173,9 @@ export async function createSharedStorageFolder(
   account: string,
   program: SharedProgram,
   token: string | null,
-  folderName: string = `${SHARED_DEFAULT_FOLDER_NAME} (${SHARED_PROGRAMS[program]})`
+  folderName: string = program === 'os'
+    ? SHARED_WORK_OS_FOLDER_PATH
+    : `${SHARED_DEFAULT_FOLDER_NAME} (${SHARED_PROGRAMS[program]})`
 ): Promise<SharedFolders> {
   const normalized = String(account || '').trim().toLowerCase();
   if (!normalized || normalized !== sharedAccount()) {
@@ -142,7 +191,30 @@ export async function createSharedStorageFolder(
   return saveSharedTargetEntry(normalized, program, {
     id: created.id,
     name: created.name,
+    path: created.path || created.name,
     kind: 'folder',
+    ...(created.parentFolderId ? {parentFolderId: created.parentFolderId} : {}),
+    ...(created.parentFolderName ? {parentFolderName: created.parentFolderName} : {}),
     updatedAt: new Date().toISOString(),
   });
+}
+
+/**
+ * Ensures the default Ravi/shared OS folder (`매직토끼의 두근두근 데이터 > 사이버 토끼 OS`)
+ * is designated for the active account without creating duplicate folders.
+ * If the user has already designated an OS folder, returns the existing configuration untouched.
+ */
+export async function ensureDefaultSharedOsFolder(
+  account: string,
+  token: string
+): Promise<SharedFolders> {
+  const normalized = String(account || '').trim().toLowerCase();
+  if (!normalized || normalized !== sharedAccount()) {
+    throw new Error('Google 계정이 바뀌었어요. 다시 시도해 주세요.');
+  }
+  const existing = await readSharedFolders(normalized);
+  if (existing.os?.id) {
+    return existing;
+  }
+  return createSharedStorageFolder(normalized, 'os', token, SHARED_WORK_OS_FOLDER_PATH);
 }

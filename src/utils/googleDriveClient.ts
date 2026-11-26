@@ -1,4 +1,7 @@
-import { CYBER_DIARY_DRIVE_FOLDER_NAME } from './googleDriveBackupSchema';
+import {
+  CYBER_DIARY_DRIVE_FOLDER_NAME,
+  RECOVERY_BACKUP_FOLDER_SEGMENTS,
+} from './googleDriveBackupSchema';
 
 export interface DriveBackupFileEntry {
   id: string;
@@ -81,18 +84,47 @@ async function driveFetch(
   return res;
 }
 
+export interface EnsuredDriveFolderPath {
+  id: string;
+  name: string;
+  path: string;
+  parentFolderId?: string;
+  parentFolderName?: string;
+}
+
 /**
- * Finds or creates the top-level `CyberDiary Backup` folder in Google Drive.
+ * Splits a folder path string (e.g. `'사이버 토끼 OS백업 > 사이버 토끼 OS 백업'`)
+ * or segment array into clean non-empty folder names.
  */
-export async function ensureCyberDiaryBackupFolder(
+export function parseDriveFolderPathSegments(
+  folderNameOrPath: string | readonly string[]
+): string[] {
+  const rawList = Array.isArray(folderNameOrPath)
+    ? folderNameOrPath
+    : String(folderNameOrPath || '').split(/[>/]/);
+  return rawList.map((segment) => String(segment || '').trim()).filter(Boolean);
+}
+
+/**
+ * Finds an existing non-trashed folder by exact name under `parentId`, or creates it once
+ * if absent. Never creates duplicate folders with the same name under the same parent.
+ */
+export async function findOrCreateDriveFolder(
   accessToken: string,
-  folderName: string = CYBER_DIARY_DRIVE_FOLDER_NAME
-): Promise<string> {
-  const escapedName = folderName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const q = `mimeType='${FOLDER_MIME_TYPE}' and name='${escapedName}' and 'root' in parents and trashed=false`;
+  folderName: string,
+  parentId = 'root'
+): Promise<{ id: string; name: string; created: boolean }> {
+  const trimmedName = String(folderName || '').trim();
+  if (!trimmedName) {
+    throw new Error('Google Drive 폴더 이름이 비어 있어요.');
+  }
+  const safeParent = String(parentId || 'root').trim() || 'root';
+  const escapedName = trimmedName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const escapedParent = safeParent.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const q = `mimeType='${FOLDER_MIME_TYPE}' and name='${escapedName}' and '${escapedParent}' in parents and trashed=false`;
   const listUrl = `${DRIVE_API_BASE}/files?q=${encodeURIComponent(
     q
-  )}&fields=files(id,name,createdTime)&spaces=drive&pageSize=10`;
+  )}&orderBy=createdTime asc&fields=files(id,name,createdTime)&spaces=drive&pageSize=10&supportsAllDrives=true&includeItemsFromAllDrives=true`;
 
   const listRes = await driveFetch(listUrl, accessToken, { method: 'GET' });
   if (!listRes.ok) {
@@ -108,24 +140,33 @@ export async function ensureCyberDiaryBackupFolder(
   );
   if (existingFolder?.id) {
     console.info('[GoogleDriveClient] Found existing Drive folder', {
-      folderName,
+      folderName: trimmedName,
+      parentId: safeParent,
       folderId: existingFolder.id,
     });
-    return existingFolder.id;
+    return {
+      id: existingFolder.id,
+      name: existingFolder.name || trimmedName,
+      created: false,
+    };
   }
 
-  // Create top-level folder in 'root'
-  console.info('[GoogleDriveClient] Creating top-level Drive folder in root', { folderName });
-  const createUrl = `${DRIVE_API_BASE}/files?fields=id,name`;
+  console.info('[GoogleDriveClient] Creating Drive folder', {
+    folderName: trimmedName,
+    parentId: safeParent,
+  });
+  const createUrl = `${DRIVE_API_BASE}/files?fields=id,name${
+    safeParent !== 'root' ? '&supportsAllDrives=true' : ''
+  }`;
   const createRes = await driveFetch(createUrl, accessToken, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json; charset=UTF-8',
     },
     body: JSON.stringify({
-      name: folderName,
+      name: trimmedName,
       mimeType: FOLDER_MIME_TYPE,
-      parents: ['root'],
+      parents: [safeParent],
     }),
   });
 
@@ -135,14 +176,74 @@ export async function ensureCyberDiaryBackupFolder(
 
   const created = (await createRes.json()) as { id?: string; name?: string };
   if (!created?.id || typeof created.id !== 'string') {
-    throw new Error('Google Drive에 CyberDiary Backup 폴더를 생성했으나 폴더 ID를 확인하지 못했어요.');
+    throw new Error(`Google Drive에「${trimmedName}」폴더를 생성했으나 폴더 ID를 확인하지 못했어요.`);
   }
 
   console.info('[GoogleDriveClient] Created Drive folder', {
-    folderName: created.name || folderName,
+    folderName: created.name || trimmedName,
+    parentId: safeParent,
     folderId: created.id,
   });
-  return created.id;
+  return {
+    id: created.id,
+    name: created.name || trimmedName,
+    created: true,
+  };
+}
+
+/**
+ * Ensures a nested Google Drive folder path exists (e.g. `['사이버 토끼 OS백업', '사이버 토끼 OS 백업']`),
+ * reusing existing folders at every level so duplicate folders are never created.
+ */
+export async function ensureDriveFolderPath(
+  accessToken: string,
+  folderNameOrPath: string | readonly string[],
+  rootParentId = 'root'
+): Promise<EnsuredDriveFolderPath> {
+  const segments = parseDriveFolderPathSegments(folderNameOrPath);
+  if (segments.length === 0) {
+    throw new Error('유효한 Google Drive 폴더 경로를 입력해 주세요.');
+  }
+
+  let currentParentId = rootParentId || 'root';
+  let parentFolderId: string | undefined;
+  let parentFolderName: string | undefined;
+  let currentId = '';
+  let currentName = '';
+  const resolvedNames: string[] = [];
+
+  for (const segment of segments) {
+    const folder = await findOrCreateDriveFolder(accessToken, segment, currentParentId);
+    if (currentId) {
+      parentFolderId = currentId;
+      parentFolderName = currentName;
+    }
+    currentId = folder.id;
+    currentName = folder.name;
+    currentParentId = folder.id;
+    resolvedNames.push(folder.name);
+  }
+
+  return {
+    id: currentId,
+    name: currentName,
+    path: resolvedNames.join(' > '),
+    ...(parentFolderId ? { parentFolderId } : {}),
+    ...(parentFolderName ? { parentFolderName } : {}),
+  };
+}
+
+/**
+ * Finds or creates the recovery backup folder path (`사이버 토끼 OS백업 > 사이버 토끼 OS 백업`)
+ * in Google Drive without creating duplicate folders.
+ */
+export async function ensureCyberDiaryBackupFolder(
+  accessToken: string,
+  folderNameOrPath: string | readonly string[] = RECOVERY_BACKUP_FOLDER_SEGMENTS
+): Promise<string> {
+  const targetPath = folderNameOrPath || CYBER_DIARY_DRIVE_FOLDER_NAME;
+  const ensured = await ensureDriveFolderPath(accessToken, targetPath, 'root');
+  return ensured.id;
 }
 
 /**
@@ -396,25 +497,39 @@ export async function deleteDriveBackupFile(
   console.info('[GoogleDriveClient] Deleted Drive backup file', { fileId });
 }
 
-const SHARED_FOLDER_FIELDS = 'id,name,mimeType,trashed,capabilities(canAddChildren,canListChildren)';
+const SHARED_FOLDER_FIELDS = 'id,name,mimeType,trashed,parents,capabilities(canAddChildren,canListChildren)';
 const SHARED_TARGET_FIELDS =
   'id,name,mimeType,trashed,parents,modifiedTime,webViewLink,capabilities(canAddChildren,canListChildren,canDownload,canEdit)';
 
-export const SHARED_DEFAULT_FOLDER_NAME = 'CyberRabbit Shared';
+export const SHARED_WORK_ROOT_FOLDER_NAME = '매직토끼의 두근두근 데이터' as const;
+export const SHARED_WORK_OS_FOLDER_NAME = '사이버 토끼 OS' as const;
+export const SHARED_WORK_OS_FOLDER_SEGMENTS = [
+  SHARED_WORK_ROOT_FOLDER_NAME,
+  SHARED_WORK_OS_FOLDER_NAME,
+] as const;
+export const SHARED_WORK_OS_FOLDER_PATH =
+  `${SHARED_WORK_ROOT_FOLDER_NAME} > ${SHARED_WORK_OS_FOLDER_NAME}` as const;
+
+export const SHARED_DEFAULT_FOLDER_NAME = SHARED_WORK_OS_FOLDER_PATH;
 
 export type SharedDriveTargetKind = 'folder' | 'file';
 
 export type SharedDriveFolder = {
   id: string;
   name: string;
+  path?: string;
+  parentFolderId?: string;
+  parentFolderName?: string;
   mimeType: string;
   trashed?: boolean;
+  parents?: string[];
   capabilities?: { canAddChildren?: boolean; canListChildren?: boolean };
 };
 
 export type SharedDriveTargetInfo = {
   id: string;
   name: string;
+  path?: string;
   kind: SharedDriveTargetKind;
   mimeType: string;
   parentFolderId?: string;
@@ -525,6 +640,67 @@ export function listSharedDriveJsonFiles(
   );
 }
 
+/**
+ * Walks parent folders up to Drive root (bounded) to build a human-readable Drive path
+ * such as `매직토끼의 두근두근 데이터 > 사이버 토끼 OS`.
+ */
+export async function resolveDriveFolderPath(
+  token: string,
+  itemName: string,
+  initialParents?: string[],
+  maxDepth = 8
+): Promise<{ path: string; parentFolderId?: string; parentFolderName?: string }> {
+  const segments: string[] = [String(itemName || '').trim() || 'Google Drive 폴더'];
+  const visited = new Set<string>();
+  let currentParentId = Array.isArray(initialParents) ? initialParents[0] : undefined;
+  let directParentId: string | undefined;
+  let directParentName: string | undefined;
+
+  for (let depth = 0; depth < maxDepth && currentParentId; depth += 1) {
+    if (
+      currentParentId === 'root' ||
+      !/^[\w-]+$/.test(currentParentId) ||
+      visited.has(currentParentId)
+    ) {
+      break;
+    }
+    visited.add(currentParentId);
+    try {
+      const parent = await readDriveJson<{
+        id?: string;
+        name?: string;
+        mimeType?: string;
+        trashed?: boolean;
+        parents?: string[];
+      }>(
+        token,
+        `files/${encodeURIComponent(currentParentId)}?supportsAllDrives=true&fields=id,name,mimeType,trashed,parents`
+      );
+      if (!parent?.id || parent.trashed || parent.mimeType !== FOLDER_MIME_TYPE) {
+        break;
+      }
+      const parentName = String(parent.name || '').trim();
+      if (!parentName || parentName === 'My Drive' || parentName === '내 드라이브') {
+        break;
+      }
+      if (depth === 0) {
+        directParentId = parent.id;
+        directParentName = parentName;
+      }
+      segments.unshift(parentName);
+      currentParentId = Array.isArray(parent.parents) ? parent.parents[0] : undefined;
+    } catch {
+      break;
+    }
+  }
+
+  return {
+    path: segments.join(' > '),
+    ...(directParentId ? { parentFolderId: directParentId } : {}),
+    ...(directParentName ? { parentFolderName: directParentName } : {}),
+  };
+}
+
 export async function createSharedDriveFolder(
   token: string,
   folderName: string = SHARED_DEFAULT_FOLDER_NAME,
@@ -534,26 +710,14 @@ export async function createSharedDriveFolder(
   if (!trimmedName) {
     throw new Error('생성할 Google Drive 공동 폴더 이름을 입력해 주세요.');
   }
-  const createUrl = `${DRIVE_API_BASE}/files?supportsAllDrives=true&fields=${SHARED_FOLDER_FIELDS}`;
-  const res = await driveFetch(createUrl, token, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json; charset=UTF-8',
-    },
-    body: JSON.stringify({
-      name: trimmedName,
-      mimeType: FOLDER_MIME_TYPE,
-      parents: [parentId || 'root'],
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(await parseDriveErrorMessage(res));
-  }
-  const created = (await res.json()) as SharedDriveFolder;
-  if (!created?.id || typeof created.id !== 'string') {
-    throw new Error('Google Drive에 공동 폴더를 생성했으나 폴더 ID를 확인하지 못했어요.');
-  }
-  return checkSharedDriveFolder(token, created.id, true);
+  const ensured = await ensureDriveFolderPath(token, trimmedName, parentId || 'root');
+  const checked = await checkSharedDriveFolder(token, ensured.id, true);
+  return {
+    ...checked,
+    path: ensured.path,
+    ...(ensured.parentFolderId ? { parentFolderId: ensured.parentFolderId } : {}),
+    ...(ensured.parentFolderName ? { parentFolderName: ensured.parentFolderName } : {}),
+  };
 }
 
 export async function checkSharedDriveFolder(
@@ -566,12 +730,14 @@ export async function checkSharedDriveFolder(
     token,
     `files/${id}?supportsAllDrives=true&fields=${SHARED_FOLDER_FIELDS}`
   );
+  const canList = folder.capabilities ? folder.capabilities.canListChildren !== false : true;
+  const canAdd = folder.capabilities ? folder.capabilities.canAddChildren !== false : true;
   if (
     folder.id !== id ||
     folder.trashed ||
     folder.mimeType !== FOLDER_MIME_TYPE ||
-    !folder.capabilities?.canListChildren ||
-    (writable && !folder.capabilities.canAddChildren)
+    !canList ||
+    (writable && !canAdd)
   ) {
     throw new Error('선택한 폴더의 읽기 또는 쓰기 권한을 확인할 수 없어요.');
   }
@@ -619,10 +785,9 @@ export async function checkSharedDriveTarget(
   }
 
   if (item.mimeType === FOLDER_MIME_TYPE) {
-    if (
-      !item.capabilities?.canListChildren ||
-      (writable && !item.capabilities?.canAddChildren)
-    ) {
+    const canList = item.capabilities ? item.capabilities.canListChildren !== false : true;
+    const canAdd = item.capabilities ? item.capabilities.canAddChildren !== false : true;
+    if (!canList || (writable && !canAdd)) {
       throw new Error('선택한 폴더의 읽기 또는 쓰기 권한을 확인할 수 없어요.');
     }
     await readDriveJson(
@@ -635,13 +800,21 @@ export async function checkSharedDriveTarget(
         includeItemsFromAllDrives: 'true',
       })}`
     );
+    const resolvedPath = await resolveDriveFolderPath(
+      token,
+      item.name || 'Google Drive 폴더',
+      item.parents
+    );
     return {
       id: item.id,
       name: item.name || 'Google Drive 폴더',
+      path: resolvedPath.path,
+      ...(resolvedPath.parentFolderId ? { parentFolderId: resolvedPath.parentFolderId } : {}),
+      ...(resolvedPath.parentFolderName ? { parentFolderName: resolvedPath.parentFolderName } : {}),
       kind: 'folder',
       mimeType: FOLDER_MIME_TYPE,
       canRead: true,
-      canWrite: Boolean(item.capabilities?.canAddChildren),
+      canWrite: canAdd,
       trashed: Boolean(item.trashed),
       modifiedTime: item.modifiedTime,
       webViewLink: item.webViewLink,
@@ -654,6 +827,7 @@ export async function checkSharedDriveTarget(
 
   let parentFolderId: string | undefined;
   let parentFolderName: string | undefined;
+  let parentFolderPath: string | undefined;
   let parentWritable = false;
 
   const firstParent = Array.isArray(item.parents) ? item.parents[0] : undefined;
@@ -663,15 +837,23 @@ export async function checkSharedDriveTarget(
         token,
         `files/${encodeURIComponent(firstParent)}?supportsAllDrives=true&fields=${SHARED_FOLDER_FIELDS}`
       );
+      const parentCanList = parent?.capabilities ? parent.capabilities.canListChildren !== false : true;
+      const parentCanAdd = parent?.capabilities ? parent.capabilities.canAddChildren !== false : true;
       if (
         parent?.id === firstParent &&
         !parent.trashed &&
         parent.mimeType === FOLDER_MIME_TYPE &&
-        parent.capabilities?.canListChildren
+        parentCanList
       ) {
         parentFolderId = parent.id;
         parentFolderName = parent.name;
-        parentWritable = Boolean(parent.capabilities?.canAddChildren);
+        parentWritable = parentCanAdd;
+        const resolvedParentPath = await resolveDriveFolderPath(
+          token,
+          parent.name || 'Google Drive 폴더',
+          parent.parents
+        );
+        parentFolderPath = resolvedParentPath.path;
       }
     } catch {
       // Parent folder may not be visible under drive.file when only the file was opened/shared
@@ -684,9 +866,11 @@ export async function checkSharedDriveTarget(
     );
   }
 
+  const fileName = item.name || 'Google Drive 파일';
   return {
     id: item.id,
-    name: item.name || 'Google Drive 파일',
+    name: fileName,
+    path: parentFolderPath ? `${parentFolderPath} > ${fileName}` : fileName,
     kind: 'file',
     mimeType: item.mimeType || 'application/json',
     parentFolderId,

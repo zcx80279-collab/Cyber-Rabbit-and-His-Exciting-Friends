@@ -178,10 +178,16 @@ test('ensureCyberDiaryBackupFolder and uploadBackupJsonMultipart verify folder c
     if (url.includes('spaces=drive') && method === 'GET') {
       return new Response(JSON.stringify({ files: [] }), { status: 200 });
     }
-    if (url.endsWith('/drive/v3/files?fields=id,name') && method === 'POST') {
-      return new Response(JSON.stringify({ id: 'folder-123', name: 'CyberDiary Backup' }), {
-        status: 200,
-      });
+    if (url.includes('/drive/v3/files?fields=id,name') && method === 'POST') {
+      const body = JSON.parse(bodyText || '{}');
+      const isChild = body.name === '사이버 토끼 OS 백업';
+      return new Response(
+        JSON.stringify({
+          id: isChild ? 'folder-123' : 'folder-root-parent',
+          name: body.name,
+        }),
+        { status: 200 }
+      );
     }
     if (url.includes('uploadType=multipart') && method === 'POST') {
       return new Response(
@@ -482,7 +488,7 @@ test('runIndexedDbBackupTest logs backup and restore lifecycle without exposing 
       logoutGoogle: async () => {},
       invalidateToken: () => {},
       ensureFolder: async (_token, folderName) => {
-        assert.equal(folderName, 'CyberDiary Backup');
+        assert.equal(folderName, '사이버 토끼 OS백업 > 사이버 토끼 OS 백업');
         return 'folder-cyber-diary';
       },
       uploadMultipart: async ({ folderId, fileName, jsonContent }) => {

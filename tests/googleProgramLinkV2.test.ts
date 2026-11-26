@@ -5,10 +5,16 @@ import {
   CURRENT_PROGRAM_ID,
   CURRENT_PROGRAM_NAME,
   GoogleProgramLinkV2Manager,
+  PROGRAM_LINK_V2_DEVICE_INFO_KEY,
   generateUniqueSixDigitCode,
+  getOrCreateLocalDeviceIdentity,
   isValidSixDigitUniqueCode,
   mergeAccountBucketsV2,
 } from '../src/utils/googleProgramLinkV2';
+import {
+  shouldExcludeIdbAppDataKey,
+  shouldExcludeLocalStorageKey,
+} from '../src/utils/localBackupSchema';
 
 class MemoryStorage implements Storage {
   private map = new Map<string, string>();
@@ -652,3 +658,20 @@ test('mergeAccountBucketsV2 preserves existing custom deviceName against newer g
 });
 
 
+
+test('device identity is excluded from backups and regenerated when OS platform mismatches', () => {
+  assert.equal(shouldExcludeLocalStorageKey(PROGRAM_LINK_V2_DEVICE_INFO_KEY), true);
+  assert.equal(shouldExcludeIdbAppDataKey(PROGRAM_LINK_V2_DEVICE_INFO_KEY), true);
+
+  const storage = new MemoryStorage();
+  const winIdentity = getOrCreateLocalDeviceIdentity(storage, 'Windows');
+  assert.equal(winIdentity.osPlatform, 'Windows');
+  assert.ok(winIdentity.deviceId.startsWith('dev-win-'));
+
+  // If a Windows device identity was previously restored onto an Android device,
+  // Android must generate its own distinct deviceId instead of reusing the Windows ID.
+  const androidIdentity = getOrCreateLocalDeviceIdentity(storage, 'Android');
+  assert.equal(androidIdentity.osPlatform, 'Android');
+  assert.ok(androidIdentity.deviceId.startsWith('dev-and-'));
+  assert.notEqual(androidIdentity.deviceId, winIdentity.deviceId);
+});

@@ -275,7 +275,15 @@ async function start() {
         throw err;
       }
       const openErr = await shell.openPath(destPath);
-      return {ok: true, value: {filePath: destPath, launched: !openErr}};
+      if (openErr) {
+        return {ok: false, error: `설치 파일을 실행하지 못했어요: ${openErr}`};
+      }
+      // Give the NSIS installer a moment to spawn, then quit the running app so files can be replaced cleanly.
+      setTimeout(() => {
+        quitting = true;
+        app.quit();
+      }, 600);
+      return {ok: true, value: {filePath: destPath, launched: true}};
     } catch (err) {
       return {ok: false, error: err?.message || '설치 파일 다운로드 중 오류가 발생했어요.'};
     }

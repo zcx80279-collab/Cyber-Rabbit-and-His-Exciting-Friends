@@ -5,6 +5,7 @@ import {
   listSharedDriveFolders,
   listSharedDriveJsonFiles,
   SHARED_DEFAULT_FOLDER_NAME,
+  SHARED_WORK_OS_FOLDER_PATH,
   type SharedDriveFileEntry,
   type SharedDriveFolder,
 } from '../utils/googleDriveClient';
@@ -45,9 +46,14 @@ function formatTargetTimestamp(iso?: string | null): string {
 
 function defaultFolderNameFor(program: SharedProgram): string {
   return program === 'os'
-    ? SHARED_DEFAULT_FOLDER_NAME
+    ? SHARED_WORK_OS_FOLDER_PATH
     : `${SHARED_DEFAULT_FOLDER_NAME} (${SHARED_PROGRAMS[program]})`;
 }
+
+type ManualBackupUiStatus = {
+  state: 'idle' | 'running' | 'success' | 'error';
+  message: string;
+};
 
 export function SharedStoragePage() {
   const manager = getGoogleAuthManager();
@@ -63,6 +69,8 @@ export function SharedStoragePage() {
   const [newFolderName, setNewFolderName] = useState('');
   const [pendingOverwriteNotice, setPendingOverwriteNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [backingUpOs, setBackingUpOs] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<ManualBackupUiStatus>({state: 'idle', message: ''});
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
@@ -107,8 +115,10 @@ export function SharedStoragePage() {
       const currentAccount = sharedAccount();
       const configured = await readSharedFolders(currentAccount);
       setFolders(configured);
-      setInspections({});
-      if (!currentAccount) return;
+      if (!currentAccount) {
+        setInspections({});
+        return;
+      }
       await refreshInspections(currentAccount, configured, interactive);
     },
     [refreshInspections]
@@ -193,13 +203,30 @@ export function SharedStoragePage() {
         folderMap.set(f.id, f);
       }
 
+      const resolveVisibleFolderPath = (folder: SharedDriveFolder): string => {
+        const parts: string[] = [folder.name];
+        const seen = new Set<string>([folder.id]);
+        let parentId = folder.parents?.[0];
+        let depth = 0;
+        while (parentId && depth < 8 && !seen.has(parentId)) {
+          seen.add(parentId);
+          const parent = folderMap.get(parentId);
+          if (!parent) break;
+          parts.unshift(parent.name);
+          parentId = parent.parents?.[0];
+          depth += 1;
+        }
+        return parts.join(' > ');
+      };
+
       const folderOptions: SelectableDriveOption[] = visibleFolders
         .slice()
-        .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
+        .sort((a, b) => resolveVisibleFolderPath(a).localeCompare(resolveVisibleFolderPath(b), 'ko'))
         .map(option => {
-          const readable = Boolean(option.capabilities?.canListChildren);
-          const writable = Boolean(option.capabilities?.canAddChildren);
+          const readable = option.capabilities ? option.capabilities.canListChildren !== false : true;
+          const writable = option.capabilities ? option.capabilities.canAddChildren !== false : true;
           const disabled = !readable || (program === 'os' && !writable);
+          const fullPath = resolveVisibleFolderPath(option);
           const detail = !readable
             ? '읽기 권한 없음'
             : program === 'os' && !writable
@@ -207,7 +234,7 @@ export function SharedStoragePage() {
               : `${option.id}`;
           return {
             id: option.id,
-            name: option.name,
+            name: fullPath,
             kind: 'folder',
             disabled,
             detail,
@@ -220,13 +247,14 @@ export function SharedStoragePage() {
         .map(file => {
           const parent = file.parents?.[0] ? folderMap.get(file.parents[0]) : undefined;
           const parentBlocked =
-            program === 'os' && parent && !parent.capabilities?.canAddChildren;
+            program === 'os' && parent?.capabilities && parent.capabilities.canAddChildren === false;
+          const parentPath = parent ? resolveVisibleFolderPath(parent) : undefined;
           return {
             id: file.id,
             name: file.name,
             kind: 'file',
             disabled: Boolean(parentBlocked),
-            detail: parent ? `${parent.name} · ${file.id}` : file.id,
+            detail: parentPath ? `${parentPath} · ${file.id}` : file.id,
           };
         });
 
@@ -251,53 +279,79 @@ export function SharedStoragePage() {
   }
 
   async function assignTarget(program: SharedProgram, idOrUrl: string) {
+    const activeAccount = sharedAccount() || account;
     const nextFolders = await requireDriveAction(token =>
-      changeSharedFolder(account, program, token, idOrUrl)
+      changeSharedFolder(activeAccount, program, token, idOrUrl)
     );
     setFolders(nextFolders);
     setEditing(null);
     setPendingOverwriteNotice(null);
     const chosen = nextFolders[program];
     if (chosen) {
+      const displayPath = chosen.path || chosen.name;
       setNotice(
-        `${SHARED_PROGRAMS[program]} 공동 저장 위치가「${chosen.name}」(${chosen.kind === 'file' ? '파일' : '폴더'})로 지정되었어요.`
+        `${SHARED_PROGRAMS[program]} 공동 저장 위치가「${displayPath}」(${chosen.kind === 'file' ? '파일' : '폴더'})로 지정되었어요.`
       );
       emitOsBackupToast(`${SHARED_PROGRAMS[program]} 공동 저장 위치가 저장되었어요.`, 'success');
-      await refreshInspections(account, nextFolders, false);
+      await refreshInspections(activeAccount, nextFolders, false);
     }
   }
 
   async function createAndAssignFolder(program: SharedProgram) {
+    const activeAccount = sharedAccount() || account;
     const targetName = newFolderName.trim() || defaultFolderNameFor(program);
     const nextFolders = await requireDriveAction(token =>
-      createSharedStorageFolder(account, program, token, targetName)
+      createSharedStorageFolder(activeAccount, program, token, targetName)
     );
     setFolders(nextFolders);
     setEditing(null);
     setPendingOverwriteNotice(null);
     const created = nextFolders[program];
     if (created) {
+      const displayPath = created.path || created.name;
       setNotice(
-        `Google Drive에 새 공동 폴더「${created.name}」을 만들어 ${SHARED_PROGRAMS[program]}에 지정했어요.`
+        `Google Drive 공동 폴더「${displayPath}」을 ${SHARED_PROGRAMS[program]}에 지정했어요.`
       );
-      emitOsBackupToast(`새 공동 폴더「${created.name}」지정 완료`, 'success');
-      await refreshInspections(account, nextFolders, false);
+      emitOsBackupToast(`공동 폴더「${displayPath}」지정 완료`, 'success');
+      await refreshInspections(activeAccount, nextFolders, false);
     }
   }
 
   async function handleOsSaveNow() {
-    const saved = await saveOsSharedArchiveNow();
-    if (saved) {
-      setNotice(
-        `OS 아카이브 누적 저장이 완료되었어요. (${formatTargetTimestamp(saved.savedAt)})`
-      );
-    } else {
-      setNotice('이미 최신 OS 아카이브가 공동 저장소에 저장되어 있어요.');
+    const currentTarget = folders.os;
+    if (!currentTarget) {
+      const msg = '공동 저장 폴더를 먼저 지정해 주세요.';
+      setBackupStatus({state: 'error', message: msg});
+      setNotice(msg);
+      return;
     }
-    setPendingOverwriteNotice(null);
-    const configured = await readSharedFolders(account);
-    setFolders(configured);
-    await refreshInspections(account, configured, false);
+    const targetLabel = currentTarget.path || currentTarget.name;
+    setBackingUpOs(true);
+    setBackupStatus({
+      state: 'running',
+      message: `「${targetLabel}」공동 저장소에 수동 백업을 진행하고 있어요…`,
+    });
+    try {
+      const saved = await saveOsSharedArchiveNow();
+      const successMsg = saved
+        ? `백업 완료 ·「${targetLabel}」(${formatTargetTimestamp(saved.savedAt)})`
+        : `백업 완료 ·「${targetLabel}」에 이미 최신 작업 데이터가 저장되어 있어요.`;
+      setBackupStatus({state: 'success', message: successMsg});
+      setNotice(successMsg);
+      setPendingOverwriteNotice(null);
+      const activeAccount = sharedAccount() || account;
+      const configured = await readSharedFolders(activeAccount);
+      setFolders(configured);
+      void refreshInspections(activeAccount, configured, false);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const failMsg = `백업 실패 (기존 정상 백업본은 유지됨): ${detail}`;
+      setBackupStatus({state: 'error', message: failMsg});
+      setNotice(failMsg);
+      emitOsBackupToast(failMsg, 'error');
+    } finally {
+      setBackingUpOs(false);
+    }
   }
 
   async function handleOsLoadNow(forceOverwriteLocal = false) {
@@ -372,7 +426,7 @@ export function SharedStoragePage() {
                     <span className="rounded border border-[#e5a2ff55] bg-[#2c1740] px-1.5 py-0.5 font-mono text-[10px] text-[#e5a2ff]">
                       {target.kind === 'file' ? '파일' : '폴더'}
                     </span>
-                    <span className="font-semibold">{target.name}</span>
+                    <span className="font-semibold">{target.path || target.name}</span>
                   </p>
                   <p className="break-all font-mono text-[10px] text-[#9c84b2]">
                     ID: {target.id}
@@ -419,30 +473,26 @@ export function SharedStoragePage() {
               <div className="cyber-settings-actions">
                 <button
                   type="button"
-                  disabled={busy || !account}
+                  disabled={busy || backingUpOs || !account}
                   onClick={() => choose(program)}
                 >
                   {target ? '파일·위치 변경' : '파일·폴더 지정'}
                 </button>
-                <button
-                  type="button"
-                  disabled={busy || !target}
-                  onClick={() =>
-                    void run(async () => {
-                      const next = await changeSharedFolder(account, program, null, null);
-                      setFolders(next);
-                      setEditing(null);
-                      setPendingOverwriteNotice(null);
-                      setNotice(`${SHARED_PROGRAMS[program]} 공동 저장소 지정을 해제했어요. Drive 파일은 유지됩니다.`);
-                    })
-                  }
-                >
-                  지정 해제
-                </button>
+                {isOs && (
+                  <button
+                    type="button"
+                    className="cyber-settings-primary"
+                    data-testid="shared-storage-manual-backup-button"
+                    disabled={busy || backingUpOs || !account || !target}
+                    onClick={() => void handleOsSaveNow()}
+                  >
+                    {backingUpOs ? '백업 중…' : '백업하기'}
+                  </button>
+                )}
                 {target && (
                   <button
                     type="button"
-                    disabled={busy || !account}
+                    disabled={busy || backingUpOs || !account}
                     onClick={() =>
                       void run(async () => {
                         const result = await inspectSharedProgramTarget(program, {interactive: true});
@@ -461,25 +511,31 @@ export function SharedStoragePage() {
                   </button>
                 )}
                 {isOs && target && (
-                  <>
-                    <button
-                      type="button"
-                      className="cyber-settings-primary"
-                      disabled={busy || !account}
-                      onClick={() => void run(() => handleOsSaveNow())}
-                    >
-                      지금 공동 저장 (누적)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || !account}
-                      onClick={() => void run(() => handleOsLoadNow(false))}
-                    >
-                      최신 아카이브 불러오기
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    disabled={busy || backingUpOs || !account}
+                    onClick={() => void run(() => handleOsLoadNow(false))}
+                  >
+                    최신 아카이브 불러오기
+                  </button>
                 )}
               </div>
+
+              {isOs && backupStatus.state !== 'idle' && (
+                <div
+                  role="status"
+                  data-testid="shared-storage-backup-status"
+                  className={`mt-2 rounded border px-2.5 py-2 text-[11px] leading-relaxed ${
+                    backupStatus.state === 'error'
+                      ? 'border-[#ff9bb566] bg-[#2a1324] text-[#ffdce6]'
+                      : backupStatus.state === 'success'
+                        ? 'border-[#00ff9d66] bg-[#09241b] text-[#aefce0]'
+                        : 'border-[#80e5ee66] bg-[#101e2b] text-[#c3f2f8]'
+                  }`}
+                >
+                  {backupStatus.message}
+                </div>
+              )}
 
               {isOs && pendingOverwriteNotice && (
                 <div className="mt-2 rounded border border-[#ff9bb566] bg-[#2a1324] p-2.5 text-[11px] text-[#ffdce6]">

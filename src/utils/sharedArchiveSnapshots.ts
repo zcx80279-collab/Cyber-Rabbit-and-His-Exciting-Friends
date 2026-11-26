@@ -64,7 +64,25 @@ const KEYS = new Set([
 const PROFILE_PREFIXES = ['omnis_profile_document_', 'omnis_subtabs_'];
 const PREFIXES = ['omnis_lore_items_', ...PROFILE_PREFIXES];
 
+const EXCLUDED_OS_DIARY_KEYS = new Set([
+  'omnis_diary_entries_v1',
+  'omnis_diary_selected_date_v1',
+  'diary_entries_v1',
+  'diary_canvas_pages',
+  'CyberRabbitOsDiary',
+]);
+
+/**
+ * Strictly excludes OS internal diary data from Ravi / shared work backups.
+ */
+export function isExcludedOsDiaryKey(key: string): boolean {
+  if (!key || typeof key !== 'string') return true;
+  if (EXCLUDED_OS_DIARY_KEYS.has(key)) return true;
+  return /(^|[_.-])diary($|[_.-])|os_diary|osdiary/i.test(key);
+}
+
 export function isSharedArchiveKey(key: string): boolean {
+  if (isExcludedOsDiaryKey(key)) return false;
   return KEYS.has(key) || PREFIXES.some(prefix => key.startsWith(prefix));
 }
 

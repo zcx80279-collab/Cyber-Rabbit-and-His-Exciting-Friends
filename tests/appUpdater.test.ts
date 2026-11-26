@@ -5,10 +5,12 @@ import {
   detectUpdatePlatform,
   extractVersionTuple,
   GITHUB_REPO,
+  isValidAndroidApkAsset,
   normalizeVersionString,
   OS_ANDROID_TAG_PREFIX,
   OS_WINDOWS_TAG_PREFIX,
   parseGitHubReleasePayload,
+  performPlatformUpdate,
   pickLatestOsRelease,
   selectAssetForPlatform,
 } from '../src/utils/appUpdater.ts';
@@ -123,4 +125,63 @@ test('release lookup targets the shared repository and only CyberRabbit OS relea
   assert.equal(pickLatestOsRelease(list, 'web').tag_name, 'cyberrabbit-os/windows/v1.0.96');
   assert.equal(pickLatestOsRelease([{tag_name: 'diary-system/android/v1.0.84'}], 'android-app'), null);
   assert.ok(OS_ANDROID_TAG_PREFIX.startsWith('cyberrabbit-os/') && OS_WINDOWS_TAG_PREFIX.startsWith('cyberrabbit-os/'));
+});
+
+test('Android updater rejects .pem/.asc/certificate assets and uses native DownloadManager with exact .apk filename', async () => {
+  const release = parseGitHubReleasePayload({
+    tag_name: 'cyberrabbit-os/android/v1.0.112',
+    name: 'CyberRabbit OS Android v1.0.112',
+    html_url: 'https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/tag/cyberrabbit-os/android/v1.0.112',
+    assets: [
+      {
+        name: 'cyberrabbit-release-gpg-public.asc',
+        browser_download_url: 'https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os/android/v1.0.112/cyberrabbit-release-gpg-public.asc',
+        content_type: 'text/plain; charset=utf-8',
+        size: 3971,
+      },
+      {
+        name: 'cert.pem',
+        browser_download_url: 'https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os/android/v1.0.112/cert.pem',
+        content_type: 'application/x-pem-file',
+        size: 1024,
+      },
+      {
+        name: 'CyberRabbitOS-Android-1.0.112.apk',
+        browser_download_url: 'https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os/android/v1.0.112/CyberRabbitOS-Android-1.0.112.apk',
+        content_type: 'application/vnd.android.package-archive',
+        size: 35439547,
+      },
+      {
+        name: 'CyberRabbitOS-Android-1.0.112.apk.asc',
+        browser_download_url: 'https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os/android/v1.0.112/CyberRabbitOS-Android-1.0.112.apk.asc',
+        content_type: 'text/plain; charset=utf-8',
+        size: 833,
+      },
+    ],
+  });
+
+  const selected = selectAssetForPlatform(release.assets, 'android-app');
+  assert.equal(selected?.name, 'CyberRabbitOS-Android-1.0.112.apk');
+  assert.equal(isValidAndroidApkAsset(release.assets[0]), false);
+  assert.equal(isValidAndroidApkAsset(release.assets[1]), false);
+  assert.equal(isValidAndroidApkAsset(release.assets[2]), true);
+  assert.equal(isValidAndroidApkAsset(release.assets[3]), false);
+
+  // Even if a bogus .pem matchedAsset is passed, performPlatformUpdate ignores it and downloads the verified .apk
+  let downloadedUrl = '';
+  let downloadedFile = '';
+  const res = await performPlatformUpdate({
+    platform: 'android-app',
+    release,
+    matchedAsset: release.assets[1],
+    nativeAndroidDownloader: async (url, fileName) => {
+      downloadedUrl = url;
+      downloadedFile = fileName;
+      return true;
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(downloadedFile, 'CyberRabbitOS-Android-1.0.112.apk');
+  assert.ok(downloadedUrl.endsWith('/CyberRabbitOS-Android-1.0.112.apk'));
 });

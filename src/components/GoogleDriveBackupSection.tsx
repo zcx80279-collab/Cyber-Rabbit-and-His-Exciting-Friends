@@ -409,7 +409,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
   const handleIndexedDbBackupTest = async () => {
     const driveManager = getGoogleDriveBackupManager();
     console.info('[SettingsUI] IndexedDB -> Google Drive 백업 테스트 버튼 클릭됨', {
-      targetFolder: 'CyberDiary Backup',
+      targetFolder: driveManager.getState().folderName,
       platform: driveManager.getState().devicePlatform,
     });
     const ok = await driveManager.runIndexedDbBackupTest();
@@ -659,7 +659,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
             )}
             {state.busyAction === 'manual-backup'
               ? 'IndexedDB Drive 백업 테스트 실행 중…'
-              : 'IndexedDB Drive 백업 테스트 (CyberDiary Backup 폴더)'}
+              : `IndexedDB Drive 백업 테스트 (${state.folderName})`}
           </button>
         </div>
 

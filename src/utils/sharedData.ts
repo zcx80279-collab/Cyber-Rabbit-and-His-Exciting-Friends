@@ -22,6 +22,7 @@ import {
   withoutSharedArchiveNotification,
 } from './sharedArchiveSnapshots';
 import {
+  ensureDefaultSharedOsFolder,
   EXTERNAL_PROGRAMS,
   readSharedFolders,
   readSharedState,
@@ -60,7 +61,14 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let manualSave: Promise<SharedSnapshot | null> | null = null;
 let loadInFlight: Promise<void> | null = null;
 let initialLoadStarted = false;
+let startupBackupAccount: string | null = null;
 const reported = new Map<string, string>();
+
+export function resetSharedStartupStateForTest(): void {
+  initialLoadStarted = false;
+  startupBackupAccount = null;
+  reported.clear();
+}
 
 function serializeSave<T>(job: () => Promise<T>): Promise<T> {
   const run = async () => {
@@ -195,7 +203,11 @@ async function resolveLatestTargetSnapshot(
   };
 }
 
-async function saveArchive(automatic: boolean): Promise<SharedSnapshot | null> {
+async function saveArchive(
+  automatic: boolean,
+  options?: { startup?: boolean; preparedToken?: string }
+): Promise<SharedSnapshot | null> {
+  const isStartup = Boolean(options?.startup);
   const osTarget = (await readSharedFolders(sharedAccount())).os;
   if (!osTarget) {
     if (!automatic) emitOsBackupToast('환경설정 > 공동 저장소에서 OS 공동 저장 위치를 먼저 지정해 주세요.', 'info');
@@ -220,115 +232,127 @@ async function saveArchive(automatic: boolean): Promise<SharedSnapshot | null> {
     }));
   }
   const initialState = (await readSharedState<SaveState>(key)) ?? EMPTY;
-  if (automatic && !initialState.pending && initialState.revision <= initialState.syncedRevision) return null;
+  if (automatic && !isStartup && !initialState.pending && initialState.revision <= initialState.syncedRevision) {
+    return null;
+  }
 
-  const retryResult = await withGoogleDriveTokenRetry(
-    {interactive: !automatic, account, verifyAccount: () => sharedAccount() === account},
-    async token => {
-      let state = (await readSharedState<SaveState>(key)) ?? EMPTY;
-      await checkSharedDriveTarget(token, target.target.id, true);
-      let done: SharedSnapshot | null = null;
-      const retrying = Boolean(state.pending);
-      if (state.pending && (await readPending(token, state.pending))) {
-        done = state.pending.snapshot;
-        await finishPending(key, state.pending);
-        state = (await readSharedState<SaveState>(key)) ?? EMPTY;
-      }
+  const executeUpload = async (token: string) => {
+    let state = (await readSharedState<SaveState>(key)) ?? EMPTY;
+    await checkSharedDriveTarget(token, target.target.id, true);
+    let done: SharedSnapshot | null = null;
+    const retrying = Boolean(state.pending);
+    if (state.pending && (await readPending(token, state.pending))) {
+      done = state.pending.snapshot;
+      await finishPending(key, state.pending);
+      state = (await readSharedState<SaveState>(key)) ?? EMPTY;
+    }
 
-      const candidates = await sharedCandidates(token, folder, 'os');
-      assertNoBranches(candidates);
-      const latest = await latestSharedSnapshot(token, 'os', candidates);
-      if ((latest?.id ?? null) !== state.head) {
-        // A just-verified upload can briefly be absent from Drive's folder listing.
-        if (!done || (latest?.id ?? null) !== done.parentId) {
-          // A device whose local archive already equals the verified head may adopt it safely.
-          const matchingHead =
-            latest &&
-            !state.pending &&
-            latest.schema === ARCHIVE_SCHEMA &&
-            (await sharedChecksum(ARCHIVE_SCHEMA, await collectSharedArchive(!automatic))) === latest.checksum;
-          if (!matchingHead || !latest) {
-            throw new Error('Drive의 최신 저장본과 이 기기의 변경 내용이 충돌했어요. 기존 데이터는 유지했어요.');
-          }
-          state = await updateSharedState<SaveState>(key, previous => ({
-            ...(previous ?? EMPTY),
-            head: latest.id,
-            checksum: latest.checksum,
-          }));
+    const candidates = await sharedCandidates(token, folder, 'os');
+    assertNoBranches(candidates);
+    const latest = await latestSharedSnapshot(token, 'os', candidates);
+    if ((latest?.id ?? null) !== state.head) {
+      // A just-verified upload can briefly be absent from Drive's folder listing.
+      if (!done || (latest?.id ?? null) !== done.parentId) {
+        // A device whose local archive already equals the verified head may adopt it safely.
+        const matchingHead =
+          latest &&
+          !state.pending &&
+          latest.schema === ARCHIVE_SCHEMA &&
+          (await sharedChecksum(ARCHIVE_SCHEMA, await collectSharedArchive(!automatic))) === latest.checksum;
+        if (!matchingHead || !latest) {
+          throw new Error('Drive의 최신 저장본과 이 기기의 변경 내용이 충돌했어요. 기존 데이터는 유지했어요.');
         }
+        state = await updateSharedState<SaveState>(key, previous => ({
+          ...(previous ?? EMPTY),
+          head: latest.id,
+          checksum: latest.checksum,
+        }));
       }
-      if (state.pending && state.pending.snapshot.parentId !== state.head) {
-        throw new Error('대기 중인 공동 저장본의 기준이 바뀌었어요.');
-      }
+    }
+    if (state.pending && state.pending.snapshot.parentId !== state.head) {
+      throw new Error('대기 중인 공동 저장본의 기준이 바뀌었어요.');
+    }
 
-      if (state.revision > state.syncedRevision || state.pending) {
-        const data = await collectSharedArchive(!automatic);
-        const checksum = await sharedChecksum(ARCHIVE_SCHEMA, data);
-        const sameRetry = retrying && !state.pending && done?.checksum === checksum;
-        if (!state.pending && (sameRetry || (automatic && state.checksum === checksum))) {
+    const shouldUploadForStartup =
+      isStartup &&
+      !state.pending &&
+      (!latest ||
+        (await sharedChecksum(ARCHIVE_SCHEMA, await collectSharedArchive(false))) !== latest.checksum);
+
+    if (state.revision > state.syncedRevision || state.pending || shouldUploadForStartup) {
+      const data = await collectSharedArchive(!automatic);
+      const checksum = await sharedChecksum(ARCHIVE_SCHEMA, data);
+      const sameRetry = retrying && !state.pending && done?.checksum === checksum;
+      if (!state.pending && (sameRetry || (automatic && state.checksum === checksum && latest?.checksum === checksum))) {
+        await updateSharedState<SaveState>(key, previous => ({
+          ...(previous ?? EMPTY),
+          syncedRevision: state.revision,
+        }));
+      } else {
+        let pending = state.pending;
+        if (!pending) {
+          const id = await reserveSharedDriveFileId(token);
+          if (latest && Date.now() === Date.parse(latest.savedAt)) {
+            await new Promise(resolve => setTimeout(resolve, 2));
+          }
+          const savedAt = new Date().toISOString();
+          if (latest && Date.parse(savedAt) <= Date.parse(latest.savedAt)) {
+            throw new Error('기기 시각이 Drive 최신 저장 시각보다 늦지 않아요. 기기 시각을 확인해 주세요.');
+          }
+          const snapshot: SharedSnapshot = {
+            format: SHARED_FORMAT,
+            program: 'os',
+            deviceId: await deviceId(),
+            id: crypto.randomUUID(),
+            savedAt,
+            parentId: state.head,
+            schema: ARCHIVE_SCHEMA,
+            checksum,
+            data,
+          };
+          pending = {fileId: id, snapshot, revision: state.revision};
+          const nextPending = pending;
           await updateSharedState<SaveState>(key, previous => ({
             ...(previous ?? EMPTY),
-            syncedRevision: state.revision,
+            pending: nextPending,
           }));
-        } else {
-          let pending = state.pending;
-          if (!pending) {
-            const id = await reserveSharedDriveFileId(token);
-            if (latest && Date.now() === Date.parse(latest.savedAt)) {
-              await new Promise(resolve => setTimeout(resolve, 2));
-            }
-            const savedAt = new Date().toISOString();
-            if (latest && Date.parse(savedAt) <= Date.parse(latest.savedAt)) {
-              throw new Error('기기 시각이 Drive 최신 저장 시각보다 늦지 않아요. 기기 시각을 확인해 주세요.');
-            }
-            const snapshot: SharedSnapshot = {
-              format: SHARED_FORMAT,
-              program: 'os',
-              deviceId: await deviceId(),
-              id: crypto.randomUUID(),
-              savedAt,
-              parentId: state.head,
-              schema: ARCHIVE_SCHEMA,
-              checksum,
-              data,
-            };
-            pending = {fileId: id, snapshot, revision: state.revision};
-            const nextPending = pending;
-            await updateSharedState<SaveState>(key, previous => ({
-              ...(previous ?? EMPTY),
-              pending: nextPending,
-            }));
-          }
-          await verifyTarget(account, folder);
-          const {snapshot, fileId} = pending;
-          let uploadError: unknown;
-          try {
-            const uploaded = await uploadBackupJsonMultipart({
-              accessToken: token,
-              folderId: folder,
-              fileId,
-              fileName: sharedFileName(snapshot),
-              properties: sharedFileProperties(snapshot),
-              jsonContent: JSON.stringify(snapshot),
-            });
-            if (uploaded.id !== fileId) throw new Error('Drive 파일 ID가 예약된 ID와 일치하지 않아요.');
-          } catch (error) {
-            uploadError = error;
-          }
-          if (!(await readPending(token, pending))) {
-            throw uploadError ?? new Error('업로드한 공동 저장본을 아직 검증할 수 없어요. 다음 저장에서 다시 확인해요.');
-          }
-          await finishPending(key, pending);
-          done = snapshot;
-          const remoteAfterSave = await sharedCandidates(token, folder, 'os').catch(() => null);
-          if (remoteAfterSave) assertNoBranches(remoteAfterSave);
-          const after = (await readSharedState<SaveState>(key)) ?? EMPTY;
-          if (after.revision > after.syncedRevision) scheduleAutomaticSave();
         }
+        await verifyTarget(account, folder);
+        const {snapshot, fileId} = pending;
+        let uploadError: unknown;
+        try {
+          const uploaded = await uploadBackupJsonMultipart({
+            accessToken: token,
+            folderId: folder,
+            fileId,
+            fileName: sharedFileName(snapshot),
+            properties: sharedFileProperties(snapshot),
+            jsonContent: JSON.stringify(snapshot),
+          });
+          if (uploaded.id !== fileId) throw new Error('Drive 파일 ID가 예약된 ID와 일치하지 않아요.');
+        } catch (error) {
+          uploadError = error;
+        }
+        if (!(await readPending(token, pending))) {
+          throw uploadError ?? new Error('업로드한 공동 저장본을 아직 검증할 수 없어요. 다음 저장에서 다시 확인해요.');
+        }
+        await finishPending(key, pending);
+        done = snapshot;
+        const remoteAfterSave = await sharedCandidates(token, folder, 'os').catch(() => null);
+        if (remoteAfterSave) assertNoBranches(remoteAfterSave);
+        const after = (await readSharedState<SaveState>(key)) ?? EMPTY;
+        if (after.revision > after.syncedRevision) scheduleAutomaticSave();
       }
-      return {done};
     }
-  );
+    return {done};
+  };
+
+  const retryResult = options?.preparedToken
+    ? await executeUpload(options.preparedToken)
+    : await withGoogleDriveTokenRetry(
+        {interactive: !automatic, account, verifyAccount: () => sharedAccount() === account},
+        executeUpload
+      );
 
   if (retryResult === null) {
     throw new Error('Google Drive 연결을 확인해 주세요. 변경 내용은 기기에 남아 있어요.');
@@ -769,17 +793,40 @@ export function startSharedData(): () => void {
     preparing = true;
     try {
       const account = sharedAccount();
-      const folders = await readSharedFolders(account);
+      let folders = await readSharedFolders(account);
       if (!active || !account) return;
       const osFolderId = resolveSharedStorageFolderId(folders.os);
       if (osFolderId && !saveExecuting) {
         const state = await readSharedState<SaveState>(saveKey(account, osFolderId));
         if (state && (state.pending || state.revision > state.syncedRevision)) scheduleAutomaticSave();
       }
-      if (initialLoadStarted || !EXTERNAL_PROGRAMS.some(program => folders[program])) return;
+
+      const needsStartupBackup = startupBackupAccount !== account;
+      const needsExternalLoad = !initialLoadStarted && EXTERNAL_PROGRAMS.some(program => folders[program]);
+      if (!needsStartupBackup && !needsExternalLoad) return;
+
       const token = await ensureGoogleDriveAccessToken({interactive: false});
-      if (!active || !token || initialLoadStarted || loadInFlight) return;
+      if (!active || !token) return;
       if (sharedAccount() !== account) return;
+
+      // Run one-time startup backup of Ravi work data (excluding OS diary) into Path 2
+      if (needsStartupBackup && !saveExecuting) {
+        startupBackupAccount = account;
+        try {
+          if (!folders.os) {
+            folders = await ensureDefaultSharedOsFolder(account, token);
+          }
+          if (active && sharedAccount() === account && resolveSharedStorageFolderId(folders.os)) {
+            void serializeSave(() => saveArchive(true, {startup: true, preparedToken: token})).catch(error =>
+              notifyFailure('OS 공동 데이터 실행 시 백업', error, true)
+            );
+          }
+        } catch (error) {
+          if (active) notifyFailure('OS 공동 데이터 실행 시 백업', error, true);
+        }
+      }
+
+      if (initialLoadStarted || !EXTERNAL_PROGRAMS.some(program => folders[program]) || loadInFlight) return;
       initialLoadStarted = true;
       loadInFlight = loadExternal(true, token, account, false)
         .catch(error => notifyFailure('공동 데이터 불러오기', error, true))

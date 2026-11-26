@@ -48,13 +48,14 @@ const EXPLICIT_EXCLUDED_LOCAL_KEYS = new Set<string>([
   'desktop_activity',
   'magic-rabbit-desktop-smoke',
   'omnis_archive_initial_view',
+  'cyberrabbit_program_link_v2_device',
 ]);
 
 const SENSITIVE_KEY_PATTERN =
   /(^|[_.-])(token|oauth|auth|secret|credential|credentials|api[_-]?key|apikey|password|passwd|session[_-]?id|refresh[_-]?token|access[_-]?token|id[_-]?token|bearer)($|[_.-])/i;
 
 const TEMP_CACHE_KEY_PATTERN =
-  /^(temp_|tmp_|cache_|preview_cache_|firebase:|google_|gapi_|gis_)|(_cache|_tmp|_temp)$/i;
+  /^(temp_|tmp_|cache_|preview_cache_|firebase:|google_|gapi_|gis_|cyberrabbit_shared_folders_v1:)|(_cache|_tmp|_temp)$/i;
 
 /**
  * Returns true if a localStorage key must be excluded from backups
@@ -78,6 +79,7 @@ export function shouldExcludeLocalStorageKey(key: string): boolean {
  */
 export function shouldExcludeIdbAppDataKey(key: string): boolean {
   if (!key || typeof key !== 'string') return true;
+  if (key === 'cyberrabbit_program_link_v2_device') return true;
   if (isRetiredStorageKey(key)) return true;
   if (SENSITIVE_KEY_PATTERN.test(key)) return true;
   if (TEMP_CACHE_KEY_PATTERN.test(key)) return true;

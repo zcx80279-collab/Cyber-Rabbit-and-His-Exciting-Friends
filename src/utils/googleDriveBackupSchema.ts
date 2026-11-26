@@ -29,7 +29,9 @@ import {
 
 export const CYBER_DIARY_BACKUP_FORMAT = 'CyberDiaryBackup' as const;
 export const CYBER_DIARY_BACKUP_VERSION = 1 as const;
-export const CYBER_DIARY_DRIVE_FOLDER_NAME = 'CyberDiary Backup' as const;
+export const RECOVERY_BACKUP_FOLDER_SEGMENTS = ['사이버 토끼 OS백업', '사이버 토끼 OS 백업'] as const;
+export const RECOVERY_BACKUP_FOLDER_PATH = '사이버 토끼 OS백업 > 사이버 토끼 OS 백업' as const;
+export const CYBER_DIARY_DRIVE_FOLDER_NAME = RECOVERY_BACKUP_FOLDER_PATH;
 
 export type CyberDiaryDevicePlatform = 'android' | 'windows' | 'web';
 

@@ -511,7 +511,7 @@ export function getOrCreateLocalDeviceIdentity(
   const osPlatform = osPlatformOverride ?? detectCurrentOsPlatform();
 
   const existing = readLocalDeviceIdentityOnly(targetStorage, osPlatform);
-  if (existing) {
+  if (existing && existing.osPlatform === osPlatform) {
     return existing;
   }
 

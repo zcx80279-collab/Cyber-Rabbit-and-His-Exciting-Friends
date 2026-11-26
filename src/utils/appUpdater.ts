@@ -1,3 +1,15 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+interface NativeApkUpdaterPlugin {
+  downloadApkUpdate(options: { url: string; fileName: string }): Promise<{
+    started: boolean;
+    downloadId?: number;
+    fileName?: string;
+  }>;
+}
+
+const NativeApkUpdater = registerPlugin<NativeApkUpdaterPlugin>('TabletAppLauncher');
+
 export const GITHUB_OWNER = 'zcx80279-collab';
 export const GITHUB_REPO = 'Cyber-Rabbit-and-His-Exciting-Friends';
 export const GITHUB_RELEASES_LATEST_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
@@ -153,17 +165,67 @@ export function getPlatformDisplayLabel(platform: UpdatePlatform): string {
   return '웹 브라우저';
 }
 
+const DISALLOWED_APK_EXTENSIONS_RE = /\.(pem|asc|sig|sha256|sha512|crt|cer|key|txt|yml|yaml|blockmap)$/i;
+const DISALLOWED_APK_CONTENT_TYPE_RE = /(text\/|x-pem|pgp|x509|pkcs|certificate)/i;
+
+export function isTrustedGitHubDownloadUrl(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host.endsWith('.github.com') ||
+      host === 'githubusercontent.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isValidAndroidApkAsset(asset?: ReleaseAsset | null): asset is ReleaseAsset {
+  if (!asset || typeof asset.name !== 'string' || typeof asset.browserDownloadUrl !== 'string') {
+    return false;
+  }
+  const name = asset.name.trim();
+  const url = asset.browserDownloadUrl.trim();
+  if (!/\.apk$/i.test(name) || DISALLOWED_APK_EXTENSIONS_RE.test(name)) {
+    return false;
+  }
+  if (!isTrustedGitHubDownloadUrl(url)) {
+    return false;
+  }
+  try {
+    const pathname = new URL(url).pathname;
+    if (!/\.apk$/i.test(pathname) || DISALLOWED_APK_EXTENSIONS_RE.test(pathname)) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  if (asset.contentType && DISALLOWED_APK_CONTENT_TYPE_RE.test(asset.contentType)) {
+    return false;
+  }
+  return true;
+}
+
 export function selectAssetForPlatform(
   assets: ReleaseAsset[],
   platform: UpdatePlatform
 ): ReleaseAsset | null {
   if (!Array.isArray(assets) || assets.length === 0) return null;
   if (platform === 'android-app') {
-    const apkAssets = assets.filter((asset) => /\.apk$/i.test(asset.name));
+    const apkAssets = assets.filter((asset) => isValidAndroidApkAsset(asset));
     if (apkAssets.length === 0) return null;
+    const officialMime = apkAssets.filter((asset) =>
+      /application\/vnd\.android\.package-archive/i.test(asset.contentType || '')
+    );
+    const pool = officialMime.length > 0 ? officialMime : apkAssets;
     return (
-      apkAssets.find((asset) => /release|signed|universal/i.test(asset.name)) ||
-      apkAssets[0]
+      pool.find((asset) => /release|signed|universal/i.test(asset.name)) ||
+      pool[0]
     );
   }
   if (platform === 'windows-desktop') {
@@ -301,8 +363,9 @@ export async function performPlatformUpdate(options: {
   release: ReleaseInfo;
   matchedAsset?: ReleaseAsset | null;
   onProgress?: (percent: number) => void;
+  nativeAndroidDownloader?: (url: string, fileName: string) => Promise<boolean>;
 }): Promise<UpdateExecutionResult> {
-  const {platform, release, matchedAsset, onProgress} = options;
+  const {platform, release, matchedAsset, onProgress, nativeAndroidDownloader} = options;
 
   if (platform === 'web') {
     if (typeof window !== 'undefined') {
@@ -317,7 +380,7 @@ export async function performPlatformUpdate(options: {
   }
 
   if (platform === 'android-app') {
-    const apk = matchedAsset && /\.apk$/i.test(matchedAsset.name)
+    const apk = isValidAndroidApkAsset(matchedAsset)
       ? matchedAsset
       : selectAssetForPlatform(release.assets, 'android-app');
     if (!apk) {
@@ -331,12 +394,49 @@ export async function performPlatformUpdate(options: {
       };
     }
 
-    try {
-      triggerBrowserDownload(apk.browserDownloadUrl, apk.name);
-    } catch {
-      if (typeof window !== 'undefined') {
-        window.open(apk.browserDownloadUrl, '_blank', 'noopener,noreferrer');
+    // Prefer Android native DownloadManager so the saved file is guaranteed to keep its `.apk`
+    // filename and `application/vnd.android.package-archive` MIME type (preventing mobile browsers
+    // from saving GitHub redirect responses as `.pem` or `.bin`).
+    let downloadedNatively = false;
+    if (nativeAndroidDownloader) {
+      try {
+        downloadedNatively = await nativeAndroidDownloader(apk.browserDownloadUrl, apk.name);
+      } catch {
+        downloadedNatively = false;
       }
+    } else {
+      try {
+        if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+          const nativeRes = await NativeApkUpdater.downloadApkUpdate({
+            url: apk.browserDownloadUrl,
+            fileName: apk.name,
+          });
+          downloadedNatively = Boolean(nativeRes?.started);
+        }
+      } catch {
+        downloadedNatively = false;
+      }
+    }
+
+    if (downloadedNatively) {
+      return {
+        ok: true,
+        mode: 'android-app',
+        message: `${apk.name} 다운로드를 시작했어요. 상단 알림 또는 다운로드 폴더에서 APK 파일을 눌러 설치를 진행해 주세요.`,
+      };
+    }
+
+    try {
+      if (typeof window !== 'undefined') {
+        const opened = window.open(apk.browserDownloadUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+          triggerBrowserDownload(apk.browserDownloadUrl, apk.name);
+        }
+      } else {
+        triggerBrowserDownload(apk.browserDownloadUrl, apk.name);
+      }
+    } catch {
+      triggerBrowserDownload(apk.browserDownloadUrl, apk.name);
     }
     return {
       ok: true,
@@ -375,7 +475,7 @@ export async function performPlatformUpdate(options: {
         ok: true,
         mode: 'windows-desktop',
         message: res.launched
-          ? `${exe.name} 다운로드를 완료하고 설치 프로그램을 실행했어요.`
+          ? `${exe.name} 다운로드를 완료하고 설치 프로그램을 실행했어요. 앱을 종료한 뒤 설치를 진행해 주세요.`
           : `${exe.name} 파일 다운로드가 완료됐어요.`,
       };
     } finally {
