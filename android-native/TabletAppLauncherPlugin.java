@@ -40,6 +40,9 @@ public class TabletAppLauncherPlugin extends Plugin {
 
     private static final String PREFS_NAME = "cyberrabbit_convenience_shortcuts_v2";
     private static final String KEY_TABLET_SHORTCUTS_JSON = "tablet_shortcuts_json";
+    private static final String PROGRAM_LINK_PREFS_NAME = "cyberrabbit_program_link_v2_native_prefs";
+    private static final String KEY_PROGRAM_LINK_IDENTITY_JSON = "program_link_v2_device_identity_json";
+    private static final String KEY_PROGRAM_LINK_REGISTRY_JSON = "program_link_v2_registry_json";
     private static final String PACKAGE_REGEX = "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$";
 
     private static boolean isDisallowedScheme(String uriString) {
@@ -376,6 +379,38 @@ public class TabletAppLauncherPlugin extends Plugin {
         String payload = prefs.getString(KEY_TABLET_SHORTCUTS_JSON, "");
         JSObject result = new JSObject();
         result.put("payload", payload != null ? payload : "");
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void saveProgramLinkSnapshot(PluginCall call) {
+        String identityPayload = call.getString("identityPayload");
+        String registryPayload = call.getString("registryPayload");
+        SharedPreferences prefs = getContext().getSharedPreferences(PROGRAM_LINK_PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        boolean hasChanges = false;
+        if (identityPayload != null) {
+            editor.putString(KEY_PROGRAM_LINK_IDENTITY_JSON, identityPayload);
+            hasChanges = true;
+        }
+        if (registryPayload != null) {
+            editor.putString(KEY_PROGRAM_LINK_REGISTRY_JSON, registryPayload);
+            hasChanges = true;
+        }
+        boolean saved = !hasChanges || editor.commit();
+        JSObject result = new JSObject();
+        result.put("saved", saved);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void loadProgramLinkSnapshot(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(PROGRAM_LINK_PREFS_NAME, Context.MODE_PRIVATE);
+        String identityPayload = prefs.getString(KEY_PROGRAM_LINK_IDENTITY_JSON, "");
+        String registryPayload = prefs.getString(KEY_PROGRAM_LINK_REGISTRY_JSON, "");
+        JSObject result = new JSObject();
+        result.put("identityPayload", identityPayload != null ? identityPayload : "");
+        result.put("registryPayload", registryPayload != null ? registryPayload : "");
         call.resolve(result);
     }
 }

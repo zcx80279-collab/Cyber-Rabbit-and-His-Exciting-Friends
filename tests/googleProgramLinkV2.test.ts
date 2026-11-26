@@ -257,3 +257,398 @@ test('mergeAccountBucketsV2 preserves earliest fixed uniqueCode for the same reg
   assert.equal(merged.programs[0].uniqueCode, '001234');
   assert.equal(merged.programs[0].deviceName, '이름 변경된 PC');
 });
+
+test('removeConnectedDevice revokes both sides, prevents resurrection on merge, halts authorization, and allows 6-digit re-linking', async () => {
+  const storage = new MemoryStorage();
+  const manager = new GoogleProgramLinkV2Manager({
+    storage,
+    enableDriveSync: false,
+    randomFn: () => 0.042819,
+  });
+
+  const email = 'mutual@example.com';
+  const osReg = await manager.registerCurrentProgram(
+    { email, uid: 'uid-mutual' },
+    { customDeviceName: '메인 PC', syncDrive: false }
+  );
+  assert.equal(osReg.entry.uniqueCode, '042819');
+
+  const diaryEntry = manager.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'cyber_diary',
+    uniqueCode: '007312',
+    deviceName: '갤럭시 탭 다이어리',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-tab-diary',
+  });
+
+  manager.selectLinkTarget({
+    accountEmail: email,
+    slot: 'diary',
+    targetUniqueCode: diaryEntry.uniqueCode,
+  });
+
+  // Active link should authorize diary sync & remote actions
+  assert.equal(manager.isFeatureLinkAuthorized(email, 'diary').authorized, true);
+
+  // Snapshot stale remote bucket BEFORE deletion to simulate stale cloud data
+  const staleStoreBeforeDelete = JSON.parse(
+    storage.getItem('cyberrabbit_program_link_v2_state') || '{}'
+  );
+  const staleBucketBeforeDelete = staleStoreBeforeDelete.accounts[email];
+  // Confirm reverse link was also created for companion Diary
+  assert.equal(
+    staleBucketBeforeDelete.linksBySource['cyber_diary::dev-and-tab-diary']?.os_peer?.targetUniqueCode,
+    '042819'
+  );
+
+  // Delete connected Diary device
+  const delRes = await manager.removeConnectedDevice({
+    accountEmail: email,
+    registrationKey: diaryEntry.registrationKey,
+    syncDrive: false,
+  });
+  assert.equal(delRes.ok, true);
+  assert.deepEqual(delRes.revokedSlots, ['diary']);
+  assert.equal(manager.getLinkedTargets(email).diary, undefined);
+  assert.equal(manager.isFeatureLinkAuthorized(email, 'diary').authorized, false);
+  assert.equal(manager.isFeatureLinkAuthorized(email, 'diary').status, 'revoked');
+
+  // Verify both forward & reverse links were removed and revoked in persisted bucket
+  const storeAfterDelete = JSON.parse(
+    storage.getItem('cyberrabbit_program_link_v2_state') || '{}'
+  );
+  const bucketAfterDelete = storeAfterDelete.accounts[email];
+  assert.equal(bucketAfterDelete.programs.some((p: any) => p.uniqueCode === '007312'), false);
+  assert.equal(bucketAfterDelete.linksBySource['cyber_diary::dev-and-tab-diary'], undefined);
+  assert.ok(bucketAfterDelete.removedPrograms[diaryEntry.registrationKey]);
+  assert.ok(bucketAfterDelete.revokedLinks['cyber_diary::dev-and-tab-diary::os_peer']);
+
+  // Merging with stale remote bucket MUST NOT resurrect the deleted device or revoked link!
+  const mergedWithStale = mergeAccountBucketsV2(bucketAfterDelete, staleBucketBeforeDelete);
+  assert.equal(mergedWithStale.programs.some((p) => p.uniqueCode === '007312'), false);
+  assert.equal(mergedWithStale.linksBySource['cyber_diary::dev-and-tab-diary'], undefined);
+  const osSourceKey = `cyberrabbit_os::${osReg.entry.deviceId}`;
+  assert.equal(mergedWithStale.linksBySource[osSourceKey]?.diary, undefined);
+
+  // Re-linking with the exact same 6-digit code MUST work cleanly and preserve 1-device-per-app policy
+  const reRegistered = manager.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'cyber_diary',
+    uniqueCode: '007312',
+    deviceName: '갤럭시 탭 다이어리',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-tab-diary',
+  });
+  assert.equal(reRegistered.uniqueCode, '007312');
+
+  const reLinked = manager.selectLinkTarget({
+    accountEmail: email,
+    slot: 'diary',
+    targetUniqueCode: '007312',
+  });
+  assert.equal(reLinked.targetUniqueCode, '007312');
+  assert.equal(manager.isFeatureLinkAuthorized(email, 'diary').authorized, true);
+});
+
+test('individual deletion of legacy/unused devices (including same-name older version) isolates other connected devices and user data', async () => {
+  const storage = new MemoryStorage();
+  // Seed user data to prove complete separation between device deletion and user data
+  const diaryUserData = JSON.stringify({
+    entries: [{ id: 'sch-1', date: '2026-11-26', title: '중요한 개인 일정', category: 'schedule' }],
+  });
+  const archiveUserData = JSON.stringify([{ id: 'arc-1', title: '아카이브 기록' }]);
+  storage.setItem('omnis_diary_entries_v1', diaryUserData);
+  storage.setItem('cyberrabbit_archive_entries_v1', archiveUserData);
+
+  const manager = new GoogleProgramLinkV2Manager({
+    storage,
+    enableDriveSync: false,
+    osPlatformOverride: 'Android',
+    randomFn: () => 0.042819,
+  });
+
+  const email = 'cleanup@example.com';
+  const currentOs = await manager.registerCurrentProgram(
+    { email, uid: 'uid-cleanup' },
+    { customDeviceName: '내 갤럭시 탭 S9', syncDrive: false }
+  );
+
+  // Older previous-version OS registration sharing the EXACT same deviceName but a different deviceId
+  const legacyOs = manager.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'cyberrabbit_os',
+    uniqueCode: '112233',
+    deviceName: '내 갤럭시 탭 S9',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-legacy-old-apk',
+  });
+
+  // Currently active Diary and Talk devices
+  const activeDiary = manager.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'cyber_diary',
+    uniqueCode: '007312',
+    deviceName: '메인 다이어리 폰',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-active-diary',
+  });
+  const activeTalk = manager.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'lovey_dovey_talk',
+    uniqueCode: '093811',
+    deviceName: '러비러비톡 태블릿',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-active-talk',
+  });
+
+  // Unused uninstalled Diary device (offline / app deleted)
+  const unusedUninstalledDiary = manager.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'cyber_diary',
+    uniqueCode: '554433',
+    deviceName: '삭제된 구형 폰',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-uninstalled-old',
+  });
+
+  manager.selectLinkTarget({ accountEmail: email, slot: 'diary', targetUniqueCode: activeDiary.uniqueCode });
+  manager.selectLinkTarget({ accountEmail: email, slot: 'talk', targetUniqueCode: activeTalk.uniqueCode });
+
+  // 1. Delete legacy duplicate OS registration individually (by registrationKey)
+  const delLegacy = await manager.removeConnectedDevice({
+    accountEmail: email,
+    registrationKey: legacyOs.registrationKey,
+    syncDrive: false,
+  });
+  assert.equal(delLegacy.ok, true);
+  assert.equal(delLegacy.removedPrograms.length, 1);
+  assert.equal(delLegacy.removedPrograms[0].deviceId, 'dev-and-legacy-old-apk');
+
+  // 2. Delete unused/uninstalled Diary device while offline
+  const delUnused = await manager.removeConnectedDevice({
+    accountEmail: email,
+    registrationKey: unusedUninstalledDiary.registrationKey,
+    syncDrive: false,
+  });
+  assert.equal(delUnused.ok, true);
+  assert.equal(delUnused.removedPrograms.length, 1);
+  assert.equal(delUnused.removedPrograms[0].uniqueCode, '554433');
+
+  // Verify ONLY selected legacy & unused devices were removed; current OS + active Diary + active Talk remain 100% intact
+  const remaining = manager.getRegisteredPrograms(email);
+  assert.equal(remaining.some((p) => p.deviceId === 'dev-and-legacy-old-apk'), false);
+  assert.equal(remaining.some((p) => p.deviceId === 'dev-and-uninstalled-old'), false);
+  assert.equal(remaining.some((p) => p.deviceId === currentOs.entry.deviceId), true);
+  assert.equal(remaining.some((p) => p.uniqueCode === '007312'), true);
+  assert.equal(remaining.some((p) => p.uniqueCode === '093811'), true);
+
+  assert.equal(manager.isFeatureLinkAuthorized(email, 'diary').authorized, true);
+  assert.equal(manager.isFeatureLinkAuthorized(email, 'talk').authorized, true);
+  assert.equal(manager.getLinkedTargets(email).diary?.targetUniqueCode, '007312');
+  assert.equal(manager.getLinkedTargets(email).talk?.targetUniqueCode, '093811');
+
+  // Verify offline deletion queued pendingDriveSync for automatic cloud flush on reconnection
+  const persisted = JSON.parse(storage.getItem('cyberrabbit_program_link_v2_state') || '{}');
+  assert.equal(persisted.accounts[email].pendingDriveSync, true);
+
+  // Verify user data is 100% untouched (complete separation from device deletion)
+  assert.equal(storage.getItem('omnis_diary_entries_v1'), diaryUserData);
+  assert.equal(storage.getItem('cyberrabbit_archive_entries_v1'), archiveUserData);
+});
+
+test('deleted device NEVER reappears on merge even with future lastSeenAt clock skew or stale cloud snapshots', () => {
+  const email = 'tombstone@example.com';
+  const removedAt = '2026-11-25T10:00:00.000Z';
+
+  const localBucket = {
+    accountEmail: email,
+    updatedAt: removedAt,
+    programs: [],
+    linksBySource: {},
+    removedPrograms: {
+      [`${email}::cyber_diary::dev-and-old-phone`]: {
+        registrationKey: `${email}::cyber_diary::dev-and-old-phone`,
+        programId: 'cyber_diary' as const,
+        deviceId: 'dev-and-old-phone',
+        uniqueCode: '654321',
+        removedAt,
+      },
+    },
+    revokedLinks: {},
+  };
+
+  // Remote Drive still holds the deleted device with a FAR-FUTURE lastSeenAt (clock skew / stale old app)
+  const staleRemoteWithClockSkew = {
+    accountEmail: email,
+    updatedAt: '2035-01-01T00:00:00.000Z',
+    programs: [
+      {
+        registrationKey: `${email}::cyber_diary::dev-and-old-phone`,
+        accountEmail: email,
+        programId: 'cyber_diary' as const,
+        programCategory: 'DIARY' as const,
+        programName: '사이버 다이어리',
+        deviceId: 'dev-and-old-phone',
+        deviceName: '오프라인 구형 폰',
+        osPlatform: 'Android' as const,
+        uniqueCode: '654321',
+        registeredAt: '2026-11-01T00:00:00.000Z',
+        lastSeenAt: '2035-01-01T00:00:00.000Z',
+      },
+    ],
+    linksBySource: {},
+  };
+
+  const merged = mergeAccountBucketsV2(localBucket, staleRemoteWithClockSkew);
+  assert.equal(merged.programs.length, 0);
+  assert.equal(merged.programs.some((p) => p.uniqueCode === '654321'), false);
+});
+
+test('APK update preserves unique deviceId, custom deviceName, fixed 6-digit code, and links without creating duplicate devices', async () => {
+  // Simulated Android native SharedPreferences that survives APK updates even if WebView localStorage is reset
+  const nativePrefs = {
+    identityPayload: null as string | null,
+    registryPayload: null as string | null,
+  };
+  const nativeBridge = {
+    loadSnapshot: async () =>
+      nativePrefs.identityPayload || nativePrefs.registryPayload
+        ? {
+            identityPayload: nativePrefs.identityPayload,
+            registryPayload: nativePrefs.registryPayload,
+          }
+        : null,
+    saveSnapshot: async (opts: { identityPayload?: string; registryPayload?: string }) => {
+      if (opts.identityPayload !== undefined) nativePrefs.identityPayload = opts.identityPayload;
+      if (opts.registryPayload !== undefined) nativePrefs.registryPayload = opts.registryPayload;
+      return true;
+    },
+  };
+
+  const email = 'apkupdate@example.com';
+
+  // --- Before APK update (v1.0.0) ---
+  const storageBeforeUpdate = new MemoryStorage();
+  const managerBefore = new GoogleProgramLinkV2Manager({
+    storage: storageBeforeUpdate,
+    enableDriveSync: false,
+    nativeBridge,
+    osPlatformOverride: 'Android',
+    randomFn: () => 0.012345,
+  });
+
+  const regBefore = await managerBefore.registerCurrentProgram(
+    { email, uid: 'uid-apk' },
+    { customDeviceName: '내 갤럭시 탭 울트라', syncDrive: false }
+  );
+  assert.equal(regBefore.createdNew, true);
+  assert.equal(regBefore.entry.uniqueCode, '012345');
+  assert.equal(regBefore.entry.deviceName, '내 갤럭시 탭 울트라');
+
+  // Verify deviceId stays identical when renaming deviceName (unique ID separate from display name)
+  const renamed = managerBefore.renameCurrentDevice('태블릿 작업실 메인', email);
+  assert.equal(renamed.deviceId, regBefore.entry.deviceId);
+  assert.equal(renamed.deviceName, '태블릿 작업실 메인');
+  assert.equal(managerBefore.getCurrentProgramRegistration(email)?.uniqueCode, '012345');
+
+  // Link a Diary companion before APK update
+  managerBefore.registerCompanionProgramByCode({
+    accountEmail: email,
+    programId: 'cyber_diary',
+    uniqueCode: '007312',
+    deviceName: '사이버 다이어리 폰',
+    osPlatform: 'Android',
+    deviceId: 'dev-and-diary-phone',
+  });
+  managerBefore.selectLinkTarget({ accountEmail: email, slot: 'diary', targetUniqueCode: '007312' });
+
+  // --- Simulated APK Update (v1.0.1): WebView localStorage is completely wiped! ---
+  const freshStorageAfterApkUpdate = new MemoryStorage();
+  const managerAfterUpdate = new GoogleProgramLinkV2Manager({
+    storage: freshStorageAfterApkUpdate,
+    enableDriveSync: false,
+    nativeBridge,
+    osPlatformOverride: 'Android',
+    randomFn: () => 0.999999,
+  });
+
+  // Even if UI calls getDeviceIdentity() synchronously before async hydration completes,
+  // calling registerCurrentProgram() MUST await ensureHydrated() and restore the original deviceId!
+  const tempPreHydrationIdentity = managerAfterUpdate.getDeviceIdentity();
+  assert.notEqual(tempPreHydrationIdentity.deviceId, regBefore.entry.deviceId);
+
+  const regAfterUpdate = await managerAfterUpdate.registerCurrentProgram(
+    { email, uid: 'uid-apk' },
+    { customDeviceName: 'Android 디바이스', syncDrive: false }
+  );
+
+  // Exact original deviceId, fixed 6-digit code, custom deviceName, and active Diary link MUST be preserved!
+  assert.equal(regAfterUpdate.createdNew, false);
+  assert.equal(regAfterUpdate.entry.deviceId, regBefore.entry.deviceId);
+  assert.equal(regAfterUpdate.entry.uniqueCode, '012345');
+  assert.equal(regAfterUpdate.entry.deviceName, '태블릿 작업실 메인');
+  assert.equal(managerAfterUpdate.getDeviceIdentity().deviceId, regBefore.entry.deviceId);
+  assert.equal(managerAfterUpdate.getDeviceIdentity().deviceName, '태블릿 작업실 메인');
+
+  // ZERO duplicate OS device registrations!
+  const osRegistrations = managerAfterUpdate
+    .getRegisteredPrograms(email)
+    .filter((p) => p.programId === 'cyberrabbit_os');
+  assert.equal(osRegistrations.length, 1);
+
+  // Active Diary link survives APK update intact!
+  assert.equal(managerAfterUpdate.getLinkedTargets(email).diary?.targetUniqueCode, '007312');
+  assert.equal(managerAfterUpdate.isFeatureLinkAuthorized(email, 'diary').authorized, true);
+});
+
+test('mergeAccountBucketsV2 preserves existing custom deviceName against newer generic platform default name', () => {
+  const email = 'devicename@example.com';
+  const existingCustomBucket = {
+    accountEmail: email,
+    updatedAt: '2026-11-20T00:00:00.000Z',
+    programs: [
+      {
+        registrationKey: `${email}::cyberrabbit_os::dev-and-tab1`,
+        accountEmail: email,
+        programId: 'cyberrabbit_os' as const,
+        programCategory: 'OS' as const,
+        programName: 'CyberRabbit OS',
+        deviceId: 'dev-and-tab1',
+        deviceName: '거실 갤럭시 탭',
+        osPlatform: 'Android' as const,
+        uniqueCode: '042819',
+        registeredAt: '2026-11-20T00:00:00.000Z',
+        lastSeenAt: '2026-11-20T00:00:00.000Z',
+      },
+    ],
+    linksBySource: {},
+  };
+
+  const newerDefaultBucket = {
+    accountEmail: email,
+    updatedAt: '2026-11-25T12:00:00.000Z',
+    programs: [
+      {
+        registrationKey: `${email}::cyberrabbit_os::dev-and-tab1`,
+        accountEmail: email,
+        programId: 'cyberrabbit_os' as const,
+        programCategory: 'OS' as const,
+        programName: 'CyberRabbit OS',
+        deviceId: 'dev-and-tab1',
+        deviceName: 'Android 디바이스',
+        osPlatform: 'Android' as const,
+        uniqueCode: '042819',
+        registeredAt: '2026-11-20T00:00:00.000Z',
+        lastSeenAt: '2026-11-25T12:00:00.000Z',
+      },
+    ],
+    linksBySource: {},
+  };
+
+  const merged = mergeAccountBucketsV2(newerDefaultBucket, existingCustomBucket);
+  assert.equal(merged.programs.length, 1);
+  assert.equal(merged.programs[0].deviceName, '거실 갤럭시 탭');
+});
+
+

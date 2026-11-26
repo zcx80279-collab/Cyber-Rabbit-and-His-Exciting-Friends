@@ -35,7 +35,16 @@ import {useDraggableWindow} from '../hooks/useDraggableWindow';
 import {useResizableWindow} from '../hooks/useResizableWindow';
 import {CyberWindowControls} from './CyberWindowFrame';
 import {OsDiaryRecords} from './OsDiaryRecords';
-import {appendOsDiaryRecord, readOsDiaryRecords, toCalendarEntry, type DiaryRecordInput, type OsDiaryRecord} from '../utils/osDiaryStorage';
+import {
+  OS_DIARY_RECORDS_UPDATED_EVENT,
+  appendOsDiaryRecord,
+  deleteOsDiarySchedule,
+  readOsDiaryRecords,
+  toCalendarEntry,
+  updateOsDiarySchedule,
+  type DiaryRecordInput,
+  type OsDiaryRecord,
+} from '../utils/osDiaryStorage';
 import {
   APP_SHORTCUT_TARGETS,
   TABLET_APP_PRESETS,
@@ -50,6 +59,7 @@ import {
   DEFAULT_CONVENIENCE_TABLET,
   DIARY_CATEGORY_META,
   type DiaryEntry,
+  deleteDiaryEntry,
   formatDateKey,
   getEntriesForDate,
   getMonthScheduleSummary,
@@ -59,6 +69,7 @@ import {
   readConvenienceShortcutsSync,
   readDiaryEntriesSync,
   saveConvenienceShortcuts,
+  upsertDiaryEntry,
 } from '../utils/diaryStorage';
 import {
   buildCalendarCellDisplay,
@@ -272,7 +283,7 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-preview-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#e7cfff;flex-shrink:0;padding-bottom:3px;border-bottom:1px solid rgba(182,118,242,0.24);}.conv-preview-head strong{color:#7deaff;font-weight:700;white-space:nowrap;}
 .conv-preview-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;flex:1;min-height:0;overflow-y:auto;align-content:start;padding-right:2px;}
 .conv-preview-item{display:flex;align-items:center;gap:6px;font-size:clamp(10px,2.1cqw,11.5px);line-height:1.35;color:#f5ebff;padding:3px 5px;border-radius:4px;background:rgba(130,72,216,0.12);width:100%;min-width:0;}
-.conv-preview-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}.conv-preview-time{color:#8be9ff;font-family:'JetBrains Mono',monospace;font-size:9.5px;flex-shrink:0;}.conv-preview-title{min-width:0;overflow-wrap:anywhere;}.conv-preview-title.is-done{text-decoration:line-through;opacity:.62;}
+.conv-preview-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}.conv-preview-time{color:#8be9ff;font-family:'JetBrains Mono',monospace;font-size:9.5px;flex-shrink:0;}.conv-preview-title{min-width:0;flex:1;overflow-wrap:anywhere;}.conv-preview-title.is-done{text-decoration:line-through;opacity:.62;}.conv-preview-actions{display:inline-flex;align-items:center;gap:3px;flex-shrink:0;}
 .conv-preview-empty{font-size:10px;color:#bba3dc;margin:4px 0 0;line-height:1.4;}
 .conv-reference .conv-tablet{grid-area:tablet;overflow:auto;display:flex;flex-direction:column;gap:clamp(5px,0.8cqh,9px);}.conv-reference .conv-tablet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(6px,0.85cqw,10px);flex:1;height:auto;min-height:70px;}.conv-tablet .conv-shortcut{border-color:rgba(212,102,232,0.85);background:linear-gradient(130deg,rgba(62,18,74,0.52),rgba(32,14,48,0.55));box-shadow:inset 0 0 20px rgba(221,104,239,0.12),0 0 10px rgba(202,76,204,0.2);}.conv-tablet .conv-shortcut-open>svg{color:#f5b4ff;filter:drop-shadow(0 0 9px rgba(239,86,247,0.65));}.conv-tablet .conv-edit{border-color:#9a50b988;background:rgba(40,17,50,0.72);}
 .conv-launch-toast{position:absolute;left:18px;right:18px;bottom:38px;z-index:95;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:8px;border:1px solid #48e5ff;background:rgba(14,9,34,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f3f9ff;font-size:11.5px;line-height:1.45;box-shadow:0 6px 22px rgba(4,2,14,0.68),0 0 14px rgba(72,229,255,0.28);}
@@ -344,7 +355,9 @@ type ConvenienceDialog =
   | {kind:'rename-item';item:ConvenienceBrowserItem}
   | {kind:'confirm-move-overwrite';pending:PendingRealFolderMove}
   | {kind:'delete-item';item:ConvenienceBrowserItem}
-  | {kind:'remove-location';location:ConvenienceLocation};
+  | {kind:'remove-location';location:ConvenienceLocation}
+  | {kind:'edit-schedule';entry:DiaryEntry}
+  | {kind:'delete-schedule';entry:DiaryEntry};
 
 export interface ConvenienceOsFolder {
   id: string;
@@ -436,6 +449,17 @@ export function ConvenienceWindow({
     const record=await appendOsDiaryRecord(input);
     setOsDiaryRecords(current=>current.some(item=>item.id===record.id)?current:[...current,record]);
     if(record.kind==='schedule'){
+      // Mirror schedule into diaryStorage with the same unique ID so bidirectional calendar sync picks it up immediately.
+      await upsertDiaryEntry({
+        id: record.id,
+        date: record.date,
+        time: record.time || undefined,
+        title: record.title,
+        content: '',
+        category: 'schedule',
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt || record.createdAt,
+      });
       const [year,monthNumber]=record.date.split('-').map(Number);
       const view=new Date();
       view.setFullYear(year,monthNumber-1,1);
@@ -475,6 +499,8 @@ export function ConvenienceWindow({
   const [dialog,setDialog]=useState<ConvenienceDialog>(null);
   const [formName,setFormName]=useState('');
   const [formTarget,setFormTarget]=useState('');
+  const [formDate,setFormDate]=useState('');
+  const [formTime,setFormTime]=useState('');
   const [shortcutMode,setShortcutMode]=useState<'external'|'os'>('external');
   const [nameTouched,setNameTouched]=useState(false);
   const [formError,setFormError]=useState('');
@@ -528,10 +554,21 @@ export function ConvenienceWindow({
   const [calendarMaxSlots,setCalendarMaxSlots]=useState<number>(2);
   const days=useMemo(()=>{const first=month.getDay();const total=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();return Array.from({length:Math.ceil((first+total)/7)*7},(_,i)=>i>=first&&i<first+total?i-first+1:0);},[month]);
   const weekRowCount=Math.max(1,Math.ceil(days.length/7));
-  const diaryEntries=useMemo(
-    ()=>[...legacyEntries,...osDiaryRecords.filter(record=>record.kind==='schedule').map(toCalendarEntry)],
-    [legacyEntries,osDiaryRecords]
-  );
+  const diaryEntries=useMemo(()=>{
+    const byId=new Map<string,DiaryEntry>();
+    for(const record of osDiaryRecords){
+      if(record.kind==='schedule'){
+        byId.set(record.id,toCalendarEntry(record));
+      }
+    }
+    for(const entry of legacyEntries){
+      const existing=byId.get(entry.id);
+      if(!existing||(entry.updatedAt||'')>=(existing.updatedAt||'')){
+        byId.set(entry.id,entry);
+      }
+    }
+    return Array.from(byId.values());
+  },[legacyEntries,osDiaryRecords]);
   const selectedDateKey=useMemo(()=>normalizeDateKey(selected||getTodayDateKey()),[selected]);
   const monthSummary=useMemo(()=>getMonthScheduleSummary(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
   const monthEntriesByDate=useMemo(()=>groupMonthEntriesByDate(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
@@ -602,6 +639,11 @@ export function ConvenienceWindow({
   // Sync diary & convenience shortcuts/files across windows/restores
   useEffect(()=>{
     const syncDiary=()=>{setLegacyEntries(readDiaryEntriesSync());};
+    const syncOsDiary=()=>{
+      void readOsDiaryRecords().then(records=>{
+        setOsDiaryRecords(records);
+      }).catch(()=>{});
+    };
     const syncConv=()=>{
       setTablet(readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
       const nextLocs=readConvenienceLocationsSync();
@@ -616,9 +658,11 @@ export function ConvenienceWindow({
       });
     };
     window.addEventListener('omnis-diary-updated',syncDiary);
+    window.addEventListener(OS_DIARY_RECORDS_UPDATED_EVENT,syncOsDiary);
     window.addEventListener('omnis-convenience-updated',syncConv);
     return()=>{
       window.removeEventListener('omnis-diary-updated',syncDiary);
+      window.removeEventListener(OS_DIARY_RECORDS_UPDATED_EVENT,syncOsDiary);
       window.removeEventListener('omnis-convenience-updated',syncConv);
     };
   },[folders]);
@@ -2124,6 +2168,41 @@ export function ConvenienceWindow({
         setDialog(null);
         return;
       }
+
+      if(dialog.kind==='edit-schedule'){
+        const nextTitle=formName.trim();
+        if(!nextTitle){setFormError('일정 제목을 입력해 주세요.');return;}
+        const nextDate=normalizeDateKey(formDate||dialog.entry.date);
+        const nextTime=formTime.trim();
+        const nowIso=new Date().toISOString();
+        await upsertDiaryEntry({
+          ...dialog.entry,
+          date:nextDate,
+          time:nextTime||undefined,
+          title:nextTitle,
+          category:'schedule',
+          updatedAt:nowIso,
+        });
+        await updateOsDiarySchedule(dialog.entry.id,{
+          title:nextTitle,
+          date:nextDate,
+          time:nextTime,
+          updatedAt:nowIso,
+        }).catch(()=>{});
+        setSelected(nextDate);
+        setNotice(`일정 「${nextTitle}」을(를) 수정했어요.`);
+        setDialog(null);
+        return;
+      }
+
+      if(dialog.kind==='delete-schedule'){
+        await deleteDiaryEntry(dialog.entry.id);
+        await deleteOsDiarySchedule(dialog.entry.id).catch(()=>{});
+        setOsDiaryRecords(current=>current.filter(item=>item.id!==dialog.entry.id));
+        setNotice(`일정 「${dialog.entry.title}」을(를) 삭제했어요.`);
+        setDialog(null);
+        return;
+      }
     }catch(error:any){
       setFormError(error?.message||'작업을 완료하지 못했어요.');
     }finally{
@@ -2650,7 +2729,7 @@ export function ConvenienceWindow({
           <div className="conv-preview-head">
             <strong>{selectedDateKey} ({selectedEntries.length}건)</strong>
           </div>
-          {selectedEntries.length>0?<div className="conv-preview-list">{selectedEntries.map(entry=><div key={entry.id} className="conv-preview-item"><span className="conv-preview-dot" style={{backgroundColor:DIARY_CATEGORY_META[entry.category].dotColor}}/>{entry.time&&<span className="conv-preview-time">{entry.time}</span>}<span className={`conv-preview-title${entry.completed?' is-done':''}`}>{entry.title}</span></div>)}</div>:<p className="conv-preview-empty">등록된 일정·다이어리가 없어요.</p>}
+          {selectedEntries.length>0?<div className="conv-preview-list">{selectedEntries.map(entry=><div key={entry.id} className="conv-preview-item"><span className="conv-preview-dot" style={{backgroundColor:DIARY_CATEGORY_META[entry.category].dotColor}}/>{entry.time&&<span className="conv-preview-time">{entry.time}</span>}<span className={`conv-preview-title${entry.completed?' is-done':''}`}>{entry.title}</span>{entry.category==='schedule'&&<span className="conv-preview-actions"><button type="button" className="conv-row-btn" title="일정 수정" aria-label={`${entry.title} 일정 수정`} onClick={()=>{setFormName(entry.title);setFormDate(entry.date);setFormTime(entry.time||'');setFormError('');setDialog({kind:'edit-schedule',entry});}}><Pencil/></button><button type="button" className="conv-row-btn is-danger" title="일정 삭제" aria-label={`${entry.title} 일정 삭제`} onClick={()=>{setFormError('');setDialog({kind:'delete-schedule',entry});}}><Trash2/></button></span>}</div>)}</div>:<p className="conv-preview-empty">등록된 일정·다이어리가 없어요.</p>}
         </div>
       </section>
     </div>
@@ -2866,23 +2945,68 @@ export function ConvenienceWindow({
               </>
             )}
 
+            {dialog.kind==='edit-schedule'&&(
+              <>
+                <h2 id="conv-dialog-title"><Pencil size={18}/> 일정 수정</h2>
+                <label>
+                  날짜
+                  <input
+                    type="date"
+                    required
+                    min="1970-01-01"
+                    max="9999-12-31"
+                    value={formDate}
+                    onChange={e=>setFormDate(e.target.value)}
+                  />
+                </label>
+                <label>
+                  시간 (선택)
+                  <input
+                    type="time"
+                    value={formTime}
+                    onChange={e=>setFormTime(e.target.value)}
+                  />
+                </label>
+                <label>
+                  일정 제목
+                  <input
+                    value={formName}
+                    required
+                    maxLength={120}
+                    onChange={e=>setFormName(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+
+            {dialog.kind==='delete-schedule'&&(
+              <>
+                <h2 id="conv-dialog-title"><Trash2 size={18}/> 일정 삭제</h2>
+                <p>
+                  「{dialog.entry.title}」 ({dialog.entry.date}) 일정을 삭제할까요? 연동된 다이어리에도 삭제 상태가 함께 반영됩니다.
+                </p>
+              </>
+            )}
+
             {formError&&<p role="alert" className="conv-form-error">{formError}</p>}
             <div className="conv-dialog-actions">
               <button type="button" disabled={busy} onClick={()=>setDialog(null)}>취소</button>
               <button
                 type="submit"
                 disabled={busy}
-                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'||dialog.kind==='confirm-move-overwrite'?'is-danger':undefined}
+                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'||dialog.kind==='confirm-move-overwrite'||dialog.kind==='delete-schedule'?'is-danger':undefined}
               >
                 {busy
                   ? '처리 중…'
                   : dialog.kind==='delete-item'
                     ? (dialog.item.source==='drive'?'휴지통 이동':'삭제')
-                    : dialog.kind==='remove-location'
-                      ? '등록 해제'
-                      : dialog.kind==='confirm-move-overwrite'
-                        ? '덮어쓰고 이동'
-                        : '저장'}
+                    : dialog.kind==='delete-schedule'
+                      ? '일정 삭제'
+                      : dialog.kind==='remove-location'
+                        ? '등록 해제'
+                        : dialog.kind==='confirm-move-overwrite'
+                          ? '덮어쓰고 이동'
+                          : '저장'}
               </button>
             </div>
           </form>

@@ -144,6 +144,14 @@ export interface NativeTabletAppLauncherPlugin {
   canLaunchApp(options: { target: string }): Promise<{ value: boolean }>;
   saveShortcuts(options: { payload: string }): Promise<{ saved: boolean }>;
   loadShortcuts(): Promise<{ payload: string }>;
+  saveProgramLinkSnapshot?(options: {
+    identityPayload?: string;
+    registryPayload?: string;
+  }): Promise<{ saved: boolean }>;
+  loadProgramLinkSnapshot?(): Promise<{
+    identityPayload?: string;
+    registryPayload?: string;
+  }>;
 }
 
 const nativeTabletAppLauncherPlugin: NativeTabletAppLauncherPlugin | null = (() => {
@@ -425,6 +433,57 @@ export async function loadNativeTabletShortcuts(
     const res = await plugin.loadShortcuts();
     const payload = typeof res?.payload === 'string' ? res.payload.trim() : '';
     return payload || null;
+  } catch {
+    return null;
+  }
+}
+
+export interface NativeProgramLinkSnapshot {
+  identityPayload: string | null;
+  registryPayload: string | null;
+}
+
+export async function saveNativeProgramLinkSnapshot(
+  options: { identityPayload?: string; registryPayload?: string },
+  pluginOverride?: NativeTabletAppLauncherPlugin | null
+): Promise<boolean> {
+  const plugin =
+    pluginOverride !== undefined
+      ? pluginOverride
+      : isNativeTabletLauncherAvailable()
+        ? nativeTabletAppLauncherPlugin
+        : null;
+  if (!plugin || typeof plugin.saveProgramLinkSnapshot !== 'function') return false;
+  try {
+    const res = await plugin.saveProgramLinkSnapshot(options);
+    return Boolean(res?.saved);
+  } catch {
+    return false;
+  }
+}
+
+export async function loadNativeProgramLinkSnapshot(
+  pluginOverride?: NativeTabletAppLauncherPlugin | null
+): Promise<NativeProgramLinkSnapshot | null> {
+  const plugin =
+    pluginOverride !== undefined
+      ? pluginOverride
+      : isNativeTabletLauncherAvailable()
+        ? nativeTabletAppLauncherPlugin
+        : null;
+  if (!plugin || typeof plugin.loadProgramLinkSnapshot !== 'function') return null;
+  try {
+    const res = await plugin.loadProgramLinkSnapshot();
+    const identityPayload =
+      typeof res?.identityPayload === 'string' && res.identityPayload.trim()
+        ? res.identityPayload.trim()
+        : null;
+    const registryPayload =
+      typeof res?.registryPayload === 'string' && res.registryPayload.trim()
+        ? res.registryPayload.trim()
+        : null;
+    if (!identityPayload && !registryPayload) return null;
+    return { identityPayload, registryPayload };
   } catch {
     return null;
   }

@@ -72,13 +72,17 @@ Google 계정에 프로그램을 등록할 때 다음 6가지 필수 식별 정�
 
 ## 5. 저장소 계층 및 Google Drive 공통 레지스트리 파일 규격
 
-### 5.1 로컬 영속화 (재실행·재부팅 보존)
+### 5.1 로컬 영속화 (재실행·재부팅·APK 업데이트 보존)
 - **`localStorage`**:
   - 기기 식별자: `cyberrabbit_program_link_v2_device`
   - 계정별 등록·연결 상태: `cyberrabbit_program_link_v2_state`
 - **`IndexedDB` (`OmnisLoreDB` -> `appData` 스토어)**:
-  - 키: `cyberrabbit_program_link_v2_state`
-- 앱 시작 시 `hydrateFromPersistentStorage()`가 `localStorage`와 `IndexedDB`를 상호 복원·병합하여 브라우저 캐시 정리나 재부팅 후에도 등록 번호와 연결 정보를 유지한다.
+  - 기기 식별자: `cyberrabbit_program_link_v2_device`
+  - 계정별 등록·연결 상태: `cyberrabbit_program_link_v2_state`
+- **Android 네이티브 `SharedPreferences` (`TabletAppLauncherPlugin`, `cyberrabbit_program_link_v2_native_prefs`)**:
+  - `program_link_v2_device_identity_json` / `program_link_v2_registry_json` (`commit()` 동기 영속화)
+- 앱 시작 및 등록/동기화 직전 `ensureHydrated()` -> `hydrateFromPersistentStorage()`가 3계층(`localStorage` · `IndexedDB` · Android `SharedPreferences`)을 상호 복원·병합하여 APK 업데이트나 WebView 초기화 시에도 기존 `deviceId`, 사용자 지정 `deviceName`, 고정 6자리 고유번호, 연결 정보를 그대로 유지해 중복 기기 등록을 원천 방지한다.
+- 고유 기기 식별자(`deviceId`)는 사용자 표시용 기기 이름(`deviceName`)과 완전히 분리 관리되며, 기존에 등록된 사용자 지정 `deviceName`은 플랫폼 기본값으로 덮어쓰지 않는다.
 
 ### 5.2 Google Drive 공통 레지스트리 (`drive.file` 범위)
 - **Drive 폴더명**: `CyberRabbit ProgramLink V2` (기존 `CyberDiary Backup` 백업 파일 목록과 분리하여 백업 복원 UI 오염 방지)
@@ -165,3 +169,83 @@ Google 계정에 프로그램을 등록할 때 다음 6가지 필수 식별 정�
 1. `accountEmail`이 현재 연결된 Google 계정과 일치할 것.
 2. `receiver.uniqueCode`가 현재 기기의 고정 6자리 고유번호와 일치할 것.
 3. `sender.uniqueCode`가 현재 기기의 해당 `featureSlot` 단일 연결 대상(`targetUniqueCode`)과 일치할 것.
+4. `revokedLinks` 및 `removedPrograms` 툼스톤에 의해 해제/삭제되지 않은 활성 연결일 것.
+
+---
+
+## 7. 연결 기기 삭제 및 양방향 연동 해제 규칙 (Mutual Revocation)
+
+연결 기기 목록에서 특정 기기 또는 프로그램을 삭제하거나 연동 슬롯의 연결을 해제하면 **양쪽 프로그램(CyberRabbit OS · 사이버 다이어리) 모두**의 연결 정보와 연동 권한이 함께 해제되어야 한다.
+
+1. **삭제 전 확인 팝업**: 삭제 실행 전 선택 기기 격리 삭제, 오프라인/앱 삭제 기기 즉시 삭제, 양쪽 연동 해제, 원격 실행·달력 동기화 중단, 사용자 데이터 완전 분리·보존 및 6자리 고유번호 재연동 가능 안내를 표시한다.
+2. **레지스트리 툼스톤 (`CyberRabbit_ProgramLink_Registry_v2.json`)**:
+   - `removedPrograms[registrationKey]`: `{ registrationKey, programId, deviceId, uniqueCode, removedAt, removedByProgramId, removedByDeviceId }`
+   - `revokedLinks["${sourceKey}::${slot}"]`: `{ sourceKey, slot, targetProgramId, targetDeviceId, targetUniqueCode, revokedAt, revokedByProgramId, revokedByDeviceId, reason }`
+   - 양방향 슬롯(`OS의 diary` 및 `다이어리의 os_peer`) 모두 `linksBySource`에서 제거하고 `revokedLinks`에 기록한다.
+   - 병합 시 `removedPrograms`는 `registrationKey` 및 `(programId, uniqueCode)` 기준으로 매칭하며, 오직 사용자의 명시적 재등록(`max(registeredAt, reRegisteredAt) > removedAt`)이 없는 한 단순 `lastSeenAt` 갱신·시계 오차·오프라인 구버전 스냅샷으로 삭제된 기기가 절대 부활하지 않는다.
+   - 오프라인 상태에서 삭제된 기기는 로컬에 즉시 반영하고 `pendingDriveSync`를 기록하여 온라인 복구 시 자동으로 Google Drive 레지스트리에 반영한다.
+   - 사용자가 선택한 기기/프로그램만 엄격히 삭제하며 다른 기기의 연결 상태에는 전혀 영향을 주지 않는다.
+3. **데이터 보존 및 재연동**:
+   - 기기 등록 정보 삭제와 사용자 데이터(일정·기록·아카이브) 삭제는 완전히 분리되며 어느 쪽의 사용자 데이터도 삭제하지 않는다.
+   - 상대 기기가 오프라인이거나 기존 앱이 삭제된 상태에서도 즉시 삭제된다.
+   - 원격 실행 및 달력 동기화는 즉시 중단된다.
+   - 기존 6자리 고정 고유번호로 재등록/재선택하면 새 `reRegisteredAt > removedAt` 및 `linkedAt > revokedAt`으로 권한이 복구되며, 앱별 1기기 연결 정책은 그대로 유지된다.
+
+---
+
+## 8. 양방향 달력 동기화 프로토콜 (`cyberrabbit-calendar-sync-v2`)
+
+CyberRabbit OS(`cyberrabbit_os`)와 사이버 다이어리(`cyber_diary`)가 유효하게 연결된 경우, **달력 일정(`category: "schedule"`)만** 양방향으로 동기화한다.
+
+- **Google Drive 저장 폴더**: `CyberRabbit ProgramLink V2`
+- **파일명 규칙**: `CyberRabbit_CalendarSync_v2_${osUniqueCode}_${diaryUniqueCode}.json` (기존 파일이 있으면 `PATCH uploadType=media`로 제자리 갱신)
+- **문서 스키마**:
+
+```json
+{
+  "format": "cyberrabbit-calendar-sync-v2",
+  "version": 2,
+  "accountEmail": "user@example.com",
+  "pairKey": "os_042819__diary_007312",
+  "osUniqueCode": "042819",
+  "diaryUniqueCode": "007312",
+  "revision": 3,
+  "updatedAt": "2026-11-25T03:00:00.000Z",
+  "lastWriterProgramId": "cyberrabbit_os",
+  "lastWriterDeviceId": "dev-win-8f3a1b2c9d0e",
+  "checksum": "cs2-...",
+  "entries": {
+    "uuid-schedule-1": {
+      "id": "uuid-schedule-1",
+      "date": "2026-11-26",
+      "time": "14:00",
+      "title": "공동 일정",
+      "content": "",
+      "completed": false,
+      "createdAt": "2026-11-25T01:00:00.000Z",
+      "updatedAt": "2026-11-25T02:30:00.000Z",
+      "updatedByProgram": "cyber_diary",
+      "updatedByDeviceId": "dev-and-112233"
+    }
+  },
+  "tombstones": {
+    "uuid-schedule-deleted": {
+      "id": "uuid-schedule-deleted",
+      "deletedAt": "2026-11-25T02:45:00.000Z",
+      "deletedByProgram": "cyberrabbit_os",
+      "deletedByDeviceId": "dev-win-8f3a1b2c9d0e"
+    }
+  }
+}
+```
+
+### 공통 병합·안전 규칙 (OS 및 다이어리 동일 적용)
+1. **최초 연동 통합**: 양쪽의 고유 ID 일정을 합집합으로 병합하여 기존 일정을 모두 보존한다.
+2. **충돌 해결 (LWW)**: 동일 `id`의 일정이 양쪽에서 수정된 경우 `updatedAt`(UTC ISO-8601)이 더 최신인 일정을 채택한다.
+3. **삭제 추적 (Tombstone)**: 삭제된 일정은 `tombstones[id].deletedAt`을 영구 보관하며 `deletedAt >= entry.updatedAt`이면 삭제 상태를 유지해 재동기화 시 부활하지 않는다.
+4. **오프라인 지원**: 오프라인에서 추가·수정·삭제된 일정과 툼스톤은 로컬(`cyberrabbit_calendar_sync_v2_state` + IndexedDB)에 누적 보관되었다가 온라인 복구 시 자동 병합·업로드된다.
+5. **무한 동기화 루프 방지**:
+   - 원격 병합 결과를 로컬에 반영할 때는 로컬 변경 알림을 억제한다(`withoutDiarySyncNotification`).
+   - 정규화 상태 체크섬(`checksum`)을 비교해 로컬과 동일하면 로컬 쓰기를 생략하고, 원격과 동일하면 Drive 업로드를 생략한다.
+   - 동기화 실행 전 반드시 `isFeatureLinkAuthorized('diary')` 및 최신 레지스트리의 권한 회수 여부를 확인하여 해제 시 즉시 중단한다.
+

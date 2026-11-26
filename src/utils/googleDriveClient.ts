@@ -244,6 +244,54 @@ export async function uploadBackupJsonMultipart(options: {
 }
 
 /**
+ * Updates an existing Google Drive JSON file in place (PATCH uploadType=media)
+ * so shared registry / calendar sync files remain a single canonical file.
+ */
+export async function updateDriveJsonFile(options: {
+  accessToken: string;
+  fileId: string;
+  jsonContent: string;
+}): Promise<DriveUploadResult> {
+  const { accessToken, fileId, jsonContent } = options;
+  const uploadUrl = `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(
+    fileId
+  )}?uploadType=media&fields=id,name,size,createdTime,modifiedTime`;
+
+  const uploadRes = await driveFetch(uploadUrl, accessToken, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json; charset=UTF-8',
+    },
+    body: jsonContent,
+  });
+
+  if (!uploadRes.ok) {
+    const message = await parseDriveErrorMessage(uploadRes);
+    if (uploadRes.status === 404) throw new DriveFileNotFoundError(message);
+    throw new Error(message);
+  }
+
+  const updated = (await uploadRes.json()) as {
+    id?: string;
+    name?: string;
+    size?: string | number;
+    createdTime?: string;
+    modifiedTime?: string;
+  };
+
+  if (!updated?.id || typeof updated.id !== 'string') {
+    throw new Error('Google Drive 파일 업데이트 응답에서 유효한 파일 ID를 확인하지 못했어요.');
+  }
+
+  return {
+    id: updated.id,
+    name: updated.name || fileId,
+    size: Number(updated.size) || jsonContent.length,
+    createdTime: updated.modifiedTime || updated.createdTime || new Date().toISOString(),
+  };
+}
+
+/**
  * Lists backup JSON files inside the `CyberDiary Backup` folder sorted newest first.
  */
 export async function listDriveBackupFiles(

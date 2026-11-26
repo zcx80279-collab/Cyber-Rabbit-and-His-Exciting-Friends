@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
@@ -14,10 +16,15 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Trash2,
   Unlink,
   X,
 } from 'lucide-react';
 import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
+import {
+  getCalendarBidirectionalSyncManager,
+  type CalendarSyncStatusSnapshot,
+} from '../utils/calendarBidirectionalSync';
 import {
   CURRENT_PROGRAM_CATEGORY,
   CURRENT_PROGRAM_ID,
@@ -96,6 +103,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
   const [deviceNameInput, setDeviceNameInput] = useState<string>(
     () => linkManager.getDeviceIdentity().deviceName
   );
+  const isEditingDeviceNameRef = useRef(false);
 
   const accountEmail = authState.account?.email || null;
   const isGoogleConnected = Boolean(authState.account && accountEmail);
@@ -136,6 +144,28 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
   const [companionDeviceNameInput, setCompanionDeviceNameInput] = useState('');
   const [companionOsPlatform, setCompanionOsPlatform] = useState<RabbitOsPlatform>('Android');
 
+  const calendarSyncManager = getCalendarBidirectionalSyncManager();
+  const [calendarSyncStatus, setCalendarSyncStatus] = useState<CalendarSyncStatusSnapshot>(() =>
+    calendarSyncManager.getStatus()
+  );
+  const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
+
+  const [pendingDeleteTarget, setPendingDeleteTarget] = useState<
+    | null
+    | {
+        kind: 'program';
+        entry: RegisteredProgramEntryV2;
+      }
+    | {
+        kind: 'device';
+        deviceId: string;
+        deviceName: string;
+        osPlatform: RabbitOsPlatform;
+        programs: RegisteredProgramEntryV2[];
+      }
+  >(null);
+  const [isDeletingDevice, setIsDeletingDevice] = useState(false);
+
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'info' | 'error';
     text: string;
@@ -144,6 +174,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
   const refreshLinkState = (email: string | null) => {
     const dev = linkManager.getDeviceIdentity();
     setDeviceIdentity(dev);
+    setDeviceNameInput((prev) => (isEditingDeviceNameRef.current ? prev : dev.deviceName));
     const curReg = linkManager.getCurrentProgramRegistration(email);
     setCurrentRegistration(curReg);
     setDeviceGroups(linkManager.getRegisteredProgramsGroupedByDevice(email));
@@ -163,15 +194,21 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
     const unsubAuth = authManager.subscribe((next) => {
       setAuthState(next);
       refreshLinkState(next.account?.email || null);
+      setCalendarSyncStatus(calendarSyncManager.getStatus());
     });
     const unsubLink = linkManager.subscribe(() => {
       refreshLinkState(authManager.getState().account?.email || null);
+      setCalendarSyncStatus(calendarSyncManager.getStatus());
+    });
+    const unsubCal = calendarSyncManager.subscribeStatus((snap) => {
+      setCalendarSyncStatus(snap);
     });
     return () => {
       unsubAuth();
       unsubLink();
+      unsubCal();
     };
-  }, [authManager, linkManager]);
+  }, [authManager, linkManager, calendarSyncManager]);
 
   const emitNotice = (text: string, type: 'success' | 'info' | 'error' = 'info') => {
     setStatusBanner({ type, text });
@@ -224,10 +261,11 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
       return;
     }
     const updated = linkManager.renameCurrentDevice(trimmed, accountEmail);
+    isEditingDeviceNameRef.current = false;
     setDeviceIdentity(updated);
     setDeviceNameInput(updated.deviceName);
     refreshLinkState(accountEmail);
-    emitNotice(`기기 이름이 "${updated.deviceName}"(으)로 자동 저장되었습니다.`, 'success');
+    emitNotice(`기기 이름이 "${updated.deviceName}"(으)로 자동 저장되었습니다. (고유 기기 식별자 유지)`, 'success');
   };
 
   const handleCopyUniqueCode = async (code: string) => {
@@ -351,6 +389,54 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
     }
   };
 
+  const handleConfirmDeleteDevice = async () => {
+    if (!accountEmail || !pendingDeleteTarget) return;
+    setIsDeletingDevice(true);
+    try {
+      const result =
+        pendingDeleteTarget.kind === 'program'
+          ? await linkManager.removeConnectedDevice({
+              accountEmail,
+              registrationKey: pendingDeleteTarget.entry.registrationKey,
+              uniqueCode: pendingDeleteTarget.entry.uniqueCode,
+              syncDrive: true,
+            })
+          : await linkManager.removeConnectedDevice({
+              accountEmail,
+              deviceId: pendingDeleteTarget.deviceId,
+              syncDrive: true,
+            });
+
+      refreshLinkState(accountEmail);
+      if (result.revokedSlots.length > 0) {
+        setSelectedCodeBySlot((prev) => {
+          const next = { ...prev };
+          for (const slot of result.revokedSlots) {
+            next[slot] = '';
+          }
+          return next;
+        });
+      }
+      setCalendarSyncStatus(calendarSyncManager.getStatus());
+      setPendingDeleteTarget(null);
+      emitNotice(result.message, result.ok ? 'success' : 'error');
+    } catch (err: any) {
+      emitNotice(err?.message || '연결 기기 삭제 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsDeletingDevice(false);
+    }
+  };
+
+  const handleManualCalendarSync = async () => {
+    setIsSyncingCalendar(true);
+    try {
+      const res = await calendarSyncManager.syncNow();
+      emitNotice(res.message, res.ok ? 'success' : res.status === 'offline-queued' ? 'info' : 'error');
+    } finally {
+      setIsSyncingCalendar(false);
+    }
+  };
+
   const getEligibleProgramsForSlot = (slot: ProgramLinkFeatureSlot): RegisteredProgramEntryV2[] => {
     const slotMeta = PROGRAM_LINK_FEATURE_SLOTS[slot];
     return allPrograms.filter((p) => {
@@ -445,19 +531,28 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
             </div>
           </div>
           <div className="rounded border border-[#b085cd26] bg-[#140c22] px-2.5 py-2">
-            <div className="text-[10px] text-[#9d80b3]">설치 기기 식별자 / 운영체제</div>
+            <div className="text-[10px] text-[#9d80b3]">고유 기기 식별자 / 운영체제 (이름과 별도 고정)</div>
             <div className="text-[#80e5ee] font-bold mt-0.5 truncate" title={deviceIdentity.deviceId}>
               {deviceIdentity.deviceId} ({deviceIdentity.osPlatform})
             </div>
           </div>
           <div className="rounded border border-[#b085cd26] bg-[#140c22] px-2.5 py-2">
-            <div className="text-[10px] text-[#9d80b3]">기기 이름 (사용자 구분용)</div>
+            <div className="text-[10px] text-[#9d80b3]">기기 이름 (업데이트 시 기존 이름 유지)</div>
             <div className="flex items-center gap-1.5 mt-0.5">
               <input
                 type="text"
                 aria-label="현재 기기 이름"
                 value={deviceNameInput}
-                onChange={(e) => setDeviceNameInput(e.target.value)}
+                onFocus={() => {
+                  isEditingDeviceNameRef.current = true;
+                }}
+                onBlur={() => {
+                  isEditingDeviceNameRef.current = false;
+                }}
+                onChange={(e) => {
+                  isEditingDeviceNameRef.current = true;
+                  setDeviceNameInput(e.target.value);
+                }}
                 className="min-w-0 flex-1 rounded border border-[#b085cd55] bg-[#0c0714] px-2 py-0.5 text-[11px] text-[#f5e9ff] focus:border-[#80e5ee] focus:outline-none"
               />
               <button
@@ -626,12 +721,58 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
                         data-testid={`program-link-unlink-${slot}`}
                         disabled={!isGoogleConnected}
                         onClick={() => handleUnlinkSlot(slot)}
-                        className="inline-flex items-center gap-1 rounded border border-[#f8717177] bg-[#2a1019] px-2.5 py-1 text-[10.5px] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded border border-[#f59e0b77] bg-[#2a1d0d] px-2.5 py-1 text-[10.5px] text-[#fde68a] hover:bg-[#3d2a12] cursor-pointer"
                       >
                         <Unlink size={11} />
                         연결 해제
                       </button>
+                      <button
+                        type="button"
+                        data-testid={`program-link-delete-target-${slot}`}
+                        disabled={!isGoogleConnected || isDeletingDevice}
+                        onClick={() => {
+                          const matched = allPrograms.find(
+                            (p) =>
+                              p.uniqueCode === currentLink.targetUniqueCode &&
+                              p.deviceId === currentLink.targetDeviceId
+                          );
+                          if (matched) {
+                            setPendingDeleteTarget({ kind: 'program', entry: matched });
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-[#f8717177] bg-[#2a1019] px-2.5 py-1 text-[10.5px] text-[#fecaca] hover:bg-[#3d1623] cursor-pointer"
+                      >
+                        <Trash2 size={11} />
+                        삭제
+                      </button>
                     </div>
+                  </div>
+                )}
+
+                {slot === 'diary' && currentLink && (
+                  <div
+                    data-testid="diary-calendar-sync-status-bar"
+                    className="rounded border border-[#80e5ee33] bg-[#0a1a24] px-2.5 py-1.5 text-[10.5px] flex flex-wrap items-center justify-between gap-2 font-mono"
+                  >
+                    <div className="flex items-center gap-1.5 text-[#bae6fd] min-w-0">
+                      <Calendar size={12} className="text-[#80e5ee] shrink-0" />
+                      <span className="truncate">
+                        양방향 달력 동기화: {calendarSyncStatus.message}
+                        {calendarSyncStatus.lastSyncedAt
+                          ? ` · 최근: ${formatDateTime(calendarSyncStatus.lastSyncedAt)}`
+                          : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="diary-calendar-sync-now-btn"
+                      disabled={!isGoogleConnected || isSyncingCalendar}
+                      onClick={() => void handleManualCalendarSync()}
+                      className="inline-flex items-center gap-1 rounded border border-[#80e5ee66] bg-[#102834] px-2 py-0.5 text-[10px] text-[#80e5ee] hover:bg-[#17394a] disabled:opacity-40 cursor-pointer shrink-0"
+                    >
+                      <RefreshCw size={10} className={isSyncingCalendar ? 'animate-spin' : ''} />
+                      지금 동기화
+                    </button>
                   </div>
                 )}
 
@@ -827,42 +968,99 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
                       </span>
                     )}
                   </div>
-                  <span className="font-mono text-[10px] text-[#9d80b3]">
-                    기기 ID: {group.deviceId}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] text-[#9d80b3]">
+                      기기 ID: {group.deviceId}
+                    </span>
+                    {!group.isCurrentDevice && (
+                      <button
+                        type="button"
+                        data-testid={`delete-device-group-${group.deviceId}`}
+                        disabled={isDeletingDevice}
+                        onClick={() =>
+                          setPendingDeleteTarget({
+                            kind: 'device',
+                            deviceId: group.deviceId,
+                            deviceName: group.deviceName,
+                            osPlatform: group.osPlatform,
+                            programs: group.programs,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[#f8717166] bg-[#2a1019] px-2 py-0.5 text-[10px] font-semibold text-[#fecaca] hover:bg-[#3d1623] disabled:opacity-40 cursor-pointer"
+                      >
+                        <Trash2 size={11} />
+                        기기 삭제
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {group.programs.map((prog) => (
-                    <div
-                      key={prog.registrationKey}
-                      className="rounded border border-[#b085cd26] bg-[#0d0817] px-2.5 py-2 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${getCategoryBadgeStyle(
-                              prog.programCategory
-                            )}`}
-                          >
-                            {getCategoryKoreanLabel(prog.programCategory)}
-                          </span>
-                          <span className="font-bold text-[#f5e9ff] truncate">
-                            {prog.programName}
-                          </span>
+                  {group.programs.map((prog) => {
+                    const isSelfProgram =
+                      group.isCurrentDevice && prog.programId === CURRENT_PROGRAM_ID;
+                    const isCurrentlyLinked = Object.values(linkedTargets).some(
+                      (t) =>
+                        t &&
+                        t.targetProgramId === prog.programId &&
+                        t.targetDeviceId === prog.deviceId &&
+                        t.targetUniqueCode === prog.uniqueCode
+                    );
+                    return (
+                      <div
+                        key={prog.registrationKey}
+                        className="rounded border border-[#b085cd26] bg-[#0d0817] px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${getCategoryBadgeStyle(
+                                prog.programCategory
+                              )}`}
+                            >
+                              {getCategoryKoreanLabel(prog.programCategory)}
+                            </span>
+                            <span className="font-bold text-[#f5e9ff] truncate">
+                              {prog.programName}
+                            </span>
+                            {isCurrentlyLinked ? (
+                              <span className="rounded border border-[#00ff9d55] bg-[#09241b] px-1.5 py-0.5 font-mono text-[9.5px] text-[#00ff9d]">
+                                연동 중
+                              </span>
+                            ) : !isSelfProgram ? (
+                              <span className="rounded border border-[#b085cd44] bg-[#1e1230] px-1.5 py-0.5 font-mono text-[9.5px] text-[#cbb4da]">
+                                미사용 · 개별 삭제 가능
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="font-mono text-[10px] text-[#9d80b3] truncate">
+                            식별자: {prog.programId} · 등록: {formatDateTime(prog.registeredAt)}
+                          </div>
                         </div>
-                        <div className="font-mono text-[10px] text-[#9d80b3]">
-                          식별자: {prog.programId} · 등록: {formatDateTime(prog.registeredAt)}
-                        </div>
-                      </div>
 
-                      <div className="shrink-0 text-right">
-                        <div className="rounded border border-[#00ff9d66] bg-[#09241b] px-2 py-1 font-mono text-xs font-bold text-[#00ff9d]">
-                          #{prog.uniqueCode}
+                        <div className="shrink-0 flex items-center gap-1.5">
+                          <div className="rounded border border-[#00ff9d66] bg-[#09241b] px-2 py-1 font-mono text-xs font-bold text-[#00ff9d]">
+                            #{prog.uniqueCode}
+                          </div>
+                          {!isSelfProgram && (
+                            <button
+                              type="button"
+                              data-testid={`delete-program-${prog.uniqueCode}`}
+                              aria-label={`${prog.deviceName} ${prog.programName} 연결 기기 삭제`}
+                              disabled={isDeletingDevice}
+                              onClick={() =>
+                                setPendingDeleteTarget({ kind: 'program', entry: prog })
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-[#f8717166] bg-[#2a1019] px-2 py-1 text-[10px] font-semibold text-[#fecaca] hover:bg-[#3d1623] disabled:opacity-40 cursor-pointer"
+                            >
+                              <Trash2 size={11} />
+                              삭제
+                            </button>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ))}
@@ -972,6 +1170,110 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
             >
               [ 확인 · 닫기 ]
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 연결 기기 삭제 확인 팝업 */}
+      {pendingDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#08040f]/85 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="연결 기기 삭제 확인"
+          data-testid="program-link-delete-confirm-popup"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget && !isDeletingDevice) {
+              setPendingDeleteTarget(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border-2 border-[#f87171] bg-[#1a0b16] p-5 text-[#fde8f0] shadow-[0_0_40px_rgba(248,113,113,0.35)] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#f8717144] pb-3">
+              <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#fca5a5]">
+                <AlertTriangle size={16} className="text-[#f87171]" />
+                <span>연결 기기 삭제 및 양방향 연동 해제 확인</span>
+              </div>
+              <button
+                type="button"
+                aria-label="삭제 확인 팝업 닫기"
+                disabled={isDeletingDevice}
+                onClick={() => setPendingDeleteTarget(null)}
+                className="rounded p-1 text-[#d4a3b5] hover:bg-[#331424] hover:text-white cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-[#f8717144] bg-[#120710] p-3 font-mono text-[11px] space-y-1.5">
+              {pendingDeleteTarget.kind === 'program' ? (
+                <>
+                  <div className="font-bold text-[#fff0f6]">
+                    {pendingDeleteTarget.entry.deviceName} · {pendingDeleteTarget.entry.programName}
+                  </div>
+                  <div className="text-[#fca5a5]">
+                    운영체제: {pendingDeleteTarget.entry.osPlatform} · 고유번호: #
+                    {pendingDeleteTarget.entry.uniqueCode}
+                  </div>
+                  <div className="text-[10px] text-[#cbb4da] break-all">
+                    고유 기기 ID: {pendingDeleteTarget.entry.deviceId}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-bold text-[#fff0f6]">
+                    {pendingDeleteTarget.deviceName} ({pendingDeleteTarget.osPlatform})
+                  </div>
+                  <div className="text-[10px] text-[#cbb4da] break-all">
+                    고유 기기 ID: {pendingDeleteTarget.deviceId}
+                  </div>
+                  <div className="text-[#fca5a5]">
+                    포함된 프로그램 {pendingDeleteTarget.programs.length}개:{' '}
+                    {pendingDeleteTarget.programs
+                      .map((p) => `${p.programName}(#${p.uniqueCode})`)
+                      .join(', ')}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <ul className="space-y-1.5 text-[11.5px] leading-relaxed text-[#f3d1df]">
+              <li>• 선택한 기기만 삭제되며, 다른 기기의 연결 상태에는 영향을 주지 않습니다.</li>
+              <li>• 상대 기기가 오프라인이거나 기존 앱이 삭제된 상태에서도 즉시 삭제되며 목록에 다시 나타나지 않습니다.</li>
+              <li>• 양쪽 프로그램의 연결 정보와 연동 권한이 해제되어 원격 실행 및 달력 동기화가 중단됩니다.</li>
+              <li className="text-[#a7f3d0]">
+                • 기기 등록 정보 삭제와 사용자 데이터(일정·기록·아카이브)는 완전히 분리되어 데이터는 그대로 보존됩니다.
+              </li>
+              <li className="text-[#bae6fd]">
+                • 필요 시 기존 6자리 숫자 고유번호 방식으로 언제든 다시 연동할 수 있습니다.
+              </li>
+            </ul>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="cancel-delete-device-btn"
+                disabled={isDeletingDevice}
+                onClick={() => setPendingDeleteTarget(null)}
+                className="rounded-lg border border-[#b085cd66] bg-[#241438] px-3.5 py-2 font-mono text-xs font-semibold text-[#ead8f6] hover:bg-[#351d52] disabled:opacity-40 cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-device-btn"
+                disabled={isDeletingDevice}
+                onClick={() => void handleConfirmDeleteDevice()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#f87171] bg-[#7f1d3a] px-4 py-2 font-mono text-xs font-bold text-[#fff0f5] hover:bg-[#9f2448] disabled:opacity-40 cursor-pointer"
+              >
+                {isDeletingDevice ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Trash2 size={13} />
+                )}
+                <span>삭제 및 연동 해제</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

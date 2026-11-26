@@ -310,6 +310,45 @@ function emitDiaryEvent(name: string, detail?: unknown): void {
   }
 }
 
+export type DiaryScheduleMutationEvent =
+  | { kind: 'upsert'; entry: DiaryEntry; timestamp: string }
+  | { kind: 'delete'; id: string; timestamp: string };
+
+type DiaryScheduleMutationListener = (event: DiaryScheduleMutationEvent) => void;
+const diaryScheduleMutationListeners = new Set<DiaryScheduleMutationListener>();
+let diarySyncNotificationSuppressionDepth = 0;
+
+export function isSuppressingDiarySyncNotification(): boolean {
+  return diarySyncNotificationSuppressionDepth > 0;
+}
+
+export async function withoutDiarySyncNotification<T>(fn: () => Promise<T> | T): Promise<T> {
+  diarySyncNotificationSuppressionDepth += 1;
+  try {
+    return await fn();
+  } finally {
+    diarySyncNotificationSuppressionDepth = Math.max(0, diarySyncNotificationSuppressionDepth - 1);
+  }
+}
+
+export function subscribeDiaryScheduleMutations(
+  listener: DiaryScheduleMutationListener
+): () => void {
+  diaryScheduleMutationListeners.add(listener);
+  return () => {
+    diaryScheduleMutationListeners.delete(listener);
+  };
+}
+
+function notifyScheduleMutation(event: DiaryScheduleMutationEvent): void {
+  if (diarySyncNotificationSuppressionDepth > 0) return;
+  for (const listener of diaryScheduleMutationListeners) {
+    try {
+      listener(event);
+    } catch {}
+  }
+}
+
 export function readDiaryEntriesSync(): DiaryEntry[] {
   if (diaryMemoryCache !== null) {
     return diaryMemoryCache;
@@ -356,12 +395,19 @@ export async function upsertDiaryEntry(
   input: Partial<DiaryEntry> & { date?: string; title?: string; content?: string }
 ): Promise<DiaryEntry[]> {
   const existing = readDiaryEntriesSync();
-  const nowIso = new Date().toISOString();
+  const nowIso =
+    typeof input.updatedAt === 'string' && input.updatedAt.trim()
+      ? input.updatedAt.trim()
+      : new Date().toISOString();
   const date = normalizeDateKey(input.date ?? getTodayDateKey());
+  const generatedId =
+    typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `diary-${date}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const id =
     typeof input.id === 'string' && input.id.trim()
       ? input.id.trim()
-      : `diary-${date}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      : generatedId;
 
   const prev = existing.find((item) => item.id === id);
   const nextEntry: DiaryEntry = {
@@ -392,22 +438,38 @@ export async function upsertDiaryEntry(
   const nextList = prev
     ? existing.map((item) => (item.id === id ? nextEntry : item))
     : [nextEntry, ...existing];
-  return saveDiaryEntries(nextList);
+  const saved = await saveDiaryEntries(nextList);
+  if (nextEntry.category === 'schedule') {
+    notifyScheduleMutation({ kind: 'upsert', entry: nextEntry, timestamp: nowIso });
+  }
+  return saved;
 }
 
 export async function toggleDiaryEntryComplete(id: string): Promise<DiaryEntry[]> {
   const existing = readDiaryEntriesSync();
   const nowIso = new Date().toISOString();
-  const nextList = existing.map((item) =>
-    item.id === id ? { ...item, completed: !item.completed, updatedAt: nowIso } : item
-  );
-  return saveDiaryEntries(nextList);
+  let toggledEntry: DiaryEntry | null = null;
+  const nextList = existing.map((item) => {
+    if (item.id !== id) return item;
+    toggledEntry = { ...item, completed: !item.completed, updatedAt: nowIso };
+    return toggledEntry;
+  });
+  const saved = await saveDiaryEntries(nextList);
+  if (toggledEntry && (toggledEntry as DiaryEntry).category === 'schedule') {
+    notifyScheduleMutation({ kind: 'upsert', entry: toggledEntry, timestamp: nowIso });
+  }
+  return saved;
 }
 
 export async function deleteDiaryEntry(id: string): Promise<DiaryEntry[]> {
   const existing = readDiaryEntriesSync();
+  const target = existing.find((item) => item.id === id);
   const nextList = existing.filter((item) => item.id !== id);
-  return saveDiaryEntries(nextList);
+  const saved = await saveDiaryEntries(nextList);
+  if (!target || target.category === 'schedule') {
+    notifyScheduleMutation({ kind: 'delete', id, timestamp: new Date().toISOString() });
+  }
+  return saved;
 }
 
 function parseSafeDiaryEntries(raw: unknown): DiaryEntry[] {
