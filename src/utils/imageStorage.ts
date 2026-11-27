@@ -80,61 +80,348 @@ export const persistImageToIdb = async (dataUrl: string, prefix: string): Promis
 };
 
 const PROTECTED_SINGLETON_IMAGE_KEYS = new Set(['world_main_image', 'index_hero_image']);
+const TEMP_MEDIA_KEY_PATTERN = /^(temp_|tmp_|cache_|preview_)/i;
+const ORPHAN_MEDIA_KEY_PATTERN = /^(zone_|char_|img_|media_audio_|audio_)/;
+
+export interface StoredImageMetadata {
+  key: string;
+  sizeBytes: number;
+  mimeType: string;
+  isTempKey: boolean;
+  isProtectedSingleton: boolean;
+  createdAtMs: number | null;
+}
+
+export interface ImageStorageStats {
+  totalCount: number;
+  totalBytes: number;
+  tempCacheCount: number;
+  tempCacheBytes: number;
+  duplicateCount: number;
+  duplicateBytes: number;
+  orphanCount: number;
+  orphanBytes: number;
+  reclaimableBytes: number;
+}
+
+export interface MediaPruneResult {
+  removedCount: number;
+  freedBytes: number;
+  removedTempCount: number;
+  removedDuplicateCount: number;
+  removedOrphanCount: number;
+  details: string[];
+}
+
+function normalizeActiveRefs(activeRefs?: Iterable<string | null | undefined>): Set<string> {
+  const referencedKeys = new Set<string>(PROTECTED_SINGLETON_IMAGE_KEYS);
+  if (!activeRefs) return referencedKeys;
+  for (const ref of activeRefs) {
+    if (typeof ref !== 'string') continue;
+    const trimmed = ref.trim();
+    if (trimmed.startsWith('idb://')) {
+      referencedKeys.add(trimmed.slice(6));
+    } else if (trimmed) {
+      referencedKeys.add(trimmed);
+    }
+  }
+  return referencedKeys;
+}
+
+function inferKeyTimestampMs(key: string): number | null {
+  const match = key.match(/_(\d{13})(?:_|$)/);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  if (!Number.isFinite(parsed) || parsed < 1_500_000_000_000 || parsed > 4_000_000_000_000) {
+    return null;
+  }
+  return parsed;
+}
+
+async function readBlobBytes(blob: Blob): Promise<Uint8Array | null> {
+  try {
+    if (typeof blob.arrayBuffer === 'function') {
+      const buf = await blob.arrayBuffer();
+      return new Uint8Array(buf);
+    }
+    if (typeof Response !== 'undefined') {
+      const buf = await new Response(blob).arrayBuffer();
+      return new Uint8Array(buf);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function computeBlobFingerprint(blob: Blob): Promise<string | null> {
+  const bytes = await readBlobBytes(blob);
+  if (!bytes) return null;
+  if (typeof globalThis.crypto?.subtle?.digest === 'function') {
+    try {
+      const digestInput = new Uint8Array(bytes).buffer;
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', digestInput);
+      const hashArray = Array.from(new Uint8Array(digest));
+      return `${bytes.byteLength}:${blob.type || ''}:${hashArray.map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+    } catch {
+      // Fallback below when subtle crypto is unavailable (e.g. insecure origin)
+    }
+  }
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return `${bytes.byteLength}:${blob.type || ''}:${hex}`;
+}
+
+interface StoredBlobEntry {
+  key: string;
+  blob: Blob;
+  sizeBytes: number;
+  mimeType: string;
+  isTempKey: boolean;
+  isProtectedSingleton: boolean;
+  createdAtMs: number | null;
+}
+
+async function readAllStoredImageEntries(): Promise<StoredBlobEntry[]> {
+  const db = await initImageDB();
+  return new Promise<StoredBlobEntry[]>((resolve, reject) => {
+    const entries: StoredBlobEntry[] = [];
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const key = String(cursor.key);
+      const value = cursor.value;
+      if (value instanceof Blob || (value && typeof (value as Blob).size === 'number')) {
+        const blob = value as Blob;
+        entries.push({
+          key,
+          blob,
+          sizeBytes: Number(blob.size) || 0,
+          mimeType: typeof blob.type === 'string' ? blob.type : '',
+          isTempKey: TEMP_MEDIA_KEY_PATTERN.test(key),
+          isProtectedSingleton: PROTECTED_SINGLETON_IMAGE_KEYS.has(key),
+          createdAtMs: inferKeyTimestampMs(key),
+        });
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(entries);
+    tx.onerror = tx.onabort = () => reject(tx.error || req.error);
+  });
+}
+
+async function planMediaCleanup(
+  entries: StoredBlobEntry[],
+  referencedKeys: Set<string>,
+  options?: { tempMaxAgeMs?: number; nowMs?: number }
+): Promise<{
+  deleteTemp: StoredBlobEntry[];
+  deleteOrphan: StoredBlobEntry[];
+  deleteDuplicate: StoredBlobEntry[];
+}> {
+  const nowMs = options?.nowMs ?? Date.now();
+  const tempMaxAgeMs = options?.tempMaxAgeMs ?? 60 * 60 * 1000;
+  const markedForDelete = new Set<string>();
+  const deleteTemp: StoredBlobEntry[] = [];
+  const deleteOrphan: StoredBlobEntry[] = [];
+  const deleteDuplicate: StoredBlobEntry[] = [];
+
+  for (const entry of entries) {
+    if (entry.isProtectedSingleton || referencedKeys.has(entry.key)) continue;
+    if (entry.isTempKey) {
+      const isOldEnough = entry.createdAtMs === null || nowMs - entry.createdAtMs >= tempMaxAgeMs;
+      if (isOldEnough) {
+        markedForDelete.add(entry.key);
+        deleteTemp.push(entry);
+      }
+      continue;
+    }
+    if (ORPHAN_MEDIA_KEY_PATTERN.test(entry.key)) {
+      markedForDelete.add(entry.key);
+      deleteOrphan.push(entry);
+    }
+  }
+
+  // Group remaining non-empty blobs by (size, mimeType) first to avoid reading bytes unnecessarily
+  const remaining = entries.filter((entry) => !markedForDelete.has(entry.key) && entry.sizeBytes > 0);
+  const sizeGroups = new Map<string, StoredBlobEntry[]>();
+  for (const entry of remaining) {
+    const groupKey = `${entry.sizeBytes}::${entry.mimeType}`;
+    const list = sizeGroups.get(groupKey);
+    if (list) list.push(entry);
+    else sizeGroups.set(groupKey, [entry]);
+  }
+
+  for (const group of sizeGroups.values()) {
+    if (group.length < 2) continue;
+    const byFingerprint = new Map<string, StoredBlobEntry[]>();
+    for (const entry of group) {
+      const fp = await computeBlobFingerprint(entry.blob);
+      if (!fp) continue;
+      const list = byFingerprint.get(fp);
+      if (list) list.push(entry);
+      else byFingerprint.set(fp, [entry]);
+    }
+
+    for (const dupGroup of byFingerprint.values()) {
+      if (dupGroup.length < 2) continue;
+      // Preserve at least one canonical copy: prefer referenced / singleton keys, then non-temp, then oldest/first
+      const sorted = [...dupGroup].sort((a, b) => {
+        const aProtected = a.isProtectedSingleton || referencedKeys.has(a.key) ? 0 : 1;
+        const bProtected = b.isProtectedSingleton || referencedKeys.has(b.key) ? 0 : 1;
+        if (aProtected !== bProtected) return aProtected - bProtected;
+        const aTemp = a.isTempKey ? 1 : 0;
+        const bTemp = b.isTempKey ? 1 : 0;
+        if (aTemp !== bTemp) return aTemp - bTemp;
+        return a.key.localeCompare(b.key);
+      });
+
+      // Keep index 0 (and keep all actively referenced or singleton copies), prune unreferenced duplicates
+      for (let i = 1; i < sorted.length; i++) {
+        const candidate = sorted[i];
+        if (candidate.isProtectedSingleton || referencedKeys.has(candidate.key)) continue;
+        if (!markedForDelete.has(candidate.key)) {
+          markedForDelete.add(candidate.key);
+          deleteDuplicate.push(candidate);
+        }
+      }
+    }
+  }
+
+  return { deleteTemp, deleteOrphan, deleteDuplicate };
+}
+
+export const listStoredImageMetadata = async (): Promise<StoredImageMetadata[]> => {
+  try {
+    const entries = await readAllStoredImageEntries();
+    return entries.map(({ blob: _blob, ...meta }) => meta);
+  } catch (err) {
+    console.warn('[ImageStorage] Failed to list image metadata:', err);
+    return [];
+  }
+};
+
+export const inspectImageStorageStats = async (
+  activeRefs?: Iterable<string | null | undefined>,
+  options?: { tempMaxAgeMs?: number }
+): Promise<ImageStorageStats> => {
+  try {
+    const entries = await readAllStoredImageEntries();
+    const totalBytes = entries.reduce((sum, e) => sum + e.sizeBytes, 0);
+    const referencedKeys = normalizeActiveRefs(activeRefs);
+    const { deleteTemp, deleteOrphan, deleteDuplicate } = await planMediaCleanup(entries, referencedKeys, options);
+    const tempCacheBytes = deleteTemp.reduce((sum, e) => sum + e.sizeBytes, 0);
+    const orphanBytes = deleteOrphan.reduce((sum, e) => sum + e.sizeBytes, 0);
+    const duplicateBytes = deleteDuplicate.reduce((sum, e) => sum + e.sizeBytes, 0);
+
+    return {
+      totalCount: entries.length,
+      totalBytes,
+      tempCacheCount: deleteTemp.length,
+      tempCacheBytes,
+      duplicateCount: deleteDuplicate.length,
+      duplicateBytes,
+      orphanCount: deleteOrphan.length,
+      orphanBytes,
+      reclaimableBytes: tempCacheBytes + orphanBytes + duplicateBytes,
+    };
+  } catch (err) {
+    console.warn('[ImageStorage] Failed to inspect image stats:', err);
+    return {
+      totalCount: 0,
+      totalBytes: 0,
+      tempCacheCount: 0,
+      tempCacheBytes: 0,
+      duplicateCount: 0,
+      duplicateBytes: 0,
+      orphanCount: 0,
+      orphanBytes: 0,
+      reclaimableBytes: 0,
+    };
+  }
+};
+
+/**
+ * Safely deletes old unreferenced temp blobs, unreferenced orphaned media blobs,
+ * and unreferenced byte-identical duplicate media caches from `OmnisImageDB`.
+ */
+export const pruneMediaCacheAndDuplicates = async (
+  activeRefs: Iterable<string | null | undefined>,
+  options?: { tempMaxAgeMs?: number; nowMs?: number }
+): Promise<MediaPruneResult> => {
+  try {
+    const entries = await readAllStoredImageEntries();
+    const referencedKeys = normalizeActiveRefs(activeRefs);
+    const { deleteTemp, deleteOrphan, deleteDuplicate } = await planMediaCleanup(entries, referencedKeys, options);
+    const targets = [...deleteTemp, ...deleteOrphan, ...deleteDuplicate];
+    if (targets.length === 0) {
+      return {
+        removedCount: 0,
+        freedBytes: 0,
+        removedTempCount: 0,
+        removedDuplicateCount: 0,
+        removedOrphanCount: 0,
+        details: [],
+      };
+    }
+
+    const db = await initImageDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const target of targets) {
+        store.delete(target.key);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+
+    const freedBytes = targets.reduce((sum, item) => sum + item.sizeBytes, 0);
+    const details: string[] = [];
+    if (deleteTemp.length > 0) {
+      const tempBytes = deleteTemp.reduce((s, e) => s + e.sizeBytes, 0);
+      details.push(`오래된 임시 미디어 파일 ${deleteTemp.length}개 정리 (${(tempBytes / (1024 * 1024)).toFixed(2)} MB)`);
+    }
+    if (deleteDuplicate.length > 0) {
+      const dupBytes = deleteDuplicate.reduce((s, e) => s + e.sizeBytes, 0);
+      details.push(`중복 미디어 캐시 ${deleteDuplicate.length}개 정리 (${(dupBytes / (1024 * 1024)).toFixed(2)} MB)`);
+    }
+    if (deleteOrphan.length > 0) {
+      const orphBytes = deleteOrphan.reduce((s, e) => s + e.sizeBytes, 0);
+      details.push(`미참조 고아 미디어 캐시 ${deleteOrphan.length}개 정리 (${(orphBytes / (1024 * 1024)).toFixed(2)} MB)`);
+    }
+
+    return {
+      removedCount: targets.length,
+      freedBytes,
+      removedTempCount: deleteTemp.length,
+      removedDuplicateCount: deleteDuplicate.length,
+      removedOrphanCount: deleteOrphan.length,
+      details,
+    };
+  } catch (err) {
+    console.warn('[ImageStorage] Media cache cleanup skipped:', err);
+    return {
+      removedCount: 0,
+      freedBytes: 0,
+      removedTempCount: 0,
+      removedDuplicateCount: 0,
+      removedOrphanCount: 0,
+      details: [],
+    };
+  }
+};
 
 /**
  * Safely deletes unreferenced orphaned blobs (`zone_*`, `char_*`, `img_*`, `media_audio_*`)
  * from `OmnisImageDB` while strictly preserving all actively referenced keys and singleton keys.
  */
 export const pruneOrphanedImages = async (activeRefs: Iterable<string | null | undefined>): Promise<number> => {
-  try {
-    const referencedKeys = new Set<string>(PROTECTED_SINGLETON_IMAGE_KEYS);
-    for (const ref of activeRefs) {
-      if (typeof ref !== 'string') continue;
-      const trimmed = ref.trim();
-      if (trimmed.startsWith('idb://')) {
-        referencedKeys.add(trimmed.slice(6));
-      } else if (trimmed) {
-        referencedKeys.add(trimmed);
-      }
-    }
-
-    const db = await initImageDB();
-    const allKeys = await new Promise<string[]>((resolve, reject) => {
-      const keys: string[] = [];
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).openKeyCursor();
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (!cursor) return;
-        keys.push(String(cursor.key));
-        cursor.continue();
-      };
-      tx.oncomplete = () => resolve(keys);
-      tx.onerror = tx.onabort = () => reject(tx.error || req.error);
-    });
-
-    const orphanKeys = allKeys.filter(
-      (k) =>
-        !referencedKeys.has(k) &&
-        /^(zone_|char_|img_|media_audio_)/.test(k)
-    );
-    if (orphanKeys.length === 0) return 0;
-
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      for (const key of orphanKeys) {
-        store.delete(key);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error);
-    });
-
-    return orphanKeys.length;
-  } catch (err) {
-    console.warn('[ImageStorage] Orphan image cleanup skipped:', err);
-    return 0;
-  }
+  const result = await pruneMediaCacheAndDuplicates(activeRefs);
+  return result.removedCount;
 };
-
 

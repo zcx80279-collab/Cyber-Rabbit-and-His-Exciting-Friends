@@ -17,6 +17,7 @@ import {
 import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
 import {
   getGoogleDriveBackupManager,
+  type GoogleDriveAutoBackupInterval,
   type GoogleDriveBackupState,
   type PendingDriveRestoreCandidate,
 } from '../utils/googleDriveBackupManager';
@@ -520,11 +521,14 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
                 value={state.autoBackupInterval}
                 onChange={(e) =>
                   void manager.setAutoBackupInterval(
-                    e.target.value as 'daily' | '3days' | 'weekly' | 'idle-5min'
+                    e.target.value as GoogleDriveAutoBackupInterval
                   )
                 }
                 className="rounded border border-[#b085cd66] bg-[#1a0f2b] px-2 py-1 text-[11px] font-mono text-[#f5e9ff] focus:border-[#80e5ee] focus:outline-none disabled:opacity-40 cursor-pointer"
               >
+                <option value="1hour">1시간마다</option>
+                <option value="6hours">6시간마다</option>
+                <option value="12hours">12시간마다</option>
                 <option value="daily">매일 (24시간)</option>
                 <option value="3days">3일마다</option>
                 <option value="weekly">일주일마다</option>

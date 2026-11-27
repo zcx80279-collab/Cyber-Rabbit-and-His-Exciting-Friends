@@ -43,7 +43,32 @@ import type { LocalBackupStorageAdapter } from './localBackupStorage';
 
 export const GOOGLE_DRIVE_BACKUP_SETTINGS_KEY = 'cyberdiary_google_drive_backup_meta_v1';
 
-export type GoogleDriveAutoBackupInterval = 'daily' | '3days' | 'weekly' | 'idle-5min';
+export type GoogleDriveAutoBackupInterval =
+  | '1hour'
+  | '6hours'
+  | '12hours'
+  | 'daily'
+  | '3days'
+  | 'weekly'
+  | 'idle-5min';
+
+function getBackupIntervalMs(interval: GoogleDriveAutoBackupInterval): number {
+  switch (interval) {
+    case '1hour':
+      return 60 * 60 * 1000;
+    case '6hours':
+      return 6 * 60 * 60 * 1000;
+    case '12hours':
+      return 12 * 60 * 60 * 1000;
+    case '3days':
+      return 3 * 24 * 60 * 60 * 1000;
+    case 'weekly':
+      return 7 * 24 * 60 * 60 * 1000;
+    case 'daily':
+    default:
+      return 24 * 60 * 60 * 1000;
+  }
+}
 
 export interface GoogleDriveBackupPersistedSettings {
   autoBackupEnabled: boolean;
@@ -252,7 +277,12 @@ function readPersistedDriveSettings(): GoogleDriveBackupPersistedSettings {
     if (!parsed || typeof parsed !== 'object') return defaults;
     const rawInterval = parsed.autoBackupInterval;
     const autoBackupInterval: GoogleDriveAutoBackupInterval =
-      rawInterval === '3days' || rawInterval === 'weekly' || rawInterval === 'idle-5min'
+      rawInterval === '1hour' ||
+      rawInterval === '6hours' ||
+      rawInterval === '12hours' ||
+      rawInterval === '3days' ||
+      rawInterval === 'weekly' ||
+      rawInterval === 'idle-5min'
         ? rawInterval
         : 'daily';
     return {
@@ -709,8 +739,9 @@ export class GoogleDriveBackupManager {
     this.cleanupFns = [];
   }
 
+
   /**
-   * Returns true if an interval-based auto-backup (`daily`, `3days`, `weekly`) is enabled and due.
+   * Returns true if an interval-based auto-backup is enabled and due.
    */
   isIntervalBackupDue(nowMs: number = Date.now()): boolean {
     if (!this.state.autoBackupEnabled || this.state.autoBackupInterval === 'idle-5min') {
@@ -720,12 +751,7 @@ export class GoogleDriveBackupManager {
     const lastTime = new Date(this.state.lastBackupAt).getTime();
     if (Number.isNaN(lastTime)) return true;
 
-    let requiredMs = 24 * 60 * 60 * 1000;
-    if (this.state.autoBackupInterval === '3days') {
-      requiredMs = 3 * 24 * 60 * 60 * 1000;
-    } else if (this.state.autoBackupInterval === 'weekly') {
-      requiredMs = 7 * 24 * 60 * 60 * 1000;
-    }
+    const requiredMs = getBackupIntervalMs(this.state.autoBackupInterval);
     return nowMs - lastTime >= requiredMs;
   }
 
@@ -741,7 +767,7 @@ export class GoogleDriveBackupManager {
 
   /**
    * Triggered when diary/canvas/localStorage data changes.
-   * If Auto Backup is ON, checks whether the configured interval (daily, 3days, weekly, idle-5min) has elapsed
+   * If Auto Backup is ON, checks whether the configured interval has elapsed
    * since the last backup before scheduling or triggering a cloud upload.
    * For 'idle-5min' mode, resets the 5-minute inactivity timer on every data change.
    */
@@ -751,16 +777,11 @@ export class GoogleDriveBackupManager {
 
     const isIdle5Min = this.state.autoBackupInterval === 'idle-5min';
 
-    // For interval-based modes (daily, 3days, weekly), check if interval elapsed since last backup time
+    // For interval-based modes, check if interval elapsed since last backup time
     if (!isIdle5Min && !this.isIntervalBackupDue()) {
       const lastTime = this.state.lastBackupAt ? new Date(this.state.lastBackupAt).getTime() : 0;
       const elapsedMs = Date.now() - lastTime;
-      const requiredMs =
-        this.state.autoBackupInterval === '3days'
-          ? 3 * 24 * 60 * 60 * 1000
-          : this.state.autoBackupInterval === 'weekly'
-          ? 7 * 24 * 60 * 60 * 1000
-          : 24 * 60 * 60 * 1000;
+      const requiredMs = getBackupIntervalMs(this.state.autoBackupInterval);
       console.info('[GoogleDriveBackup] Auto-backup change detected but interval has not elapsed yet', {
         interval: this.state.autoBackupInterval,
         elapsedHours: Math.round(elapsedMs / (1000 * 60 * 60)),

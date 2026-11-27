@@ -36,6 +36,10 @@ import {
   Link2,
   Layers,
   LayoutGrid,
+  Database,
+  Zap,
+  Settings,
+  Monitor,
 } from 'lucide-react';
 import {
   NeonBunnyHudCenter,
@@ -59,7 +63,12 @@ import { MechanicalImageViewerModal } from './components/MechanicalImageViewerMo
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { CreativeAiWindow } from './components/CreativeAiWindow';
 import { StoredImage } from './components/StoredImage';
-import { deleteImage, persistImageToIdb, pruneOrphanedImages } from './utils/imageStorage';
+import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
+import { deleteImage, persistImageToIdb } from './utils/imageStorage';
+import {
+  isAutoMemoryOptimizationEnabled,
+  runAutoMemoryOptimization,
+} from './utils/storageCleaner';
 import { getStoredCharacters } from './utils/characterArchiveStorage';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import {
@@ -639,6 +648,13 @@ export default function App() {
     folder: { id: string; name: string; category: string; type: FolderType } | null;
   }>({ isOpen: false, x: 0, y: 0, folder: null });
 
+  const [desktopContextMenu, setDesktopContextMenu] = useState<{
+    isOpen: boolean;
+    x: number;
+    y: number;
+  }>({ isOpen: false, x: 0, y: 0 });
+  const [isStorageSummaryOpen, setIsStorageSummaryOpen] = useState<boolean>(false);
+
   // 우측 6개 세로 폴더 아이콘 호버/길게 누르기(Long-press) 툴팁 상태
   const [activeFolderTooltip, setActiveFolderTooltip] = useState<string | null>(null);
   const folderLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1016,11 +1032,15 @@ export default function App() {
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
-      if ((e.target as Element | null)?.closest?.('[data-os-start-toggle]')) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.('[data-os-start-toggle]')) return;
       if (startMenuRef.current && !startMenuRef.current.contains(e.target as Node)) {
         setIsStartMenuOpen(false);
       }
-      setFolderContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+      if (!target?.closest?.('[data-os-context-menu]')) {
+        setFolderContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+        setDesktopContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+      }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
@@ -1449,7 +1469,9 @@ export default function App() {
         for (const l of savedState?.loreEntries || loreEntries) {
           if (typeof l?.imageUrl === 'string') activeRefs.add(l.imageUrl);
         }
-        void pruneOrphanedImages(activeRefs);
+        if (isAutoMemoryOptimizationEnabled()) {
+          void runAutoMemoryOptimization({ automatic: true, activeRefs });
+        }
       } catch {}
 
       setIsHydrated(true);
@@ -1457,6 +1479,15 @@ export default function App() {
 
     void initAppState().catch(error => { setSettingsNotice(`저장 데이터 읽기 실패: ${error.message}. 기존 데이터를 덮어쓰지 않도록 자동 저장을 중지했어요.`); });
     return () => { isMounted = false; };
+  }, []);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (isAutoMemoryOptimizationEnabled()) {
+        void runAutoMemoryOptimization({ automatic: true });
+      }
+    }, 30 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
   }, []);
 
   // Save changed fields; do not stringify every image/video when switching folders.
@@ -1530,7 +1561,11 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsStartMenuOpen(false);
+      if (e.key === 'Escape') {
+        setIsStartMenuOpen(false);
+        setDesktopContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+        setFolderContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
@@ -1594,6 +1629,23 @@ export default function App() {
             setIsWindowOpen(true);
             playCyberBlip(720, 0.09);
           }
+        }}
+        onContextMenu={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target?.closest?.(
+              '.main-os-window, .cyber-settings-window, .folder-window-modal, [role="dialog"], [data-os-context-menu], .desktop-icon-layer button, input, textarea'
+            )
+          ) {
+            return;
+          }
+          e.preventDefault();
+          setIsStartMenuOpen(false);
+          setFolderContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+          const safeX = Math.max(8, Math.min(e.clientX, window.innerWidth - 252));
+          const safeY = Math.max(8, Math.min(e.clientY, window.innerHeight - 230));
+          setDesktopContextMenu({ isOpen: true, x: safeX, y: safeY });
+          playCyberBlip(650, 0.05);
         }}
         data-main-maximized={windows.main_os.isMaximized}
         className={`cyber-desktop-surface relative flex-1 flex items-center justify-center p-1.5 sm:p-3 md:p-3 lg:p-5 pb-[56px] sm:pb-[60px] overflow-hidden select-none ${
@@ -2274,6 +2326,96 @@ export default function App() {
       {/* 로컬 스토리지 & 메모리 정리 실시간 알림 토스트 */}
       <MemoryCleanupToast />
 
+      {/* 바탕화면 '데이터 저장소 관리' 요약 오버레이 */}
+      <StorageSummaryOverlay
+        isOpen={isStorageSummaryOpen}
+        onClose={() => setIsStorageSummaryOpen(false)}
+        onOpenSettingsSection={(section) => {
+          openWindow('settings');
+          window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: section }));
+        }}
+      />
+
+      {/* 바탕화면 우클릭 컨텍스트 메뉴 */}
+      {desktopContextMenu.isOpen && (
+        <div
+          data-os-context-menu="desktop"
+          role="menu"
+          aria-label="바탕화면 컨텍스트 메뉴"
+          style={{
+            position: 'fixed',
+            left: `${desktopContextMenu.x}px`,
+            top: `${desktopContextMenu.y}px`,
+            zIndex: 92,
+          }}
+          className="w-60 bg-[#071310]/95 backdrop-blur-md border border-[#00ff9d] rounded-lg shadow-[0_6px_26px_rgba(0,255,157,0.3)] py-1.5 text-xs font-mono select-none animate-fade-in"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-3 py-1 text-[10px] text-[#00f3ff] border-b border-emerald-500/20 flex items-center justify-between">
+            <span className="font-bold tracking-wider">CYBERRABBIT DESKTOP</span>
+            <span className="text-[9px] text-emerald-400/75">OS MENU</span>
+          </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              setIsStorageSummaryOpen(true);
+              playCyberBlip(760, 0.08);
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-[#122e23] text-[#00ff9d] font-bold cursor-pointer text-left transition-colors"
+          >
+            <Database className="w-3.5 h-3.5 text-[#00f3ff] shrink-0" />
+            <span>데이터 저장소 관리</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              playCyberBlip(700, 0.07);
+              void runAutoMemoryOptimization({ automatic: false });
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-[#122e23] text-emerald-200 hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Zap className="w-3.5 h-3.5 text-[#00ff9d] shrink-0" />
+            <span>메모리 최적화 실행</span>
+          </button>
+
+          <div className="border-t border-emerald-500/20 my-1" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              openWindow('main_os');
+              playCyberBlip(720, 0.08);
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 hover:bg-[#122e23] text-emerald-200 hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Monitor className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>사이버토끼 OS 열기</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              openWindow('settings');
+              playCyberBlip(720, 0.08);
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 hover:bg-[#122e23] text-emerald-200 hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Settings className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>환경설정 열기</span>
+          </button>
+        </div>
+      )}
+
       {/* [1] 신규 폴더 생성 모달 (3가지 속성 선택기) */}
       {isCreateFolderModalOpen && (
         <div
@@ -2465,6 +2607,7 @@ export default function App() {
       {/* [2] 폴더 우클릭 컨텍스트 메뉴 (Context Menu) */}
       {folderContextMenu.isOpen && folderContextMenu.folder && (
         <div
+          data-os-context-menu="folder"
           style={{
             position: 'fixed',
             left: `${folderContextMenu.x}px`,

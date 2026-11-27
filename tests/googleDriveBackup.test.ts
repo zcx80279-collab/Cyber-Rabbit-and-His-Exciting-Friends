@@ -746,6 +746,24 @@ test('GoogleDriveBackupManager checks overdue interval auto-backup silently with
     // 3. When auto-backup is turned OFF -> isIntervalBackupDue is false even far in the future
     await manager.setAutoBackupEnabled(false);
     assert.equal(manager.isIntervalBackupDue(Date.now() + 100 * 60 * 60 * 1000), false);
+
+    // 4. Test 1hour and 6hours intervals
+    await manager.setAutoBackupEnabled(true);
+    await manager.setAutoBackupInterval('1hour');
+    // 30 minutes ago -> not due for 1hour
+    (manager as any).state.lastBackupAt = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    assert.equal(manager.isIntervalBackupDue(), false);
+    // 70 minutes ago -> due for 1hour
+    (manager as any).state.lastBackupAt = new Date(Date.now() - 70 * 60 * 1000).toISOString();
+    assert.equal(manager.isIntervalBackupDue(), true);
+
+    await manager.setAutoBackupInterval('6hours');
+    // 4 hours ago -> not due for 6hours
+    (manager as any).state.lastBackupAt = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+    assert.equal(manager.isIntervalBackupDue(), false);
+    // 7 hours ago -> due for 6hours
+    (manager as any).state.lastBackupAt = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+    assert.equal(manager.isIntervalBackupDue(), true);
   } finally {
     manager.dispose();
     if (prevLocalStorage === undefined) {
