@@ -1772,6 +1772,14 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   align-items: center !important;
   justify-content: center !important;
   overflow: hidden;
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease, border-color 0.24s ease, background-color 0.24s ease;
+}
+.os-right-dock-button:hover {
+  transform: scale(1.12);
+  border-color: #00f3ff !important;
+  box-shadow: 0 0 24px rgba(0, 243, 255, 0.82), 0 0 10px rgba(217, 70, 239, 0.5), inset 0 0 14px rgba(0, 243, 255, 0.45) !important;
+  background-color: rgba(32, 12, 60, 0.98) !important;
+  z-index: 10;
 }
 .os-right-dock-button > .os-icon-glyph {
   width: 100% !important;
@@ -1786,6 +1794,11 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   align-items: center !important;
   justify-content: center !important;
   margin: auto !important;
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), filter 0.24s ease;
+}
+.os-right-dock-button:hover > .os-icon-glyph {
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 12px rgba(0, 243, 255, 0.95)) drop-shadow(0 0 6px rgba(217, 70, 239, 0.8));
 }
 .os-right-dock-button > .os-icon-glyph > img,
 .os-right-dock-button > .os-icon-glyph > svg {
