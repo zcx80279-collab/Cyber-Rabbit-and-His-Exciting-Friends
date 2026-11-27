@@ -1,14 +1,5 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
-
-interface NativeApkUpdaterPlugin {
-  downloadApkUpdate(options: { url: string; fileName: string }): Promise<{
-    started: boolean;
-    downloadId?: number;
-    fileName?: string;
-  }>;
-}
-
-const NativeApkUpdater = registerPlugin<NativeApkUpdaterPlugin>('TabletAppLauncher');
+import { Capacitor } from '@capacitor/core';
+import { getNativeTabletAppLauncherPlugin } from './tabletAppLauncher';
 
 export const GITHUB_OWNER = 'zcx80279-collab';
 export const GITHUB_REPO = 'Cyber-Rabbit-and-His-Exciting-Friends';
@@ -407,7 +398,8 @@ export async function performPlatformUpdate(options: {
     } else {
       try {
         if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
-          const nativeRes = await NativeApkUpdater.downloadApkUpdate({
+          const plugin = getNativeTabletAppLauncherPlugin();
+          const nativeRes = await plugin?.downloadApkUpdate?.({
             url: apk.browserDownloadUrl,
             fileName: apk.name,
           });

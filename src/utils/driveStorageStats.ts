@@ -4,7 +4,10 @@ import {
   type DriveStorageStatFileEntry,
   type SharedDriveFolder,
 } from './googleDriveClient';
-import {CYBER_DIARY_DRIVE_FOLDER_NAME} from './googleDriveBackupSchema';
+import {
+  CYBER_DIARY_DRIVE_FOLDER_NAME,
+  RECOVERY_BACKUP_FOLDER_SEGMENTS,
+} from './googleDriveBackupSchema';
 import {PROGRAM_LINK_V2_DRIVE_FOLDER_NAME} from './googleProgramLinkV2';
 import {SHARED_PROGRAMS, type SharedFolders, type SharedProgram} from './sharedStorageConfig';
 
@@ -104,7 +107,11 @@ export function classifyDriveRecordFolder(
     }
   }
 
-  if (name === CYBER_DIARY_DRIVE_FOLDER_NAME) {
+  if (
+    name === CYBER_DIARY_DRIVE_FOLDER_NAME ||
+    name === 'CyberDiary Backup' ||
+    (RECOVERY_BACKUP_FOLDER_SEGMENTS as readonly string[]).includes(name)
+  ) {
     return { category: 'backup', categoryLabel: '다이어리 백업 폴더' };
   }
   if (name === PROGRAM_LINK_V2_DRIVE_FOLDER_NAME) {

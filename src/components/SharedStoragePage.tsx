@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {getGoogleAuthManager, type GoogleAuthState} from '../utils/googleAuthManager';
 import {withGoogleDriveTokenRetry} from '../utils/googleDriveAuth';
 import {
@@ -393,7 +393,7 @@ export function SharedStoragePage() {
     await refreshInspections(account, configured, false);
   }
 
-  function renderAccessLabel(program: SharedProgram, target: SharedFolder): string {
+  function renderAccessLabel(program: SharedProgram): string {
     const inspected = inspections[program];
     if (!inspected) return '접근 상태 확인 중…';
     if (!inspected.accessible) return inspected.error ? `접근 실패 (${inspected.error})` : '접근 확인 실패';
@@ -440,7 +440,7 @@ export function SharedStoragePage() {
                       : ''}
                   </p>
                   <p className={inspected && !inspected.accessible ? 'text-[#ff9bb5]' : 'text-[#80e5ee]'}>
-                    {renderAccessLabel(program, target)}
+                    {renderAccessLabel(program)}
                   </p>
                   {inspected?.accessible && (
                     <div className="mt-1.5 rounded border border-[#b085cd33] bg-[#160f24] p-2 text-[11px] text-[#d9c4eb]">

@@ -408,25 +408,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
 
   const handleIndexedDbBackupTest = async () => {
     const driveManager = getGoogleDriveBackupManager();
-    console.info('[SettingsUI] IndexedDB -> Google Drive 백업 테스트 버튼 클릭됨', {
-      targetFolder: driveManager.getState().folderName,
-      platform: driveManager.getState().devicePlatform,
-    });
-    const ok = await driveManager.runIndexedDbBackupTest();
-    const after = driveManager.getState();
-    if (ok) {
-      console.info('[SettingsUI] IndexedDB Google Drive 백업 테스트 완료', {
-        folderName: after.folderName,
-        folderId: after.folderId,
-        fileId: after.lastBackupFileId,
-        fileName: after.lastBackupFileName,
-        lastBackupFormatted: after.lastBackupFormatted,
-      });
-    } else {
-      console.error('[SettingsUI] IndexedDB Google Drive 백업 테스트 실패', {
-        error: after.lastError,
-      });
-    }
+    await driveManager.runIndexedDbBackupTest();
   };
 
   return (

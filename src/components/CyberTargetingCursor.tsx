@@ -12,8 +12,10 @@ export const CyberTargetingCursor: React.FC = () => {
   const [isPointer, setIsPointer] = useState<boolean>(false);
   const [isDown, setIsDown] = useState<boolean>(false);
   const nextId = useRef<number>(1);
+  const pulseTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   useEffect(() => {
+    const timers = pulseTimersRef.current;
     const handlePointerMove = (e: PointerEvent) => {
       setPos({ x: e.clientX, y: e.clientY });
 
@@ -38,9 +40,11 @@ export const CyberTargetingCursor: React.FC = () => {
       const id = nextId.current++;
       setPulses((prev) => [...prev.slice(-8), { id, x: e.clientX, y: e.clientY }]);
 
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
         setPulses((prev) => prev.filter((p) => p.id !== id));
       }, 550);
+      timers.add(timer);
     };
 
     const handlePointerUp = () => {
@@ -55,6 +59,8 @@ export const CyberTargetingCursor: React.FC = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('mouseup', handlePointerUp);
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
     };
   }, []);
 

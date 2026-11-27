@@ -152,6 +152,11 @@ export interface NativeTabletAppLauncherPlugin {
     identityPayload?: string;
     registryPayload?: string;
   }>;
+  downloadApkUpdate?(options: { url: string; fileName: string }): Promise<{
+    started: boolean;
+    downloadId?: number;
+    fileName?: string;
+  }>;
 }
 
 const nativeTabletAppLauncherPlugin: NativeTabletAppLauncherPlugin | null = (() => {
@@ -161,6 +166,10 @@ const nativeTabletAppLauncherPlugin: NativeTabletAppLauncherPlugin | null = (() 
     return null;
   }
 })();
+
+export function getNativeTabletAppLauncherPlugin(): NativeTabletAppLauncherPlugin | null {
+  return nativeTabletAppLauncherPlugin;
+}
 
 const ANDROID_PACKAGE_FULL_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 const REVERSE_DNS_FIRST_SEG_RE =

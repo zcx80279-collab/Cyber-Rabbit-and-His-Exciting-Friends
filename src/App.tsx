@@ -904,8 +904,7 @@ export default function App() {
     });
     playCyberBlip(320, 0.12);
     if (target) {
-      setSettingsNotice(`'${target.name}' 폴더가 정상적으로 삭제되었습니다.`);
-      setTimeout(() => setSettingsNotice(null), 3000);
+      showSettingsNotice(`'${target.name}' 폴더가 정상적으로 삭제되었습니다.`, 3000);
     }
   };
 
@@ -923,8 +922,7 @@ export default function App() {
         : newType === 'media_dashboard'
         ? '미디어 대시보드'
         : '미분류';
-    setSettingsNotice(`폴더 속성이 [${typeLabel} 타입]으로 전환되었습니다.`);
-    setTimeout(() => setSettingsNotice(null), 2500);
+    showSettingsNotice(`폴더 속성이 [${typeLabel} 타입]으로 전환되었습니다.`, 2500);
     playCyberBlip(720, 0.08);
   };
 
@@ -955,8 +953,7 @@ export default function App() {
         : newFolderTypeChoice === 'unclassified'
         ? '미분류 스크랩'
         : '미디어 대시보드';
-    setSettingsNotice(`신규 폴더 [${name}] (${typeLabel} 타입)가 생성되었습니다.`);
-    setTimeout(() => setSettingsNotice(null), 3000);
+    showSettingsNotice(`신규 폴더 [${name}] (${typeLabel} 타입)가 생성되었습니다.`, 3000);
   };
 
   const openFolderContextMenu = (
@@ -1048,6 +1045,17 @@ export default function App() {
   const [backupToastNotice, setBackupToastNotice] = useState<string | null>(null);
   const [backupToastTone, setBackupToastTone] = useState<OsBackupToastTone>('success');
   const backupToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settingsNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showSettingsNotice = (message: string, durationMs = 3000) => {
+    setSettingsNotice(message);
+    if (settingsNoticeTimerRef.current) {
+      clearTimeout(settingsNoticeTimerRef.current);
+    }
+    settingsNoticeTimerRef.current = setTimeout(() => {
+      setSettingsNotice(null);
+    }, durationMs);
+  };
 
   const showBackupToast = (message: string, tone: OsBackupToastTone = 'success') => {
     setBackupToastTone(tone);
@@ -1067,7 +1075,12 @@ export default function App() {
       showBackupToast(detail.message, detail.tone ?? 'info');
     };
     window.addEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
-    return () => window.removeEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
+    return () => {
+      window.removeEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
+      if (backupToastTimerRef.current) clearTimeout(backupToastTimerRef.current);
+      if (settingsNoticeTimerRef.current) clearTimeout(settingsNoticeTimerRef.current);
+      if (folderLongPressTimerRef.current) clearTimeout(folderLongPressTimerRef.current);
+    };
   }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);

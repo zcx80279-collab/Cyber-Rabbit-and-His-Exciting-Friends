@@ -1,16 +1,12 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {
   BarChart3,
-  Calendar,
   ChevronDown,
   ChevronUp,
-  Database,
-  ExternalLink,
   FolderTree,
   HardDrive,
   RefreshCw,
-  Search,
   X,
 } from 'lucide-react';
 import {
@@ -18,10 +14,10 @@ import {
   fetchDriveRecordFolderStats,
   formatStorageBytes,
   sortDriveFolderStats,
-  type DriveRecordFolderStat,
   type DriveStoragePeriodFilter,
   type DriveStorageSortDirection,
   type DriveStorageSortKey,
+  type RawDriveRecordFolder,
 } from '../utils/driveStorageStats';
 import {SHARED_FOLDERS_CHANGED, readSharedFolders, type SharedFolders} from '../utils/sharedStorageConfig';
 import {withGoogleDriveTokenRetry} from '../utils/googleDriveAuth';
@@ -42,7 +38,7 @@ function formatTargetTimestamp(iso?: string | null): string {
 export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorageManagerModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [rawFolders, setRawFolders] = useState<any[]>([]);
+  const [rawFolders, setRawFolders] = useState<RawDriveRecordFolder[]>([]);
   const [configuredFolders, setConfiguredFolders] = useState<SharedFolders>({});
   const [period, setPeriod] = useState<DriveStoragePeriodFilter>('all');
   const [sortKey, setSortKey] = useState<DriveStorageSortKey>('size');
