@@ -83,6 +83,7 @@ export function isExcludedOsDiaryKey(key: string): boolean {
 
 export function isSharedArchiveKey(key: string): boolean {
   if (isExcludedOsDiaryKey(key)) return false;
+  if (key.startsWith('omnis_lore_items_migrated_')) return false;
   return KEYS.has(key) || PREFIXES.some(prefix => key.startsWith(prefix));
 }
 
