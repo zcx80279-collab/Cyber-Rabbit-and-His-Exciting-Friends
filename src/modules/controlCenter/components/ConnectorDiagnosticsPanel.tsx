@@ -1,4 +1,10 @@
+import { RefreshCw } from 'lucide-react';
 import type { AIAgentConfig, RuntimeInfo } from '../types/controlCenter.ts';
+import {
+  AGENT_ICONS,
+  DEPARTMENT_DISPLAY_NAMES,
+  getConnectionTone,
+} from './controlCenterAssets.ts';
 
 interface ConnectorDiagnosticsPanelProps {
   agents: AIAgentConfig[];
@@ -14,13 +20,13 @@ export function ConnectorDiagnosticsPanel({
   onRefreshProbe,
 }: ConnectorDiagnosticsPanelProps) {
   return (
-    <section className="border border-neutral-500 bg-white p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-300 pb-2">
+    <section className="space-y-3 text-[#ede9fe]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/25 pb-2.5">
         <div>
-          <h2 className="text-sm font-bold text-neutral-900">
-            4. AI 서비스별 공식 연결 검증 및 환경 진단
-          </h2>
-          <div className="font-mono text-[11px] text-neutral-700">
+          <h3 className="text-sm font-semibold text-purple-100">
+            AI 서비스별 공식 연결 검증 및 환경 진단
+          </h3>
+          <div className="mt-0.5 font-mono text-[11px] text-slate-300">
             현재 실행 환경:{' '}
             {runtimeInfo
               ? `${runtimeInfo.runtimeKind === 'electron-desktop' ? 'Electron 데스크톱' : '웹 미리보기'} (${runtimeInfo.platform})`
@@ -31,77 +37,96 @@ export function ConnectorDiagnosticsPanel({
           type="button"
           onClick={onRefreshProbe}
           disabled={probing}
-          className="border border-neutral-700 bg-neutral-100 px-2.5 py-1 text-xs font-semibold hover:bg-neutral-200 disabled:text-neutral-400"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400/45 bg-purple-600/25 px-3 py-1.5 text-xs font-semibold text-purple-100 hover:bg-purple-600/40 disabled:opacity-50 whitespace-nowrap cursor-pointer"
         >
-          {probing ? '점검 중...' : '연결 상태 재점검'}
+          <RefreshCw className={`h-3.5 w-3.5 ${probing ? 'animate-spin' : ''}`} />
+          <span>{probing ? '점검 중...' : '연결 상태 재점검'}</span>
         </button>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {agents.map((agent) => {
           const probe = agent.probe;
+          const connTone = getConnectionTone(agent.connectionStatus);
+
           return (
             <div
               key={agent.id}
-              className="border border-neutral-400 bg-neutral-50 p-2.5 text-xs"
+              className="rounded-xl border border-purple-400/25 bg-[#120e24] p-3 text-xs"
             >
-              <div className="flex items-center justify-between border-b border-neutral-300 pb-1">
-                <span className="font-bold">
-                  {agent.name} ({agent.id})
-                </span>
+              <div className="flex items-center justify-between gap-2 border-b border-purple-400/20 pb-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={AGENT_ICONS[agent.id]}
+                    alt={`${agent.name} 아이콘`}
+                    className="h-8 w-8 shrink-0 object-contain"
+                    draggable={false}
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">
+                      {agent.name}{' '}
+                      <span className="text-[11px] font-normal text-purple-300">
+                        {agent.rank}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {DEPARTMENT_DISPLAY_NAMES[agent.department]} · {agent.id}
+                    </div>
+                  </div>
+                </div>
                 <span
-                  className={`border px-1.5 py-0.5 font-mono text-[11px] ${
-                    agent.connectionStatus === '연결됨'
-                      ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
-                      : 'border-neutral-500 bg-white text-neutral-700'
-                  }`}
+                  className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${connTone.badge}`}
                 >
                   {agent.connectionStatus}
                 </span>
               </div>
 
-              <div className="mt-1.5 space-y-1 text-[11px]">
+              <div className="mt-2 space-y-1 text-[11px] text-slate-200">
                 <div>
-                  <strong>활성 채널:</strong>{' '}
-                  <span className="font-mono">
+                  <span className="text-slate-400">활성 채널: </span>
+                  <span className="font-mono text-purple-100">
                     {probe?.activeChannel ?? '없음 (미연결)'}
                   </span>
                 </div>
                 <div>
-                  <strong>진단 사유:</strong> {probe?.reason ?? '점검 전'}
+                  <span className="text-slate-400">진단 사유: </span>
+                  <span>{probe?.reason ?? '점검 전'}</span>
                 </div>
-                <div className="text-neutral-700">
-                  <strong>구독/인증 안내:</strong>{' '}
-                  {probe?.subscriptionSupportNote ?? '-'}
+                <div className="text-slate-300">
+                  <span className="text-slate-400">구독/인증 안내: </span>
+                  <span>{probe?.subscriptionSupportNote ?? '-'}</span>
+                </div>
+                <div className="flex flex-wrap gap-3 pt-1 font-mono text-[10.5px] text-slate-400 tabular-nums">
+                  <span>잔여 한도: {probe?.quota.remainingQuotaLabel ?? '확인 불가'}</span>
+                  <span>초기화: {probe?.quota.resetTimeLabel ?? '확인 불가'}</span>
+                  <span>세션 호출: {probe?.quota.sessionCallCount ?? 0}회</span>
                 </div>
               </div>
 
               {probe && probe.officialMethods.length > 0 && (
-                <div className="mt-2 border-t border-neutral-300 pt-1.5">
-                  <div className="mb-1 text-[11px] font-semibold">
-                    공식 지원 연결 방식 점검:
+                <div className="mt-2.5 border-t border-purple-400/15 pt-2">
+                  <div className="mb-1.5 text-[11px] font-semibold text-purple-200">
+                    공식 지원 연결 방식 점검
                   </div>
-                  <ul className="space-y-1 text-[11px]">
+                  <ul className="space-y-1.5 text-[11px]">
                     {probe.officialMethods.map((m) => (
                       <li
                         key={m.method}
-                        className="border border-neutral-300 bg-white p-1.5"
+                        className="rounded-lg border border-purple-400/15 bg-[#191430] p-2"
                       >
-                        <div className="flex items-center justify-between font-mono">
-                          <span>
+                        <div className="flex items-center justify-between gap-2 font-mono">
+                          <span className="text-purple-100 truncate">
                             [{m.type}] {m.method}
                           </span>
                           <span
-                            className={
-                              m.availableNow
-                                ? 'font-bold text-emerald-800'
-                                : 'text-neutral-500'
-                            }
+                            className={`shrink-0 font-semibold ${
+                              m.availableNow ? 'text-emerald-300' : 'text-slate-400'
+                            }`}
                           >
                             {m.availableNow ? '사용 가능' : '미감지/불가'}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-neutral-700">
+                        <div className="mt-0.5 text-[10.5px] text-slate-300">
                           인증: {m.authMode} — {m.note}
                         </div>
                       </li>

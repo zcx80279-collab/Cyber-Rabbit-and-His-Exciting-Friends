@@ -1,0 +1,218 @@
+import type {
+  AIServiceId,
+  CommonMessageType,
+  ConnectionStatus,
+  DepartmentId,
+  TaskStatus,
+  WorkStatus,
+} from '../types/controlCenter.ts';
+
+export const DEPARTMENT_ICONS: Record<DepartmentId, string> = {
+  general_chat: '/assets/aistudio/team_general_6c2543e4.png',
+  development: '/assets/aistudio/team_dev_906a37b6.png',
+};
+
+export const DEPARTMENT_DISPLAY_NAMES: Record<DepartmentId, string> = {
+  general_chat: '일반 업무팀',
+  development: '개발팀',
+};
+
+export const AGENT_ICONS: Record<AIServiceId, string> = {
+  gpt: '/assets/aistudio/gpt_115993f7.png',
+  gemini: '/assets/aistudio/gemini_9a033ba3.png',
+  codex: '/assets/aistudio/codex_a157b9a6.png',
+  antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
+};
+
+export type ControlCenterSelection =
+  | { scope: 'all' }
+  | { scope: 'department'; department: DepartmentId }
+  | { scope: 'agent'; agentId: AIServiceId };
+
+/** Section 7 status color rules:
+ * - 연결 정상: 녹색 (emerald)
+ * - 연결 끊김: 회색 (slate)
+ * - 업무 진행: 청록색 (cyan)
+ * - 승인 대기 / 한도 임박: 황색 (amber)
+ * - 오류: 적색 (rose)
+ * - 현재 선택: 보라색 강조 (purple)
+ */
+export function getConnectionTone(status: ConnectionStatus): {
+  dot: string;
+  text: string;
+  badge: string;
+} {
+  switch (status) {
+    case '연결됨':
+      return {
+        dot: 'bg-emerald-400',
+        text: 'text-emerald-300',
+        badge: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300',
+      };
+    case '오류':
+      return {
+        dot: 'bg-rose-400',
+        text: 'text-rose-300',
+        badge: 'border-rose-500/40 bg-rose-500/12 text-rose-300',
+      };
+    default:
+      return {
+        dot: 'bg-slate-400',
+        text: 'text-slate-400',
+        badge: 'border-slate-500/35 bg-slate-500/10 text-slate-300',
+      };
+  }
+}
+
+export function getWorkStatusTone(status: WorkStatus): {
+  dot: string;
+  text: string;
+  badge: string;
+} {
+  switch (status) {
+    case '근무 중':
+      return {
+        dot: 'bg-emerald-400',
+        text: 'text-emerald-300',
+        badge: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
+      };
+    case '업무 진행 중':
+      return {
+        dot: 'bg-cyan-400',
+        text: 'text-cyan-300',
+        badge: 'border-cyan-400/45 bg-cyan-500/12 text-cyan-200',
+      };
+    case '한도 임박':
+      return {
+        dot: 'bg-amber-400',
+        text: 'text-amber-300',
+        badge: 'border-amber-400/45 bg-amber-500/12 text-amber-200',
+      };
+    case '오류':
+      return {
+        dot: 'bg-rose-400',
+        text: 'text-rose-300',
+        badge: 'border-rose-500/45 bg-rose-500/12 text-rose-300',
+      };
+    case '퇴근':
+    case '미연결':
+    default:
+      return {
+        dot: 'bg-slate-400',
+        text: 'text-slate-400',
+        badge: 'border-slate-500/35 bg-slate-500/10 text-slate-300',
+      };
+  }
+}
+
+export function getTaskStatusMeta(status: TaskStatus): {
+  label: string;
+  category: 'pending' | 'active' | 'completed' | 'error';
+  badge: string;
+} {
+  switch (status) {
+    case 'QUEUED':
+      return {
+        label: '대기',
+        category: 'pending',
+        badge: 'border-slate-500/40 bg-slate-500/15 text-slate-200',
+      };
+    case 'ANALYZING':
+      return {
+        label: '분석 중',
+        category: 'active',
+        badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
+      };
+    case 'DELEGATED':
+      return {
+        label: '배정됨',
+        category: 'active',
+        badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
+      };
+    case 'IN_PROGRESS':
+      return {
+        label: '진행 중',
+        category: 'active',
+        badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
+      };
+    case 'COMPLETED':
+      return {
+        label: '완료',
+        category: 'completed',
+        badge: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+      };
+    case 'PARTIAL':
+      return {
+        label: '부분 완료',
+        category: 'completed',
+        badge: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
+      };
+    case 'BLOCKED':
+      return {
+        label: '차단됨',
+        category: 'error',
+        badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
+      };
+    case 'STOPPED':
+      return {
+        label: '중단됨',
+        category: 'error',
+        badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
+      };
+    case 'ERROR':
+    default:
+      return {
+        label: '오류',
+        category: 'error',
+        badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
+      };
+  }
+}
+
+export function getMessageTypeLabel(type: CommonMessageType): {
+  label: string;
+  tone: string;
+} {
+  switch (type) {
+    case 'USER_COMMAND':
+      return { label: '업무 지시', tone: 'text-purple-200 border-purple-400/40 bg-purple-500/15' };
+    case 'DELEGATION_PLAN':
+      return { label: '분배 계획', tone: 'text-cyan-200 border-cyan-400/40 bg-cyan-500/15' };
+    case 'AI_RESPONSE':
+      return { label: '업무 보고', tone: 'text-emerald-200 border-emerald-400/35 bg-emerald-500/12' };
+    case 'INTER_AI_HANDOFF':
+      return { label: '업무 전달', tone: 'text-cyan-200 border-cyan-400/40 bg-cyan-500/15' };
+    case 'REVIEW':
+      return { label: '검토', tone: 'text-purple-200 border-purple-400/35 bg-purple-500/12' };
+    case 'BLOCKED':
+      return { label: '차단', tone: 'text-amber-200 border-amber-400/45 bg-amber-500/15' };
+    case 'ERROR':
+      return { label: '오류', tone: 'text-rose-200 border-rose-500/45 bg-rose-500/15' };
+    case 'SYSTEM':
+    default:
+      return { label: '시스템', tone: 'text-slate-300 border-slate-500/35 bg-slate-500/12' };
+  }
+}
+
+export function formatRecipientLabel(toId: string): string {
+  switch (toId) {
+    case 'ALL':
+      return '전체 직원';
+    case 'GENERAL_CHAT':
+      return '일반 업무팀';
+    case 'DEVELOPMENT':
+      return '개발팀';
+    case 'CENTRAL_ENGINE':
+      return '중앙통제실';
+    case 'gpt':
+      return 'GPT 부장';
+    case 'gemini':
+      return 'Gemini 팀장';
+    case 'codex':
+      return 'Codex 팀장';
+    case 'antigravity':
+      return 'Antigravity 신입';
+    default:
+      return toId;
+  }
+}
