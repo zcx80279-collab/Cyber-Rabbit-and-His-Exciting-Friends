@@ -88,7 +88,7 @@ export function CyberRabbitDeckWindow() {
     ...(lightingMode === 'static'
       ? {
           '--key-outline-color': staticColor,
-          '--key-glow-color': `${staticColor}88`,
+          '--key-glow-color': `${staticColor}44`,
         }
       : lightingMode === 'off'
         ? {
@@ -216,11 +216,11 @@ export function CyberRabbitDeckWindow() {
                       onClick={() => void runButton(btn.macros)}
                       disabled={isExecuting}
                     >
+                      <span className="cyber-deck-key-notch cyber-deck-key-notch--tl" aria-hidden="true" />
+                      <span className="cyber-deck-key-notch cyber-deck-key-notch--tr" aria-hidden="true" />
+                      <span className="cyber-deck-key-notch cyber-deck-key-notch--bl" aria-hidden="true" />
+                      <span className="cyber-deck-key-notch cyber-deck-key-notch--br" aria-hidden="true" />
                       <div className="cyber-deck-key-border">
-                        <span className="cyber-deck-key-notch cyber-deck-key-notch--tl" aria-hidden="true" />
-                        <span className="cyber-deck-key-notch cyber-deck-key-notch--tr" aria-hidden="true" />
-                        <span className="cyber-deck-key-notch cyber-deck-key-notch--bl" aria-hidden="true" />
-                        <span className="cyber-deck-key-notch cyber-deck-key-notch--br" aria-hidden="true" />
                         <div className="cyber-deck-key-inner">
                           <span className="cyber-deck-key-icon">
                             <StreamDeckButtonIcon
