@@ -2,9 +2,11 @@ package com.cyberrabbit.os;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -472,8 +474,42 @@ public class TabletAppLauncherPlugin extends Plugin {
             request.setDescription("사이버토끼 OS 업데이트 APK 다운로드");
             request.setMimeType("application/vnd.android.package-archive");
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName);
-            long downloadId = dm.enqueue(request);
+            try {
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName);
+            } catch (Exception storageEx) {
+                // Fallback for Android 9 and below without WRITE_EXTERNAL_STORAGE
+                request.setDestinationInExternalFilesDir(getContext(), Environment.DIRECTORY_DOWNLOADS, safeFileName);
+            }
+
+            final long downloadId = dm.enqueue(request);
+
+            // Auto-launch Android package installer once the APK download completes
+            final Context appContext = getContext().getApplicationContext();
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    long completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                    if (completedId != downloadId) return;
+                    try {
+                        appContext.unregisterReceiver(this);
+                    } catch (Exception ignored) {}
+                    try {
+                        Uri apkUri = dm.getUriForDownloadedFile(downloadId);
+                        if (apkUri != null) {
+                            Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                            installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            appContext.startActivity(installIntent);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            };
+            IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                appContext.registerReceiver(receiver, filter);
+            }
 
             JSObject result = new JSObject();
             result.put("started", true);

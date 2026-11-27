@@ -26,6 +26,8 @@ export const PRESET_QUERY_PACKAGES = [
 
 const QUERY_ALL_PERMISSION_LINE =
   '    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />';
+const REQUEST_INSTALL_PACKAGES_LINE =
+  '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />';
 
 const LAUNCHER_INTENT_BLOCK = [
   '        <intent>',
@@ -166,9 +168,12 @@ export function patchAndroidManifestContent(xml) {
     return `<manifest${attrs} xmlns:tools="http://schemas.android.com/tools">`;
   });
 
-  // 2. Ensure QUERY_ALL_PACKAGES permission is present
+  // 2. Ensure QUERY_ALL_PACKAGES & REQUEST_INSTALL_PACKAGES permissions are present
   if (!next.includes('android.permission.QUERY_ALL_PACKAGES')) {
     next = next.replace('</manifest>', `\n${QUERY_ALL_PERMISSION_LINE}\n</manifest>`);
+  }
+  if (!next.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
+    next = next.replace('</manifest>', `\n${REQUEST_INSTALL_PACKAGES_LINE}\n</manifest>`);
   }
 
   // 3. Ensure <queries> block with MAIN/LAUNCHER intent + preset packages is present
