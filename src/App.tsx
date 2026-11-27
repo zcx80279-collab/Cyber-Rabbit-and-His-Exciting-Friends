@@ -24,7 +24,7 @@ import {
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
   Plus,
@@ -75,8 +75,10 @@ import { getStoredCharacters } from './utils/characterArchiveStorage';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import {
   checkForAppUpdate,
+  compareVersions,
   detectUpdatePlatform,
   getCurrentAppVersion,
+  stripUpdateCacheQueryParam,
   type UpdateCheckResult,
 } from './utils/appUpdater';
 import {
@@ -133,49 +135,102 @@ export default function App() {
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const autoUpdatePromptedRef = useRef(false);
   const updateCheckingRef = useRef(false);
+  const lastUpdateCheckAtRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  const runUpdateCheck = async (manual = false) => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const runUpdateCheck = useCallback(async (manual = false) => {
     if (updateCheckingRef.current) return;
     updateCheckingRef.current = true;
-    setUpdateChecking(true);
-    if (manual) {
-      setUpdateStatusText('GitHub에서 최신 릴리스를 확인하고 있어요…');
+    lastUpdateCheckAtRef.current = Date.now();
+    if (isMountedRef.current) {
+      setUpdateChecking(true);
+      if (manual) {
+        setUpdateStatusText(
+          detectUpdatePlatform() === 'web'
+            ? '서버 최신 웹 빌드와 릴리스 정보를 확인하고 있어요…'
+            : 'GitHub에서 최신 릴리스를 확인하고 있어요…'
+        );
+      }
     }
 
     try {
       const res = await checkForAppUpdate();
-      setAppVersion(res.currentVersion);
-      setUpdatePlatform(res.platform);
+      if (!isMountedRef.current) return;
+
+      setAppVersion((prev) => (prev === res.currentVersion ? prev : res.currentVersion));
+      setUpdatePlatform((prev) => (prev === res.platform ? prev : res.platform));
 
       if (res.status === 'update-available' && res.release) {
         setAvailableUpdate(res);
-        setUpdateStatusText(`새 버전 v${res.release.version}이 출시되었어요!`);
+        setUpdateStatusText(
+          res.platform === 'web'
+            ? res.latestWebVersion && compareVersions(res.latestWebVersion, res.currentVersion) > 0
+              ? `새 웹 버전 v${res.latestWebVersion}이 서버에 배포되었어요! 새로고침하면 적용됩니다.`
+              : '새 웹 빌드가 서버에 배포되었어요. 캐시를 비우고 새로고침하면 최신 상태가 적용됩니다.'
+            : `새 버전 v${res.release.version}이 출시되었어요!`
+        );
         if (manual) {
           setIsUpdateModalOpen(true);
         }
       } else if (res.status === 'up-to-date') {
         setAvailableUpdate(res);
         if (manual) {
-          setUpdateStatusText(`현재 최신 버전(v${res.currentVersion})을 사용 중이에요.`);
+          if (res.platform === 'web' && res.release && compareVersions(res.release.version, res.currentVersion) > 0) {
+            setUpdateStatusText(
+              `현재 최신 웹 버전(v${res.currentVersion})을 사용 중이에요. (참고: GitHub PC·Android 앱 최신 릴리스는 v${res.release.version}이며, 웹 새로고침으로는 앱 버전으로 변경되지 않습니다.)`
+            );
+          } else {
+            setUpdateStatusText(`현재 최신 버전(v${res.currentVersion})을 사용 중이에요.`);
+          }
         }
-      } else {
-        if (manual) {
-          setUpdateStatusText(res.errorMessage || '업데이트 확인 중 오류가 발생했어요.');
-        }
+      } else if (manual) {
+        setUpdateStatusText(res.errorMessage || '업데이트 확인 중 오류가 발생했어요.');
       }
     } catch (error: any) {
-      if (manual) {
+      if (manual && isMountedRef.current) {
         setUpdateStatusText(error?.message || '업데이트 확인 중 오류가 발생했어요.');
       }
     } finally {
       updateCheckingRef.current = false;
-      setUpdateChecking(false);
+      if (isMountedRef.current) {
+        setUpdateChecking(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
+    stripUpdateCacheQueryParam();
     void runUpdateCheck(false);
-  }, []);
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const latestVersion = getCurrentAppVersion();
+      const latestPlatform = detectUpdatePlatform();
+      setAppVersion((prev) => (prev === latestVersion ? prev : latestVersion));
+      setUpdatePlatform((prev) => (prev === latestPlatform ? prev : latestPlatform));
+      void runUpdateCheck(false);
+    };
+
+    const handleVisibilityCheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastUpdateCheckAtRef.current < 5 * 60 * 1000) return;
+      void runUpdateCheck(false);
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityCheck);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityCheck);
+    };
+  }, [runUpdateCheck]);
 
   useEffect(() => {
     if (
@@ -763,7 +818,7 @@ export default function App() {
       openMenuFolder('slot-archive');
       window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
     }},
-    {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'creative_ai', onOpen:()=>openWindow('control_center')},
+    {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
     {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
@@ -2031,9 +2086,74 @@ export default function App() {
               </div>
             </section>
 
-            {/* 3. 오른쪽: 창작 AI, 다이어리, 서브보드, 아카이브 바로가기 */}
+            {/* 3. 오른쪽: AI 중앙통제실, 창작 AI, 다이어리, 서브보드, 아카이브, 매크로 스트림덱 바로가기 */}
             <aside className="w-[72px] sm:w-[80px] shrink-0 h-full flex flex-col items-center justify-between relative z-20">
-              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 1} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
+              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 2} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
+                {/* 0번째 도크 슬롯: AI 중앙통제실 (창작 AI 바로 위) */}
+                <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
+                  <button
+                    type="button"
+                    aria-label="AI 중앙통제실"
+                    title="AI 중앙통제실 (클릭하여 열기)"
+                    onMouseEnter={() => setActiveFolderTooltip('slot-control-center')}
+                    onMouseLeave={() => {
+                      if (activeFolderTooltip === 'slot-control-center') {
+                        setActiveFolderTooltip(null);
+                      }
+                    }}
+                    onTouchStart={() => {
+                      isFolderLongPressedRef.current = false;
+                      if (folderLongPressTimerRef.current) {
+                        clearTimeout(folderLongPressTimerRef.current);
+                      }
+                      folderLongPressTimerRef.current = setTimeout(() => {
+                        isFolderLongPressedRef.current = true;
+                        setActiveFolderTooltip('slot-control-center');
+                        playCyberBlip(640, 0.05);
+                      }, 380);
+                    }}
+                    onTouchEnd={(e) => {
+                      if (folderLongPressTimerRef.current) {
+                        clearTimeout(folderLongPressTimerRef.current);
+                        folderLongPressTimerRef.current = null;
+                      }
+                      if (isFolderLongPressedRef.current) {
+                        e.preventDefault();
+                        setTimeout(() => {
+                          setActiveFolderTooltip((prev) =>
+                            prev === 'slot-control-center' ? null : prev
+                          );
+                        }, 1400);
+                      }
+                    }}
+                    onClick={() => {
+                      if (isFolderLongPressedRef.current) {
+                        isFolderLongPressedRef.current = false;
+                        return;
+                      }
+                      openWindow('control_center');
+                      playCyberBlip(760, 0.08);
+                    }}
+                    className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
+                  >
+                    <OSIcon
+                      fill
+                      kind="control_center"
+                      className="w-full h-full shrink-0 aspect-square flex items-center justify-center transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </button>
+
+                  <div
+                    className={`pointer-events-none absolute right-[calc(100%+10px)] top-1/2 -translate-y-1/2 z-50 px-3 py-1.5 rounded-lg bg-[#120624]/95 border border-[#00f3ff] text-[#fae8ff] font-mono text-xs font-extrabold tracking-wider whitespace-nowrap shadow-[0_0_18px_rgba(0,243,255,0.55),0_0_10px_rgba(217,70,239,0.5)] transition-all duration-150 flex items-center gap-1.5 ${
+                      activeFolderTooltip === 'slot-control-center'
+                        ? 'opacity-100 translate-x-0 scale-100'
+                        : 'opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100'
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00f3ff] shadow-[0_0_6px_#00f3ff]" />
+                    <span>AI 중앙통제실</span>
+                  </div>
+                </div>
                 {resolvedDashboardFolders.map((slot) => {
                   const folder = slot.folder;
                   const isEditing = editingFolderId === folder.id && editingFolderSource === 'dock';
