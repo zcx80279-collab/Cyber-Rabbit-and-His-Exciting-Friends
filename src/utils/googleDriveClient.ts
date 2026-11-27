@@ -902,3 +902,27 @@ export async function reserveSharedDriveFileId(token: string): Promise<string> {
   if (!ids?.[0]) throw new Error('Google Drive 파일 ID를 발급받지 못했어요.');
   return ids[0];
 }
+
+export type DriveStorageStatFileEntry = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: number;
+  createdTime?: string;
+  modifiedTime?: string;
+  viewedByMeTime?: string;
+  parents?: string[];
+};
+
+export function listDriveFolderFilesForStats(
+  token: string,
+  folderId: string
+): Promise<DriveStorageStatFileEntry[]> {
+  if (!/^[\w-]+$/.test(folderId)) throw new Error('올바른 Google Drive 폴더 ID가 아니에요.');
+  return listDriveEntries<DriveStorageStatFileEntry>(
+    token,
+    `'${folderId}' in parents and trashed=false and mimeType!='${FOLDER_MIME_TYPE}'`,
+    'id,name,mimeType,size,createdTime,modifiedTime,viewedByMeTime,parents'
+  );
+}
+

@@ -28,6 +28,9 @@ import {
   type SharedProgram,
 } from '../utils/sharedStorageConfig';
 import {emitOsBackupToast} from '../utils/trayQuickBackup';
+import {DriveStorageManagerModal} from './DriveStorageManagerModal';
+import {HardDrive} from 'lucide-react';
+
 
 type SelectableDriveOption = {
   id: string;
@@ -72,6 +75,8 @@ export function SharedStoragePage() {
   const [backingUpOs, setBackingUpOs] = useState(false);
   const [backupStatus, setBackupStatus] = useState<ManualBackupUiStatus>({state: 'idle', message: ''});
   const [notice, setNotice] = useState('');
+  const [isStorageManagerOpen, setIsStorageManagerOpen] = useState(false);
+
 
   useEffect(() => {
     const unsubscribe = manager.subscribe(next => {
@@ -744,8 +749,32 @@ export function SharedStoragePage() {
         </p>
       )}
 
+      {account && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4 rounded-xl border border-[#e5a2ff55] bg-[#140d20] p-4 shadow-[0_0_20px_rgba(229,162,255,0.1)]">
+          <div>
+            <h3 className="text-xs font-bold text-[#f7e6fe] sm:text-sm">구글 드라이브 저장소 분석 및 관리</h3>
+            <p className="text-[11px] text-[#b39bc6] mt-0.5">기록 폴더의 사용 용량, 파일 개수 및 마지막 조회 시간을 확인하세요.</p>
+          </div>
+          <button
+            type="button"
+            disabled={!account}
+            onClick={() => setIsStorageManagerOpen(true)}
+            className="flex items-center gap-2 rounded-lg border border-[#e5a2ff66] bg-[#2c1740] px-4 py-2 text-xs font-semibold text-[#f7e6fe] shadow-[0_0_15px_rgba(229,162,255,0.25)] transition-all hover:bg-[#3d2059] disabled:opacity-50"
+          >
+            <HardDrive className="h-4 w-4 text-[#e5a2ff]" />
+            <span>저장소 관리</span>
+          </button>
+        </div>
+      )}
+
       {group('자체 공동 저장소', 'ARCHIVE ONLY · APPEND', ['os'])}
       {group('외부 프로그램 공동 저장소', 'READ · VERIFY', EXTERNAL_PROGRAMS)}
+
+      <DriveStorageManagerModal
+        account={account}
+        isOpen={isStorageManagerOpen}
+        onClose={() => setIsStorageManagerOpen(false)}
+      />
     </>
   );
 }
