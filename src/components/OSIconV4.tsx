@@ -1,6 +1,5 @@
 import React,{memo} from 'react';
 import {FolderNeonIcon} from './CyberDashboardHud';
-import {StreamDeckDockIcon} from './StreamDeckIcons';
 import type {FolderType} from '../utils/idbStorage';
 export type FolderIconKind='gallery'|'collection'|'subboard'|'archive'|'lorebook'|'unclassified';
 export type OSIconKind=FolderIconKind|'main'|'settings'|'start'|'convenience'|'creative_ai'|'diary'|'diary_dock'|'stream_deck';
@@ -23,6 +22,6 @@ export const OSIcon=memo(function OSIcon({kind,className='',fill=false}:{kind:OS
  const bounds=fill?DOCK_ART_BOUNDS[kind]:undefined;
  const side=bounds?Math.max(bounds[2],bounds[3])/.88:0;
  const viewBox=bounds?`${bounds[0]+bounds[2]/2-side/2} ${bounds[1]+bounds[3]/2-side/2} ${side} ${side}`:undefined;
- return <span className={`os-icon-glyph ${kind==='creative_ai'?'os-icon-creative ':''}${className}`.trim()} data-os-icon={kind} style={shell} aria-hidden="true">{kind==='stream_deck'?<StreamDeckDockIcon className="w-full h-full block shrink-0"/>:assets[kind]?(bounds?<svg xmlns="http://www.w3.org/2000/svg" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" data-dock-art-centered="true" focusable="false" style={picture}><image href={assets[kind]} x="0" y="0" width="720" height="720"/></svg>:<img src={assets[kind]} alt="" draggable={false} style={picture}/>):<FolderNeonIcon kind={kind as FolderIconKind} className="os-folder-icon w-full h-full block shrink-0"/>}</span>;
+ return <span className={`os-icon-glyph ${kind==='creative_ai'?'os-icon-creative ':''}${className}`.trim()} data-os-icon={kind} style={shell} aria-hidden="true">{kind==='stream_deck'?<img src="/icons/cyber-rabbit-deck.png" alt="" draggable={false} style={{...picture,filter:'brightness(.82) saturate(.86)',mixBlendMode:'screen'}}/>:assets[kind]?(bounds?<svg xmlns="http://www.w3.org/2000/svg" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" data-dock-art-centered="true" focusable="false" style={picture}><image href={assets[kind]} x="0" y="0" width="720" height="720"/></svg>:<img src={assets[kind]} alt="" draggable={false} style={picture}/>):<FolderNeonIcon kind={kind as FolderIconKind} className="os-folder-icon w-full h-full block shrink-0"/>}</span>;
 });
 

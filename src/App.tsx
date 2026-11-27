@@ -110,8 +110,12 @@ export default function App() {
         document.documentElement.classList.remove('page-hidden');
       }
     };
+    handleVisibility();
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      document.documentElement.classList.remove('page-hidden');
+    };
   }, []);
 
   // 사이버토끼OS 전역 UI 클릭 효과음 (cyber_ui_click_v2.wav) 리스너 초기화

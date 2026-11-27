@@ -218,6 +218,10 @@ interface CyberRabbitDesktopConvenienceFilesBridge {
 }
 
 interface CyberRabbitDesktopBridge {
+  streamDeck?: {
+    execute: (action: import('./utils/streamDeckState').MacroActionItem) => Promise<boolean>;
+    pick: (kind: 'program' | 'file') => Promise<string | null>;
+  };
   isDesktop: boolean;
   platform: string;
   version: string;

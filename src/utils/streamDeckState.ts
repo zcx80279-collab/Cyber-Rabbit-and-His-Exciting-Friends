@@ -196,7 +196,7 @@ export function createDefaultPage(pageNumber: number, seedSampleMacros = false):
               type: 'delay',
               label: '대기 시간',
               summary: '0.5초',
-              config: { duration: '0.5초' },
+              config: { duration: '500', unit: 'ms' },
             },
             {
               id: createUid('act'),
@@ -283,12 +283,8 @@ export function loadStreamDeckState(): StreamDeckState {
 }
 
 export function saveStreamDeckState(state: StreamDeckState): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(STREAM_DECK_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors in UI preview mode
-  }
+  if (typeof localStorage === 'undefined') throw new Error('설정 저장소를 사용할 수 없습니다.');
+  localStorage.setItem(STREAM_DECK_STORAGE_KEY, JSON.stringify(state));
 }
 
 export function createMacroAction(
@@ -296,7 +292,11 @@ export function createMacroAction(
   config: Record<string, string>
 ): MacroActionItem {
   const meta = MACRO_ACTION_CATALOG.find((item) => item.type === type)!;
-  const firstVal = Object.values(config).find((v) => v.trim().length > 0)?.trim();
+  const firstVal = type === 'keyboard' ? `${config.mode || 'press'} ${config.keys || ''}` :
+    type === 'mouse' ? `${config.action || ''}${config.action === 'scroll' ? ` ${config.direction || ''} ${config.amount || ''}` : ''}` :
+    type === 'system' ? `${config.command || ''}${config.command === 'set-volume' ? ` ${config.volume || ''}%` : ''}` :
+    type === 'delay' ? `${config.duration || ''} ${config.unit || 'ms'}` :
+    Object.values(config).find((v) => v.trim().length > 0)?.trim();
   return {
     id: createUid('act'),
     type,
@@ -304,4 +304,39 @@ export function createMacroAction(
     summary: firstVal || meta.defaultSummary,
     config,
   };
+}
+
+export function validateMacroAction(action: MacroActionItem): string | null {
+  const c = action.config || {};
+  if (action.type === 'keyboard' && (!/^(press|down|up)$/.test(c.mode || 'press') || !c.keys?.trim())) return '키 입력과 누름 방식을 확인하세요.';
+  if (action.type === 'mouse' && (!/^(left|right|double|scroll)$/.test(c.action) || (c.action === 'scroll' && (!/^(up|down)$/.test(c.direction) || !Number.isInteger(Number(c.amount)) || Number(c.amount) < 1 || Number(c.amount) > 100)))) return '마우스 동작과 스크롤 값을 확인하세요.';
+  if (action.type === 'program' && !c.path?.trim()) return '실행 파일 경로를 입력하세요.';
+  if (action.type === 'file' && !c.target?.trim()) return '파일 또는 폴더 경로를 입력하세요.';
+  if (action.type === 'website') { try { if (!['http:', 'https:'].includes(new URL(c.url).protocol)) throw Error(); } catch { return 'http 또는 https URL을 입력하세요.'; } }
+  if (action.type === 'text' && !c.text) return '입력할 문장을 입력하세요.';
+  if (action.type === 'system' && (!/^(volume-up|volume-down|set-volume|mute|unmute|play-pause|previous|next)$/.test(c.command) || (c.command === 'set-volume' && (!Number.isInteger(Number(c.volume)) || Number(c.volume) < 0 || Number(c.volume) > 100)))) return '시스템 명령과 음량을 확인하세요.';
+  const legacyDelay = action.type === 'delay' ? c.duration?.match(/^(\d+(?:\.\d+)?)\s*(초|ms)$/) : null;
+  if (action.type === 'delay' && !legacyDelay && (!c.duration?.trim() || !Number.isFinite(Number(c.duration)) || Number(c.duration) < 0 || Number(c.duration) * (c.unit === 's' ? 1000 : 1) > 3600000 || !/^(ms|s)$/.test(c.unit || 'ms'))) return '대기 시간과 단위를 확인하세요.';
+  if (!MACRO_ACTION_CATALOG.some(item => item.type === action.type)) return '지원하지 않는 동작입니다.';
+  return null;
+}
+
+export async function executeMacroActions(actions: MacroActionItem[]): Promise<void> {
+  const bridge = window.cyberRabbitDesktop?.streamDeck;
+  if (!bridge || window.cyberRabbitDesktop?.platform !== 'win32') throw new Error('매크로 실행은 Windows 데스크톱 앱에서만 가능합니다.');
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    const error = validateMacroAction(action);
+    if (error) throw new Error(`${i + 1}번 동작: ${error}`);
+    try {
+      if (action.type === 'delay') {
+        const legacy = action.config.duration.match(/^(\d+(?:\.\d+)?)\s*(초|ms)$/);
+        const milliseconds = legacy ? Number(legacy[1]) * (legacy[2] === '초' ? 1000 : 1) : Number(action.config.duration) * (action.config.unit === 's' ? 1000 : 1);
+        await new Promise(resolve => setTimeout(resolve, milliseconds));
+      }
+      else await bridge.execute(action);
+    } catch (cause) {
+      throw new Error(`${i + 1}번 ${action.label}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
 }

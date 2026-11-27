@@ -4,6 +4,18 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
   isDesktop: true,
   platform: desktopInfo.platform,
   version: desktopInfo.version,
+  streamDeck: Object.freeze({
+    execute: async (action) => {
+      const result = await ipcRenderer.invoke('magicrabbit-deck-execute', action);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    pick: async (kind) => {
+      const result = await ipcRenderer.invoke('magicrabbit-deck-pick', kind);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+  }),
   checkRelease: async () => {
     const result = await ipcRenderer.invoke('magicrabbit-app-check-release');
     if (!result.ok) throw new Error(result.error);

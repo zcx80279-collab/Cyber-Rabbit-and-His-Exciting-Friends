@@ -18,6 +18,8 @@ import {
 import {
   createDefaultPage,
   createMacroAction,
+  executeMacroActions,
+  validateMacroAction,
   DEFAULT_BUTTON_PRESETS,
   MACRO_ACTION_CATALOG,
   MAX_STREAM_DECK_PAGES,
@@ -36,7 +38,7 @@ interface CyberRabbitDeckSettingsModalProps {
   isOpen: boolean;
   state: StreamDeckState;
   onClose: () => void;
-  onApply: (nextState: StreamDeckState) => void;
+  onApply: (nextState: StreamDeckState) => string | null;
 }
 
 export function CyberRabbitDeckSettingsModal({
@@ -69,6 +71,11 @@ export function CyberRabbitDeckSettingsModal({
       setUiFeedback('');
     }
   }, [isOpen, state]);
+
+  useEffect(() => {
+    setActiveActionType(null);
+    setEditingMacroId(null);
+  }, [pageIndex, selectedSlot]);
 
   if (!isOpen) return null;
 
@@ -147,6 +154,13 @@ export function CyberRabbitDeckSettingsModal({
     for (const f of catalogItem.fields) {
       initialFields[f.key] = existing?.config[f.key] ?? f.defaultValue;
     }
+    Object.assign(initialFields, existing?.config);
+    if (type === 'keyboard') { initialFields.mode ||= 'press'; initialFields.keys ||= ''; }
+    if (type === 'mouse') { initialFields.action = ['left','right','double','scroll'].includes(initialFields.action) ? initialFields.action : 'left'; initialFields.direction ||= 'up'; initialFields.amount ||= '1'; }
+    if (type === 'system') { initialFields.command = ['volume-up','volume-down','set-volume','mute','unmute','play-pause','previous','next'].includes(initialFields.command) ? initialFields.command : 'play-pause'; initialFields.volume ||= '50'; }
+    if (type === 'delay') { const old = initialFields.duration.match(/^([\d.]+)\s*(초|ms)$/); if (old) { initialFields.duration = old[1]; initialFields.unit = old[2] === '초' ? 's' : 'ms'; } else { initialFields.duration = existing ? initialFields.duration : '500'; initialFields.unit ||= 'ms'; } }
+    if (type === 'file' && !existing) initialFields.target = '';
+    if (type === 'program' && !existing) initialFields.path = '';
     setActiveActionType(type);
     setActionFields(initialFields);
     setEditingMacroId(existing?.id ?? null);
@@ -154,6 +168,8 @@ export function CyberRabbitDeckSettingsModal({
 
   const handleConfirmAction = () => {
     if (!activeActionType) return;
+    const validation = validateMacroAction(createMacroAction(activeActionType, actionFields));
+    if (validation) { setUiFeedback(validation); return; }
     if (editingMacroId) {
       const updatedItem = createMacroAction(activeActionType, actionFields);
       updateSelectedButton((btn) => ({
@@ -173,6 +189,31 @@ export function CyberRabbitDeckSettingsModal({
     }
     setActiveActionType(null);
     setEditingMacroId(null);
+  };
+
+  const runTest = async () => {
+    setUiFeedback('매크로를 실행하는 중입니다…');
+    try { await executeMacroActions(selectedButton.macros); setUiFeedback(`${selectedButton.macros.length}개 동작 실행 완료`); }
+    catch (error) { setUiFeedback(`실행 실패: ${error instanceof Error ? error.message : String(error)}`); }
+  };
+
+  const field = (key: string, label: string, kind: 'text' | 'number' | 'textarea' = 'text') => (
+    <label key={key} className="block text-[11px] text-[#bfe7f5]">{label}
+      {kind === 'textarea' ? <textarea value={actionFields[key] ?? ''} onChange={e => setActionFields(prev => ({...prev,[key]:e.target.value}))} className="mt-1 w-full rounded border border-[#80e5ee66] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white" /> :
+        <input type={kind} min={kind === 'number' ? 0 : undefined} value={actionFields[key] ?? ''} onChange={e => setActionFields(prev => ({...prev,[key]:e.target.value}))} className="mt-1 w-full rounded border border-[#80e5ee66] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#00f3ff] focus:outline-none" />}
+    </label>
+  );
+  const choice = (key: string, label: string, options: [string,string][]) => (
+    <label key={key} className="block text-[11px] text-[#bfe7f5]">{label}
+      <select value={actionFields[key] ?? options[0][0]} onChange={e => setActionFields(prev => ({...prev,[key]:e.target.value}))} className="mt-1 w-full rounded border border-[#80e5ee66] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white">{options.map(([value,name]) => <option key={value} value={value}>{name}</option>)}</select>
+    </label>
+  );
+  const pickPath = async (kind: 'program' | 'file') => {
+    try {
+      const selected = await window.cyberRabbitDesktop?.streamDeck?.pick(kind);
+      if (selected) setActionFields(prev => ({...prev,[kind === 'program' ? 'path' : 'target']:selected}));
+      else if (!window.cyberRabbitDesktop?.streamDeck) setUiFeedback('경로 선택은 데스크톱 앱에서 사용할 수 있습니다.');
+    } catch (error) { setUiFeedback(error instanceof Error ? error.message : String(error)); }
   };
 
   const handleMoveMacro = (index: number, direction: -1 | 1) => {
@@ -662,11 +703,7 @@ export function CyberRabbitDeckSettingsModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    setUiFeedback(
-                      `버튼 ${String(selectedSlot + 1).padStart(2, '0')} 실행 테스트 UI 확인 (${selectedButton.macros.length}개 동작)`
-                    )
-                  }
+                  onClick={() => void runTest()}
                   className="inline-flex items-center gap-1.5 rounded border border-[#80e5ee88] bg-[#173247] px-3.5 py-1 text-[11px] font-bold text-[#effbff] hover:bg-[#1f425c] whitespace-nowrap cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5 shrink-0" /> 실행 테스트
@@ -702,25 +739,14 @@ export function CyberRabbitDeckSettingsModal({
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                {MACRO_ACTION_CATALOG.find((c) => c.type === activeActionType)?.fields.map(
-                  (field) => (
-                    <label key={field.key} className="block text-[11px] text-[#bfe7f5]">
-                      {field.label}
-                      <input
-                        type="text"
-                        value={actionFields[field.key] ?? ''}
-                        placeholder={field.placeholder}
-                        onChange={(e) =>
-                          setActionFields((prev) => ({
-                            ...prev,
-                            [field.key]: e.target.value,
-                          }))
-                        }
-                        className="mt-1 w-full rounded border border-[#80e5ee66] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#00f3ff] focus:outline-none"
-                      />
-                    </label>
-                  )
-                )}
+                {activeActionType === 'keyboard' && <>{field('keys','키 또는 조합키 (예: Ctrl + S)')}{choice('mode','입력 방식',[['press','누름 후 해제'],['down','키 누름'],['up','키 해제']])}</>}
+                {activeActionType === 'mouse' && <>{choice('action','마우스 동작',[['left','좌클릭'],['right','우클릭'],['double','더블클릭'],['scroll','스크롤']])}{actionFields.action === 'scroll' && <>{choice('direction','방향',[['up','위'],['down','아래']])}{field('amount','스크롤 이동량 (칸)','number')}</>}</>}
+                {activeActionType === 'program' && <>{field('path','실행 파일 (.exe)')}{field('cwd','실행 경로 (비우면 실행 파일 폴더)')}<button type="button" onClick={() => void pickPath('program')} className="text-xs text-[#80e5ee]">실행 파일 선택…</button></>}
+                {activeActionType === 'file' && <>{field('target','파일 또는 폴더 경로')}<button type="button" onClick={() => void pickPath('file')} className="text-xs text-[#80e5ee]">파일 또는 폴더 선택…</button></>}
+                {activeActionType === 'website' && field('url','웹사이트 URL')}
+                {activeActionType === 'text' && field('text','입력할 문장','textarea')}
+                {activeActionType === 'system' && <>{choice('command','시스템 명령',[['volume-up','음량 증가'],['volume-down','음량 감소'],['set-volume','지정 음량'],['mute','음소거'],['unmute','음소거 해제'],['play-pause','재생 / 일시정지'],['previous','이전 곡'],['next','다음 곡']])}{actionFields.command === 'set-volume' && field('volume','음량 (0~100%)','number')}</>}
+                {activeActionType === 'delay' && <>{field('duration','대기 시간','number')}{choice('unit','단위',[['ms','밀리초'],['s','초']])}</>}
                 <div className="flex justify-end gap-1.5">
                   <button
                     type="button"
@@ -765,12 +791,13 @@ export function CyberRabbitDeckSettingsModal({
             <div className="mt-3 pt-2.5 border-t border-[#80e5ee22] shrink-0">
               <button
                 type="button"
-                onClick={() =>
-                  onApply({
+                onClick={() => {
+                  const error = onApply({
                     ...draft,
                     activePageIndex: pageIndex,
-                  })
-                }
+                  });
+                  if (error) setUiFeedback(`저장 실패: ${error}`);
+                }}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg border-2 border-[#00f3ff] bg-gradient-to-r from-[#0e3245] via-[#154560] to-[#0e3245] py-2.5 text-xs font-extrabold tracking-wide text-[#f2fdff] shadow-[0_0_20px_rgba(0,243,255,0.45),inset_0_0_12px_rgba(0,243,255,0.22)] hover:shadow-[0_0_26px_rgba(0,243,255,0.68)] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
               >
                 <Check className="w-4 h-4 text-[#00f3ff] shrink-0" /> 저장 및 적용

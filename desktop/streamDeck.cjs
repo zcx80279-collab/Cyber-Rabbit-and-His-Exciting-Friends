@@ -1,0 +1,49 @@
+const {execFile, spawn} = require('node:child_process');
+const {promisify} = require('node:util');
+const fs = require('node:fs');
+const path = require('node:path');
+const runFile = promisify(execFile);
+
+function createDesktopStreamDeck({ipcMain, shell, dialog, getWindow, isAuthorized}) {
+  ipcMain.handle('magicrabbit-deck-pick', async (event, kind) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    if (kind !== 'program' && kind !== 'file') return {ok:false,error:'지원하지 않는 선택 종류입니다.'};
+    const result = await dialog.showOpenDialog(getWindow(), {properties:kind === 'file' ? ['openFile','openDirectory'] : ['openFile'], filters:kind === 'program' ? [{name:'실행 파일',extensions:['exe']}] : undefined});
+    return {ok:true,value:result.canceled ? null : result.filePaths[0]};
+  });
+  ipcMain.handle('magicrabbit-deck-execute', async (event, action) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    if (process.platform !== 'win32') return {ok:false,error:'Windows에서만 실행할 수 있습니다.'};
+    try {
+      if (!action || !['keyboard','mouse','program','file','website','text','system'].includes(action.type) || !action.config || typeof action.config !== 'object') throw Error('잘못된 동작입니다.');
+      const c = action.config;
+      if (action.type === 'program') {
+        const target = path.resolve(String(c.path || ''));
+        if (!/\.exe$/i.test(target) || !fs.existsSync(target) || !fs.statSync(target).isFile()) throw Error('실행 파일(.exe)을 찾을 수 없습니다.');
+        const cwd = c.cwd ? path.resolve(String(c.cwd)) : path.dirname(target);
+        if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw Error('실행 경로를 찾을 수 없습니다.');
+        const child = spawn(target, [], {cwd, detached:true, stdio:'ignore', windowsHide:false});
+        await new Promise((resolve,reject) => {child.once('spawn',resolve); child.once('error',reject)});
+        child.unref();
+      } else if (action.type === 'file') {
+        const target = path.resolve(String(c.target || ''));
+        if (!fs.existsSync(target)) throw Error('파일 또는 폴더를 찾을 수 없습니다.');
+        const error = await shell.openPath(target);
+        if (error) throw Error(error);
+      } else if (action.type === 'website') {
+        const url = new URL(String(c.url || ''));
+        if (!['https:','http:'].includes(url.protocol)) throw Error('http 또는 https 주소만 열 수 있습니다.');
+        await shell.openExternal(url.href);
+      } else {
+        if (action.type === 'keyboard' && (!/^(press|down|up)$/.test(c.mode || 'press') || !/^[A-Za-z0-9+ ]{1,80}$/.test(c.keys || ''))) throw Error('키 입력값을 확인하세요.');
+        if (action.type === 'mouse' && (!/^(left|right|double|scroll)$/.test(c.action) || (c.action === 'scroll' && (!/^(up|down)$/.test(c.direction) || !Number.isInteger(Number(c.amount)) || Number(c.amount)<1 || Number(c.amount)>100)))) throw Error('마우스 설정을 확인하세요.');
+        if (action.type === 'text' && (typeof c.text !== 'string' || !c.text || c.text.length > 10000)) throw Error('텍스트를 1~10000자로 입력하세요.');
+        if (action.type === 'system' && (!/^(volume-up|volume-down|set-volume|mute|unmute|play-pause|previous|next)$/.test(c.command) || (c.command === 'set-volume' && (!Number.isInteger(Number(c.volume)) || Number(c.volume) < 0 || Number(c.volume) > 100)))) throw Error('시스템 명령과 음량을 확인하세요.');
+        const payload = Buffer.from(JSON.stringify({type:action.type,config:c})).toString('base64');
+        await runFile('powershell.exe',['-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'streamDeckInput.ps1'),'-Payload',payload],{windowsHide:true,timeout:15000,maxBuffer:1024*1024});
+      }
+      return {ok:true,value:true};
+    } catch (error) {return {ok:false,error:error?.message || String(error)};}
+  });
+}
+module.exports = {createDesktopStreamDeck};

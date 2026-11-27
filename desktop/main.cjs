@@ -4,6 +4,7 @@ const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
 const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
+const { createDesktopStreamDeck } = require('./streamDeck.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -181,6 +182,7 @@ async function start() {
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
   });
+  createDesktopStreamDeck({ipcMain, shell, dialog, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
   desktopGoogleAuth = createDesktopGoogleAuth({
     app,
     shell,

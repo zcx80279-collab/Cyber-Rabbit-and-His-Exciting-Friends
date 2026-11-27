@@ -5,6 +5,7 @@ import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
 import {
   loadStreamDeckState,
+  executeMacroActions,
   saveStreamDeckState,
   type StreamDeckState,
 } from '../utils/streamDeckState';
@@ -28,6 +29,8 @@ export function CyberRabbitDeckWindow() {
   const [deckState, setDeckState] = useState<StreamDeckState>(() => loadStreamDeckState());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [slideOffset, setSlideOffset] = useState(0);
+  const [executionStatus, setExecutionStatus] = useState('');
+  const [isExecuting, setIsExecuting] = useState(false);
   const pointerStartXRef = useRef<number | null>(null);
 
   const { titleBarProps } = useDraggableWindow('stream_deck', windowRef);
@@ -54,7 +57,8 @@ export function CyberRabbitDeckWindow() {
       );
       if (nextIndex === prev.activePageIndex) return prev;
       const next = { ...prev, activePageIndex: nextIndex };
-      saveStreamDeckState(next);
+      try { saveStreamDeckState(next); }
+      catch (error) { setExecutionStatus(`저장 실패: ${error instanceof Error ? error.message : String(error)}`); return prev; }
       return next;
     });
   };
@@ -96,6 +100,15 @@ export function CyberRabbitDeckWindow() {
       ? { transform: `translateX(${slideOffset}px)` }
       : {}),
   } as React.CSSProperties;
+
+  const runButton = async (macros: typeof currentPage.buttons[number]['macros']) => {
+    if (isExecuting) return;
+    setIsExecuting(true);
+    setExecutionStatus('매크로 실행 중…');
+    try { await executeMacroActions(macros); setExecutionStatus(`${macros.length}개 동작 실행 완료`); }
+    catch (error) { setExecutionStatus(`실행 실패: ${error instanceof Error ? error.message : String(error)}`); }
+    finally { setIsExecuting(false); }
+  };
 
   return (
     <>
@@ -200,6 +213,8 @@ export function CyberRabbitDeckWindow() {
                         } as React.CSSProperties
                       }
                       aria-label={btn.name || `버튼 ${idx + 1}`}
+                      onClick={() => void runButton(btn.macros)}
+                      disabled={isExecuting}
                     >
                       <div className="cyber-deck-key-border">
                         <span className="cyber-deck-key-notch cyber-deck-key-notch--tl" aria-hidden="true" />
@@ -226,6 +241,7 @@ export function CyberRabbitDeckWindow() {
 
           {/* Page Navigation Footer with Cyberpunk Slash Decorations */}
           <div className="cyber-deck-footer">
+            {executionStatus && <span role="status" title={executionStatus} className="absolute left-3 max-w-[35%] truncate text-[10px] text-[#d6f5ff]">{executionStatus}</span>}
             <span className="cyber-deck-slashes cyber-deck-footer-slashes" aria-hidden="true">
               <span />
               <span />
@@ -269,9 +285,14 @@ export function CyberRabbitDeckWindow() {
         state={deckState}
         onClose={() => setIsSettingsOpen(false)}
         onApply={(nextState) => {
-          setDeckState(nextState);
-          saveStreamDeckState(nextState);
-          setIsSettingsOpen(false);
+          try {
+            saveStreamDeckState(nextState);
+            setDeckState(nextState);
+            setIsSettingsOpen(false);
+            return null;
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
         }}
       />
     </>
