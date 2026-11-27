@@ -30,7 +30,7 @@ test('invalid config and missing desktop bridge fail without false success', asy
 test('desktop IPC rejects unauthorized calls and opens only valid website URLs', async () => {
   const handlers = new Map<string,(event: object, payload: unknown) => Promise<any>>();
   const opened: string[] = [];
-  createDesktopStreamDeck({ipcMain:{handle:(name:string,handler:any)=>handlers.set(name,handler)},shell:{openExternal:async (url:string)=>opened.push(url)},dialog:{},getWindow:()=>({}),isAuthorized:(event: any)=>event.allowed});
+  createDesktopStreamDeck({ipcMain:{handle:(name:string,handler:any)=>handlers.set(name,handler)},shell:{openExternal:async (url:string)=>opened.push(url)},dialog:{},getWindow:()=>({}),isAuthorized:(event: any)=>event.allowed,platform:'win32'});
   const execute = handlers.get('magicrabbit-deck-execute')!;
   assert.equal((await execute({allowed:false},action('website',{url:'https://example.com'}))).ok,false);
   assert.equal((await execute({allowed:true},action('website',{url:'file:///C:/secret'}))).ok,false);
