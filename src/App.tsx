@@ -1684,11 +1684,6 @@ export default function App() {
           <DesktopIcon id="desktop-icon-settings" title="환경설정" defaultPosition={{x:112,y:18}} onOpen={()=>openWindow('settings')}>
             <span className="desktop-icon-frame"><OSIcon kind="settings"/></span>
           </DesktopIcon>
-          <DesktopIcon id="desktop-icon-stream-deck" title="매크로 스트림덱" defaultPosition={{x:206,y:18}} onOpen={()=>openWindow('stream_deck')}>
-            <span className="desktop-icon-frame overflow-hidden p-0.5">
-              <img src="/icons/cyber-rabbit-deck.png" alt="매크로 스트림덱" className="w-full h-full object-contain rounded" draggable={false}/>
-            </span>
-          </DesktopIcon>
         </div>
 
         <div
@@ -2162,8 +2157,71 @@ export default function App() {
                     </div>
                   );
                 })}
-                {/* Reserve the former diary slot to keep the other shortcuts in place. */}
-                <div className="os-right-dock-slot pointer-events-none" aria-hidden="true" />
+                {/* 5번째 도크 슬롯: 매크로 스트림덱 */}
+                <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
+                  <button
+                    type="button"
+                    aria-label="매크로 스트림덱"
+                    title="매크로 스트림덱 (클릭하여 열기)"
+                    onMouseEnter={() => setActiveFolderTooltip('slot-stream-deck')}
+                    onMouseLeave={() => {
+                      if (activeFolderTooltip === 'slot-stream-deck') {
+                        setActiveFolderTooltip(null);
+                      }
+                    }}
+                    onTouchStart={() => {
+                      isFolderLongPressedRef.current = false;
+                      if (folderLongPressTimerRef.current) {
+                        clearTimeout(folderLongPressTimerRef.current);
+                      }
+                      folderLongPressTimerRef.current = setTimeout(() => {
+                        isFolderLongPressedRef.current = true;
+                        setActiveFolderTooltip('slot-stream-deck');
+                        playCyberBlip(640, 0.05);
+                      }, 380);
+                    }}
+                    onTouchEnd={(e) => {
+                      if (folderLongPressTimerRef.current) {
+                        clearTimeout(folderLongPressTimerRef.current);
+                        folderLongPressTimerRef.current = null;
+                      }
+                      if (isFolderLongPressedRef.current) {
+                        e.preventDefault();
+                        setTimeout(() => {
+                          setActiveFolderTooltip((prev) =>
+                            prev === 'slot-stream-deck' ? null : prev
+                          );
+                        }, 1400);
+                      }
+                    }}
+                    onClick={() => {
+                      if (isFolderLongPressedRef.current) {
+                        isFolderLongPressedRef.current = false;
+                        return;
+                      }
+                      openWindow('stream_deck');
+                      playCyberBlip(760, 0.08);
+                    }}
+                    className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
+                  >
+                    <OSIcon
+                      fill
+                      kind="stream_deck"
+                      className="w-full h-full shrink-0 aspect-square flex items-center justify-center transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </button>
+
+                  <div
+                    className={`pointer-events-none absolute right-[calc(100%+10px)] top-1/2 -translate-y-1/2 z-50 px-3 py-1.5 rounded-lg bg-[#120624]/95 border border-[#00f3ff] text-[#fae8ff] font-mono text-xs font-extrabold tracking-wider whitespace-nowrap shadow-[0_0_18px_rgba(0,243,255,0.55),0_0_10px_rgba(217,70,239,0.5)] transition-all duration-150 flex items-center gap-1.5 ${
+                      activeFolderTooltip === 'slot-stream-deck'
+                        ? 'opacity-100 translate-x-0 scale-100'
+                        : 'opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100'
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00f3ff] shadow-[0_0_6px_#00f3ff]" />
+                    <span>매크로 스트림덱</span>
+                  </div>
+                </div>
               </div>
 
               {/* 우측 하단 네온 토끼 엠블럼 & 벚꽃 장식 (시안 동일 배치) */}

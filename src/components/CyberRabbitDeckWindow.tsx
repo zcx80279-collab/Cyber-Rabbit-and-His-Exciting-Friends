@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Settings, X } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
@@ -33,8 +33,8 @@ export function CyberRabbitDeckWindow() {
   const { titleBarProps } = useDraggableWindow('stream_deck', windowRef);
 
   const { resizeHandles } = useResizableWindow('stream_deck', windowRef, {
-    width: 520,
-    height: 360,
+    width: 820,
+    height: 560,
   });
 
   if (!winState?.isOpen || winState.isMinimized) {
@@ -84,7 +84,7 @@ export function CyberRabbitDeckWindow() {
     ...(lightingMode === 'static'
       ? {
           '--key-outline-color': staticColor,
-          '--key-glow-color': `${staticColor}55`,
+          '--key-glow-color': `${staticColor}88`,
         }
       : lightingMode === 'off'
         ? {
@@ -117,7 +117,13 @@ export function CyberRabbitDeckWindow() {
           className="cyber-deck-shell"
           data-focused={isWindowFocused('stream_deck')}
         >
-          {/* Title Bar: Click title to open settings; minimize & close only (no gear button) */}
+          {/* Outer Corner Neon Brackets */}
+          <span className="cyber-deck-corner cyber-deck-corner--tl" aria-hidden="true" />
+          <span className="cyber-deck-corner cyber-deck-corner--tr" aria-hidden="true" />
+          <span className="cyber-deck-corner cyber-deck-corner--bl" aria-hidden="true" />
+          <span className="cyber-deck-corner cyber-deck-corner--br" aria-hidden="true" />
+
+          {/* Title Bar */}
           <div {...titleBarProps} className="cyber-deck-titlebar">
             <button
               type="button"
@@ -125,7 +131,7 @@ export function CyberRabbitDeckWindow() {
               title="클릭하여 매크로 스트림덱 설정 열기"
               className="cyber-deck-title-trigger"
             >
-              <RabbitDeckLogoSvg className="w-6 h-6 text-[#80e5ee]" />
+              <RabbitDeckLogoSvg className="w-6 h-6 shrink-0" />
               <span className="cyber-deck-title-text">CYBER RABBIT DECK</span>
               <span className="cyber-deck-slashes" aria-hidden="true">
                 <span />
@@ -135,6 +141,15 @@ export function CyberRabbitDeckWindow() {
             </button>
 
             <div className="cyber-deck-win-controls">
+              <button
+                type="button"
+                aria-label="CYBER RABBIT DECK 설정"
+                title="CYBER RABBIT DECK 설정"
+                onClick={() => setIsSettingsOpen(true)}
+                className="cyber-deck-win-btn cyber-deck-win-btn--settings"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 aria-label="CYBER RABBIT DECK 최소화"
@@ -166,16 +181,18 @@ export function CyberRabbitDeckWindow() {
               className={`cyber-deck-grid ${
                 lightingMode === 'rgb-wave' ? 'is-rgb-wave' : ''
               }`}
+              data-lighting={lightingMode}
               style={gridStyle}
             >
               {currentPage.buttons.map((btn, idx) => {
                 const col = idx % 5;
                 const row = Math.floor(idx / 5);
                 return (
-                  <div key={btn.id} className="cyber-deck-key-wrap">
+                  <div key={btn.id} className="cyber-deck-key-wrap" data-col={col}>
                     <button
                       type="button"
                       className="cyber-deck-key"
+                      data-col={col}
                       style={
                         {
                           '--col-index': col,
@@ -185,12 +202,16 @@ export function CyberRabbitDeckWindow() {
                       aria-label={btn.name || `버튼 ${idx + 1}`}
                     >
                       <div className="cyber-deck-key-border">
+                        <span className="cyber-deck-key-notch cyber-deck-key-notch--tl" aria-hidden="true" />
+                        <span className="cyber-deck-key-notch cyber-deck-key-notch--tr" aria-hidden="true" />
+                        <span className="cyber-deck-key-notch cyber-deck-key-notch--bl" aria-hidden="true" />
+                        <span className="cyber-deck-key-notch cyber-deck-key-notch--br" aria-hidden="true" />
                         <div className="cyber-deck-key-inner">
                           <span className="cyber-deck-key-icon">
                             <StreamDeckButtonIcon
                               iconId={btn.iconId}
                               customIconDataUrl={btn.customIconDataUrl}
-                              className="w-8 h-8 sm:w-9 sm:h-9"
+                              className="cyber-deck-key-svg"
                             />
                           </span>
                           <span className="cyber-deck-key-label">{btn.name}</span>
@@ -203,29 +224,41 @@ export function CyberRabbitDeckWindow() {
             </div>
           </div>
 
-          {/* Page Navigation Footer */}
+          {/* Page Navigation Footer with Cyberpunk Slash Decorations */}
           <div className="cyber-deck-footer">
-            <button
-              type="button"
-              aria-label="이전 페이지"
-              disabled={deckState.activePageIndex === 0}
-              onClick={() => goPage(-1)}
-              className="cyber-deck-page-btn"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="cyber-deck-page-indicator">
-              PAGE {deckState.activePageIndex + 1} / {deckState.pages.length}
+            <span className="cyber-deck-slashes cyber-deck-footer-slashes" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            <div className="cyber-deck-footer-nav">
+              <button
+                type="button"
+                aria-label="이전 페이지"
+                disabled={deckState.activePageIndex === 0}
+                onClick={() => goPage(-1)}
+                className="cyber-deck-page-btn"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="cyber-deck-page-indicator">
+                PAGE {deckState.activePageIndex + 1} / {deckState.pages.length}
+              </div>
+              <button
+                type="button"
+                aria-label="다음 페이지"
+                disabled={deckState.activePageIndex >= deckState.pages.length - 1}
+                onClick={() => goPage(1)}
+                className="cyber-deck-page-btn"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              aria-label="다음 페이지"
-              disabled={deckState.activePageIndex >= deckState.pages.length - 1}
-              onClick={() => goPage(1)}
-              className="cyber-deck-page-btn"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            <span className="cyber-deck-slashes cyber-deck-footer-slashes" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
           </div>
         </div>
         {resizeHandles}

@@ -215,9 +215,9 @@ export function CyberRabbitDeckSettingsModal({
       >
         {/* Top Header */}
         <div className="flex items-center justify-between gap-3 border-b border-[#63d3f244] bg-[#131029]/95 px-4 py-2.5 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <RabbitDeckLogoSvg className="w-6 h-6 text-[#80e5ee]" />
-            <span className="font-mono text-sm font-extrabold tracking-widest text-[#effbff]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <RabbitDeckLogoSvg className="w-6 h-6 shrink-0" />
+            <span className="font-mono text-sm font-extrabold tracking-widest text-[#effbff] truncate">
               CYBER RABBIT DECK SETTINGS
             </span>
             <div className="cyber-deck-slashes" aria-hidden="true">
@@ -227,17 +227,17 @@ export function CyberRabbitDeckSettingsModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowExtraPrefs((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                 showExtraPrefs
                   ? 'border-[#80e5ee] bg-[#173245] text-[#d9f9ff]'
                   : 'border-[#80e5ee55] bg-[#16132e] text-[#c4e8f5] hover:border-[#80e5ee]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               조명 · 전환 설정
             </button>
             <button
@@ -251,7 +251,7 @@ export function CyberRabbitDeckSettingsModal({
           </div>
         </div>
 
-        {/* Collapsible Extra Preferences Drawer (preserves 3-panel layout below) */}
+        {/* Collapsible Extra Preferences Drawer */}
         {showExtraPrefs && (
           <div className="border-b border-[#80e5ee44] bg-[#0e0c20] px-4 py-2.5 text-xs grid grid-cols-1 md:grid-cols-4 gap-3 shrink-0">
             <div className="space-y-1">
@@ -273,7 +273,7 @@ export function CyberRabbitDeckSettingsModal({
                         settings: { ...prev.settings, lightingMode: mode.id },
                       }))
                     }
-                    className={`px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                    className={`px-2 py-1 rounded border text-[11px] whitespace-nowrap cursor-pointer ${
                       draft.settings.lightingMode === mode.id
                         ? 'border-[#80e5ee] bg-[#173647] text-white'
                         : 'border-[#b085cd44] bg-[#17122b] text-[#cbb4da]'
@@ -286,7 +286,7 @@ export function CyberRabbitDeckSettingsModal({
             </div>
 
             <div className="space-y-1">
-              <div className="text-[10px] font-mono text-[#80e5ee]">
+              <div className="text-[10px] font-mono text-[#80e5ee] tabular-nums">
                 단일 색상 / 조명 밝기 ({draft.settings.brightness}%)
               </div>
               <div className="flex items-center gap-2">
@@ -321,7 +321,7 @@ export function CyberRabbitDeckSettingsModal({
             </div>
 
             <div className="space-y-1">
-              <div className="text-[10px] font-mono text-[#80e5ee]">
+              <div className="text-[10px] font-mono text-[#80e5ee] tabular-nums">
                 색상 전환 속도 ({draft.settings.speed})
               </div>
               <input
@@ -358,7 +358,7 @@ export function CyberRabbitDeckSettingsModal({
                         settings: { ...prev.settings, pageTransitionMode: mode.id },
                       }))
                     }
-                    className={`flex-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                    className={`flex-1 px-2 py-1 rounded border text-[11px] whitespace-nowrap cursor-pointer ${
                       draft.settings.pageTransitionMode === mode.id
                         ? 'border-[#e5a2ff] bg-[#2c1945] text-white'
                         : 'border-[#b085cd44] bg-[#17122b] text-[#cbb4da]'
@@ -378,7 +378,7 @@ export function CyberRabbitDeckSettingsModal({
           <div className="cyber-deck-settings-left">
             {/* Top-Left: Button Selection & Icon Settings */}
             <section className="cyber-deck-panel">
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start justify-between gap-2 shrink-0">
                 <div>
                   <div className="cyber-deck-panel-title">
                     <span className="text-[#80e5ee] font-mono">//</span> 버튼 선택 및 아이콘 설정
@@ -394,10 +394,10 @@ export function CyberRabbitDeckSettingsModal({
                 )}
               </div>
 
-              <div className="mt-2.5 flex-1 min-h-0 grid grid-cols-[1.45fr_1fr] gap-3">
+              <div className="mt-2 flex-1 min-h-0 grid grid-cols-[1.45fr_1fr] gap-3 items-stretch">
                 {/* 5x3 Preview Grid */}
-                <div className="flex flex-col justify-between min-h-0">
-                  <div className="grid grid-cols-5 gap-1.5">
+                <div className="flex items-center justify-center min-h-0">
+                  <div className="grid grid-cols-5 gap-1.5 w-full">
                     {currentPage.buttons.map((btn, idx) => {
                       const isSelected = idx === selectedSlot;
                       return (
@@ -407,91 +407,43 @@ export function CyberRabbitDeckSettingsModal({
                           onClick={() => setSelectedSlot(idx)}
                           className={`aspect-square rounded border flex flex-col items-center justify-center p-1 cursor-pointer transition-all ${
                             isSelected
-                              ? 'border-[#80e5ee] bg-[#142e3d] shadow-[0_0_12px_rgba(128,229,238,0.4)] text-white'
+                              ? 'border-[#00f3ff] bg-[#142e3d] shadow-[0_0_12px_rgba(0,243,255,0.4)] text-white'
                               : 'border-[#b085cd44] bg-[#120f24] text-[#cbb8e6] hover:border-[#e5a2ff88]'
                           }`}
                         >
                           <StreamDeckButtonIcon
                             iconId={btn.iconId}
                             customIconDataUrl={btn.customIconDataUrl}
-                            className="w-4 h-4"
+                            className="w-5 h-5"
                           />
-                          <span className="mt-0.5 text-[9px] font-mono leading-none">
+                          <span className="mt-0.5 text-[9px] font-mono tabular-nums leading-none">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                         </button>
                       );
                     })}
                   </div>
-
-                  {/* Page Controls */}
-                  <div className="mt-2 flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={pageIndex === 0}
-                        onClick={() => {
-                          setPageIndex((p) => Math.max(0, p - 1));
-                          setSelectedSlot(0);
-                        }}
-                        aria-label="이전 페이지"
-                        className="cyber-deck-page-btn !w-6 !h-6"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="px-2 py-0.5 rounded border border-[#80e5ee44] bg-[#110e24] font-mono text-[10px]">
-                        PAGE {pageIndex + 1} / {draft.pages.length}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={pageIndex >= draft.pages.length - 1}
-                        onClick={() => {
-                          setPageIndex((p) => Math.min(draft.pages.length - 1, p + 1));
-                          setSelectedSlot(0);
-                        }}
-                        aria-label="다음 페이지"
-                        className="cyber-deck-page-btn !w-6 !h-6"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={handleAddPage}
-                        className="inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#142033] px-2 py-1 text-[10px] text-[#c7f3ff] hover:border-[#80e5ee] cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" /> 페이지 추가
-                      </button>
-                      <button
-                        type="button"
-                        disabled={draft.pages.length <= 1}
-                        onClick={handleDeletePage}
-                        className="inline-flex items-center gap-1 rounded border border-[#e5a2ff55] bg-[#241335] px-2 py-1 text-[10px] text-[#f0ccff] hover:border-[#e5a2ff] disabled:opacity-40 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" /> 삭제
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Selected Button Inspector */}
                 <div className="flex flex-col justify-between min-h-0 border-l border-[#80e5ee22] pl-3">
                   <div className="flex flex-col items-center">
-                    <span className="text-[10px] text-[#b4a7d6] mb-1">선택된 버튼</span>
-                    <div className="w-16 h-16 rounded-lg border border-[#e5a2ff88] bg-[#141028] flex flex-col items-center justify-center shadow-[0_0_12px_rgba(229,162,255,0.2)]">
+                    <span className="text-[10.5px] font-medium text-[#b9addb] mb-1.5 whitespace-nowrap">
+                      선택된 버튼
+                    </span>
+                    <div className="w-20 h-20 rounded-xl border-2 border-[#e5a2ff]/85 bg-[#141028] flex flex-col items-center justify-center shadow-[0_0_16px_rgba(229,162,255,0.28)]">
                       <StreamDeckButtonIcon
                         iconId={selectedButton.iconId}
                         customIconDataUrl={selectedButton.customIconDataUrl}
-                        className="w-7 h-7 text-[#d9f7ff]"
+                        className="w-11 h-11 text-[#d9f7ff]"
                       />
-                      <span className="text-[10px] font-mono text-[#e9d8ff] mt-0.5">
+                      <span className="text-[10px] font-mono tabular-nums text-[#e9d8ff] mt-0.5 leading-none">
                         {String(selectedSlot + 1).padStart(2, '0')}
                       </span>
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 mt-2">
+                  <div className="space-y-1.5 mt-1.5">
                     <label className="block text-[10px] text-[#b4a7d6]">
                       버튼 이름
                       <input
@@ -501,7 +453,7 @@ export function CyberRabbitDeckSettingsModal({
                         onChange={(e) =>
                           updateSelectedButton((btn) => ({ ...btn, name: e.target.value }))
                         }
-                        className="mt-1 w-full rounded border border-[#80e5ee55] bg-[#0e0b1f] px-2 py-1 text-xs text-white focus:border-[#80e5ee] focus:outline-none"
+                        className="mt-1 w-full rounded border border-[#80e5ee55] bg-[#0e0b1f] px-2 py-1 text-xs text-white focus:border-[#00f3ff] focus:outline-none"
                       />
                     </label>
 
@@ -512,17 +464,17 @@ export function CyberRabbitDeckSettingsModal({
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
                           title="사용자 지정 PNG 아이콘 선택"
-                          className="inline-flex items-center justify-center gap-1 rounded border border-[#80e5ee55] bg-[#141d33] py-1 text-[10px] text-[#d5f6ff] hover:border-[#80e5ee] cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1 rounded border border-[#80e5ee55] bg-[#141d33] py-1 text-[10px] font-semibold text-[#d5f6ff] hover:border-[#00f3ff] whitespace-nowrap cursor-pointer"
                         >
-                          <ImagePlus className="w-3.5 h-3.5" /> PNG
+                          <ImagePlus className="w-3.5 h-3.5 shrink-0" /> PNG
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowIconPicker((v) => !v)}
                           title="기본 아이콘 선택"
-                          className="inline-flex items-center justify-center gap-1 rounded border border-[#e5a2ff55] bg-[#211333] py-1 text-[10px] text-[#f0d3ff] hover:border-[#e5a2ff] cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1 rounded border border-[#e5a2ff55] bg-[#211333] py-1 text-[10px] font-semibold text-[#f0d3ff] hover:border-[#e5a2ff] whitespace-nowrap cursor-pointer"
                         >
-                          <RefreshCw className="w-3.5 h-3.5" /> 기본
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" /> 기본
                         </button>
                       </div>
                       <input
@@ -537,8 +489,59 @@ export function CyberRabbitDeckSettingsModal({
                 </div>
               </div>
 
+              {/* Full-Width Single-Line Page Controls Bar */}
+              <div className="mt-2 pt-2 border-t border-[#80e5ee22] flex items-center justify-between gap-2 flex-nowrap shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={pageIndex === 0}
+                    onClick={() => {
+                      setPageIndex((p) => Math.max(0, p - 1));
+                      setSelectedSlot(0);
+                    }}
+                    aria-label="이전 페이지"
+                    className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-2.5 py-0.5 rounded border border-[#80e5ee44] bg-[#110e24] font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap shrink-0">
+                    PAGE {pageIndex + 1} / {draft.pages.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={pageIndex >= draft.pages.length - 1}
+                    onClick={() => {
+                      setPageIndex((p) => Math.min(draft.pages.length - 1, p + 1));
+                      setSelectedSlot(0);
+                    }}
+                    aria-label="다음 페이지"
+                    className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleAddPage}
+                    className="inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#142033] px-2.5 py-1 text-[10.5px] font-semibold text-[#c7f3ff] hover:border-[#00f3ff] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3 shrink-0" /> 페이지 추가
+                  </button>
+                  <button
+                    type="button"
+                    disabled={draft.pages.length <= 1}
+                    onClick={handleDeletePage}
+                    className="inline-flex items-center gap-1 rounded border border-[#e5a2ff55] bg-[#241335] px-2.5 py-1 text-[10.5px] font-semibold text-[#f0ccff] hover:border-[#e5a2ff] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3 shrink-0" /> 페이지 삭제
+                  </button>
+                </div>
+              </div>
+
               {showIconPicker && (
-                <div className="mt-2 pt-2 border-t border-[#80e5ee33] flex flex-wrap gap-1">
+                <div className="mt-2 pt-2 border-t border-[#80e5ee33] flex flex-wrap gap-1 shrink-0">
                   {DEFAULT_BUTTON_PRESETS.map((preset) => (
                     <button
                       key={preset.iconId}
@@ -554,7 +557,7 @@ export function CyberRabbitDeckSettingsModal({
                       }}
                       className={`p-1.5 rounded border cursor-pointer ${
                         !selectedButton.customIconDataUrl && selectedButton.iconId === preset.iconId
-                          ? 'border-[#80e5ee] bg-[#163447]'
+                          ? 'border-[#00f3ff] bg-[#163447]'
                           : 'border-[#b085cd33] bg-[#120f24] hover:border-[#80e5ee88]'
                       }`}
                     >
@@ -588,72 +591,74 @@ export function CyberRabbitDeckSettingsModal({
                       onDragStart={() => setDraggedMacroId(macro.id)}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => handleDropMacro(macro.id)}
-                      className="flex items-center gap-2 rounded border border-[#80e5ee44] bg-[#121026] px-2 py-1.5 text-xs"
+                      className="flex items-center gap-2 min-h-[38px] rounded border border-[#80e5ee44] bg-[#121026] px-2.5 py-1.5 text-xs"
                     >
                       <GripVertical className="w-3.5 h-3.5 text-[#7c71a6] shrink-0 cursor-grab" />
-                      <span className="w-5 h-5 rounded border border-[#80e5ee55] bg-[#152438] text-[10px] font-mono flex items-center justify-center text-[#d2f5ff] shrink-0">
+                      <span className="w-5 h-5 rounded border border-[#80e5ee55] bg-[#152438] text-[10px] font-mono tabular-nums flex items-center justify-center text-[#d2f5ff] shrink-0">
                         {index + 1}
                       </span>
-                      <span className="text-[#80e5ee] shrink-0">
-                        <MacroActionTypeIcon type={macro.type} className="w-3.5 h-3.5" />
+                      <span className="text-[#38e8ff] shrink-0 flex items-center justify-center">
+                        <MacroActionTypeIcon type={macro.type} className="w-4 h-4" />
                       </span>
-                      <span className="font-semibold text-[#efe6ff] shrink-0 text-[11px]">
+                      <span className="w-[72px] shrink-0 truncate font-semibold text-[#efe6ff] text-[11px]">
                         {macro.label}
                       </span>
-                      <span className="flex-1 min-w-0 truncate rounded border border-[#b085cd33] bg-[#0b0918] px-2 py-0.5 font-mono text-[10.5px] text-[#c7b9e8]">
+                      <span className="flex-1 min-w-0 h-6 flex items-center truncate rounded border border-[#b085cd33] bg-[#0b0918] px-2 font-mono text-[10.5px] text-[#c7b9e8]">
                         {macro.summary}
                       </span>
-                      <button
-                        type="button"
-                        aria-label="동작 순서 위로"
-                        disabled={index === 0}
-                        onClick={() => handleMoveMacro(index, -1)}
-                        className="p-1 rounded border border-[#80e5ee33] text-[#c8e7f5] hover:border-[#80e5ee] disabled:opacity-30 cursor-pointer"
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="동작 순서 아래로"
-                        disabled={index === selectedButton.macros.length - 1}
-                        onClick={() => handleMoveMacro(index, 1)}
-                        className="p-1 rounded border border-[#80e5ee33] text-[#c8e7f5] hover:border-[#80e5ee] disabled:opacity-30 cursor-pointer"
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="동작 수정"
-                        onClick={() => openActionEditor(macro.type, macro)}
-                        className="p-1 rounded border border-[#80e5ee33] text-[#80e5ee] hover:border-[#80e5ee] cursor-pointer"
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="동작 삭제"
-                        onClick={() =>
-                          updateSelectedButton((btn) => ({
-                            ...btn,
-                            macros: btn.macros.filter((m) => m.id !== macro.id),
-                          }))
-                        }
-                        className="p-1 rounded border border-[#e5a2ff33] text-[#f0b4ff] hover:border-[#e5a2ff] cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label="동작 순서 위로"
+                          disabled={index === 0}
+                          onClick={() => handleMoveMacro(index, -1)}
+                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-[#80e5ee33] text-[#c8e7f5] hover:border-[#00f3ff] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="동작 순서 아래로"
+                          disabled={index === selectedButton.macros.length - 1}
+                          onClick={() => handleMoveMacro(index, 1)}
+                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-[#80e5ee33] text-[#c8e7f5] hover:border-[#00f3ff] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="동작 수정"
+                          onClick={() => openActionEditor(macro.type, macro)}
+                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-[#80e5ee33] text-[#80e5ee] hover:border-[#00f3ff] cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="동작 삭제"
+                          onClick={() =>
+                            updateSelectedButton((btn) => ({
+                              ...btn,
+                              macros: btn.macros.filter((m) => m.id !== macro.id),
+                            }))
+                          }
+                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-[#e5a2ff33] text-[#f0b4ff] hover:border-[#e5a2ff] cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
               </div>
 
-              <div className="mt-2 pt-2 border-t border-[#80e5ee22] flex items-center justify-between gap-2">
+              <div className="mt-2 pt-2 border-t border-[#80e5ee22] flex items-center justify-between gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => openActionEditor('keyboard')}
-                  className="inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#142033] px-2.5 py-1 text-[11px] text-[#d6f5ff] hover:border-[#80e5ee] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#142033] px-2.5 py-1 text-[11px] font-semibold text-[#d6f5ff] hover:border-[#00f3ff] whitespace-nowrap cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> 동작 추가
+                  <Plus className="w-3.5 h-3.5 shrink-0" /> 동작 추가
                 </button>
                 <button
                   type="button"
@@ -662,9 +667,9 @@ export function CyberRabbitDeckSettingsModal({
                       `버튼 ${String(selectedSlot + 1).padStart(2, '0')} 실행 테스트 UI 확인 (${selectedButton.macros.length}개 동작)`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded border border-[#80e5ee88] bg-[#173247] px-3.5 py-1 text-[11px] font-bold text-[#effbff] hover:bg-[#1f425c] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded border border-[#80e5ee88] bg-[#173247] px-3.5 py-1 text-[11px] font-bold text-[#effbff] hover:bg-[#1f425c] whitespace-nowrap cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5" /> 실행 테스트
+                  <Play className="w-3.5 h-3.5 shrink-0" /> 실행 테스트
                 </button>
               </div>
             </section>
@@ -711,7 +716,7 @@ export function CyberRabbitDeckSettingsModal({
                             [field.key]: e.target.value,
                           }))
                         }
-                        className="mt-1 w-full rounded border border-[#80e5ee66] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#80e5ee] focus:outline-none"
+                        className="mt-1 w-full rounded border border-[#80e5ee66] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#00f3ff] focus:outline-none"
                       />
                     </label>
                   )
@@ -732,11 +737,14 @@ export function CyberRabbitDeckSettingsModal({
               {MACRO_ACTION_CATALOG.map((item) => (
                 <div
                   key={item.type}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[#80e5ee38] bg-[#110f24] px-3 py-2 hover:border-[#80e5ee77] transition-colors"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-[#80e5ee38] bg-[#110f24] px-3 py-2 hover:border-[#00f3ff77] transition-colors"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-7 h-7 rounded border border-[#80e5ee44] bg-[#141c33] text-[#80e5ee] flex items-center justify-center shrink-0">
-                      <MacroActionTypeIcon type={item.type} className="w-4 h-4" />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-lg border border-[#00f3ff]/55 bg-[#0c1d33] text-[#38f3ff] shadow-[0_0_12px_rgba(0,243,255,0.2)] flex items-center justify-center shrink-0">
+                      <MacroActionTypeIcon
+                        type={item.type}
+                        className="w-5 h-5 drop-shadow-[0_0_5px_rgba(56,243,255,0.65)]"
+                      />
                     </span>
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-[#f3ebff]">{item.title}</div>
@@ -746,15 +754,15 @@ export function CyberRabbitDeckSettingsModal({
                   <button
                     type="button"
                     onClick={() => openActionEditor(item.type)}
-                    className="shrink-0 inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#161a36] px-2.5 py-1 text-[11px] font-semibold text-[#d9f7ff] hover:border-[#80e5ee] hover:bg-[#1c2b4a] cursor-pointer"
+                    className="shrink-0 inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#161a36] px-2.5 py-1 text-[11px] font-semibold text-[#d9f7ff] hover:border-[#00f3ff] hover:bg-[#1c2b4a] whitespace-nowrap cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" /> 추가
+                    <Plus className="w-3 h-3 shrink-0" /> 추가
                   </button>
                 </div>
               ))}
             </div>
 
-            <div className="mt-3 pt-2 border-t border-[#80e5ee22] shrink-0">
+            <div className="mt-3 pt-2.5 border-t border-[#80e5ee22] shrink-0">
               <button
                 type="button"
                 onClick={() =>
@@ -763,9 +771,9 @@ export function CyberRabbitDeckSettingsModal({
                     activePageIndex: pageIndex,
                   })
                 }
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#80e5ee] bg-gradient-to-r from-[#18384d] via-[#27204d] to-[#18384d] py-2 text-xs font-bold text-[#effbff] shadow-[0_0_16px_rgba(128,229,238,0.22)] hover:brightness-110 cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border-2 border-[#00f3ff] bg-gradient-to-r from-[#0e3245] via-[#154560] to-[#0e3245] py-2.5 text-xs font-extrabold tracking-wide text-[#f2fdff] shadow-[0_0_20px_rgba(0,243,255,0.45),inset_0_0_12px_rgba(0,243,255,0.22)] hover:shadow-[0_0_26px_rgba(0,243,255,0.68)] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
               >
-                <Check className="w-4 h-4 text-[#80e5ee]" /> 저장 및 적용
+                <Check className="w-4 h-4 text-[#00f3ff] shrink-0" /> 저장 및 적용
               </button>
             </div>
           </section>

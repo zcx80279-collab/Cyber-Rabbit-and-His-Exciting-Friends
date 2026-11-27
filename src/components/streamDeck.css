@@ -29,26 +29,37 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: radial-gradient(circle at 50% 18%, #15142b 0%, #090814 78%, #06050d 100%);
-  border: 1.5px solid #49c6e5;
+  background: radial-gradient(circle at 50% 18%, #161430 0%, #090816 74%, #05040c 100%);
+  border: 2px solid rgba(73, 214, 245, 0.85);
   border-radius: 14px;
   box-shadow:
-    0 0 28px rgba(73, 198, 229, 0.28),
-    inset 0 0 24px rgba(179, 102, 255, 0.14);
+    0 0 30px rgba(56, 232, 255, 0.28),
+    0 0 14px rgba(217, 70, 239, 0.22),
+    inset 0 0 26px rgba(179, 102, 255, 0.16);
   overflow: hidden;
   color: #f3e8ff;
+}
+
+.cyber-deck-shell[data-focused='true'] {
+  border-color: #5ee9ff;
+  box-shadow:
+    0 0 36px rgba(56, 232, 255, 0.38),
+    0 0 18px rgba(217, 70, 239, 0.28),
+    inset 0 0 28px rgba(179, 102, 255, 0.2);
 }
 
 .cyber-deck-shell::before,
 .cyber-deck-shell::after {
   content: '';
   position: absolute;
-  left: 24px;
-  right: 24px;
+  left: 34px;
+  right: 34px;
   height: 3px;
   pointer-events: none;
   background: linear-gradient(90deg, #38e8ff 0%, #9b59ff 50%, #ff57e6 100%);
-  opacity: 0.78;
+  opacity: 0.92;
+  box-shadow: 0 0 10px rgba(128, 229, 238, 0.65);
+  z-index: 4;
 }
 
 .cyber-deck-shell::before {
@@ -59,14 +70,59 @@
   bottom: 0;
 }
 
+/* Crisp Cyberpunk Corner Neon Brackets */
+.cyber-deck-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.cyber-deck-corner--tl {
+  top: 5px;
+  left: 5px;
+  border-top: 2.5px solid #38e8ff;
+  border-left: 2.5px solid #38e8ff;
+  border-top-left-radius: 6px;
+  box-shadow: -2px -2px 8px rgba(56, 232, 255, 0.55);
+}
+
+.cyber-deck-corner--tr {
+  top: 5px;
+  right: 5px;
+  border-top: 2.5px solid #e879f9;
+  border-right: 2.5px solid #e879f9;
+  border-top-right-radius: 6px;
+  box-shadow: 2px -2px 8px rgba(232, 121, 249, 0.55);
+}
+
+.cyber-deck-corner--bl {
+  bottom: 5px;
+  left: 5px;
+  border-bottom: 2.5px solid #38e8ff;
+  border-left: 2.5px solid #38e8ff;
+  border-bottom-left-radius: 6px;
+  box-shadow: -2px 2px 8px rgba(56, 232, 255, 0.55);
+}
+
+.cyber-deck-corner--br {
+  bottom: 5px;
+  right: 5px;
+  border-bottom: 2.5px solid #e879f9;
+  border-right: 2.5px solid #e879f9;
+  border-bottom-right-radius: 6px;
+  box-shadow: 2px 2px 8px rgba(232, 121, 249, 0.55);
+}
+
 .cyber-deck-titlebar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px 8px;
-  border-bottom: 1px solid rgba(114, 214, 240, 0.25);
-  background: linear-gradient(180deg, rgba(24, 20, 48, 0.92), rgba(12, 10, 26, 0.72));
+  padding: 9px 14px 7px;
+  border-bottom: 1px solid rgba(114, 214, 240, 0.28);
+  background: linear-gradient(180deg, rgba(24, 20, 48, 0.94), rgba(12, 10, 26, 0.78));
   cursor: grab;
   user-select: none;
   flex-shrink: 0;
@@ -101,13 +157,15 @@
   font-weight: 800;
   letter-spacing: 0.12em;
   color: #effbff;
-  text-shadow: 0 0 10px rgba(88, 226, 255, 0.55);
+  text-shadow: 0 0 10px rgba(88, 226, 255, 0.6);
+  white-space: nowrap;
 }
 
 .cyber-deck-slashes {
   display: inline-flex;
   gap: 4px;
   margin-left: 2px;
+  flex-shrink: 0;
 }
 
 .cyber-deck-slashes span {
@@ -115,14 +173,16 @@
   height: 11px;
   transform: skewX(-24deg);
   border-radius: 1px;
-  background: linear-gradient(180deg, #e5a2ff, #80e5ee);
-  opacity: 0.85;
+  background: linear-gradient(180deg, #e5a2ff, #38e8ff);
+  opacity: 0.92;
+  box-shadow: 0 0 6px rgba(56, 232, 255, 0.45);
 }
 
 .cyber-deck-win-controls {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .cyber-deck-win-btn {
@@ -132,17 +192,23 @@
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  border: 1px solid rgba(162, 130, 214, 0.45);
-  background: rgba(24, 18, 44, 0.85);
+  border: 1px solid rgba(162, 130, 214, 0.48);
+  background: rgba(24, 18, 44, 0.88);
   color: #e2d4f8;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cyber-deck-win-btn--settings {
+  border-color: rgba(56, 232, 255, 0.55);
+  color: #9ff6ff;
 }
 
 .cyber-deck-win-btn:hover {
-  background: rgba(65, 41, 104, 0.9);
+  background: rgba(65, 41, 104, 0.92);
   border-color: #80e5ee;
   color: #ffffff;
+  box-shadow: 0 0 10px rgba(56, 232, 255, 0.35);
 }
 
 .cyber-deck-grid-viewport {
@@ -151,7 +217,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px 18px 8px;
+  padding: 10px 14px 6px;
   overflow: hidden;
   touch-action: pan-y;
 }
@@ -162,7 +228,7 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: clamp(8px, 1.4vw, 14px);
+  gap: clamp(6px, 1vw, 11px);
   align-items: center;
   justify-items: center;
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
@@ -172,12 +238,34 @@
   animation: cyber-deck-rgb-wave calc(12s / var(--deck-speed, 5)) linear infinite;
 }
 
+/* Column rainbow gradient mapping (Left -> Right):
+   Col 0: Red/Orange -> Col 1: Yellow/Lime -> Col 2: Mint/Cyan -> Col 3: Blue -> Col 4: Purple/Magenta */
+.cyber-deck-key-wrap[data-col='0'] {
+  --col-hue: 10;
+  --col-hue-end: 34;
+}
+.cyber-deck-key-wrap[data-col='1'] {
+  --col-hue: 54;
+  --col-hue-end: 90;
+}
+.cyber-deck-key-wrap[data-col='2'] {
+  --col-hue: 158;
+  --col-hue-end: 184;
+}
+.cyber-deck-key-wrap[data-col='3'] {
+  --col-hue: 210;
+  --col-hue-end: 240;
+}
+.cyber-deck-key-wrap[data-col='4'] {
+  --col-hue: 274;
+  --col-hue-end: 312;
+}
+
 .cyber-deck-key-wrap {
   width: 100%;
   height: 100%;
   max-width: 100%;
   max-height: 100%;
-  aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -190,7 +278,7 @@
   max-width: 100%;
   max-height: 100%;
   aspect-ratio: 1 / 1;
-  padding: 2px;
+  padding: 1px;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -199,80 +287,161 @@
   justify-content: center;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.1s ease;
+  transition: transform 0.12s ease, filter 0.16s ease;
+  filter: drop-shadow(0 0 8px var(--key-glow-color, rgba(77, 208, 225, 0.45)));
+}
+
+.cyber-deck-key:hover {
+  transform: translateY(-1px) scale(1.02);
 }
 
 .cyber-deck-key:active {
   transform: scale(0.96);
 }
 
+.cyber-deck-grid.is-rgb-wave .cyber-deck-key {
+  --key-hue-a: calc(var(--col-hue, 180) + var(--deck-wave-hue, 0));
+  --key-hue-b: calc(var(--col-hue-end, 210) + var(--deck-wave-hue, 0));
+  filter:
+    drop-shadow(0 0 7px hsl(var(--key-hue-a) 95% 60% / calc(var(--deck-alpha, 0.9) * 0.56)))
+    drop-shadow(0 0 14px hsl(var(--key-hue-b) 95% 58% / calc(var(--deck-alpha, 0.9) * 0.3)));
+}
+
 .cyber-deck-key-border {
   position: relative;
   width: 100%;
   height: 100%;
-  padding: 2px;
+  padding: 3.5px;
   clip-path: polygon(
-    12% 0%, 88% 0%,
-    100% 12%, 100% 88%,
-    88% 100%, 12% 100%,
-    0% 88%, 0% 12%
+    13% 0%, 87% 0%,
+    100% 13%, 100% 87%,
+    87% 100%, 13% 100%,
+    0% 87%, 0% 13%
   );
   background: var(--key-outline-color, #4dd0e1);
-  box-shadow: 0 0 12px var(--key-glow-color, rgba(77, 208, 225, 0.35));
 }
 
 .cyber-deck-grid.is-rgb-wave .cyber-deck-key-border {
-  --key-hue: calc(var(--deck-wave-hue) - (var(--col-index, 0) * 52) - (var(--row-index, 0) * 8));
-  --key-outline-color: hsl(var(--key-hue) 92% 62% / var(--deck-alpha, 0.9));
-  --key-glow-color: hsl(var(--key-hue) 92% 60% / calc(var(--deck-alpha, 0.9) * 0.42));
+  background: linear-gradient(
+    135deg,
+    hsl(var(--key-hue-a) 96% 64% / var(--deck-alpha, 0.92)) 0%,
+    hsl(var(--key-hue-b) 96% 62% / var(--deck-alpha, 0.92)) 100%
+  );
+}
+
+.cyber-deck-key-notch {
+  position: absolute;
+  width: 24%;
+  height: 24%;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.92;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 70%);
+}
+
+.cyber-deck-key-notch--tl {
+  top: -6%;
+  left: -6%;
+}
+
+.cyber-deck-key-notch--tr {
+  top: -6%;
+  right: -6%;
+}
+
+.cyber-deck-key-notch--bl {
+  bottom: -6%;
+  left: -6%;
+}
+
+.cyber-deck-key-notch--br {
+  bottom: -6%;
+  right: -6%;
+}
+
+.cyber-deck-grid[data-lighting='off'] .cyber-deck-key-notch {
+  opacity: 0.15;
 }
 
 .cyber-deck-key-inner {
+  position: relative;
+  z-index: 3;
   width: 100%;
   height: 100%;
   clip-path: polygon(
-    12% 0%, 88% 0%,
-    100% 12%, 100% 88%,
-    88% 100%, 12% 100%,
-    0% 88%, 0% 12%
+    13% 0%, 87% 0%,
+    100% 13%, 100% 87%,
+    87% 100%, 13% 100%,
+    0% 87%, 0% 13%
   );
-  background: radial-gradient(circle at 50% 35%, #17162e 0%, #0b0a17 75%, #070610 100%);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(34, 30, 68, 0.92) 0%, #0b0a18 70%, #06050e 100%);
+  box-shadow: inset 0 0 18px rgba(56, 232, 255, 0.12);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 8px 6px;
+  gap: 2px;
+  padding: 6px 6px 5px;
 }
 
 .cyber-deck-key-icon {
-  color: #c8f3ff;
+  color: #7df3ff;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  filter: drop-shadow(0 0 7px rgba(56, 243, 255, 0.45));
+}
+
+.cyber-deck-key-svg {
+  width: 74%;
+  height: 86%;
+  max-width: 74px;
+  max-height: 74px;
+  min-width: 44px;
+  min-height: 44px;
+  object-fit: contain;
 }
 
 .cyber-deck-key-label {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: clamp(9px, 1.1vw, 11px);
+  font-size: clamp(9.5px, 1.15vw, 11.5px);
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #e4d8ff;
+  color: #ece2ff;
+  text-shadow: 0 0 8px rgba(179, 136, 255, 0.4);
   text-align: center;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.15;
 }
 
 .cyber-deck-footer {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 8px 16px 12px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 20px 10px;
   flex-shrink: 0;
+}
+
+.cyber-deck-footer-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.cyber-deck-footer-slashes span {
+  height: 9px;
+  width: 4px;
+  opacity: 0.78;
 }
 
 .cyber-deck-page-btn {
@@ -286,6 +455,7 @@
   background: rgba(18, 16, 36, 0.9);
   color: #d9f6ff;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .cyber-deck-page-btn:hover:not(:disabled) {
@@ -310,6 +480,8 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   color: #e8e2ff;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Settings Modal */
@@ -326,8 +498,8 @@
 }
 
 .cyber-deck-settings-modal {
-  width: min(1060px, 100%);
-  height: min(690px, calc(100dvh - 32px));
+  width: min(1080px, 100%);
+  height: min(710px, calc(100dvh - 32px));
   display: flex;
   flex-direction: column;
   background: radial-gradient(circle at 50% 10%, #15142d 0%, #090814 82%);
