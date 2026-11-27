@@ -62,6 +62,7 @@ import { useResizableWindow } from './hooks/useResizableWindow';
 import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { CreativeAiWindow } from './components/CreativeAiWindow';
+import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
 import { StoredImage } from './components/StoredImage';
 import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
 import { deleteImage, persistImageToIdb } from './utils/imageStorage';
@@ -1683,6 +1684,11 @@ export default function App() {
           <DesktopIcon id="desktop-icon-settings" title="환경설정" defaultPosition={{x:112,y:18}} onOpen={()=>openWindow('settings')}>
             <span className="desktop-icon-frame"><OSIcon kind="settings"/></span>
           </DesktopIcon>
+          <DesktopIcon id="desktop-icon-stream-deck" title="매크로 스트림덱" defaultPosition={{x:206,y:18}} onOpen={()=>openWindow('stream_deck')}>
+            <span className="desktop-icon-frame overflow-hidden p-0.5">
+              <img src="/icons/cyber-rabbit-deck.png" alt="매크로 스트림덱" className="w-full h-full object-contain rounded" draggable={false}/>
+            </span>
+          </DesktopIcon>
         </div>
 
         <div
@@ -2212,11 +2218,12 @@ export default function App() {
           />
         )}
         {windows.creative_ai?.isOpen && <CreativeAiWindow />}
+        {windows.stream_deck?.isOpen && <CyberRabbitDeckWindow />}
         {/* 다중 창(Multi-Window) 동시 렌더링: openWindows 배열을 순회하며 각 폴더/아카이브 창을 독립적으로 표시 */}
         {openWindows
           .filter(
             (winId) =>
-              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai'
+              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai' && winId !== 'stream_deck'
           )
           .map((winId) => {
             const matchedFolder =

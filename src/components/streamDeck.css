@@ -1,0 +1,391 @@
+/* Cyber Rabbit Deck - Independent HUD & RGB Wave Styles */
+
+@property --deck-wave-hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+@keyframes cyber-deck-rgb-wave {
+  from {
+    --deck-wave-hue: 0;
+  }
+  to {
+    --deck-wave-hue: 360;
+  }
+}
+
+.cyber-deck-window {
+  position: fixed;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 520px;
+  min-height: 360px;
+}
+
+.cyber-deck-shell {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at 50% 18%, #15142b 0%, #090814 78%, #06050d 100%);
+  border: 1.5px solid #49c6e5;
+  border-radius: 14px;
+  box-shadow:
+    0 0 28px rgba(73, 198, 229, 0.28),
+    inset 0 0 24px rgba(179, 102, 255, 0.14);
+  overflow: hidden;
+  color: #f3e8ff;
+}
+
+.cyber-deck-shell::before,
+.cyber-deck-shell::after {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  height: 3px;
+  pointer-events: none;
+  background: linear-gradient(90deg, #38e8ff 0%, #9b59ff 50%, #ff57e6 100%);
+  opacity: 0.78;
+}
+
+.cyber-deck-shell::before {
+  top: 0;
+}
+
+.cyber-deck-shell::after {
+  bottom: 0;
+}
+
+.cyber-deck-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid rgba(114, 214, 240, 0.25);
+  background: linear-gradient(180deg, rgba(24, 20, 48, 0.92), rgba(12, 10, 26, 0.72));
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.cyber-deck-titlebar:active {
+  cursor: grabbing;
+}
+
+.cyber-deck-title-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 3px 8px 3px 4px;
+  color: #e9faff;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cyber-deck-title-trigger:hover {
+  border-color: rgba(128, 229, 238, 0.45);
+  background: rgba(56, 232, 255, 0.08);
+  box-shadow: 0 0 12px rgba(56, 232, 255, 0.2);
+}
+
+.cyber-deck-title-text {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #effbff;
+  text-shadow: 0 0 10px rgba(88, 226, 255, 0.55);
+}
+
+.cyber-deck-slashes {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 2px;
+}
+
+.cyber-deck-slashes span {
+  width: 5px;
+  height: 11px;
+  transform: skewX(-24deg);
+  border-radius: 1px;
+  background: linear-gradient(180deg, #e5a2ff, #80e5ee);
+  opacity: 0.85;
+}
+
+.cyber-deck-win-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cyber-deck-win-btn {
+  width: 28px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid rgba(162, 130, 214, 0.45);
+  background: rgba(24, 18, 44, 0.85);
+  color: #e2d4f8;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.cyber-deck-win-btn:hover {
+  background: rgba(65, 41, 104, 0.9);
+  border-color: #80e5ee;
+  color: #ffffff;
+}
+
+.cyber-deck-grid-viewport {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 18px 8px;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.cyber-deck-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: clamp(8px, 1.4vw, 14px);
+  align-items: center;
+  justify-items: center;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.cyber-deck-grid.is-rgb-wave {
+  animation: cyber-deck-rgb-wave calc(12s / var(--deck-speed, 5)) linear infinite;
+}
+
+.cyber-deck-key-wrap {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cyber-deck-key {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.1s ease;
+}
+
+.cyber-deck-key:active {
+  transform: scale(0.96);
+}
+
+.cyber-deck-key-border {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  clip-path: polygon(
+    12% 0%, 88% 0%,
+    100% 12%, 100% 88%,
+    88% 100%, 12% 100%,
+    0% 88%, 0% 12%
+  );
+  background: var(--key-outline-color, #4dd0e1);
+  box-shadow: 0 0 12px var(--key-glow-color, rgba(77, 208, 225, 0.35));
+}
+
+.cyber-deck-grid.is-rgb-wave .cyber-deck-key-border {
+  --key-hue: calc(var(--deck-wave-hue) - (var(--col-index, 0) * 52) - (var(--row-index, 0) * 8));
+  --key-outline-color: hsl(var(--key-hue) 92% 62% / var(--deck-alpha, 0.9));
+  --key-glow-color: hsl(var(--key-hue) 92% 60% / calc(var(--deck-alpha, 0.9) * 0.42));
+}
+
+.cyber-deck-key-inner {
+  width: 100%;
+  height: 100%;
+  clip-path: polygon(
+    12% 0%, 88% 0%,
+    100% 12%, 100% 88%,
+    88% 100%, 12% 100%,
+    0% 88%, 0% 12%
+  );
+  background: radial-gradient(circle at 50% 35%, #17162e 0%, #0b0a17 75%, #070610 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 6px;
+}
+
+.cyber-deck-key-icon {
+  color: #c8f3ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cyber-deck-key-label {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: clamp(9px, 1.1vw, 11px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e4d8ff;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyber-deck-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 8px 16px 12px;
+  flex-shrink: 0;
+}
+
+.cyber-deck-page-btn {
+  width: 30px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid rgba(130, 180, 225, 0.45);
+  background: rgba(18, 16, 36, 0.9);
+  color: #d9f6ff;
+  cursor: pointer;
+}
+
+.cyber-deck-page-btn:hover:not(:disabled) {
+  border-color: #80e5ee;
+  background: rgba(56, 232, 255, 0.14);
+}
+
+.cyber-deck-page-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cyber-deck-page-indicator {
+  min-width: 104px;
+  text-align: center;
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(130, 180, 225, 0.38);
+  background: rgba(14, 12, 28, 0.9);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e8e2ff;
+}
+
+/* Settings Modal */
+.cyber-deck-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  background: rgba(4, 3, 12, 0.76);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cyber-deck-settings-modal {
+  width: min(1060px, 100%);
+  height: min(690px, calc(100dvh - 32px));
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at 50% 10%, #15142d 0%, #090814 82%);
+  border: 1.5px solid #63d3f2;
+  border-radius: 12px;
+  box-shadow: 0 0 32px rgba(99, 211, 242, 0.25);
+  color: #efe7ff;
+  overflow: hidden;
+}
+
+.cyber-deck-settings-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px;
+}
+
+.cyber-deck-settings-left {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 12px;
+}
+
+.cyber-deck-panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(137, 207, 240, 0.34);
+  border-radius: 10px;
+  background: rgba(12, 10, 26, 0.88);
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+.cyber-deck-panel-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #effbff;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cyber-deck-panel-sub {
+  font-size: 10.5px;
+  color: #9e93c4;
+  margin-top: 2px;
+}
+
+@media (max-width: 860px) {
+  .cyber-deck-settings-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .cyber-deck-settings-left {
+    grid-template-rows: auto auto;
+  }
+}

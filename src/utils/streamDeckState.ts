@@ -1,0 +1,307 @@
+export type StreamDeckIconId =
+  | 'record'
+  | 'audio'
+  | 'game'
+  | 'stream'
+  | 'app'
+  | 'folder'
+  | 'web'
+  | 'draw'
+  | '3d'
+  | 'image'
+  | 'setting'
+  | 'hotkey'
+  | 'macro'
+  | 'volume'
+  | 'trash';
+
+export type MacroActionType =
+  | 'keyboard'
+  | 'mouse'
+  | 'program'
+  | 'file'
+  | 'website'
+  | 'text'
+  | 'system'
+  | 'delay';
+
+export interface MacroActionItem {
+  id: string;
+  type: MacroActionType;
+  label: string;
+  summary: string;
+  config: Record<string, string>;
+}
+
+export interface StreamDeckButtonConfig {
+  id: string;
+  slotIndex: number; // 0..14
+  name: string;
+  iconId: StreamDeckIconId;
+  customIconDataUrl?: string;
+  macros: MacroActionItem[];
+}
+
+export interface StreamDeckPageConfig {
+  id: string;
+  name: string;
+  buttons: StreamDeckButtonConfig[];
+}
+
+export type DeckLightingMode = 'rgb-wave' | 'static' | 'off';
+export type DeckPageTransitionMode = 'standard' | 'slide';
+
+export interface StreamDeckSettingsConfig {
+  lightingMode: DeckLightingMode;
+  staticColor: string;
+  brightness: number; // 20..100
+  speed: number; // 1..10
+  pageTransitionMode: DeckPageTransitionMode;
+}
+
+export interface StreamDeckState {
+  pages: StreamDeckPageConfig[];
+  activePageIndex: number;
+  settings: StreamDeckSettingsConfig;
+}
+
+export const STREAM_DECK_STORAGE_KEY = 'cyberrabbit_stream_deck_ui_v1';
+export const MAX_STREAM_DECK_PAGES = 5;
+export const BUTTONS_PER_PAGE = 15;
+
+export const DEFAULT_BUTTON_PRESETS: ReadonlyArray<{
+  iconId: StreamDeckIconId;
+  name: string;
+}> = [
+  { iconId: 'record', name: 'RECORD' },
+  { iconId: 'audio', name: 'AUDIO' },
+  { iconId: 'game', name: 'GAME' },
+  { iconId: 'stream', name: 'STREAM' },
+  { iconId: 'app', name: 'APP' },
+  { iconId: 'folder', name: 'FOLDER' },
+  { iconId: 'web', name: 'WEB' },
+  { iconId: 'draw', name: 'DRAW' },
+  { iconId: '3d', name: '3D' },
+  { iconId: 'image', name: 'IMAGE' },
+  { iconId: 'setting', name: 'SETTING' },
+  { iconId: 'hotkey', name: 'HOTKEY' },
+  { iconId: 'macro', name: 'MACRO' },
+  { iconId: 'volume', name: 'VOLUME' },
+  { iconId: 'trash', name: 'TRASH' },
+];
+
+export const MACRO_ACTION_CATALOG: ReadonlyArray<{
+  type: MacroActionType;
+  title: string;
+  description: string;
+  defaultSummary: string;
+  fields: Array<{ key: string; label: string; placeholder: string; defaultValue: string }>;
+}> = [
+  {
+    type: 'keyboard',
+    title: '키보드 입력',
+    description: '키 입력 또는 단축키를 전송합니다.',
+    defaultSummary: 'Ctrl + S',
+    fields: [
+      { key: 'keys', label: '단축키 / 키 조합', placeholder: '예: Ctrl + S, Alt + Tab', defaultValue: 'Ctrl + S' },
+    ],
+  },
+  {
+    type: 'mouse',
+    title: '마우스 입력',
+    description: '클릭, 더블 클릭, 스크롤 등을 실행합니다.',
+    defaultSummary: '좌클릭',
+    fields: [
+      { key: 'action', label: '마우스 동작', placeholder: '예: 좌클릭, 우클릭, 더블 클릭', defaultValue: '좌클릭' },
+    ],
+  },
+  {
+    type: 'program',
+    title: '프로그램 실행',
+    description: '지정한 프로그램을 실행합니다.',
+    defaultSummary: 'notepad.exe',
+    fields: [
+      { key: 'path', label: '프로그램 경로 또는 이름', placeholder: '예: C:\\Program Files\\...', defaultValue: 'notepad.exe' },
+    ],
+  },
+  {
+    type: 'file',
+    title: '파일 및 폴더',
+    description: '파일을 열거나 폴더를 탐색합니다.',
+    defaultSummary: '문서 폴더',
+    fields: [
+      { key: 'target', label: '파일 또는 폴더 경로', placeholder: '예: D:\\Projects\\CyberRabbit', defaultValue: '문서 폴더' },
+    ],
+  },
+  {
+    type: 'website',
+    title: '웹사이트 열기',
+    description: '지정한 웹사이트(URL)를 엽니다.',
+    defaultSummary: 'https://github.com',
+    fields: [
+      { key: 'url', label: '웹사이트 URL', placeholder: 'https://example.com', defaultValue: 'https://github.com' },
+    ],
+  },
+  {
+    type: 'text',
+    title: '텍스트 입력',
+    description: '지정한 텍스트를 입력합니다.',
+    defaultSummary: '안녕하세요!',
+    fields: [
+      { key: 'text', label: '입력할 텍스트', placeholder: '자동 입력할 문구를 입력하세요', defaultValue: '안녕하세요!' },
+    ],
+  },
+  {
+    type: 'system',
+    title: '시스템 제어',
+    description: '볼륨 조절, 음소거, 미디어 제어 등을 실행합니다.',
+    defaultSummary: '음소거 토글',
+    fields: [
+      { key: 'command', label: '제어 명령', placeholder: '예: 볼륨 높이기, 음소거 토글, 재생/일시정지', defaultValue: '음소거 토글' },
+    ],
+  },
+  {
+    type: 'delay',
+    title: '대기 시간',
+    description: '다음 동작까지 지정한 시간만큼 대기합니다.',
+    defaultSummary: '0.5초',
+    fields: [
+      { key: 'duration', label: '대기 시간', placeholder: '예: 0.5초, 500ms, 2초', defaultValue: '0.5초' },
+    ],
+  },
+];
+
+function createUid(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createDefaultPage(pageNumber: number, seedSampleMacros = false): StreamDeckPageConfig {
+  const pageId = createUid(`page${pageNumber}`);
+  const buttons: StreamDeckButtonConfig[] = DEFAULT_BUTTON_PRESETS.map((preset, slotIndex) => {
+    const sampleMacros: MacroActionItem[] =
+      seedSampleMacros && slotIndex === 0
+        ? [
+            {
+              id: createUid('act'),
+              type: 'keyboard',
+              label: '키보드 입력',
+              summary: 'Ctrl + S',
+              config: { keys: 'Ctrl + S' },
+            },
+            {
+              id: createUid('act'),
+              type: 'delay',
+              label: '대기 시간',
+              summary: '0.5초',
+              config: { duration: '0.5초' },
+            },
+            {
+              id: createUid('act'),
+              type: 'keyboard',
+              label: '키보드 입력',
+              summary: 'Ctrl + Z',
+              config: { keys: 'Ctrl + Z' },
+            },
+          ]
+        : [];
+    return {
+      id: `${pageId}-btn-${slotIndex}`,
+      slotIndex,
+      name: preset.name,
+      iconId: preset.iconId,
+      macros: sampleMacros,
+    };
+  });
+  return {
+    id: pageId,
+    name: `PAGE ${pageNumber}`,
+    buttons,
+  };
+}
+
+export function createDefaultStreamDeckState(): StreamDeckState {
+  return {
+    pages: [createDefaultPage(1, true)],
+    activePageIndex: 0,
+    settings: {
+      lightingMode: 'rgb-wave',
+      staticColor: '#38e8ff',
+      brightness: 90,
+      speed: 5,
+      pageTransitionMode: 'standard',
+    },
+  };
+}
+
+export function loadStreamDeckState(): StreamDeckState {
+  if (typeof localStorage === 'undefined') {
+    return createDefaultStreamDeckState();
+  }
+  try {
+    const raw = localStorage.getItem(STREAM_DECK_STORAGE_KEY);
+    if (!raw) return createDefaultStreamDeckState();
+    const parsed = JSON.parse(raw) as Partial<StreamDeckState>;
+    if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) {
+      return createDefaultStreamDeckState();
+    }
+    const pages = parsed.pages.slice(0, MAX_STREAM_DECK_PAGES);
+    const activePageIndex = Math.max(
+      0,
+      Math.min(pages.length - 1, Number(parsed.activePageIndex) || 0)
+    );
+    const def = createDefaultStreamDeckState().settings;
+    return {
+      pages,
+      activePageIndex,
+      settings: {
+        lightingMode:
+          parsed.settings?.lightingMode === 'static' || parsed.settings?.lightingMode === 'off'
+            ? parsed.settings.lightingMode
+            : 'rgb-wave',
+        staticColor:
+          typeof parsed.settings?.staticColor === 'string' && parsed.settings.staticColor
+            ? parsed.settings.staticColor
+            : def.staticColor,
+        brightness:
+          typeof parsed.settings?.brightness === 'number'
+            ? Math.max(20, Math.min(100, parsed.settings.brightness))
+            : def.brightness,
+        speed:
+          typeof parsed.settings?.speed === 'number'
+            ? Math.max(1, Math.min(10, parsed.settings.speed))
+            : def.speed,
+        pageTransitionMode:
+          parsed.settings?.pageTransitionMode === 'slide' ? 'slide' : 'standard',
+      },
+    };
+  } catch {
+    return createDefaultStreamDeckState();
+  }
+}
+
+export function saveStreamDeckState(state: StreamDeckState): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(STREAM_DECK_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors in UI preview mode
+  }
+}
+
+export function createMacroAction(
+  type: MacroActionType,
+  config: Record<string, string>
+): MacroActionItem {
+  const meta = MACRO_ACTION_CATALOG.find((item) => item.type === type)!;
+  const firstVal = Object.values(config).find((v) => v.trim().length > 0)?.trim();
+  return {
+    id: createUid('act'),
+    type,
+    label: meta.title,
+    summary: firstVal || meta.defaultSummary,
+    config,
+  };
+}

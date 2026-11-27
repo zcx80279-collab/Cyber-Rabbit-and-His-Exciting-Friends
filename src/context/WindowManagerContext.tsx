@@ -10,6 +10,7 @@ export type WindowId =
   | 'settings'
   | 'convenience'
   | 'creative_ai'
+  | 'stream_deck'
   | 'folder-1'
   | 'folder-2'
   | 'folder-3'
@@ -126,6 +127,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     ...createDefaultFolderWindowState('creative_ai', '창작 AI'),
     size: { width: 1080, height: 720 },
     position: { x: 0, y: 0 },
+  },
+  stream_deck: {
+    ...createDefaultFolderWindowState('stream_deck', 'CYBER RABBIT DECK'),
+    size: { width: 820, height: 560 },
+    position: { x: 80, y: 40 },
   },
   'folder-1': createDefaultFolderWindowState('folder-1', '세계관 설정집'),
   'folder-2': createDefaultFolderWindowState('folder-2', '메인 스토리'),
