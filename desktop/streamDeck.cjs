@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const runFile = promisify(execFile);
 
-function createDesktopStreamDeck({ipcMain, shell, dialog, getWindow, isAuthorized}) {
+function createDesktopStreamDeck({ipcMain, shell, dialog, getWindow, isAuthorized, platform = process.platform}) {
   ipcMain.handle('magicrabbit-deck-pick', async (event, kind) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     if (kind !== 'program' && kind !== 'file') return {ok:false,error:'지원하지 않는 선택 종류입니다.'};
@@ -13,7 +13,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, getWindow, isAuthorize
   });
   ipcMain.handle('magicrabbit-deck-execute', async (event, action) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
-    if (process.platform !== 'win32') return {ok:false,error:'Windows에서만 실행할 수 있습니다.'};
+    if (platform !== 'win32') return {ok:false,error:'Windows에서만 실행할 수 있습니다.'};
     try {
       if (!action || !['keyboard','mouse','program','file','website','text','system'].includes(action.type) || !action.config || typeof action.config !== 'object') throw Error('잘못된 동작입니다.');
       const c = action.config;
