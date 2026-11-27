@@ -105,18 +105,48 @@ export default function App() {
   const localWriteCacheRef = useRef<Record<string, unknown>>({});
   const legacyLoreDepsRef = useRef<unknown[]>([]);
 
+  const [animationsEnabled, setAnimationsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cyberrabbit_animations_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
   useEffect(() => {
-    const handleVisibility = () => {
-      if (document.hidden) {
-        document.documentElement.classList.add('page-hidden');
-      } else {
+    document.documentElement.classList.toggle('cyber-animations-off', !animationsEnabled);
+    document.documentElement.dataset.animations = animationsEnabled ? 'on' : 'off';
+    try {
+      localStorage.setItem('cyberrabbit_animations_enabled', String(animationsEnabled));
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }, [animationsEnabled]);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      const isHidden = document.visibilityState === 'hidden' || document.hidden;
+      document.documentElement.classList.toggle('page-hidden', isHidden);
+    };
+    const clearIfVisible = () => {
+      if (!document.hidden && document.visibilityState !== 'hidden') {
         document.documentElement.classList.remove('page-hidden');
       }
     };
-    handleVisibility();
-    document.addEventListener('visibilitychange', handleVisibility);
+    syncVisibility();
+    const rafId = requestAnimationFrame(syncVisibility);
+    const timerId = window.setTimeout(syncVisibility, 400);
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('focus', clearIfVisible);
+    window.addEventListener('pageshow', syncVisibility);
+    window.addEventListener('pointerdown', clearIfVisible, { passive: true });
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('focus', clearIfVisible);
+      window.removeEventListener('pageshow', syncVisibility);
+      window.removeEventListener('pointerdown', clearIfVisible);
       document.documentElement.classList.remove('page-hidden');
     };
   }, []);
@@ -1947,7 +1977,7 @@ export default function App() {
                       strokeWidth="2.4"
                       strokeLinecap="round"
                       className="cyber-zigzag-pulse pointer-events-none"
-                      filter="drop-shadow(0 0 4px #00f3ff) drop-shadow(0 0 8px #00f3ff)"
+                      style={{ filter: 'drop-shadow(0 0 4px #00f3ff) drop-shadow(0 0 8px #00f3ff)' }}
                     />
                     <polygon points="16,14 48,14 54,8 22,8" fill="#e879f9" />
                     <polygon points="84,14 114,14 118,9 88,9" fill="#a855f7" />
@@ -2387,6 +2417,11 @@ export default function App() {
           availableUpdate={availableUpdate}
           onCheckUpdate={() => runUpdateCheck(true)}
           onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+          animationsEnabled={animationsEnabled}
+          onToggleAnimations={(nextEnabled) => {
+            setAnimationsEnabled(nextEnabled);
+            playCyberBlip(nextEnabled ? 740 : 420, 0.06);
+          }}
         />
         {windows.convenience?.isOpen && (
           <ConvenienceWindow

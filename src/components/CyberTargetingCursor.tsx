@@ -37,6 +37,7 @@ export const CyberTargetingCursor: React.FC = () => {
 
     const handlePointerDown = (e: MouseEvent) => {
       setIsDown(true);
+      if (document.documentElement.classList.contains('cyber-animations-off')) return;
       const id = nextId.current++;
       setPulses((prev) => [...prev.slice(-8), { id, x: e.clientX, y: e.clientY }]);
 

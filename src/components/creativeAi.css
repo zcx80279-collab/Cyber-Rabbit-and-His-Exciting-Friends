@@ -398,6 +398,8 @@
   .cai-modal .cai-actions { justify-content: flex-end; }
   .cai-toast { bottom: 64px; font-size: 12px; }
 }
-@media (prefers-reduced-motion: reduce) { .cai-spin { animation: none; } .cai-button { transition: none; } }
+.cyber-animations-off .creative-ai-window *,
+.cyber-animations-off .creative-ai-window *::before,
+.cyber-animations-off .creative-ai-window *::after { animation: none !important; transition: none !important; }
 /* Keep feedback local to this window; the OS has a separate click animation. */
 .creative-ai-window button:active { animation: none; }

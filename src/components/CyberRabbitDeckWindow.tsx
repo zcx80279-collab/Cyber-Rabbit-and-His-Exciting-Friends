@@ -222,14 +222,17 @@ export function CyberRabbitDeckWindow() {
                       <span className="cyber-deck-key-notch cyber-deck-key-notch--br" aria-hidden="true" />
                       <div className="cyber-deck-key-border">
                         <div className="cyber-deck-key-inner">
-                          <span className="cyber-deck-key-icon">
-                            <StreamDeckButtonIcon
-                              iconId={btn.iconId}
-                              customIconDataUrl={btn.customIconDataUrl}
-                              className="cyber-deck-key-svg"
-                            />
-                          </span>
-                          <span className="cyber-deck-key-label">{btn.name}</span>
+                          <div className="cyber-deck-key-double-frame" aria-hidden="true" />
+                          <div className="cyber-deck-key-content-group">
+                            <span className="cyber-deck-key-icon">
+                              <StreamDeckButtonIcon
+                                iconId={btn.iconId}
+                                customIconDataUrl={btn.customIconDataUrl}
+                                className="cyber-deck-key-svg"
+                              />
+                            </span>
+                            <span className="cyber-deck-key-label">{btn.name}</span>
+                          </div>
                         </div>
                       </div>
                     </button>

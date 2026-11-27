@@ -188,12 +188,14 @@
 }
 
 .cyber-ring-outer {
+  transform-box: view-box;
   transform-origin: 120px 132px;
   animation: cyberRotateCw 24s linear infinite;
   will-change: transform;
 }
 
 .cyber-ring-inner {
+  transform-box: view-box;
   transform-origin: 120px 132px;
   animation: cyberRotateCcw 18s linear infinite;
   will-change: transform;
@@ -252,7 +254,7 @@
 .cyber-gauge-7 { animation: gaugeSeq7 2.4s ease-in-out infinite; will-change: opacity, filter; }
 .cyber-gauge-8 { animation: gaugeSeq8 2.4s ease-in-out infinite; will-change: opacity, filter; }
 
-/* 탭 비활성화 및 prefers-reduced-motion 제어 */
+/* 탭 비활성화 및 사용자 애니메이션 OFF 토글 제어 */
 .page-hidden .cyber-zigzag-pulse,
 .page-hidden .cyber-ecg-scan-pulse,
 .page-hidden .cyber-ring-outer,
@@ -262,28 +264,59 @@
 .page-hidden [class*="cyber-gauge-"],
 .page-hidden .subboard-perimeter-aura,
 .page-hidden .subboard-perimeter-core,
+.page-hidden .cyber-frame-signal i,
 .page-hidden .cyber-frame-signal-subboard i,
 .page-hidden .animate-vinyl,
-.page-hidden .animate-ecg-scan {
+.page-hidden .animate-ecg-scan,
+.page-hidden .cyber-deck-grid.is-rgb-wave {
   animation-play-state: paused !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cyber-zigzag-pulse,
-  .cyber-ecg-scan-pulse,
-  .cyber-ring-outer,
-  .cyber-ring-inner,
-  .cyber-bunny-glow,
-  .cyber-mini-bunny-glow,
-  .cyber-gauge-0, .cyber-gauge-1, .cyber-gauge-2, .cyber-gauge-3,
-  .cyber-gauge-4, .cyber-gauge-5, .cyber-gauge-6, .cyber-gauge-7, .cyber-gauge-8,
-  .subboard-perimeter-aura,
-  .subboard-perimeter-core,
-  .cyber-frame-signal-subboard i,
-  .animate-vinyl,
-  .animate-ecg-scan {
-    animation: none !important;
-  }
+.cyber-animations-off .cyber-zigzag-pulse,
+.cyber-animations-off .cyber-ecg-scan-pulse,
+.cyber-animations-off .cyber-ring-outer,
+.cyber-animations-off .cyber-ring-inner,
+.cyber-animations-off .cyber-bunny-glow,
+.cyber-animations-off .cyber-mini-bunny-glow,
+.cyber-animations-off .cyber-gauge-0,
+.cyber-animations-off .cyber-gauge-1,
+.cyber-animations-off .cyber-gauge-2,
+.cyber-animations-off .cyber-gauge-3,
+.cyber-animations-off .cyber-gauge-4,
+.cyber-animations-off .cyber-gauge-5,
+.cyber-animations-off .cyber-gauge-6,
+.cyber-animations-off .cyber-gauge-7,
+.cyber-animations-off .cyber-gauge-8,
+.cyber-animations-off .subboard-perimeter-aura,
+.cyber-animations-off .subboard-perimeter-core,
+.cyber-animations-off .cyber-frame-signal i,
+.cyber-animations-off .cyber-frame-signal-subboard i,
+.cyber-animations-off .animate-vinyl,
+.cyber-animations-off .animate-ecg-scan,
+.cyber-animations-off .animate-eq-1,
+.cyber-animations-off .animate-eq-2,
+.cyber-animations-off .animate-eq-3,
+.cyber-animations-off .animate-eq-4,
+.cyber-animations-off .animate-eq-5,
+.cyber-animations-off .animate-hologram-appear,
+.cyber-animations-off .glitch-zoom-bg,
+.cyber-animations-off .animate-cable,
+.cyber-animations-off .animate-notch,
+.cyber-animations-off .animate-spin-slow,
+.cyber-animations-off .animate-spin-fast,
+.cyber-animations-off .animate-cyber-target-pulse,
+.cyber-animations-off .animate-cyber-target-ring,
+.cyber-animations-off .animate-fade-out,
+.cyber-animations-off .animate-fade-in,
+.cyber-animations-off .animate-fadeIn,
+.cyber-animations-off .animate-slide-in-right,
+.cyber-animations-off .animate-neon-particle,
+.cyber-animations-off .cyber-deck-grid.is-rgb-wave,
+.cyber-animations-off .realm-orbit,
+.cyber-animations-off .animate-pulse,
+.cyber-animations-off .animate-ping,
+.cyber-animations-off .animate-bounce {
+  animation: none !important;
 }
 
 @keyframes eqBar {
@@ -467,11 +500,13 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 }
 
 .animate-spin-slow {
+  transform-box: view-box;
   transform-origin: 16px 16px;
   animation: spinSlow 8s linear infinite;
 }
 
 .animate-spin-fast {
+  transform-box: view-box;
   transform-origin: 32px 32px;
   animation: spinFast 3s linear infinite;
 }
@@ -484,6 +519,22 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   0% { opacity: 1; transform: translate(-50%, 0) scale(0.9); }
   40% { opacity: 1; transform: translate(-50%, 2px) scale(1.05); }
   100% { opacity: 0; transform: translate(-50%, 8px) scale(1.2); }
+}
+
+@keyframes cyberFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-fade-in,
+.animate-fadeIn {
+  animation: cyberFadeIn 0.18s ease-out both;
 }
 
 @keyframes slideInRight {
@@ -958,7 +1009,6 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 .cyber-themed-content input:focus, .cyber-themed-content textarea:focus { outline-color: var(--frame-accent); }
 .cyber-window-shell button:focus-visible, .cyber-window-shell a:focus-visible { outline: 2px solid var(--frame-secondary); outline-offset: 2px; }
 .cyber-window-shell button:active { animation: none; }
-.cyber-themed-content .glitch-zoom-bg, .cyber-themed-content .animate-hologram-appear { animation: none; will-change: auto; }
 .cyber-window-shell ::-webkit-scrollbar-thumb { background: #64416e; }
 .cyber-window-shell ::-webkit-scrollbar-thumb:hover { background: var(--frame-accent); }
 @media (max-width: 580px) {
@@ -980,8 +1030,11 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   .cyber-frame-signal { margin-left: auto; }
   .cyber-dashboard-subtitle { display: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .cyber-window-shell *, .cyber-window-shell *::before, .cyber-window-shell *::after { animation: none !important; transition: none !important; }
+.cyber-animations-off .cyber-window-shell *,
+.cyber-animations-off .cyber-window-shell *::before,
+.cyber-animations-off .cyber-window-shell *::after {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* Window interiors use their own available width, including when a desktop window is resized. */
@@ -1252,8 +1305,9 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   .interior-nav button { font-size: 9px; }
   .interior-nav button > svg { width: 12px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .subboard-vinyl[data-playing="true"], .subboard-wave[data-playing="true"] i { animation: none; }
+.cyber-animations-off .subboard-vinyl[data-playing="true"],
+.cyber-animations-off .subboard-wave[data-playing="true"] i {
+  animation: none !important;
 }
 
 /* One icon catalogue supplies the dock, START menu, tabs, launcher and shortcuts. */
@@ -1318,8 +1372,9 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 .cyber-start-button:hover > span:last-child, .cyber-start-button:focus-visible > span:last-child { transform: scale(1.03); text-shadow: 0 0 8px rgba(255, 202, 255, 0.78); }
 .cyber-start-button[aria-expanded="true"] { border-color: #ffd6ff; box-shadow: 0 0 16px rgba(255, 186, 255, 0.8), 0 0 26px rgba(217, 70, 239, 0.42), inset 0 0 10px rgba(255, 186, 255, 0.3); }
 .cyber-start-button:active { transform: scale(0.96); box-shadow: 0 0 18px rgba(255, 202, 255, 0.92), 0 0 30px rgba(232, 121, 249, 0.55), inset 0 0 14px rgba(255, 186, 255, 0.42); }
-@media (prefers-reduced-motion: reduce) {
-  .cyber-start-button:hover, .cyber-start-button:focus-visible { animation: none; }
+.cyber-animations-off .cyber-start-button:hover,
+.cyber-animations-off .cyber-start-button:focus-visible {
+  animation: none !important;
 }
 .cyber-taskbar-tabs { position: relative; display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .cyber-taskbar-tabs > button { display: flex; align-items: center; gap: 7px; min-height: 32px; flex-shrink: 0; padding: 5px 11px; border: 1px solid #9666b05e; border-radius: 6px 2px 6px 2px; background: #251431b8; color: #cda9dc; font-size: 10px; }
@@ -1468,15 +1523,13 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   animation: cyberClick 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cyber-interactive,
-  .cyber-interactive:active,
-  .cyber-window-shell button.cyber-interactive:active,
-  .desktop-icon-layer .desktop-icon.cyber-interactive:active {
-    animation: none !important;
-    transition: none !important;
-    transform: none !important;
-  }
+.cyber-animations-off .cyber-interactive,
+.cyber-animations-off .cyber-interactive:active,
+.cyber-animations-off .cyber-window-shell button.cyber-interactive:active,
+.cyber-animations-off .desktop-icon-layer .desktop-icon.cyber-interactive:active {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
 }
 
 /* Rabbit Checkbox */
@@ -1725,12 +1778,19 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
 
 /* Neon Particle Effect */
 @keyframes neon-particle-move {
-  0% { opacity: 1; transform: scale(1.5); }
-  100% { opacity: 0; transform: scale(0); }
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--particle-dx, 0px), var(--particle-dy, 0px), 0) scale(0);
+  }
 }
 
 .animate-neon-particle {
-  animation: neon-particle-move 0.6s ease-out forwards;
+  animation: neon-particle-move 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
 }
 
 /* Right dock: use the rail's available width, while retaining squares in short windows. */

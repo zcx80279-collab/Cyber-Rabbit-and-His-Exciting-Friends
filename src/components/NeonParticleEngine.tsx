@@ -14,6 +14,7 @@ export const NeonParticleEngine: React.FC = () => {
   const [particles, setParticles] = useState<Particle[]>([]);
 
   const trigger = useCallback((e: CustomEvent) => {
+    if (document.documentElement.classList.contains('cyber-animations-off')) return;
     const { x, y } = e.detail;
     const newParticles: Particle[] = [];
     const colors = ['#00ff9d', '#ff00ff', '#00f3ff', '#ff4da6'];
@@ -51,7 +52,8 @@ export const NeonParticleEngine: React.FC = () => {
             top: p.y,
             backgroundColor: p.color,
             boxShadow: `0 0 8px 2px ${p.color}`,
-            transform: `translate(${Math.cos(p.angle) * p.speed * 20}px, ${Math.sin(p.angle) * p.speed * 20}px)`,
+            ['--particle-dx' as string]: `${Math.cos(p.angle) * p.speed * 18}px`,
+            ['--particle-dy' as string]: `${Math.sin(p.angle) * p.speed * 18}px`,
           }}
         />
       ))}
