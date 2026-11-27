@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Settings, X } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
@@ -13,6 +13,56 @@ import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
 import { RabbitDeckLogoSvg, StreamDeckButtonIcon } from './StreamDeckIcons';
 import './streamDeck.css';
 
+function KeyOctagonFrameSvg({ gradId }: { gradId: string }) {
+  return (
+    <svg
+      className="cyber-deck-key-frame-svg"
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="var(--key-accent-a)" />
+          <stop offset="100%" stopColor="var(--key-accent-b)" />
+        </linearGradient>
+      </defs>
+
+      {/* Outer symmetric 8-sided chamfered neon border */}
+      <polygon
+        className="cyber-deck-key-outer-poly"
+        points="13,2 87,2 98,13 98,87 87,98 13,98 2,87 2,13"
+        stroke={`url(#${gradId})`}
+        strokeWidth="2.3"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+
+      {/* Inner segmented HUD brackets: 4 chamfered corner chevrons */}
+      <path
+        className="cyber-deck-key-inner-brackets"
+        d="M 27,7 L 15.5,7 L 7,15.5 L 7,27 M 73,7 L 84.5,7 L 93,15.5 L 93,27 M 93,73 L 93,84.5 L 84.5,93 L 73,93 M 27,93 L 15.5,93 L 7,84.5 L 7,73"
+        stroke={`url(#${gradId})`}
+        strokeWidth="1.6"
+        strokeLinecap="square"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+
+      {/* Midpoint edge accent ticks (Top, Bottom, Left, Right) */}
+      <path
+        className="cyber-deck-key-edge-ticks"
+        d="M 41,7 L 59,7 M 41,93 L 59,93 M 7,41 L 7,59 M 93,41 L 93,59"
+        stroke={`url(#${gradId})`}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+}
+
 export function CyberRabbitDeckWindow() {
   const {
     windows,
@@ -25,6 +75,7 @@ export function CyberRabbitDeckWindow() {
 
   const winState = windows.stream_deck;
   const windowRef = useRef<HTMLDivElement>(null);
+  const baseGradId = useId().replace(/:/g, '');
 
   const [deckState, setDeckState] = useState<StreamDeckState>(() => loadStreamDeckState());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -88,7 +139,7 @@ export function CyberRabbitDeckWindow() {
     ...(lightingMode === 'static'
       ? {
           '--key-outline-color': staticColor,
-          '--key-glow-color': `${staticColor}44`,
+          '--key-glow-color': `${staticColor}55`,
         }
       : lightingMode === 'off'
         ? {
@@ -130,11 +181,13 @@ export function CyberRabbitDeckWindow() {
           className="cyber-deck-shell"
           data-focused={isWindowFocused('stream_deck')}
         >
-          {/* Outer Corner Neon Brackets */}
+          {/* Outer Corner Neon Brackets & Side HUD Accents */}
           <span className="cyber-deck-corner cyber-deck-corner--tl" aria-hidden="true" />
           <span className="cyber-deck-corner cyber-deck-corner--tr" aria-hidden="true" />
           <span className="cyber-deck-corner cyber-deck-corner--bl" aria-hidden="true" />
           <span className="cyber-deck-corner cyber-deck-corner--br" aria-hidden="true" />
+          <span className="cyber-deck-side-bar cyber-deck-side-bar--left" aria-hidden="true" />
+          <span className="cyber-deck-side-bar cyber-deck-side-bar--right" aria-hidden="true" />
 
           {/* Title Bar */}
           <div {...titleBarProps} className="cyber-deck-titlebar">
@@ -146,7 +199,8 @@ export function CyberRabbitDeckWindow() {
             >
               <RabbitDeckLogoSvg className="w-6 h-6 shrink-0" />
               <span className="cyber-deck-title-text">CYBER RABBIT DECK</span>
-              <span className="cyber-deck-slashes" aria-hidden="true">
+              <span className="cyber-deck-slashes cyber-deck-title-slashes" aria-hidden="true">
+                <span />
                 <span />
                 <span />
                 <span />
@@ -163,22 +217,24 @@ export function CyberRabbitDeckWindow() {
               >
                 <Settings className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                aria-label="CYBER RABBIT DECK 최소화"
-                onClick={() => minimizeWindow('stream_deck')}
-                className="cyber-deck-win-btn"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="CYBER RABBIT DECK 닫기"
-                onClick={() => closeWindow('stream_deck')}
-                className="cyber-deck-win-btn"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="cyber-deck-win-group">
+                <button
+                  type="button"
+                  aria-label="CYBER RABBIT DECK 최소화"
+                  onClick={() => minimizeWindow('stream_deck')}
+                  className="cyber-deck-win-btn cyber-deck-win-btn--grouped"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="CYBER RABBIT DECK 닫기"
+                  onClick={() => closeWindow('stream_deck')}
+                  className="cyber-deck-win-btn cyber-deck-win-btn--grouped"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -216,23 +272,17 @@ export function CyberRabbitDeckWindow() {
                       onClick={() => void runButton(btn.macros)}
                       disabled={isExecuting}
                     >
-                      <span className="cyber-deck-key-notch cyber-deck-key-notch--tl" aria-hidden="true" />
-                      <span className="cyber-deck-key-notch cyber-deck-key-notch--tr" aria-hidden="true" />
-                      <span className="cyber-deck-key-notch cyber-deck-key-notch--bl" aria-hidden="true" />
-                      <span className="cyber-deck-key-notch cyber-deck-key-notch--br" aria-hidden="true" />
-                      <div className="cyber-deck-key-border">
-                        <div className="cyber-deck-key-inner">
-                          <div className="cyber-deck-key-double-frame" aria-hidden="true" />
-                          <div className="cyber-deck-key-content-group">
-                            <span className="cyber-deck-key-icon">
-                              <StreamDeckButtonIcon
-                                iconId={btn.iconId}
-                                customIconDataUrl={btn.customIconDataUrl}
-                                className="cyber-deck-key-svg"
-                              />
-                            </span>
-                            <span className="cyber-deck-key-label">{btn.name}</span>
-                          </div>
+                      <div className="cyber-deck-key-inner">
+                        <KeyOctagonFrameSvg gradId={`${baseGradId}-k-${idx}`} />
+                        <div className="cyber-deck-key-content-group">
+                          <span className="cyber-deck-key-icon">
+                            <StreamDeckButtonIcon
+                              iconId={btn.iconId}
+                              customIconDataUrl={btn.customIconDataUrl}
+                              className="cyber-deck-key-svg"
+                            />
+                          </span>
+                          <span className="cyber-deck-key-label">{btn.name}</span>
                         </div>
                       </div>
                     </button>
@@ -244,8 +294,17 @@ export function CyberRabbitDeckWindow() {
 
           {/* Page Navigation Footer with Cyberpunk Slash Decorations */}
           <div className="cyber-deck-footer">
-            {executionStatus && <span role="status" title={executionStatus} className="absolute left-3 max-w-[35%] truncate text-[10px] text-[#d6f5ff]">{executionStatus}</span>}
-            <span className="cyber-deck-slashes cyber-deck-footer-slashes" aria-hidden="true">
+            {executionStatus && (
+              <span
+                role="status"
+                title={executionStatus}
+                className="absolute left-3 max-w-[30%] truncate text-[10px] text-[#d6f5ff]"
+              >
+                {executionStatus}
+              </span>
+            )}
+            <span className="cyber-deck-slashes cyber-deck-footer-slashes cyber-deck-footer-slashes--left" aria-hidden="true">
+              <span />
               <span />
               <span />
               <span />
@@ -273,7 +332,8 @@ export function CyberRabbitDeckWindow() {
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-            <span className="cyber-deck-slashes cyber-deck-footer-slashes" aria-hidden="true">
+            <span className="cyber-deck-slashes cyber-deck-footer-slashes cyber-deck-footer-slashes--right" aria-hidden="true">
+              <span />
               <span />
               <span />
               <span />
