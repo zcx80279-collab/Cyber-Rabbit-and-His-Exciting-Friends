@@ -10,6 +10,7 @@ export type WindowId =
   | 'settings'
   | 'convenience'
   | 'creative_ai'
+  | 'control_center'
   | 'stream_deck'
   | 'folder-1'
   | 'folder-2'
@@ -126,6 +127,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
   creative_ai: {
     ...createDefaultFolderWindowState('creative_ai', '창작 AI'),
     size: { width: 1080, height: 720 },
+    position: { x: 0, y: 0 },
+  },
+  control_center: {
+    ...createDefaultFolderWindowState('control_center', 'AI 중앙통제실'),
+    size: { width: 1180, height: 740 },
     position: { x: 0, y: 0 },
   },
   stream_deck: {

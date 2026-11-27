@@ -1,0 +1,104 @@
+import type {
+  AIServiceId,
+  ConnectorProbeResult,
+  ExecuteConnectorRequest,
+  ExecuteConnectorResponse,
+  RuntimeInfo,
+  SharedControlStore,
+} from '../types/controlCenter.ts';
+
+export interface RuntimeBridge {
+  isDesktop: () => boolean;
+  getRuntimeInfo: () => Promise<RuntimeInfo>;
+  probeConnectors: () => Promise<{
+    connectors: Record<AIServiceId, ConnectorProbeResult>;
+    probedAt: string;
+  }>;
+  executeConnector: (
+    request: ExecuteConnectorRequest,
+    signal?: AbortSignal
+  ) => Promise<ExecuteConnectorResponse>;
+  loadStore: () => Promise<SharedControlStore | null>;
+  saveStore: (store: SharedControlStore) => Promise<SharedControlStore>;
+  clearStore: () => Promise<void>;
+}
+
+export const defaultRuntimeBridge: RuntimeBridge = {
+  isDesktop() {
+    return typeof window !== 'undefined' && Boolean((window as unknown as { cyberRabbitDesktop?: unknown }).cyberRabbitDesktop);
+  },
+
+  async getRuntimeInfo() {
+    const res = await fetch('/api/control-center/runtime', { credentials: 'same-origin' });
+    if (!res.ok) {
+      throw new Error(`런타임 정보 조회 실패 (${res.status})`);
+    }
+    return (await res.json()) as RuntimeInfo;
+  },
+
+  async probeConnectors() {
+    const res = await fetch('/api/control-center/connectors/status', { credentials: 'same-origin' });
+    if (!res.ok) {
+      throw new Error(`커넥터 상태 점검 실패 (${res.status})`);
+    }
+    return (await res.json()) as {
+      connectors: Record<AIServiceId, ConnectorProbeResult>;
+      probedAt: string;
+    };
+  },
+
+  async executeConnector(request, signal) {
+    const res = await fetch(`/api/control-center/connectors/${request.serviceId}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+      credentials: 'same-origin',
+      signal,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        serviceId: request.serviceId,
+        channelUsed: null,
+        text: '',
+        errorCode: 'EXECUTION_FAILED',
+        errorMessage: `요청 처리에 실패했습니다. (HTTP ${res.status})`,
+        executedAt: new Date().toISOString(),
+      };
+    }
+    return (await res.json()) as ExecuteConnectorResponse;
+  },
+
+  async loadStore() {
+    const res = await fetch('/api/control-center/storage', { credentials: 'same-origin' });
+    if (!res.ok) {
+      throw new Error(`공용 저장소 로드 실패 (${res.status})`);
+    }
+    const data = (await res.json()) as { store: SharedControlStore | null };
+    return data.store;
+  },
+
+  async saveStore(store) {
+    const res = await fetch('/api/control-center/storage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ store }),
+      credentials: 'same-origin',
+    });
+    if (!res.ok) {
+      throw new Error(`공용 저장소 저장 실패 (${res.status})`);
+    }
+    const data = (await res.json()) as { store: SharedControlStore };
+    return data.store;
+  },
+
+  async clearStore() {
+    const res = await fetch('/api/control-center/storage', {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) {
+      throw new Error(`공용 저장소 초기화 실패 (${res.status})`);
+    }
+  },
+};

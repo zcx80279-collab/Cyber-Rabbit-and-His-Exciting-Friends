@@ -1,0 +1,170 @@
+import type { Express } from 'express';
+import type {
+  AIServiceId,
+  RuntimeInfo,
+} from '../../src/modules/controlCenter/types/controlCenter.ts';
+import { getGeminiKey } from '../geminiTools.ts';
+import {
+  executeAntigravityConnector,
+  probeAntigravityConnector,
+} from './adapters/antigravityAdapter.ts';
+import {
+  executeCodexConnector,
+  probeCodexConnector,
+} from './adapters/codexAdapter.ts';
+import {
+  executeGeminiConnector,
+  probeGeminiConnector,
+} from './adapters/geminiAdapter.ts';
+import {
+  executeGptConnector,
+  probeGptConnector,
+} from './adapters/gptAdapter.ts';
+import {
+  safeServerLog,
+  sanitizeUserError,
+} from './security/errorSanitizer.ts';
+import {
+  ALLOWED_SERVICES,
+  validateExecuteConnectorRequest,
+  validateSharedControlStore,
+} from './security/validators.ts';
+import {
+  clearLocalStore,
+  readLocalStore,
+  writeLocalStore,
+} from './storage/localFileStore.ts';
+
+export function installControlCenterRoutes(app: Express): void {
+  app.get('/api/control-center/runtime', (_req, res) => {
+    const info: RuntimeInfo = {
+      runtimeKind: process.env.CYBERRABBIT_DESKTOP === '1' ? 'electron-desktop' : 'web-preview',
+      platform: process.platform,
+      desktopBridgeAvailable: false,
+      serverApiAvailable: true,
+      appVersion: '1.0.1',
+    };
+    res.json(info);
+  });
+
+  app.get('/api/control-center/connectors/status', async (req, res) => {
+    try {
+      const geminiKey = getGeminiKey(req);
+      const [gpt, gemini, codex, antigravity] = await Promise.all([
+        probeGptConnector(),
+        probeGeminiConnector(geminiKey),
+        probeCodexConnector(),
+        probeAntigravityConnector(),
+      ]);
+      res.json({
+        connectors: { gpt, gemini, codex, antigravity },
+        probedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      safeServerLog('control-center/connectors/status', err);
+      res.status(500).json({
+        errorCode: 'PROBE_FAILED',
+        error: sanitizeUserError('커넥터 상태 점검에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/connectors/:id/execute', async (req, res) => {
+    const serviceId = req.params.id as AIServiceId;
+    if (!ALLOWED_SERVICES.has(serviceId)) {
+      res.status(400).json({
+        errorCode: 'INVALID_SERVICE',
+        error: '허용되지 않은 AI 서비스 ID입니다.',
+      });
+      return;
+    }
+
+    const validated = validateExecuteConnectorRequest(req.body, serviceId);
+    if (!validated.ok) {
+      res.status(400).json({
+        errorCode: 'INVALID_REQUEST',
+        error: validated.errorMessage,
+      });
+      return;
+    }
+
+    try {
+      let result;
+      switch (serviceId) {
+        case 'gpt':
+          result = await executeGptConnector(validated.payload);
+          break;
+        case 'gemini':
+          result = await executeGeminiConnector(validated.payload, getGeminiKey(req));
+          break;
+        case 'codex':
+          result = await executeCodexConnector(validated.payload);
+          break;
+        case 'antigravity':
+          result = await executeAntigravityConnector(validated.payload);
+          break;
+      }
+      res.json(result);
+    } catch (err: unknown) {
+      safeServerLog(`control-center/connectors/${serviceId}/execute`, err);
+      res.status(500).json({
+        ok: false,
+        serviceId,
+        channelUsed: null,
+        text: '',
+        errorCode: 'EXECUTION_FAILED',
+        errorMessage: sanitizeUserError('서버 실행 중 오류가 발생했습니다.'),
+        executedAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  app.get('/api/control-center/storage', async (_req, res) => {
+    try {
+      const store = await readLocalStore();
+      res.json({ store });
+    } catch (err: unknown) {
+      safeServerLog('control-center/storage/read', err);
+      res.status(500).json({
+        errorCode: 'STORAGE_READ_FAILED',
+        error: sanitizeUserError('공용 저장소 읽기에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/storage', async (req, res) => {
+    const body = req.body as { store?: unknown } | undefined;
+    const validated = validateSharedControlStore(body?.store);
+    if (!validated.ok) {
+      res.status(400).json({
+        errorCode: 'INVALID_STORE',
+        error: validated.errorMessage,
+      });
+      return;
+    }
+
+    try {
+      const saved = await writeLocalStore(validated.store);
+      res.json({ store: saved });
+    } catch (err: unknown) {
+      safeServerLog('control-center/storage/write', err);
+      res.status(500).json({
+        errorCode: 'STORAGE_WRITE_FAILED',
+        error: sanitizeUserError('공용 저장소 저장에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.delete('/api/control-center/storage', async (_req, res) => {
+    try {
+      await clearLocalStore();
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      safeServerLog('control-center/storage/clear', err);
+      res.status(500).json({
+        errorCode: 'STORAGE_CLEAR_FAILED',
+        error: sanitizeUserError('공용 저장소 초기화에 실패했습니다.'),
+      });
+    }
+  });
+}

@@ -1,5 +1,6 @@
 import {creativeReviewInstruction} from './src/utils/creativeAiReview';
 import {getGeminiKey, installGeminiTools, callGeminiWithRetry} from './server/geminiTools';
+import {installControlCenterRoutes} from './server/controlCenter/router';
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
@@ -136,6 +137,7 @@ export async function startServer(options: { port?: number; host?: string; distP
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
   installGeminiTools(app);
+  installControlCenterRoutes(app);
 
   app.post('/api/gemini/review', async (req, res) => {
     try {

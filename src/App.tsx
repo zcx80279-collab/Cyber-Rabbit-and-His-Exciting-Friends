@@ -62,6 +62,7 @@ import { useResizableWindow } from './hooks/useResizableWindow';
 import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { CreativeAiWindow } from './components/CreativeAiWindow';
+const ControlCenterWindow = React.lazy(() => import('./components/ControlCenterWindow'));
 import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
 import { StoredImage } from './components/StoredImage';
 import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
@@ -762,6 +763,7 @@ export default function App() {
       openMenuFolder('slot-archive');
       window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
     }},
+    {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'creative_ai', onOpen:()=>openWindow('control_center')},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
     {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
@@ -2280,12 +2282,17 @@ export default function App() {
           />
         )}
         {windows.creative_ai?.isOpen && <CreativeAiWindow />}
+        {windows.control_center?.isOpen && (
+          <React.Suspense fallback={null}>
+            <ControlCenterWindow />
+          </React.Suspense>
+        )}
         {windows.stream_deck?.isOpen && <CyberRabbitDeckWindow />}
         {/* 다중 창(Multi-Window) 동시 렌더링: openWindows 배열을 순회하며 각 폴더/아카이브 창을 독립적으로 표시 */}
         {openWindows
           .filter(
             (winId) =>
-              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai' && winId !== 'stream_deck'
+              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'stream_deck'
           )
           .map((winId) => {
             const matchedFolder =
