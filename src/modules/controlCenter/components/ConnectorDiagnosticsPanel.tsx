@@ -1,4 +1,6 @@
-import { RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { LogIn, LogOut, RefreshCw, RotateCcw } from 'lucide-react';
+import { defaultRuntimeBridge } from '../runtime/runtimeBridge.ts';
 import type { AIAgentConfig, RuntimeInfo } from '../types/controlCenter.ts';
 import {
   AGENT_ICONS,
@@ -19,6 +21,22 @@ export function ConnectorDiagnosticsPanel({
   probing,
   onRefreshProbe,
 }: ConnectorDiagnosticsPanelProps) {
+  const [gptBusy, setGptBusy] = useState(false);
+  const [gptNotice, setGptNotice] = useState<string | null>(null);
+
+  const runGptAction = async (fn: () => Promise<void>, successMsg: string) => {
+    setGptBusy(true);
+    setGptNotice(null);
+    try {
+      await fn();
+      setGptNotice(successMsg);
+      onRefreshProbe();
+    } catch (err) {
+      setGptNotice(err instanceof Error ? err.message : '요청 처리에 실패했습니다.');
+    } finally {
+      setGptBusy(false);
+    }
+  };
   return (
     <section className="space-y-3 text-[#ede9fe]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/25 pb-2.5">
@@ -132,6 +150,62 @@ export function ConnectorDiagnosticsPanel({
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+
+              {agent.id === 'gpt' && (
+                <div className="mt-2.5 border-t border-purple-400/15 pt-2 space-y-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={gptBusy || probing}
+                      onClick={() =>
+                        void runGptAction(
+                          () => defaultRuntimeBridge.signInGpt(),
+                          'ChatGPT 계정 인증을 완료했습니다.'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded border border-purple-400/45 bg-purple-600/25 px-2.5 py-1 text-[11px] font-semibold text-purple-100 hover:bg-purple-600/40 disabled:opacity-50 cursor-pointer"
+                    >
+                      <LogIn className="h-3 w-3" />
+                      <span>{gptBusy ? '진행 중...' : 'ChatGPT 로그인 / 재로그인'}</span>
+                    </button>
+                    {agent.connectionStatus === '연결됨' && (
+                      <button
+                        type="button"
+                        disabled={gptBusy || probing}
+                        onClick={() =>
+                          void runGptAction(
+                            () => defaultRuntimeBridge.signOutGpt(),
+                            'ChatGPT 연결을 해제했습니다.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-slate-500/45 bg-slate-800/70 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700/70 disabled:opacity-50 cursor-pointer"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>로그아웃</span>
+                      </button>
+                    )}
+                    {probe?.quota.isExhausted && (
+                      <button
+                        type="button"
+                        disabled={gptBusy || probing}
+                        onClick={() =>
+                          void runGptAction(
+                            () => defaultRuntimeBridge.resumeGptAfterLimit(),
+                            '한도 차단 상태를 초기화했습니다.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>사용량 확인 후 재시도</span>
+                      </button>
+                    )}
+                  </div>
+                  {gptNotice && (
+                    <div className="text-[11px] text-purple-200">{gptNotice}</div>
+                  )}
                 </div>
               )}
             </div>

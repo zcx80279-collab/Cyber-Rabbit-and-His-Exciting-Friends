@@ -139,6 +139,12 @@ async function start() {
   process.env.NODE_ENV = 'production';
   process.env.CYBERRABBIT_DESKTOP = '1';
   process.env.CYBERRABBIT_PRIVATE_DIR = path.join(app.getPath('userData'), 'private');
+  globalThis.__cyberRabbitGptBridge = {
+    safeStorage,
+    shell,
+    storageDir: path.join(app.getPath('userData'), 'chatgpt'),
+    quotaStatePath: path.join(app.getPath('userData'), 'gpt-quota-state.json'),
+  };
   const token = randomBytes(32).toString('hex');
   const ses = session.defaultSession;
   if (smokeDir) ses.on('will-download', event => { smokeDownloads++; event.preventDefault(); });

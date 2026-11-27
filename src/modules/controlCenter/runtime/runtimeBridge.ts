@@ -21,6 +21,9 @@ export interface RuntimeBridge {
   loadStore: () => Promise<SharedControlStore | null>;
   saveStore: (store: SharedControlStore) => Promise<SharedControlStore>;
   clearStore: () => Promise<void>;
+  signInGpt: () => Promise<void>;
+  signOutGpt: () => Promise<void>;
+  resumeGptAfterLimit: () => Promise<void>;
 }
 
 export const defaultRuntimeBridge: RuntimeBridge = {
@@ -99,6 +102,39 @@ export const defaultRuntimeBridge: RuntimeBridge = {
     });
     if (!res.ok) {
       throw new Error(`공용 저장소 초기화 실패 (${res.status})`);
+    }
+  },
+
+  async signInGpt() {
+    const res = await fetch('/api/control-center/connectors/gpt/sign-in', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `ChatGPT 로그인 실패 (${res.status})`);
+    }
+  },
+
+  async signOutGpt() {
+    const res = await fetch('/api/control-center/connectors/gpt/sign-out', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `ChatGPT 로그아웃 실패 (${res.status})`);
+    }
+  },
+
+  async resumeGptAfterLimit() {
+    const res = await fetch('/api/control-center/connectors/gpt/resume-after-limit', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `한도 상태 초기화 실패 (${res.status})`);
     }
   },
 };

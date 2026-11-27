@@ -19,6 +19,9 @@ import {
 import {
   executeGptConnector,
   probeGptConnector,
+  resumeGptAfterLimit,
+  signInGpt,
+  signOutGpt,
 } from './adapters/gptAdapter.ts';
 import {
   safeServerLog,
@@ -115,6 +118,45 @@ export function installControlCenterRoutes(app: Express): void {
         errorCode: 'EXECUTION_FAILED',
         errorMessage: sanitizeUserError('서버 실행 중 오류가 발생했습니다.'),
         executedAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  app.post('/api/control-center/connectors/gpt/sign-in', async (_req, res) => {
+    try {
+      const session = await signInGpt();
+      res.json({ ok: true, session });
+    } catch (err: unknown) {
+      safeServerLog('control-center/connectors/gpt/sign-in', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError(err instanceof Error ? err.message : 'ChatGPT 로그인에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/connectors/gpt/sign-out', async (_req, res) => {
+    try {
+      const session = await signOutGpt();
+      res.json({ ok: true, session });
+    } catch (err: unknown) {
+      safeServerLog('control-center/connectors/gpt/sign-out', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError(err instanceof Error ? err.message : 'ChatGPT 로그아웃에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/connectors/gpt/resume-after-limit', (_req, res) => {
+    try {
+      resumeGptAfterLimit();
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      safeServerLog('control-center/connectors/gpt/resume-after-limit', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError(err instanceof Error ? err.message : '한도 상태 초기화에 실패했습니다.'),
       });
     }
   });
