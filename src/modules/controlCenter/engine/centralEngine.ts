@@ -187,6 +187,7 @@ export class CentralControlEngine {
       ...prev,
       agents: prev.agents.map((agent) => {
         const probe = probes[agent.id];
+        if (!probe) return agent;
         return {
           ...agent,
           connectionStatus: probe.connectionStatus,
