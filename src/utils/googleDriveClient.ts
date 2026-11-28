@@ -46,17 +46,22 @@ async function parseDriveErrorMessage(res: Response): Promise<string> {
 }
 
 const DRIVE_FETCH_TIMEOUT_MS = 15000;
+const DRIVE_SMALL_UPLOAD_TIMEOUT_MS = 60000;
+const DRIVE_CHUNK_UPLOAD_TIMEOUT_MS = 120000;
+const DRIVE_MULTIPART_MAX_BYTES = 4 * 1024 * 1024;
+const DRIVE_RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024;
 
 async function driveFetch(
   url: string,
   accessToken: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs = DRIVE_FETCH_TIMEOUT_MS
 ): Promise<Response> {
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${accessToken}`);
 
-  const controller = !init.signal ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), DRIVE_FETCH_TIMEOUT_MS) : null;
+  const controller = !init.signal && timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let res: Response;
   try {
     res = await fetch(url, {
@@ -292,27 +297,93 @@ export async function uploadBackupJsonMultipart(options: {
     multipartBytes: multipartBlob.size,
   });
 
-  const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
-
-  const uploadRes = await driveFetch(uploadUrl, accessToken, {
-    method: 'POST',
-    headers: {
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body: multipartBlob,
-  });
-
-  if (!uploadRes.ok) {
-    throw new Error(await parseDriveErrorMessage(uploadRes));
-  }
-
-  const uploaded = (await uploadRes.json()) as {
+  const jsonBlob = new Blob([jsonContent], { type: 'application/json; charset=UTF-8' });
+  let uploaded: {
     id?: string;
     name?: string;
     size?: string | number;
     createdTime?: string;
     modifiedTime?: string;
-  };
+  } | null = null;
+
+  if (jsonBlob.size <= DRIVE_MULTIPART_MAX_BYTES) {
+    const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
+
+    const uploadRes = await driveFetch(
+      uploadUrl,
+      accessToken,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBlob,
+      },
+      DRIVE_SMALL_UPLOAD_TIMEOUT_MS
+    );
+
+    if (!uploadRes.ok) {
+      throw new Error(await parseDriveErrorMessage(uploadRes));
+    }
+
+    uploaded = (await uploadRes.json()) as typeof uploaded;
+  } else {
+    const initUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=resumable${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
+    const initRes = await driveFetch(
+      initUrl,
+      accessToken,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Length': String(jsonBlob.size),
+        },
+        body: JSON.stringify(metadata),
+      },
+      DRIVE_SMALL_UPLOAD_TIMEOUT_MS
+    );
+
+    if (!initRes.ok) {
+      throw new Error(await parseDriveErrorMessage(initRes));
+    }
+
+    const sessionUri = initRes.headers.get('Location') || initRes.headers.get('location');
+    if (!sessionUri) {
+      throw new Error('Google Drive 분할 업로드 세션을 시작하지 못했어요.');
+    }
+
+    let offset = 0;
+    while (offset < jsonBlob.size) {
+      const end = Math.min(offset + DRIVE_RESUMABLE_CHUNK_BYTES, jsonBlob.size);
+      const chunk = jsonBlob.slice(offset, end);
+      const chunkRes = await driveFetch(
+        sessionUri,
+        accessToken,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json; charset=UTF-8',
+            'Content-Range': `bytes ${offset}-${end - 1}/${jsonBlob.size}`,
+          },
+          body: chunk,
+        },
+        DRIVE_CHUNK_UPLOAD_TIMEOUT_MS
+      );
+
+      if (chunkRes.status === 308) {
+        offset = end;
+        continue;
+      }
+
+      if (!chunkRes.ok) {
+        throw new Error(await parseDriveErrorMessage(chunkRes));
+      }
+
+      uploaded = (await chunkRes.json()) as typeof uploaded;
+      offset = end;
+    }
+  }
 
   if (!uploaded?.id || typeof uploaded.id !== 'string' || !uploaded.id.trim()) {
     throw new Error('Google Drive 업로드 응답에서 유효한 파일 ID가 검증되지 않았어요.');
