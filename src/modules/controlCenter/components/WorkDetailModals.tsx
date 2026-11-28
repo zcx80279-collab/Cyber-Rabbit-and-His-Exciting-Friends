@@ -17,7 +17,6 @@ import {
   isOpenWorkOrderStatus,
 } from '../engine/chatModePolicy.ts';
 import {
-  normalizeRank,
   resolveCommandAuthority,
 } from '../engine/governancePolicy.ts';
 import type {

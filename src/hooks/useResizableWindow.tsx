@@ -5,6 +5,7 @@ import {
   WindowSize,
   createDefaultFolderWindowState,
 } from '../context/WindowManagerContext';
+import { getResizeCursorAxis } from '../utils/neonRabbitCursor';
 
 type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
 
@@ -82,12 +83,14 @@ export function useResizableWindow(
     }
     document.body.style.userSelect = 'none';
     document.body.style.touchAction = 'none';
+    const resizeAxis = getResizeCursorAxis(dir);
+    document.documentElement.dataset.cyberResize = resizeAxis;
     document.body.style.cursor =
-      dir === 'n' || dir === 's'
+      resizeAxis === 'ns'
         ? 'ns-resize'
-        : dir === 'e' || dir === 'w'
+        : resizeAxis === 'ew'
         ? 'ew-resize'
-        : dir === 'nw' || dir === 'se'
+        : resizeAxis === 'nwse'
         ? 'nwse-resize'
         : 'nesw-resize';
 
@@ -195,6 +198,7 @@ export function useResizableWindow(
       if (el) {
         el.style.transition = prevTransition;
       }
+      delete document.documentElement.dataset.cyberResize;
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
       document.body.style.touchAction = prevTouchAction;

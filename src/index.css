@@ -292,11 +292,6 @@
 .cyber-animations-off .glitch-zoom-bg,
 .cyber-animations-off .animate-cable,
 .cyber-animations-off .animate-notch,
-.cyber-animations-off .animate-spin-slow,
-.cyber-animations-off .animate-spin-fast,
-.cyber-animations-off .animate-cyber-target-pulse,
-.cyber-animations-off .animate-cyber-target-ring,
-.cyber-animations-off .animate-fade-out,
 .cyber-animations-off .animate-fade-in,
 .cyber-animations-off .animate-fadeIn,
 .cyber-animations-off .animate-slide-in-right,
@@ -422,94 +417,7 @@ button:active {
   }
 }
 
-/* Custom Cyberpunk Neon Multi-Ring Targeting Cursor */
-html, body, #root, * {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Ccircle cx='16' cy='16' r='12' stroke='%2300f3ff' stroke-width='1' stroke-dasharray='4 4' opacity='0.85'/%3E%3Ccircle cx='16' cy='16' r='8' stroke='%23ff7af6' stroke-width='1.5' stroke-dasharray='6 3'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff'/%3E%3Cpath d='M16 2v4M16 26v4M2 16h4M26 16h4' stroke='%2300f3ff' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 16 16, crosshair !important;
-}
-
-button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Ccircle cx='16' cy='16' r='13' stroke='%23ff7af6' stroke-width='2' stroke-dasharray='8 2'/%3E%3Ccircle cx='16' cy='16' r='9' stroke='%2300f3ff' stroke-width='1.2'/%3E%3Cpath d='M10 10l12 12M22 10L10 22' stroke='%23ff7af6' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffffff'/%3E%3C/svg%3E") 16 16, pointer !important;
-}
-
-/* Cyber Click Target Pulse Animations */
-@keyframes cyberTargetPulse {
-  0% {
-    transform: translate(-50%, -50%) scale(1.6);
-    opacity: 1;
-    filter: drop-shadow(0 0 12px #00f3ff) drop-shadow(0 0 20px #f472b6);
-  }
-  30% {
-    transform: translate(-50%, -50%) scale(0.65);
-    opacity: 1;
-    filter: drop-shadow(0 0 18px #00f3ff) drop-shadow(0 0 25px #ffffff);
-  }
-  60% {
-    transform: translate(-50%, -50%) scale(1.35);
-    opacity: 0.85;
-    filter: drop-shadow(0 0 15px #f472b6);
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(1.9);
-    opacity: 0;
-    filter: drop-shadow(0 0 4px transparent);
-  }
-}
-
-@keyframes cyberTargetRing {
-  0% {
-    stroke-dasharray: 4 20;
-    stroke-width: 3.5px;
-  }
-  50% {
-    stroke-dasharray: 40 10;
-    stroke-width: 2px;
-  }
-  100% {
-    stroke-dasharray: 80 0;
-    stroke-width: 1px;
-  }
-}
-
-@keyframes spinSlow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes spinFast {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(-360deg); }
-}
-
-.animate-cyber-target-pulse {
-  animation: cyberTargetPulse 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity, filter;
-}
-
-.animate-cyber-target-ring {
-  animation: cyberTargetRing 0.48s ease-out forwards;
-}
-
-.animate-spin-slow {
-  transform-box: view-box;
-  transform-origin: 16px 16px;
-  animation: spinSlow 8s linear infinite;
-}
-
-.animate-spin-fast {
-  transform-box: view-box;
-  transform-origin: 32px 32px;
-  animation: spinFast 3s linear infinite;
-}
-
-.animate-fade-out {
-  animation: fadeOutText 0.48s ease-out forwards;
-}
-
-@keyframes fadeOutText {
-  0% { opacity: 1; transform: translate(-50%, 0) scale(0.9); }
-  40% { opacity: 1; transform: translate(-50%, 2px) scale(1.05); }
-  100% { opacity: 0; transform: translate(-50%, 8px) scale(1.2); }
-}
+/* Neon Rabbit Pointer cursor rules are managed in src/styles/neonRabbitCursor.css */
 
 @keyframes cyberFadeIn {
   from {

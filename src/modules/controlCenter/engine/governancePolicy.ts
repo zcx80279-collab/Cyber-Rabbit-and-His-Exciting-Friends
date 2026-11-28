@@ -7,7 +7,6 @@ import type {
   AgentWorkPermissions,
   CodingTeamLockState,
   ControlCenterLayoutPreferences,
-  DepartmentId,
   GeneralTeamPolicy,
   ProjectAdditionalRecordsSection,
   ProjectStoragePaths,

@@ -1,0 +1,280 @@
+/* ============================================================================
+ * Cyber Rabbit OS — Neon Rabbit Pointer (네온 래빗 포인터) Native CSS Cursor System
+ * - 32x32 independent transparent SVG assets in /public/assets/cursor/
+ * - Native CSS cursor property with exact hotspots and system cursor fallbacks
+ * - Zero mousemove DOM follower, zero React state updates, loading animation only when loading
+ * ============================================================================ */
+
+:root {
+  --nr-cursor-default: url('/assets/cursor/cursor-default.svg') 2 2, default;
+  --nr-cursor-pointer: url('/assets/cursor/cursor-pointer.svg') 2 2, pointer;
+  --nr-cursor-active: url('/assets/cursor/cursor-active.svg') 2 2, pointer;
+  --nr-cursor-wait: url('/assets/cursor/cursor-wait.svg') 16 16, wait;
+  --nr-cursor-progress: url('/assets/cursor/cursor-progress.svg') 16 16, progress;
+  --nr-cursor-text: url('/assets/cursor/cursor-text.svg') 16 16, text;
+  --nr-cursor-crosshair: url('/assets/cursor/cursor-crosshair.svg') 16 16, crosshair;
+  --nr-cursor-move: url('/assets/cursor/cursor-move.svg') 16 16, move;
+  --nr-cursor-resize-ew: url('/assets/cursor/cursor-resize-ew.svg') 16 16, ew-resize;
+  --nr-cursor-resize-ns: url('/assets/cursor/cursor-resize-ns.svg') 16 16, ns-resize;
+  --nr-cursor-resize-nwse: url('/assets/cursor/cursor-resize-nwse.svg') 16 16, nwse-resize;
+  --nr-cursor-resize-nesw: url('/assets/cursor/cursor-resize-nesw.svg') 16 16, nesw-resize;
+  --nr-cursor-not-allowed: url('/assets/cursor/cursor-not-allowed.svg') 16 16, not-allowed;
+}
+
+/* 1. Default OS cursor (inherited throughout all pages, windows, Control Center, popups) */
+html,
+body,
+#root,
+.cursor-default,
+.cursor-auto {
+  cursor: var(--nr-cursor-default);
+}
+
+/* 2. Move / Window Dragging / Draggable Items */
+.cursor-move,
+.cursor-grab,
+.cursor-grabbing,
+.cyber-deck-titlebar:not(.cursor-default),
+.cyber-deck-titlebar:not(.cursor-default):active,
+[data-cursor='move'] {
+  cursor: var(--nr-cursor-move) !important;
+}
+
+/* 3. Clickable / Interactive Controls (pink neon accent) */
+a[href],
+button:not(:disabled),
+summary,
+select:not(:disabled),
+label[for],
+input[type='button']:not(:disabled),
+input[type='submit']:not(:disabled),
+input[type='reset']:not(:disabled),
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+input[type='range']:not(:disabled),
+input[type='file']:not(:disabled),
+input[type='color']:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+[role='tab']:not([aria-disabled='true']),
+[role='menuitem']:not([aria-disabled='true']),
+[role='option']:not([aria-disabled='true']),
+[role='switch']:not([aria-disabled='true']),
+.cursor-pointer:not(:disabled):not([aria-disabled='true']),
+.cyber-interior button:not(:disabled),
+.cyber-window-control:not(:disabled),
+.cyber-window-tool:not(:disabled),
+.cyber-window-quick-close:not(:disabled),
+.cyber-window-attribute-option,
+.cyber-settings-actions button:not(:disabled),
+.cyber-settings-navigation nav button:not(:disabled),
+.cyber-settings-switch:not(:disabled),
+.cyber-settings-toggle,
+.cyber-taskbar button:not(:disabled),
+.cyber-start-entries > button:not(:disabled),
+.start-account-card,
+.tray-account-btn:not(:disabled),
+.ai-workshop button:not(:disabled),
+.ai-api-panel button:not(:disabled),
+.creative-ai-window button:not(:disabled),
+.multiverse-archive button:not(:disabled),
+.world-setting-editor button:not(:disabled) {
+  cursor: var(--nr-cursor-pointer) !important;
+}
+
+/* 4. Active / Pressing Clickable Controls */
+a[href]:active,
+button:not(:disabled):active,
+summary:active,
+[role='button']:not([aria-disabled='true']):active,
+[role='tab']:not([aria-disabled='true']):active,
+.cursor-pointer:not(:disabled):not([aria-disabled='true']):active {
+  cursor: var(--nr-cursor-active) !important;
+}
+
+/* 5. Text Input & Text Selection (sky-blue neon I-beam) */
+input:not([type]),
+input[type='text'],
+input[type='search'],
+input[type='email'],
+input[type='password'],
+input[type='url'],
+input[type='tel'],
+input[type='number'],
+textarea,
+[contenteditable='true'],
+[contenteditable=''],
+.cursor-text,
+.select-text {
+  cursor: var(--nr-cursor-text) !important;
+}
+
+/* 6. Precision Selection (circular HUD crosshair) */
+.cursor-crosshair,
+[data-cursor='crosshair'] {
+  cursor: var(--nr-cursor-crosshair) !important;
+}
+
+/* 7. Resize Handles (Horizontal, Vertical, Both Diagonals) */
+.cursor-ew-resize,
+.cursor-e-resize,
+.cursor-w-resize,
+.cursor-col-resize,
+.cc-resizer,
+[data-resize-dir='e'],
+[data-resize-dir='w'],
+[data-cursor='ew-resize'] {
+  cursor: var(--nr-cursor-resize-ew) !important;
+}
+
+.cursor-ns-resize,
+.cursor-n-resize,
+.cursor-s-resize,
+.cursor-row-resize,
+[data-resize-dir='n'],
+[data-resize-dir='s'],
+[data-cursor='ns-resize'] {
+  cursor: var(--nr-cursor-resize-ns) !important;
+}
+
+.cursor-nwse-resize,
+.cursor-nw-resize,
+.cursor-se-resize,
+[data-resize-dir='nw'],
+[data-resize-dir='se'],
+[data-cursor='nwse-resize'] {
+  cursor: var(--nr-cursor-resize-nwse) !important;
+}
+
+.cursor-nesw-resize,
+.cursor-ne-resize,
+.cursor-sw-resize,
+[data-resize-dir='ne'],
+[data-resize-dir='sw'],
+[data-cursor='nesw-resize'] {
+  cursor: var(--nr-cursor-resize-nesw) !important;
+}
+
+/* 8. Not Allowed / Disabled Controls (pink prohibition sign) */
+button:disabled,
+input:disabled,
+textarea:disabled,
+select:disabled,
+[aria-disabled='true'],
+.cursor-not-allowed,
+.cursor-no-drop,
+[data-cursor='not-allowed'],
+.cyber-interior button:disabled,
+.cyber-settings-actions button:disabled,
+.tray-account-btn:disabled,
+.ai-workshop button:disabled,
+.ai-api-panel button:disabled,
+.creative-ai-window button:disabled,
+.multiverse-archive button:disabled {
+  cursor: var(--nr-cursor-not-allowed) !important;
+}
+
+/* 9. Background Work (progress) — animated ONLY while element is in progress state */
+@keyframes nrCursorProgressSpin {
+  0%, 100% { cursor: url('/assets/cursor/cursor-progress.svg') 16 16, progress; }
+  25% { cursor: url('/assets/cursor/cursor-progress-1.svg') 16 16, progress; }
+  50% { cursor: url('/assets/cursor/cursor-progress-2.svg') 16 16, progress; }
+  75% { cursor: url('/assets/cursor/cursor-progress-3.svg') 16 16, progress; }
+}
+
+.cursor-progress,
+[data-cursor='progress'] {
+  cursor: var(--nr-cursor-progress) !important;
+  animation: nrCursorProgressSpin 0.8s steps(1, end) infinite;
+}
+
+/* 10. Loading / Wait — animated ONLY while element is actively loading */
+@keyframes nrCursorWaitSpin {
+  0%, 100% { cursor: url('/assets/cursor/cursor-wait.svg') 16 16, wait; }
+  25% { cursor: url('/assets/cursor/cursor-wait-1.svg') 16 16, wait; }
+  50% { cursor: url('/assets/cursor/cursor-wait-2.svg') 16 16, wait; }
+  75% { cursor: url('/assets/cursor/cursor-wait-3.svg') 16 16, wait; }
+}
+
+.cursor-wait,
+[data-cursor='wait'],
+[aria-busy='true'] {
+  cursor: var(--nr-cursor-wait) !important;
+  animation: nrCursorWaitSpin 0.72s steps(1, end) infinite;
+}
+
+/* Pause loading cursor rotation when animations are disabled or tab is hidden */
+.cyber-animations-off .cursor-wait,
+.cyber-animations-off [data-cursor='wait'],
+.cyber-animations-off [aria-busy='true'],
+.cyber-animations-off .cursor-progress,
+.cyber-animations-off [data-cursor='progress'],
+.page-hidden .cursor-wait,
+.page-hidden [data-cursor='wait'],
+.page-hidden [aria-busy='true'],
+.page-hidden .cursor-progress,
+.page-hidden [data-cursor='progress'] {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor-wait,
+  [data-cursor='wait'],
+  [aria-busy='true'],
+  .cursor-progress,
+  [data-cursor='progress'] {
+    animation: none !important;
+  }
+}
+
+/* 11. Active Resize Drag Lock (maintains exact Neon Rabbit resize cursor across the whole viewport during drag) */
+html[data-cyber-resize='ew'],
+html[data-cyber-resize='ew'] *,
+.cc-root.cc-resizing,
+.cc-root.cc-resizing * {
+  cursor: var(--nr-cursor-resize-ew) !important;
+}
+
+html[data-cyber-resize='ns'],
+html[data-cyber-resize='ns'] * {
+  cursor: var(--nr-cursor-resize-ns) !important;
+}
+
+html[data-cyber-resize='nwse'],
+html[data-cyber-resize='nwse'] * {
+  cursor: var(--nr-cursor-resize-nwse) !important;
+}
+
+html[data-cyber-resize='nesw'],
+html[data-cyber-resize='nesw'] * {
+  cursor: var(--nr-cursor-resize-nesw) !important;
+}
+
+/* Brief lightweight click circular glow pulse (GPU transform + opacity only, <=200ms) */
+@keyframes nrClickPulseRing {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.38);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+}
+
+.nr-click-pulse {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 1.5px solid #ff7af6;
+  box-shadow: 0 0 8px rgba(0, 243, 255, 0.72), inset 0 0 5px rgba(255, 122, 246, 0.55);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: nrClickPulseRing 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cyber-animations-off .nr-click-pulse {
+  display: none !important;
+}
