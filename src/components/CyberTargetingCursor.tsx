@@ -8,30 +8,59 @@ interface ClickTargetPulse {
 
 export const CyberTargetingCursor: React.FC = () => {
   const [pulses, setPulses] = useState<ClickTargetPulse[]>([]);
-  const [pos, setPos] = useState<{ x: number; y: number }>({ x: -100, y: -100 });
   const [isPointer, setIsPointer] = useState<boolean>(false);
   const [isDown, setIsDown] = useState<boolean>(false);
+  const reticleRef = useRef<HTMLDivElement | null>(null);
+  const posRef = useRef<{ x: number; y: number; visible: boolean }>({
+    x: -100,
+    y: -100,
+    visible: false,
+  });
   const nextId = useRef<number>(1);
   const pulseTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   useEffect(() => {
     const timers = pulseTimersRef.current;
-    const handlePointerMove = (e: PointerEvent) => {
-      setPos({ x: e.clientX, y: e.clientY });
+    let rafId = 0;
+    let lastTarget: EventTarget | null = null;
+    let lastInteractive = false;
 
-      // Detect clickable elements under cursor
-      const target = e.target as HTMLElement | null;
-      if (target) {
-        const isInteractive =
-          target.tagName === 'BUTTON' ||
-          target.tagName === 'A' ||
-          target.tagName === 'INPUT' ||
-          target.tagName === 'SELECT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.onclick !== null ||
-          target.classList.contains('cursor-pointer') ||
-          target.closest('button, a, select, input, [role="button"]');
-        setIsPointer(!!isInteractive);
+    const flushPosition = () => {
+      rafId = 0;
+      const el = reticleRef.current;
+      if (!el) return;
+      const { x, y, visible } = posRef.current;
+      el.style.visibility = visible ? 'visible' : 'hidden';
+      el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      posRef.current.x = e.clientX;
+      posRef.current.y = e.clientY;
+      posRef.current.visible = e.clientX >= 0 && e.clientY >= 0;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flushPosition);
+      }
+
+      // Detect clickable elements under cursor (skip DOM traversal if target unchanged)
+      if (e.target !== lastTarget) {
+        lastTarget = e.target;
+        const target = e.target as HTMLElement | null;
+        const nextInteractive = Boolean(
+          target &&
+            (target.tagName === 'BUTTON' ||
+              target.tagName === 'A' ||
+              target.tagName === 'INPUT' ||
+              target.tagName === 'SELECT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.onclick !== null ||
+              target.classList.contains('cursor-pointer') ||
+              target.closest('button, a, select, input, [role="button"]'))
+        );
+        if (nextInteractive !== lastInteractive) {
+          lastInteractive = nextInteractive;
+          setIsPointer(nextInteractive);
+        }
       }
     };
 
@@ -57,6 +86,9 @@ export const CyberTargetingCursor: React.FC = () => {
     window.addEventListener('mouseup', handlePointerUp);
 
     return () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('mouseup', handlePointerUp);
@@ -68,50 +100,52 @@ export const CyberTargetingCursor: React.FC = () => {
   return (
     <div className="pointer-events-none fixed inset-0 z-[99999] overflow-hidden">
       {/* Active Cursor Reticle Follower */}
-      {pos.x >= 0 && pos.y >= 0 && (
-        <div
-          className={`fixed top-0 left-0 -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 ease-out ${
-            isDown ? 'scale-75' : isPointer ? 'scale-110' : 'scale-100'
-          }`}
-          style={{ transform: `translate3d(${pos.x}px, ${pos.y}px, 0)` }}
+      <div
+        ref={reticleRef}
+        className={`fixed top-0 left-0 -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 ease-out ${
+          isDown ? 'scale-75' : isPointer ? 'scale-110' : 'scale-100'
+        }`}
+        style={{
+          transform: `translate3d(${posRef.current.x}px, ${posRef.current.y}px, 0)`,
+          visibility: posRef.current.visible ? 'visible' : 'hidden',
+        }}
+      >
+        <svg
+          width="32"
+          height="32"
+          viewBox="0 0 32 32"
+          fill="none"
+          className="overflow-visible"
         >
-          <svg
-            width="32"
-            height="32"
-            viewBox="0 0 32 32"
-            fill="none"
-            className="overflow-visible"
-          >
-            {/* Outer Rotating Crosshair Ring */}
-            <circle
-              cx="16"
-              cy="16"
-              r="10"
-              stroke={isPointer ? '#ff7af6' : '#00f3ff'}
-              strokeWidth="1.2"
-              strokeDasharray="12 6"
-              className="animate-spin-slow opacity-80"
-              style={{ filter: `drop-shadow(0 0 4px ${isPointer ? '#ff7af6' : '#00f3ff'})` }}
-            />
-            {/* Corner Bracket Locks */}
-            <path
-              d="M 8 12 V 8 H 12 M 20 8 H 24 V 12 M 24 20 V 24 H 20 M 12 24 H 8 V 20"
-              stroke={isPointer ? '#ff7af6' : '#00f3ff'}
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            {/* Center Target Dot */}
-            <circle
-              cx="16"
-              cy="16"
-              r="2"
-              fill={isDown ? '#ffffff' : isPointer ? '#ff7af6' : '#00f3ff'}
-              style={{ filter: 'drop-shadow(0 0 5px #ffffff)' }}
-            />
-          </svg>
-        </div>
-      )}
+          {/* Outer Rotating Crosshair Ring */}
+          <circle
+            cx="16"
+            cy="16"
+            r="10"
+            stroke={isPointer ? '#ff7af6' : '#00f3ff'}
+            strokeWidth="1.2"
+            strokeDasharray="12 6"
+            className="animate-spin-slow opacity-80"
+            style={{ filter: `drop-shadow(0 0 4px ${isPointer ? '#ff7af6' : '#00f3ff'})` }}
+          />
+          {/* Corner Bracket Locks */}
+          <path
+            d="M 8 12 V 8 H 12 M 20 8 H 24 V 12 M 24 20 V 24 H 20 M 12 24 H 8 V 20"
+            stroke={isPointer ? '#ff7af6' : '#00f3ff'}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* Center Target Dot */}
+          <circle
+            cx="16"
+            cy="16"
+            r="2"
+            fill={isDown ? '#ffffff' : isPointer ? '#ff7af6' : '#00f3ff'}
+            style={{ filter: 'drop-shadow(0 0 5px #ffffff)' }}
+          />
+        </svg>
+      </div>
 
       {/* Click Targeting Contract-Expand Pulses */}
       {pulses.map((p) => (

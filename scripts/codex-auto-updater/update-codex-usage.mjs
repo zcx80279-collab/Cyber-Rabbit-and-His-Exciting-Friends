@@ -91,8 +91,19 @@ function writeAtomicJson(data) {
     fs.mkdirSync(dir, { recursive: true });
   }
   const tempFile = path.join(dir, `.codex_usage.json.tmp.${process.pid}`);
-  fs.writeFileSync(tempFile, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  fs.renameSync(tempFile, TARGET_FILE);
+  try {
+    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    fs.renameSync(tempFile, TARGET_FILE);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tempFile)) {
+        fs.unlinkSync(tempFile);
+      }
+    } catch {
+      // ignore temp cleanup errors
+    }
+    throw err;
+  }
 }
 
 function queryCodexRateLimits() {
@@ -100,6 +111,12 @@ function queryCodexRateLimits() {
     const child = spawn('cmd.exe', ['/d', '/s', '/c', 'codex.cmd app-server'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+    });
+
+    // Drain stderr so verbose child logs cannot block the OS pipe buffer
+    child.stderr?.resume();
+    child.stdin?.on('error', () => {
+      // ignore EPIPE if child exits before stdin write flushes
     });
 
     let settled = false;

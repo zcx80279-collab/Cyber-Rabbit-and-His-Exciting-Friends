@@ -27,6 +27,7 @@ export function useDraggableWindow(
 
   const [isDragging, setIsDragging] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const lastPointerDownAtRef = useRef<number>(0);
   useEffect(() => () => cleanupRef.current?.(), []);
 
   // 최신 상태를 ref로 보관하여 이벤트 리스너 내부에서 최신값 참조
@@ -49,6 +50,12 @@ export function useDraggableWindow(
       e: React.PointerEvent<HTMLElement> | React.MouseEvent<HTMLElement> | React.TouchEvent<HTMLElement>
     ) => {
       if (cleanupRef.current) return;
+      const now = Date.now();
+      if ('pointerId' in e) {
+        lastPointerDownAtRef.current = now;
+      } else if (now - lastPointerDownAtRef.current < 100) {
+        return;
+      }
       bringToFront(windowId);
       window.dispatchEvent(new CustomEvent('trigger-neon-particle', {
         detail: { x: (e as any).clientX, y: (e as any).clientY }

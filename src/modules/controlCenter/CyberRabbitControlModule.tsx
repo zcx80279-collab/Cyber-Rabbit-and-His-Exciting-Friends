@@ -286,6 +286,36 @@ export function CyberRabbitControlModule({
     }
   }, []);
 
+  const handleCloseModal = useCallback(() => {
+    setActiveModal('none');
+  }, []);
+
+  const handleCancelApproval = useCallback(() => {
+    setPendingApproval(null);
+  }, []);
+
+  const handleRefreshProbeAction = useCallback(() => {
+    void handleRefreshProbe();
+  }, [handleRefreshProbe]);
+
+  const handleRefreshUsageLimitsAction = useCallback(() => {
+    void refreshUsageLimits();
+  }, [refreshUsageLimits]);
+
+  const handleStartUsageAutoRefreshAction = useCallback(
+    (agentId: AIServiceId, intervalMinutes?: number) => {
+      void handleStartUsageAutoRefresh(agentId, intervalMinutes);
+    },
+    [handleStartUsageAutoRefresh]
+  );
+
+  const handleStopUsageAutoRefreshAction = useCallback(
+    (agentId: AIServiceId) => {
+      void handleStopUsageAutoRefresh(agentId);
+    },
+    [handleStopUsageAutoRefresh]
+  );
+
   const resolveTargetsForPreview = useCallback(
     (
       targetMode: CommandTargetMode,
@@ -1075,19 +1105,11 @@ export function CyberRabbitControlModule({
         usageLimits={usageLimits}
         usageActionPendingById={usageActionPendingById}
         usageActionErrorById={usageActionErrorById}
-        onRefreshUsageLimits={() => {
-          void refreshUsageLimits();
-        }}
-        onStartUsageAutoRefresh={(agentId, intervalMinutes) => {
-          void handleStartUsageAutoRefresh(agentId, intervalMinutes);
-        }}
-        onStopUsageAutoRefresh={(agentId) => {
-          void handleStopUsageAutoRefresh(agentId);
-        }}
-        onClose={() => setActiveModal('none')}
-        onRefreshProbe={() => {
-          void handleRefreshProbe();
-        }}
+        onRefreshUsageLimits={handleRefreshUsageLimitsAction}
+        onStartUsageAutoRefresh={handleStartUsageAutoRefreshAction}
+        onStopUsageAutoRefresh={handleStopUsageAutoRefreshAction}
+        onClose={handleCloseModal}
+        onRefreshProbe={handleRefreshProbeAction}
         onOpenHandoffVerifyModal={handleOpenHandoffModal}
         onSaveUnifiedGuidelines={handleSaveUnifiedGuidelines}
         onUpsertReferenceProject={handleUpsertReferenceProject}
@@ -1106,14 +1128,14 @@ export function CyberRabbitControlModule({
         isOpen={activeModal === 'handoff'}
         agents={store.agents}
         isRunning={isRunning}
-        onClose={() => setActiveModal('none')}
+        onClose={handleCloseModal}
         onVerifyHandoff={handleVerifyHandoffRequest}
       />
 
       {/* Execution Approval Modal */}
       <ApprovalModal
         pending={pendingApproval}
-        onCancel={() => setPendingApproval(null)}
+        onCancel={handleCancelApproval}
       />
     </div>
   );

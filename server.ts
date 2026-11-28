@@ -303,6 +303,11 @@ export async function startServer(options: { port?: number; host?: string; distP
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
 
+      let clientDisconnected = false;
+      req.on('close', () => {
+        clientDisconnected = true;
+      });
+
       const responseStream = await ai.models.generateContentStream({
         model: selectedModel,
         contents,
@@ -310,18 +315,21 @@ export async function startServer(options: { port?: number; host?: string; distP
       });
 
       for await (const chunk of responseStream) {
+        if (clientDisconnected || res.writableEnded) break;
         if (chunk.text) {
           res.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
         }
       }
-      res.write('data: [DONE]\n\n');
-      res.end();
+      if (!clientDisconnected && !res.writableEnded) {
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }
     } catch (err: any) {
       const errMsg = String(err?.message || 'Streaming request failed');
       console.warn('Gemini stream notice:', errMsg);
       if (!res.headersSent) {
         res.status(400).json({ error: 'API 키를 입력해 주세요' });
-      } else {
+      } else if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ error: 'API 키를 입력해 주세요' })}\n\n`);
         res.end();
       }
@@ -430,6 +438,13 @@ export async function startServer(options: { port?: number; host?: string; distP
       clientWs.send(JSON.stringify({ error: err?.message || 'Live connection failed' }));
       clientWs.close();
     }
+  });
+
+  httpServer.on('close', () => {
+    for (const client of wss.clients) {
+      client.terminate();
+    }
+    wss.close();
   });
 
   return new Promise<ReturnType<typeof createServer>>((resolve, reject) => {

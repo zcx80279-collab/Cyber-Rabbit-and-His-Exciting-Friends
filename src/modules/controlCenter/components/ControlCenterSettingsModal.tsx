@@ -297,6 +297,14 @@ export const ControlCenterSettingsModal = memo(
       [agents]
     );
 
+    const usageLimitsList = useMemo(
+      () =>
+        Object.values(usageLimits ?? {}).filter(
+          (item): item is NonNullable<typeof item> => Boolean(item)
+        ),
+      [usageLimits]
+    );
+
     const referenceIndex = useMemo(
       () => buildReferenceIndexCatalog(referenceLibrary),
       [referenceLibrary]
@@ -546,11 +554,9 @@ export const ControlCenterSettingsModal = memo(
                     )}
                   </div>
 
-                  {Object.values(usageLimits ?? {}).filter(Boolean).length > 0 && (
+                  {usageLimitsList.length > 0 && (
                     <div className="space-y-3">
-                      {Object.values(usageLimits ?? {})
-                        .filter((item): item is NonNullable<typeof item> => Boolean(item))
-                        .map((limit) => {
+                      {usageLimitsList.map((limit) => {
                           const isRunning = limit.schedulerStatus === 'running';
                           const isPending = Boolean(usageActionPendingById?.[limit.employeeId]);
                           const actionError = usageActionErrorById?.[limit.employeeId];

@@ -1,6 +1,6 @@
 import {isRetiredWindow} from '../utils/retiredFeatures';
 import {fitWindowPosition} from '../utils/windowGeometry';
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import { loadAppState, saveAppState } from '../utils/idbStorage';
 
 export type WindowId =
@@ -518,28 +518,49 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     [windowOrder]
   );
 
+  const contextValue = useMemo(
+    () => ({
+      windows,
+      openWindows,
+      windowOrder,
+      openWindow,
+      closeWindow,
+      minimizeWindow,
+      toggleWindow,
+      toggleMaximizeWindow,
+      setMaximizeWindow,
+      togglePinWindow,
+      toggleAspectRatioLock,
+      bringToFront,
+      updateWindowPosition,
+      updateWindowSize,
+      resetWindowPosition,
+      getZIndex,
+      isWindowFocused,
+    }),
+    [
+      windows,
+      openWindows,
+      windowOrder,
+      openWindow,
+      closeWindow,
+      minimizeWindow,
+      toggleWindow,
+      toggleMaximizeWindow,
+      setMaximizeWindow,
+      togglePinWindow,
+      toggleAspectRatioLock,
+      bringToFront,
+      updateWindowPosition,
+      updateWindowSize,
+      resetWindowPosition,
+      getZIndex,
+      isWindowFocused,
+    ]
+  );
+
   return (
-    <WindowManagerContext.Provider
-      value={{
-        windows,
-        openWindows,
-        windowOrder,
-        openWindow,
-        closeWindow,
-        minimizeWindow,
-        toggleWindow,
-        toggleMaximizeWindow,
-        setMaximizeWindow,
-        togglePinWindow,
-        toggleAspectRatioLock,
-        bringToFront,
-        updateWindowPosition,
-        updateWindowSize,
-        resetWindowPosition,
-        getZIndex,
-        isWindowFocused,
-      }}
-    >
+    <WindowManagerContext.Provider value={contextValue}>
       {children}
     </WindowManagerContext.Provider>
   );

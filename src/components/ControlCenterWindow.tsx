@@ -20,7 +20,8 @@ export const ControlCenterWindow: React.FC = () => {
     createDefaultFolderWindowState(CONTROL_CENTER_WINDOW_ID, 'AI 중앙통제실');
   const containerRef = useRef<HTMLDivElement>(null);
   const { titleBarProps, windowStyle } = useDraggableWindow(
-    CONTROL_CENTER_WINDOW_ID
+    CONTROL_CENTER_WINDOW_ID,
+    containerRef
   );
   const { resizeHandles } = useResizableWindow(
     CONTROL_CENTER_WINDOW_ID,

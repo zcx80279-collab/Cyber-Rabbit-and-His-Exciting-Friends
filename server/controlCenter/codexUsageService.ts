@@ -125,31 +125,51 @@ async function readCodexUsageJson(): Promise<CodexUsageData | null> {
   }
 }
 
+let inFlightStatusPromise: Promise<EmployeeUsageLimitStatus> | null = null;
+
 export async function getCodexUsageLimitStatus(): Promise<EmployeeUsageLimitStatus> {
-  const [scheduler, data] = await Promise.all([
-    querySchedulerState(),
-    readCodexUsageJson(),
-  ]);
+  if (inFlightStatusPromise) {
+    return inFlightStatusPromise;
+  }
 
-  const lastSuccessMs = parseKstTimestampMs(data?.lastSuccessAtKST);
-  const isStale =
-    lastSuccessMs !== null ? Date.now() - lastSuccessMs > STALE_THRESHOLD_MS : false;
+  const task = (async (): Promise<EmployeeUsageLimitStatus> => {
+    const [scheduler, data] = await Promise.all([
+      querySchedulerState(),
+      readCodexUsageJson(),
+    ]);
 
-  return {
-    employeeId: 'codex',
-    employeeName: 'Codex',
-    supported: true,
-    schedulerStatus: scheduler.schedulerStatus,
-    intervalMinutes: scheduler.intervalMinutes,
-    isStale,
-    data,
-    checkedAt: new Date().toISOString(),
-  };
+    const lastSuccessMs = parseKstTimestampMs(data?.lastSuccessAtKST);
+    const isStale =
+      lastSuccessMs !== null ? Date.now() - lastSuccessMs > STALE_THRESHOLD_MS : false;
+
+    return {
+      employeeId: 'codex',
+      employeeName: 'Codex',
+      supported: true,
+      schedulerStatus: scheduler.schedulerStatus,
+      intervalMinutes: scheduler.intervalMinutes,
+      isStale,
+      data,
+      checkedAt: new Date().toISOString(),
+    };
+  })();
+
+  inFlightStatusPromise = task;
+  try {
+    return await task;
+  } finally {
+    if (inFlightStatusPromise === task) {
+      inFlightStatusPromise = null;
+    }
+  }
 }
 
 export async function startCodexAutoUpdater(
   intervalMinutes = 5
 ): Promise<EmployeeUsageLimitStatus> {
+  if (process.platform !== 'win32') {
+    throw new Error('Windows 설치형 환경에서만 작업 스케줄러를 제어할 수 있습니다.');
+  }
   const safeInterval = Math.max(1, Math.min(1440, Math.round(Number(intervalMinutes) || 5)));
   await execFileAsync(
     'powershell.exe',
@@ -168,6 +188,9 @@ export async function startCodexAutoUpdater(
 }
 
 export async function stopCodexAutoUpdater(): Promise<EmployeeUsageLimitStatus> {
+  if (process.platform !== 'win32') {
+    throw new Error('Windows 설치형 환경에서만 작업 스케줄러를 제어할 수 있습니다.');
+  }
   await execFileAsync(
     'powershell.exe',
     [
