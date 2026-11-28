@@ -124,6 +124,17 @@ export interface UnifiedGuidelinesDoc {
   updatedBy: '관리자';
 }
 
+export type TeamPromptId = 'general' | 'coding' | 'unified';
+
+export interface TeamPromptDoc {
+  content: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: '관리자';
+}
+
+export type TeamPromptsMap = Record<TeamPromptId, TeamPromptDoc>;
+
 export type ReferenceDocumentFormat = 'md' | 'txt';
 
 export interface ReferenceDocument {
@@ -395,6 +406,7 @@ export interface SharedControlStore {
   /** Independent Control Center settings & governance structures */
   layoutPreferences?: ControlCenterLayoutPreferences;
   unifiedGuidelines?: UnifiedGuidelinesDoc;
+  teamPrompts?: Partial<Record<TeamPromptId, TeamPromptDoc>>;
   referenceLibrary?: ReferenceProject[];
   referenceStorageDir?: string | null;
   referenceReportFormat?: ReferenceDocumentFormat;

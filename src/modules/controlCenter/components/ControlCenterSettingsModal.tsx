@@ -34,6 +34,7 @@ import {
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
   createDefaultUnifiedGuidelines,
+  hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
 } from '../engine/governancePolicy.ts';
@@ -51,6 +52,8 @@ import type {
   ReferenceDocumentFormat,
   ReferenceProject,
   RuntimeInfo,
+  TeamPromptDoc,
+  TeamPromptId,
   UnifiedGuidelinesDoc,
 } from '../types/controlCenter.ts';
 import type { EmployeeUsageLimitsMap } from '../types/usageLimits.ts';
@@ -76,6 +79,7 @@ export interface ControlCenterSettingsModalProps {
   runtimeInfo: RuntimeInfo | null;
   probing: boolean;
   unifiedGuidelines?: UnifiedGuidelinesDoc;
+  teamPrompts?: Partial<Record<TeamPromptId, TeamPromptDoc>>;
   referenceLibrary: ReferenceProject[];
   referenceStorageDir?: string | null;
   referenceReportFormat?: ReferenceDocumentFormat;
@@ -95,6 +99,7 @@ export interface ControlCenterSettingsModalProps {
   onRefreshProbe: () => void;
   onOpenHandoffVerifyModal: () => void;
   onSaveUnifiedGuidelines: (content: string) => void;
+  onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => void;
   onPickReferenceStorageDir?: () => Promise<{
     ok: boolean;
     path?: string;
@@ -148,10 +153,44 @@ const SETTINGS_TABS: ReadonlyArray<{
 }> = [
   { id: 'connections', label: 'AI 연동 관리', icon: Activity },
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
-  { id: 'guidelines', label: '통합 지침서', icon: BookMarked },
+  { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
   { id: 'library', label: '통합 자료실', icon: FolderOpen },
   { id: 'agent_settings', label: '직원 설정 · 개인 지침', icon: UserCog },
   { id: 'organization', label: '조직 · 팀 운영 규칙', icon: Layers },
+];
+
+const TEAM_PROMPT_EDITORS: ReadonlyArray<{
+  id: TeamPromptId;
+  title: string;
+  badge: string;
+  badgeClassName: string;
+  description: string;
+  placeholder: string;
+}> = [
+  {
+    id: 'general',
+    title: '일반팀 프롬프트',
+    badge: '일반팀',
+    badgeClassName: 'border-sky-400/40 bg-sky-500/12 text-sky-200',
+    description: '일반팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
+    placeholder: '일반팀 프롬프트 내용을 입력하세요...',
+  },
+  {
+    id: 'coding',
+    title: '코딩팀 프롬프트',
+    badge: '코딩팀',
+    badgeClassName: 'border-emerald-400/40 bg-emerald-500/12 text-emerald-200',
+    description: '코딩팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
+    placeholder: '코딩팀 프롬프트 내용을 입력하세요...',
+  },
+  {
+    id: 'unified',
+    title: '통합팀 프롬프트',
+    badge: '통합팀',
+    badgeClassName: 'border-fuchsia-400/40 bg-fuchsia-500/12 text-fuchsia-200',
+    description: '통합팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
+    placeholder: '통합팀 프롬프트 내용을 입력하세요...',
+  },
 ];
 
 export const ControlCenterSettingsModal = memo(
@@ -162,6 +201,7 @@ export const ControlCenterSettingsModal = memo(
     runtimeInfo,
     probing,
     unifiedGuidelines,
+    teamPrompts,
     referenceLibrary,
     referenceStorageDir = null,
     referenceReportFormat = 'md',
@@ -181,6 +221,7 @@ export const ControlCenterSettingsModal = memo(
     onRefreshProbe,
     onOpenHandoffVerifyModal,
     onSaveUnifiedGuidelines,
+    onSaveTeamPrompt,
     onPickReferenceStorageDir,
     onClearReferenceStorageDir,
     onChangeReferenceReportFormat,
@@ -201,12 +242,23 @@ export const ControlCenterSettingsModal = memo(
       useState<ControlCenterSettingsTab>(initialTab);
     const [feedback, setFeedback] = useState<string | null>(null);
 
-    // Unified Guidelines local draft
+    // Central prompt (existing unifiedGuidelines) & Team prompts local drafts
     const currentGuidelines =
       unifiedGuidelines ?? createDefaultUnifiedGuidelines();
     const [guidelineDraft, setGuidelineDraft] = useState(
       currentGuidelines.content
     );
+    const currentTeamPrompts = useMemo(
+      () => hydrateTeamPromptsMap(teamPrompts),
+      [teamPrompts]
+    );
+    const [teamPromptDrafts, setTeamPromptDrafts] = useState<
+      Record<TeamPromptId, string>
+    >(() => ({
+      general: currentTeamPrompts.general.content,
+      coding: currentTeamPrompts.coding.content,
+      unified: currentTeamPrompts.unified.content,
+    }));
 
     // Reference Library local state
     const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
@@ -269,12 +321,37 @@ export const ControlCenterSettingsModal = memo(
       }
     }, [isOpen, initialTab]);
 
-    // Sync unified guidelines draft when opening or saved externally
+    // Sync central prompt draft when opening or saved externally
     useEffect(() => {
       if (isOpen) {
         setGuidelineDraft(currentGuidelines.content);
       }
     }, [isOpen, currentGuidelines.content]);
+
+    // Sync each team prompt draft independently so saving one preserves unsaved edits in others
+    useEffect(() => {
+      if (!isOpen) return;
+      setTeamPromptDrafts((prev) => ({
+        ...prev,
+        general: currentTeamPrompts.general.content,
+      }));
+    }, [isOpen, currentTeamPrompts.general.content]);
+
+    useEffect(() => {
+      if (!isOpen) return;
+      setTeamPromptDrafts((prev) => ({
+        ...prev,
+        coding: currentTeamPrompts.coding.content,
+      }));
+    }, [isOpen, currentTeamPrompts.coding.content]);
+
+    useEffect(() => {
+      if (!isOpen) return;
+      setTeamPromptDrafts((prev) => ({
+        ...prev,
+        unified: currentTeamPrompts.unified.content,
+      }));
+    }, [isOpen, currentTeamPrompts.unified.content]);
 
     // Sync selected agent form drafts whenever selected agent changes
     useEffect(() => {
@@ -377,7 +454,15 @@ export const ControlCenterSettingsModal = memo(
 
     const handleSaveGuidelinesClick = () => {
       onSaveUnifiedGuidelines(guidelineDraft);
-      setFeedback('통합 지침서가 저장되었습니다. (관리자 전용)');
+      setFeedback('중앙 프롬프트가 저장되었습니다. (관리자 전용)');
+    };
+
+    const handleSaveTeamPromptClick = (teamId: TeamPromptId) => {
+      const label =
+        TEAM_PROMPT_EDITORS.find((item) => item.id === teamId)?.title ??
+        teamId;
+      onSaveTeamPrompt?.(teamId, teamPromptDrafts[teamId]);
+      setFeedback(`${label}가 저장되었습니다.`);
     };
 
     const handlePickStorageFolder = async () => {
@@ -969,61 +1054,167 @@ export const ControlCenterSettingsModal = memo(
                 </section>
               )}
 
-              {/* 4-3. 통합 지침서 */}
+              {/* 4-3. 프롬프트 관리 (중앙 + 일반팀 + 코딩팀 + 통합팀) */}
               {activeTab === 'guidelines' && (
-                <section className="space-y-3">
+                <section className="space-y-4 min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/20 pb-2.5">
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-semibold text-purple-100">
-                          전 직원 공통 통합 지침서
+                          프롬프트 관리
                         </h3>
                         <span className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
                           <Lock className="h-3 w-3" />
-                          <span>관리자 전용 · AI 수정 불가</span>
+                          <span>관리자 전용 · 독립 편집 및 저장</span>
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-slate-300">
-                        신규 직원을 포함한 모든 AI 직원이 동일하게 참조할 회사 공통
-                        규칙을 관리합니다. (실제 AI 요청 주입은 후속 연동 지점{' '}
-                        <code className="text-purple-200">
-                          buildGuidelineInjectionContract
-                        </code>
-                        에 연결됩니다.)
+                        중앙 프롬프트(기존 유지)와 일반팀·코딩팀·통합팀 프롬프트를
+                        각각 독립적으로 입력·편집·저장합니다.
                       </p>
                     </div>
-                    <div className="text-right font-mono text-[10.5px] text-slate-400">
-                      <div>버전 v{currentGuidelines.version}</div>
-                      <div>
-                        수정: {formatDateTimeCompact(currentGuidelines.updatedAt)}
+                  </div>
+
+                  {/* 1. 중앙 프롬프트 (기존 unifiedGuidelines 유지) */}
+                  <div className="rounded-xl border border-purple-400/30 bg-[#120d24] p-3.5 space-y-2.5 min-w-0">
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/15 pb-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-xs font-semibold text-purple-100">
+                            중앙 프롬프트
+                          </h4>
+                          <span className="rounded border border-purple-400/40 bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-purple-200">
+                            기존 공통 지침 유지
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200">
+                            <Lock className="h-2.5 w-2.5" />
+                            <span>AI 수정 불가</span>
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          기존 중앙 프롬프트(전 직원 공통 지침) 내용을 유지하며
+                          독립적으로 편집·저장합니다.
+                        </p>
                       </div>
+                      <div className="shrink-0 text-right font-mono text-[10.5px] text-slate-400">
+                        <div>버전 v{currentGuidelines.version}</div>
+                        <div>
+                          수정: {formatDateTimeCompact(currentGuidelines.updatedAt)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <textarea
+                      aria-label="중앙 프롬프트 입력"
+                      rows={6}
+                      value={guidelineDraft}
+                      onChange={(e) => setGuidelineDraft(e.target.value)}
+                      placeholder="중앙 프롬프트 내용을 입력하세요..."
+                      className="cc-scroll w-full min-h-[132px] max-h-[420px] resize-y overflow-y-auto rounded-lg border border-purple-400/30 bg-[#0e0a1c] p-3 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`text-[11px] ${
+                          guidelineDraft === currentGuidelines.content
+                            ? 'text-slate-400'
+                            : 'text-amber-200'
+                        }`}
+                      >
+                        {guidelineDraft.length.toLocaleString()}자 ·{' '}
+                        {guidelineDraft === currentGuidelines.content
+                          ? '저장된 최신 내용과 동일합니다.'
+                          : '변경 사항이 있습니다. 저장 버튼을 눌러 반영하세요.'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={guidelineDraft === currentGuidelines.content}
+                        onClick={handleSaveGuidelinesClick}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400 bg-purple-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>중앙 프롬프트 저장</span>
+                      </button>
                     </div>
                   </div>
 
-                  <textarea
-                    rows={14}
-                    value={guidelineDraft}
-                    onChange={(e) => setGuidelineDraft(e.target.value)}
-                    placeholder="모든 AI 직원에게 공통으로 적용할 회사 규칙, 보고 형식, 금지 사항 등을 작성하세요..."
-                    className="w-full rounded-xl border border-purple-400/30 bg-[#0e0a1c] p-3 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                  />
+                  {/* 2~4. 일반팀 / 코딩팀 / 통합팀 프롬프트 (독립 입력·편집·저장) */}
+                  {TEAM_PROMPT_EDITORS.map((editor) => {
+                    const savedDoc = currentTeamPrompts[editor.id];
+                    const draft = teamPromptDrafts[editor.id];
+                    const isDirty = draft !== savedDoc.content;
 
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-400">
-                      {guidelineDraft === currentGuidelines.content
-                        ? '저장된 최신 내용과 동일합니다.'
-                        : '변경 사항이 있습니다. 저장 버튼을 눌러 반영하세요.'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={guidelineDraft === currentGuidelines.content}
-                      onClick={handleSaveGuidelinesClick}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400 bg-purple-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      <span>통합 지침서 저장</span>
-                    </button>
-                  </div>
+                    return (
+                      <div
+                        key={editor.id}
+                        className="rounded-xl border border-purple-400/25 bg-[#110d22] p-3.5 space-y-2.5 min-w-0"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/15 pb-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-xs font-semibold text-purple-100">
+                                {editor.title}
+                              </h4>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${editor.badgeClassName}`}
+                              >
+                                {editor.badge}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {editor.description}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right font-mono text-[10.5px] text-slate-400">
+                            <div>버전 v{savedDoc.version}</div>
+                            <div>
+                              수정:{' '}
+                              {savedDoc.version > 0
+                                ? formatDateTimeCompact(savedDoc.updatedAt)
+                                : '미저장'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <textarea
+                          aria-label={`${editor.title} 입력`}
+                          rows={6}
+                          value={draft}
+                          onChange={(e) => {
+                            const nextValue = e.target.value;
+                            setTeamPromptDrafts((prev) => ({
+                              ...prev,
+                              [editor.id]: nextValue,
+                            }));
+                          }}
+                          placeholder={editor.placeholder}
+                          className="cc-scroll w-full min-h-[132px] max-h-[420px] resize-y overflow-y-auto rounded-lg border border-purple-400/30 bg-[#0e0a1c] p-3 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                        />
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`text-[11px] ${
+                              isDirty ? 'text-amber-200' : 'text-slate-400'
+                            }`}
+                          >
+                            {draft.length.toLocaleString()}자 ·{' '}
+                            {isDirty
+                              ? '변경 사항이 있습니다. 저장 버튼을 눌러 반영하세요.'
+                              : '저장된 최신 내용과 동일합니다.'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!isDirty || !onSaveTeamPrompt}
+                            onClick={() => handleSaveTeamPromptClick(editor.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400 bg-purple-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer shrink-0"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            <span>{editor.title} 저장</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </section>
               )}
 

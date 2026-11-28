@@ -29,6 +29,7 @@ import type {
   TaskAssignment,
   TaskRecord,
   TaskStatus,
+  TeamPromptId,
   WorkLogEntry,
 } from '../types/controlCenter.ts';
 import {
@@ -56,6 +57,7 @@ import {
   createDefaultPersonalGuideline,
   createDefaultUnifiedGuidelines,
   findRelevantReferenceMatches,
+  hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
 } from './governancePolicy.ts';
@@ -289,6 +291,31 @@ export class CentralControlEngine {
           version: (current.version || 0) + 1,
           updatedAt: new Date().toISOString(),
           updatedBy: '관리자',
+        },
+      };
+    });
+  }
+
+  public async saveTeamPrompt(
+    teamId: TeamPromptId,
+    content: string
+  ): Promise<void> {
+    await this.commit((prev) => {
+      const currentMap = hydrateTeamPromptsMap(prev.teamPrompts);
+      const current = currentMap[teamId];
+      if (current.content === content) {
+        return prev;
+      }
+      return {
+        ...prev,
+        teamPrompts: {
+          ...currentMap,
+          [teamId]: {
+            content,
+            version: (current.version || 0) + 1,
+            updatedAt: new Date().toISOString(),
+            updatedBy: '관리자',
+          },
         },
       };
     });
@@ -1104,6 +1131,7 @@ export class CentralControlEngine {
       selectedModelsByAgent: this.store.selectedModelsByAgent,
       layoutPreferences: this.store.layoutPreferences,
       unifiedGuidelines: this.store.unifiedGuidelines,
+      teamPrompts: this.store.teamPrompts,
       referenceLibrary: this.store.referenceLibrary,
       referenceStorageDir: this.store.referenceStorageDir,
       referenceReportFormat: this.store.referenceReportFormat,

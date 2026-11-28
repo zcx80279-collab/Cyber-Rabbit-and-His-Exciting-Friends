@@ -4,7 +4,9 @@ import {
   createDefaultCodingTeamLock,
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
+  createDefaultTeamPrompts,
   createDefaultUnifiedGuidelines,
+  hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
 } from '../engine/governancePolicy.ts';
@@ -185,6 +187,7 @@ export function createInitialStore(): SharedControlStore {
     selectedModelsByAgent: {},
     layoutPreferences: clampLayoutPreferences(undefined),
     unifiedGuidelines: createDefaultUnifiedGuidelines(),
+    teamPrompts: createDefaultTeamPrompts(),
     referenceLibrary: [],
     agentSettingsById: hydrateAgentSettingsMap(agents),
     personalGuidelinesById: hydratePersonalGuidelinesMap(agents),
@@ -254,6 +257,7 @@ export function createSharedRepository(
                   updatedBy: '관리자',
                 }
               : defaultGuidelines,
+          teamPrompts: hydrateTeamPromptsMap(existing.teamPrompts),
           referenceLibrary: Array.isArray(existing.referenceLibrary)
             ? existing.referenceLibrary
             : [],

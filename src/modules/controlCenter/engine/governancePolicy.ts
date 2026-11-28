@@ -11,6 +11,9 @@ import type {
   Rank,
   ReferenceDocument,
   ReferenceProject,
+  TeamPromptDoc,
+  TeamPromptId,
+  TeamPromptsMap,
   UnifiedGuidelinesDoc,
   WorkLogEntry,
 } from '../types/controlCenter.ts';
@@ -128,6 +131,55 @@ export function createDefaultUnifiedGuidelines(): UnifiedGuidelinesDoc {
     version: 1,
     updatedAt: new Date().toISOString(),
     updatedBy: '관리자',
+  };
+}
+
+export function createDefaultTeamPromptDoc(
+  now = new Date().toISOString()
+): TeamPromptDoc {
+  return {
+    content: '',
+    version: 0,
+    updatedAt: now,
+    updatedBy: '관리자',
+  };
+}
+
+export function createDefaultTeamPrompts(): TeamPromptsMap {
+  const now = new Date().toISOString();
+  return {
+    general: createDefaultTeamPromptDoc(now),
+    coding: createDefaultTeamPromptDoc(now),
+    unified: createDefaultTeamPromptDoc(now),
+  };
+}
+
+export function hydrateTeamPromptsMap(
+  raw?: Partial<Record<TeamPromptId, Partial<TeamPromptDoc>>> | null
+): TeamPromptsMap {
+  const defaults = createDefaultTeamPrompts();
+  const hydrateOne = (id: TeamPromptId): TeamPromptDoc => {
+    const candidate = raw?.[id];
+    if (!candidate || typeof candidate !== 'object') {
+      return defaults[id];
+    }
+    return {
+      content: typeof candidate.content === 'string' ? candidate.content : '',
+      version:
+        typeof candidate.version === 'number' && Number.isFinite(candidate.version)
+          ? candidate.version
+          : 0,
+      updatedAt:
+        typeof candidate.updatedAt === 'string' && candidate.updatedAt
+          ? candidate.updatedAt
+          : defaults[id].updatedAt,
+      updatedBy: '관리자',
+    };
+  };
+  return {
+    general: hydrateOne('general'),
+    coding: hydrateOne('coding'),
+    unified: hydrateOne('unified'),
   };
 }
 

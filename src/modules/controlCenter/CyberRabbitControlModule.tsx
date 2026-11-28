@@ -80,6 +80,7 @@ import type {
   SavedDeliverable,
   SharedControlStore,
   TaskStatus,
+  TeamPromptId,
   WorkLogEntry,
 } from './types/controlCenter.ts';
 import { detectLocalBackupDriver } from '../../utils/localBackupPlatform.ts';
@@ -847,6 +848,13 @@ export function CyberRabbitControlModule({
     void engineRef.current?.saveUnifiedGuidelines(content);
   }, []);
 
+  const handleSaveTeamPrompt = useCallback(
+    (teamId: TeamPromptId, content: string) => {
+      void engineRef.current?.saveTeamPrompt(teamId, content);
+    },
+    []
+  );
+
   const handleRefreshProjectDiskFiles = useCallback(
     async (projectId?: string) => {
       const engine = engineRef.current;
@@ -1449,6 +1457,7 @@ export function CyberRabbitControlModule({
         runtimeInfo={runtimeInfo}
         probing={probing}
         unifiedGuidelines={store.unifiedGuidelines}
+        teamPrompts={store.teamPrompts}
         referenceLibrary={referenceLibrary}
         referenceStorageDir={store.referenceStorageDir ?? null}
         referenceReportFormat={store.referenceReportFormat ?? 'md'}
@@ -1468,6 +1477,7 @@ export function CyberRabbitControlModule({
         onRefreshProbe={handleRefreshProbeAction}
         onOpenHandoffVerifyModal={handleOpenHandoffModal}
         onSaveUnifiedGuidelines={handleSaveUnifiedGuidelines}
+        onSaveTeamPrompt={handleSaveTeamPrompt}
         onPickReferenceStorageDir={handlePickReferenceStorageDir}
         onClearReferenceStorageDir={handleClearReferenceStorageDir}
         onChangeReferenceReportFormat={handleChangeReferenceReportFormat}
