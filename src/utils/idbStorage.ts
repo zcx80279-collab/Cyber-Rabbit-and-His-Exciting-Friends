@@ -106,7 +106,10 @@ export const saveAppState = (partialState: Partial<SavedAppState>): Promise<void
         } catch (error) {tx.abort(); reject(error);}
       };
       tx.oncomplete = () => {
-        if (Object.keys(partialState).length > 0) {
+        // Window layout (position/size/z-order) changes are not user data; skip full-backup cascades.
+        const keys = Object.keys(partialState);
+        const layoutOnly = keys.every((key) => key === 'windows' || key === 'windowOrder');
+        if (keys.length > 0 && !layoutOnly) {
           notifyLocalBackupDataChanged('idb:app_state');
         }
         resolve();

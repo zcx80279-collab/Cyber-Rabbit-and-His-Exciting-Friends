@@ -258,7 +258,7 @@ const NeonEcgWaveformView: React.FC<{ className?: string }> = ({ className = 'w-
       className="cyber-ecg-scan-pulse pointer-events-none"
       strokeDasharray="220"
       strokeDashoffset="220"
-      filter="drop-shadow(0 0 5px #00f3ff) drop-shadow(0 0 10px #ff7af6)"
+      style={{ filter: 'drop-shadow(0 0 5px #00f3ff) drop-shadow(0 0 10px #ff7af6)' }}
     />
   </svg>
 );

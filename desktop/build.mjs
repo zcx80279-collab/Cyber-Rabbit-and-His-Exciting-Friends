@@ -62,6 +62,6 @@ const source = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'
 await writeFile(path.join(stage, 'package.json'), JSON.stringify({
   name: source.name, version: source.version, description: source.description, author: source.author,
   type: 'module', main: 'desktop/main.cjs',
-  dependencies: Object.fromEntries(['@google/genai', 'dotenv', 'express', 'ws', 'electron-updater'].map(name => [name, source.dependencies[name]])),
+  dependencies: Object.fromEntries(['@google/genai', 'dotenv', 'express', 'ws', 'electron-updater', 'jose', 'openai', 'proper-lockfile'].map(name => [name, source.dependencies[name]])),
 }, null, 2) + '\n');
 console.log('Desktop app staged in desktop-app/');

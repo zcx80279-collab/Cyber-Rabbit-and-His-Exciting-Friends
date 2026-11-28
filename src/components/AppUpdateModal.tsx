@@ -1,8 +1,9 @@
 import {useEffect, useState} from 'react';
-import {Download, RefreshCw, Smartphone, Monitor, Globe, X, Sparkles} from 'lucide-react';
+import {Download, ExternalLink, RefreshCw, Smartphone, Monitor, Globe, X, Sparkles} from 'lucide-react';
 import {
   formatAssetSize,
   getPlatformDisplayLabel,
+  GITHUB_RELEASES_PAGE_URL,
   performPlatformUpdate,
   type UpdateCheckResult,
 } from '../utils/appUpdater';
@@ -35,8 +36,9 @@ export function AppUpdateModal({isOpen, updateResult, onClose}: AppUpdateModalPr
 
   if (!isOpen || !updateResult || !updateResult.release) return null;
 
-  const {currentVersion, platform, release, matchedAsset} = updateResult;
+  const {currentVersion, platform, release, matchedAsset, webUpdateAvailable} = updateResult;
   const isWeb = platform === 'web';
+  const isWebBundleUpdate = isWeb && Boolean(webUpdateAvailable);
   const isAndroid = platform === 'android-app';
   const PlatformIcon = isAndroid ? Smartphone : isWeb ? Globe : Monitor;
 
@@ -50,6 +52,7 @@ export function AppUpdateModal({isOpen, updateResult, onClose}: AppUpdateModalPr
         platform,
         release,
         matchedAsset,
+        webUpdateAvailable,
         onProgress: (pct) => setProgress(pct),
       });
       setFeedback(result.message);
@@ -84,7 +87,11 @@ export function AppUpdateModal({isOpen, updateResult, onClose}: AppUpdateModalPr
                 MAGIC-RABBIT // UPDATE
               </div>
               <h2 id="app-update-modal-title" className="text-sm font-bold text-[#f8e9ff] truncate">
-                {isWeb ? '새 버전 소식 안내' : '새 버전 업데이트 알림'}
+                {isWeb
+                  ? isWebBundleUpdate
+                    ? '새 웹 버전 업데이트 안내'
+                    : 'PC · Android 설치 릴리스 안내'
+                  : '새 버전 업데이트 알림'}
               </h2>
             </div>
           </div>
@@ -104,9 +111,11 @@ export function AppUpdateModal({isOpen, updateResult, onClose}: AppUpdateModalPr
           {/* Version badges & environment */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#9b59d166] bg-[#1b1030] px-3.5 py-2.5 text-xs">
             <div className="flex items-center gap-2 font-mono">
-              <span className="text-[#bca6d4]">현재 v{currentVersion}</span>
-              <span className="text-[#80e5ee]">→</span>
-              <span className="font-bold text-[#00ff9d]">최신 v{release.version}</span>
+              <span className="text-[#bca6d4]">현재 {isWeb ? '웹 ' : ''}v{currentVersion}</span>
+              <span className="text-[#80e5ee]">{isWeb && !isWebBundleUpdate ? '·' : '→'}</span>
+              <span className="font-bold text-[#00ff9d]">
+                {isWeb && !isWebBundleUpdate ? `앱 릴리스 v${release.version}` : `최신 v${release.version}`}
+              </span>
             </div>
             <span className="inline-flex items-center gap-1.5 text-[11px] text-[#d6bdf2]">
               <PlatformIcon className="w-3.5 h-3.5 text-[#80e5ee]" />
@@ -126,9 +135,15 @@ export function AppUpdateModal({isOpen, updateResult, onClose}: AppUpdateModalPr
 
           {/* Platform-specific download or web refresh info */}
           {isWeb ? (
-            <div className="rounded border border-[#80e5ee55] bg-[#0e202c] px-3.5 py-2.5 text-xs leading-relaxed text-[#c6f3f8]">
-              웹 브라우저로 접속 중이에요. 새 버전을 바로 적용하려면 페이지를 가볍게 새로고침해 주세요.
-            </div>
+            isWebBundleUpdate ? (
+              <div className="rounded border border-[#80e5ee55] bg-[#0e202c] px-3.5 py-2.5 text-xs leading-relaxed text-[#c6f3f8]">
+                서버에 새로운 웹 빌드가 배포되었어요. 캐시를 비우고 새로고침하면 최신 버전이 바로 적용됩니다.
+              </div>
+            ) : (
+              <div className="rounded border border-[#80e5ee55] bg-[#0e202c] px-3.5 py-2.5 text-xs leading-relaxed text-[#c6f3f8]">
+                현재 웹 브라우저는 서버의 최신 웹 버전(v{currentVersion})으로 실행 중이에요. GitHub 릴리스(v{release.version})는 Windows(.exe)·Android(.apk) 설치 파일용 버전이며, 웹 페이지 새로고침으로는 버전이 올라가지 않습니다.
+              </div>
+            )
           ) : matchedAsset ? (
             <div className="rounded border border-[#00ff9d44] bg-[#0a1d17] px-3.5 py-2.5 text-xs text-[#c7ffe8] space-y-1">
               <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
@@ -185,24 +200,36 @@ export function AppUpdateModal({isOpen, updateResult, onClose}: AppUpdateModalPr
             >
               {isWeb ? '닫기' : '나중에'}
             </button>
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={handleAction}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded border border-[#7affcb] bg-[#00ff9d] text-xs font-bold text-[#071710] hover:bg-[#6effc7] disabled:opacity-50 cursor-pointer"
-            >
-              {isWeb ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  지금 새로고침
-                </>
-              ) : (
-                <>
-                  <Download className="w-3.5 h-3.5" />
-                  {downloading ? '다운로드 중…' : '지금 업데이트 (다운로드)'}
-                </>
-              )}
-            </button>
+            {isWeb && !isWebBundleUpdate ? (
+              <a
+                href={release.htmlUrl || GITHUB_RELEASES_PAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded border border-[#80e5ee] bg-[#112838] text-xs font-bold text-[#c6f3f8] hover:bg-[#193c52]"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                GitHub 릴리스 열기
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={handleAction}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded border border-[#7affcb] bg-[#00ff9d] text-xs font-bold text-[#071710] hover:bg-[#6effc7] disabled:opacity-50 cursor-pointer"
+              >
+                {isWeb ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    캐시 비우고 새로고침
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    {downloading ? '다운로드 중…' : '지금 업데이트 (다운로드)'}
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

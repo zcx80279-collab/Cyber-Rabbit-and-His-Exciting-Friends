@@ -1,0 +1,515 @@
+export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'gemini_work';
+
+export type DepartmentId = 'general_chat' | 'development' | 'shared_support';
+
+export type JobTrack = 'general' | 'development' | 'multi';
+
+/**
+ * Organization rank hierarchy:
+ * 관리자 (human user, highest priority) > 부장 > 팀장 > 일반사원 > 신입사원
+ * Note: '신입' is retained strictly for backwards compatibility with previously stored JSON.
+ */
+export type Rank = '부장' | '팀장' | '일반사원' | '신입사원' | '신입';
+
+export type ConnectionStatus = '연결됨' | '미연결' | '오류';
+
+export type WorkStatus =
+  | '미연결'
+  | '근무 중'
+  | '업무 진행 중'
+  | '한도 임박'
+  | '퇴근'
+  | '오류';
+
+export type RuntimeKind = 'web-preview' | 'electron-desktop';
+
+export interface RuntimeInfo {
+  runtimeKind: RuntimeKind;
+  platform: string;
+  desktopBridgeAvailable: boolean;
+  serverApiAvailable: boolean;
+  appVersion: string;
+}
+
+export interface OfficialMethodSpec {
+  method: string;
+  type: 'SDK' | 'REST_API' | 'CLI' | 'MCP';
+  authMode: string;
+  supportedInCurrentRuntime: boolean;
+  availableNow: boolean;
+  note: string;
+}
+
+export interface QuotaInfo {
+  remainingQuotaLabel: string;
+  resetTimeLabel: string;
+  isExhausted: boolean;
+  isApproachingLimit: boolean;
+  source: 'not_exposed' | 'http_headers' | 'error_429' | 'cli_status';
+  sessionCallCount: number;
+  lastUpdatedAt: string | null;
+  /** Optional official usage/quota page URL populated ONLY when verified by integration layer. */
+  officialQuotaPageUrl?: string | null;
+}
+
+export type ChatMode = 'chat' | 'meeting' | 'work_order';
+
+export type AccountBillingTier = 'paid' | 'free' | 'unknown';
+
+export interface AIModelOption {
+  id: string;
+  label: string;
+}
+
+export type ModelCatalogSource = 'live' | 'configured' | 'unavailable';
+
+export interface AgentModelCatalog {
+  source: ModelCatalogSource;
+  models: AIModelOption[];
+  defaultModelId: string | null;
+  supportsRuntimeSelection: boolean;
+  note?: string;
+}
+
+export interface ConnectorProbeResult {
+  serviceId: AIServiceId;
+  connectionStatus: ConnectionStatus;
+  activeChannel: string | null;
+  officialMethods: OfficialMethodSpec[];
+  subscriptionSupportNote: string;
+  requiresPaidApproval: boolean;
+  reason: string;
+  quota: QuotaInfo;
+  probedAt: string;
+  accountTier?: AccountBillingTier;
+  accountTierLabel?: string;
+  modelCatalog?: AgentModelCatalog;
+}
+
+export interface AgentWorkPermissions {
+  webSearch: boolean;
+  imageGeneration: boolean;
+  coding: boolean;
+  programExecution: boolean;
+  fileRead: boolean;
+  fileWrite: boolean;
+  agentCollaboration: boolean;
+  noSmallTalk: boolean;
+}
+
+export interface AgentExternalAccessPermissions {
+  github: boolean;
+  googleDrive: boolean;
+  driveC: boolean;
+  driveD: boolean;
+}
+
+export interface AgentDetailedSettings {
+  workPermissions: AgentWorkPermissions;
+  externalAccess: AgentExternalAccessPermissions;
+  updatedAt: string;
+}
+
+export interface AgentPersonalGuideline {
+  assignedWork: string;
+  personalRole: string;
+  workRules: string;
+  updatedAt: string;
+}
+
+export interface UnifiedGuidelinesDoc {
+  content: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: '관리자';
+}
+
+export type TeamPromptId = 'general' | 'coding' | 'unified';
+
+export interface TeamPromptDoc {
+  content: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: '관리자';
+}
+
+export type TeamPromptsMap = Record<TeamPromptId, TeamPromptDoc>;
+
+export type WorkPlanStatus = 'DRAFT' | 'SAVED' | 'APPROVED' | 'DISCARDED';
+
+export interface WorkPlanRecord {
+  id: string;
+  title: string;
+  content: string;
+  status: WorkPlanStatus;
+  createdAt: string;
+  updatedAt: string;
+  approvedAt?: string | null;
+  discardedAt?: string | null;
+}
+
+export type ReferenceDocumentFormat = 'md' | 'txt';
+
+export interface ReferenceDocument {
+  id: string;
+  title: string;
+  format: ReferenceDocumentFormat;
+  content: string;
+  fileName?: string;
+  filePath?: string;
+  sourceTaskId?: string;
+  storageKind?: 'inline' | 'filesystem';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StorageDriveKey = 'driveD' | 'driveG';
+
+export type StorageVaultKind =
+  | 'backup'
+  | 'project_hub'
+  | 'central_db'
+  | 'plan_room'
+  | 'work_reports'
+  | 'handoff';
+
+export interface StorageVaultEntry {
+  kind: StorageVaultKind;
+  driveD: string | null;
+  driveG: string | null;
+  updatedAt: string | null;
+}
+
+export type StorageVaultRegistry = Record<StorageVaultKind, StorageVaultEntry>;
+
+export interface ProjectStoragePaths {
+  driveD: string | null;
+  driveG: string | null;
+}
+
+export interface ProjectAdditionalRecordSlot {
+  id: string;
+  category: 'work_log' | 'memo' | 'other';
+  title: string;
+  createdAt: string;
+}
+
+export interface ProjectAdditionalRecordsSection {
+  workLogIds: string[];
+  extraItems: ProjectAdditionalRecordSlot[];
+}
+
+export interface ReferenceProject {
+  id: string;
+  name: string;
+  summary: string;
+  folderName?: string;
+  documents: ReferenceDocument[];
+  /** Linked WorkPlanRecord IDs from store.workPlans (single source of truth) */
+  linkedWorkPlanIds?: string[];
+  /** Independent D-drive (primary) and G-drive (backup) paths per project */
+  storagePaths?: ProjectStoragePaths;
+  /** Reserved extension container for future work logs and project records */
+  additionalRecords?: ProjectAdditionalRecordsSection;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ControlCenterLayoutPreferences {
+  leftWidth: number;
+  rightWidth: number;
+  leftCollapsed: boolean;
+  rightCollapsed: boolean;
+}
+
+export interface GeneralTeamPolicy {
+  allowConcurrentCollaboration: boolean;
+  crossCheckEnabled: boolean;
+}
+
+export interface CodingTeamLockState {
+  activeAgentId: AIServiceId | null;
+  activeTaskId: string | null;
+  lockedAt: string | null;
+  waitingAgentIds: AIServiceId[];
+  lastCompletedWorkLogId: string | null;
+  lastHandedOffBy: AIServiceId | null;
+}
+
+export interface AIAgentConfig {
+  id: AIServiceId;
+  name: string;
+  department: DepartmentId;
+  /** Optional explicit job track (general / development / multi). */
+  jobTrack?: JobTrack;
+  rank: Rank;
+  /** Command authority is strictly separated from rank and collaboration permissions. */
+  hasCommandAuthority?: boolean;
+  /** Human-readable label of who may assign tasks to this agent. */
+  assignableBy?: string;
+  isCentralLead: boolean;
+  workStatus: WorkStatus;
+  connectionStatus: ConnectionStatus;
+  responsibilities: string[];
+  probe: ConnectorProbeResult | null;
+}
+
+export interface DepartmentDefinition {
+  id: DepartmentId;
+  name: string;
+  responsibilities: string[];
+}
+
+export type CommandTargetMode =
+  | 'central_lead_auto'
+  | 'broadcast_all'
+  | 'department_general'
+  | 'department_dev'
+  | 'individual';
+
+export type CommonMessageType =
+  | 'USER_COMMAND'
+  | 'DELEGATION_PLAN'
+  | 'AI_RESPONSE'
+  | 'INTER_AI_HANDOFF'
+  | 'REVIEW'
+  | 'BLOCKED'
+  | 'ERROR'
+  | 'SYSTEM';
+
+export interface CommonAIMessage {
+  id: string;
+  taskId: string;
+  fromId: 'USER' | 'CENTRAL_ENGINE' | AIServiceId;
+  toId: 'ALL' | 'GENERAL_CHAT' | 'DEVELOPMENT' | 'CENTRAL_ENGINE' | AIServiceId;
+  fromRank?: Rank;
+  department?: DepartmentId;
+  messageType: CommonMessageType;
+  chatMode?: ChatMode;
+  modelUsed?: string;
+  content: string;
+  structuredPayload?: Record<string, unknown>;
+  /** 단독 직원 대화 또는 초대 세션의 주 대화 소유자 ID (직원 초대/제외 시에도 기존 대화 기록 보존용) */
+  conversationOwnerId?: AIServiceId;
+  /** 해당 발화 시점의 대화 참여 직원 목록 */
+  participantIds?: AIServiceId[];
+  /** `@직원명`으로 명시 호출된 대상 직원 목록 */
+  mentionedAgentIds?: AIServiceId[];
+  hopCount: number;
+  timestamp: string;
+}
+
+export type TaskStatus =
+  | 'QUEUED'
+  | 'ANALYZING'
+  | 'DELEGATED'
+  | 'IN_PROGRESS'
+  | 'NEEDS_USER_CONFIRMATION'
+  | 'HANDOFF_WAITING'
+  | 'COMPLETED'
+  | 'PARTIAL'
+  | 'BLOCKED'
+  | 'STOPPED'
+  | 'ERROR';
+
+export interface TaskFollowUpNote {
+  id: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface WorkLogEntry {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  agentIds: AIServiceId[];
+  workedAt: string;
+  /** Section 7 required field: 지시받은 내용 */
+  receivedInstruction?: string;
+  workSummary: string;
+  modifiedFiles: string[];
+  /** Section 7 required field: 테스트 및 빌드 결과 */
+  testVerificationResult: string;
+  unresolvedErrors: string;
+  handoffNoteForNextAgent: string;
+  /** Section 7 required field: 최종 저장 위치 */
+  artifactPath: string;
+  /** Section 7 required field: 소스 버전 */
+  sourceVersion?: string;
+}
+
+export type HandoffStage =
+  | 'reported'
+  | 'ordered'
+  | 'logged'
+  | 'transferred'
+  | 'acknowledged';
+
+export interface HandoffRecord {
+  id: string;
+  taskId: string;
+  fromAgentId: AIServiceId | 'USER';
+  toAgentId?: AIServiceId;
+  /** Command authority who ordered the handoff (관리자 or 부장). */
+  orderedBy?: AIServiceId | 'USER';
+  /** Completion or inability reason (기능 부족 / 권한 부족 / 한도 소진 등). */
+  reason?: string;
+  /** Linked work log ID authored by the outgoing agent before handoff. */
+  workLogId?: string;
+  /** Whether the incoming agent has acknowledged the handoff package. */
+  acknowledgedByNextAgent?: boolean;
+  stage?: HandoffStage;
+  summary: string;
+  nextAction: string;
+  artifactPath?: string;
+  createdAt: string;
+}
+
+export interface TaskAssignment {
+  id: string;
+  taskId: string;
+  assignedBy: AIServiceId | 'USER';
+  targetAiId: AIServiceId;
+  targetDepartment: DepartmentId;
+  instruction: string;
+  status:
+    | 'PENDING'
+    | 'EXECUTING'
+    | 'COMPLETED'
+    | 'BLOCKED_DISCONNECTED'
+    | 'BLOCKED_OFF_DUTY'
+    | 'STOPPED'
+    | 'ERROR';
+  reason?: string;
+  resultSummary?: string;
+  updatedAt: string;
+}
+
+export interface CommandRecord {
+  id: string;
+  taskId: string;
+  rawCommand: string;
+  targetMode: CommandTargetMode;
+  targetAiId?: AIServiceId;
+  chatMode?: ChatMode;
+  maxHops: number;
+  approvedPaidExecution: boolean;
+  createdAt: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  title?: string;
+  commandText: string;
+  targetMode: CommandTargetMode;
+  targetAiId?: AIServiceId;
+  assignedAgentIds?: AIServiceId[];
+  chatMode?: ChatMode;
+  dedupeKey?: string;
+  centralLeadAtCreation: AIServiceId;
+  status: TaskStatus;
+  finalSummary: string;
+  latestOutput?: string;
+  finalReport?: string;
+  followUpNotes?: TaskFollowUpNote[];
+  artifactReferences?: string[];
+  totalAiCalls: number;
+  maxHops: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  signedBy?: '관리자';
+  signedAt?: string;
+  projectId?: string;
+}
+
+export interface SavedDeliverable {
+  id: string;
+  taskId: string;
+  title: string;
+  content: string;
+  finalReport?: string;
+  kind: 'final_report' | 'deliverable';
+  agentIds: AIServiceId[];
+  workLogs?: WorkLogEntry[];
+  handoffRecords?: HandoffRecord[];
+  artifactReferences?: string[];
+  savedAt: string;
+  updatedAt?: string;
+  signedBy?: '관리자';
+  signedAt?: string;
+  projectId?: string;
+  exportedFilePath?: string;
+  exportedFormat?: ReferenceDocumentFormat;
+}
+
+export interface ErrorRecord {
+  id: string;
+  taskId?: string;
+  serviceId?: AIServiceId;
+  code: string;
+  message: string;
+  timestamp: string;
+}
+
+export interface SharedControlStore {
+  version: string;
+  agents: AIAgentConfig[];
+  commands: CommandRecord[];
+  tasks: TaskRecord[];
+  assignments: TaskAssignment[];
+  messages: CommonAIMessage[];
+  errors: ErrorRecord[];
+  savedDeliverables?: SavedDeliverable[];
+  workLogs?: WorkLogEntry[];
+  handoffRecords?: HandoffRecord[];
+  selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
+  /** Independent Control Center settings & governance structures */
+  layoutPreferences?: ControlCenterLayoutPreferences;
+  unifiedGuidelines?: UnifiedGuidelinesDoc;
+  teamPrompts?: Partial<Record<TeamPromptId, TeamPromptDoc>>;
+  workPlans?: WorkPlanRecord[];
+  storageVaults?: Partial<Record<StorageVaultKind, Partial<StorageVaultEntry>>>;
+  referenceLibrary?: ReferenceProject[];
+  referenceStorageDir?: string | null;
+  referenceReportFormat?: ReferenceDocumentFormat;
+  defaultReportProjectId?: string | null;
+  agentSettingsById?: Partial<Record<AIServiceId, AgentDetailedSettings>>;
+  personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
+  generalTeamPolicy?: GeneralTeamPolicy;
+  codingTeamLock?: CodingTeamLockState;
+  lastChatCleanupAt?: string;
+  lastSavedAt: string;
+}
+
+export interface ExecuteConnectorRequest {
+  serviceId: AIServiceId;
+  prompt: string;
+  systemInstruction?: string;
+  model?: string;
+  userApprovedExecution: boolean;
+  contextMessages?: Array<{
+    from: string;
+    content: string;
+  }>;
+}
+
+export interface ExecuteConnectorResponse {
+  ok: boolean;
+  serviceId: AIServiceId;
+  channelUsed: string | null;
+  modelUsed?: string | null;
+  text: string;
+  quotaUpdate?: Partial<QuotaInfo>;
+  errorCode?:
+    | 'NOT_CONNECTED'
+    | 'APPROVAL_REQUIRED'
+    | 'QUOTA_EXHAUSTED'
+    | 'RATE_LIMITED'
+    | 'AUTH_ERROR'
+    | 'CLI_NOT_AVAILABLE'
+    | 'ABORTED'
+    | 'EXECUTION_FAILED';
+  errorMessage?: string;
+  executedAt: string;
+}

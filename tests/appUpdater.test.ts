@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCacheBustedUrl,
+  checkForWebBundleUpdate,
   compareVersions,
   detectUpdatePlatform,
   extractVersionTuple,
@@ -10,9 +12,11 @@ import {
   OS_ANDROID_TAG_PREFIX,
   OS_WINDOWS_TAG_PREFIX,
   parseGitHubReleasePayload,
+  parseWebBuildMetaFromHtml,
   performPlatformUpdate,
   pickLatestOsRelease,
   selectAssetForPlatform,
+  UPDATE_CACHE_QUERY_PARAM,
 } from '../src/utils/appUpdater.ts';
 
 test('extractVersionTuple and normalizeVersionString parse desktop-v tags and standard semver', () => {
@@ -185,3 +189,121 @@ test('Android updater rejects .pem/.asc/certificate assets and uses native Downl
   assert.equal(downloadedFile, 'CyberRabbitOS-Android-1.0.112.apk');
   assert.ok(downloadedUrl.endsWith('/CyberRabbitOS-Android-1.0.112.apk'));
 });
+
+test('pickLatestOsRelease skips prerelease builds and selects latest stable release', () => {
+  const list = [
+    {tag_name: 'cyberrabbit-os/windows/v1.0.108', draft: false, prerelease: true},
+    {tag_name: 'cyberrabbit-os/windows/v1.0.104', draft: false, prerelease: false},
+    {tag_name: 'cyberrabbit-os/android/v1.0.122', draft: false, prerelease: false},
+  ];
+  assert.equal(pickLatestOsRelease(list, 'windows-desktop').tag_name, 'cyberrabbit-os/windows/v1.0.104');
+  assert.equal(pickLatestOsRelease(list, 'web').tag_name, 'cyberrabbit-os/windows/v1.0.104');
+  assert.equal(pickLatestOsRelease(list, 'android-app').tag_name, 'cyberrabbit-os/android/v1.0.122');
+});
+
+test('web bundle update check detects real same-origin deployments and avoids blind reload loops', async () => {
+  const sameHtml = `<!doctype html><html><head>
+    <meta name="cyberrabbit-app-version" content="1.0.1" />
+    <meta name="cyberrabbit-build-id" content="1.0.1-buildA" />
+  </head><body><script type="module" src="/assets/index-AAA.js"></script></body></html>`;
+
+  const parsed = parseWebBuildMetaFromHtml(sameHtml);
+  assert.equal(parsed.appVersion, '1.0.1');
+  assert.equal(parsed.buildId, '1.0.1-buildA');
+  assert.deepEqual(parsed.entryScripts, ['/assets/index-AAA.js']);
+
+  const unchanged = await checkForWebBundleUpdate({
+    pageUrl: 'https://example.com/',
+    currentVersion: '1.0.1',
+    currentBuildId: '1.0.1-buildA',
+    currentEntryScripts: ['/assets/index-AAA.js'],
+    fetchImpl: async () =>
+      new Response(sameHtml, {status: 200, headers: {'content-type': 'text/html'}}),
+  });
+  assert.equal(unchanged.hasUpdate, false);
+
+  const updatedHtml = `<!doctype html><html><head>
+    <meta name="cyberrabbit-app-version" content="1.0.2" />
+    <meta name="cyberrabbit-build-id" content="1.0.2-buildB" />
+  </head><body><script type="module" src="/assets/index-BBB.js"></script></body></html>`;
+
+  const changed = await checkForWebBundleUpdate({
+    pageUrl: 'https://example.com/',
+    currentVersion: '1.0.1',
+    currentBuildId: '1.0.1-buildA',
+    currentEntryScripts: ['/assets/index-AAA.js'],
+    fetchImpl: async () =>
+      new Response(updatedHtml, {status: 200, headers: {'content-type': 'text/html'}}),
+  });
+  assert.equal(changed.hasUpdate, true);
+  assert.equal(changed.remoteVersion, '1.0.2');
+
+  const release = parseGitHubReleasePayload({
+    tag_name: 'cyberrabbit-os/windows/v1.0.104',
+    name: 'CyberRabbit OS Windows v1.0.104',
+    html_url: 'https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/tag/cyberrabbit-os/windows/v1.0.104',
+    assets: [],
+  });
+
+  let reloadCount = 0;
+  let openedUrl = '';
+  const noWebUpdateRes = await performPlatformUpdate({
+    platform: 'web',
+    release,
+    webUpdateAvailable: false,
+    reloadPage: () => { reloadCount += 1; },
+    openExternalUrl: (url) => { openedUrl = url; },
+  });
+  assert.equal(reloadCount, 0);
+  assert.equal(noWebUpdateRes.reloaded, false);
+  assert.equal(openedUrl, release.htmlUrl);
+
+  let reloadedBustedUrl = '';
+  const webUpdateRes = await performPlatformUpdate({
+    platform: 'web',
+    release,
+    webUpdateAvailable: true,
+    reloadPage: (bustedUrl) => {
+      reloadCount += 1;
+      reloadedBustedUrl = bustedUrl || '';
+    },
+  });
+  assert.equal(reloadCount, 1);
+  assert.equal(webUpdateRes.reloaded, true);
+  assert.ok(reloadedBustedUrl.includes(`${UPDATE_CACHE_QUERY_PARAM}=`));
+});
+
+test('buildCacheBustedUrl and /version.json fast-path detect buildId changes and preserve URLs', async () => {
+  const busted = buildCacheBustedUrl('https://example.com/app?tab=home#sec', '_cr_refresh', 'tok99');
+  assert.equal(busted, 'https://example.com/app?tab=home&_cr_refresh=tok99#sec');
+
+  const fetchedUrls: string[] = [];
+  const sameBuild = await checkForWebBundleUpdate({
+    versionUrl: 'https://example.com/version.json',
+    currentVersion: '1.0.1',
+    currentBuildId: '1.0.1-abc',
+    fetchImpl: async (input) => {
+      fetchedUrls.push(String(input));
+      return new Response(JSON.stringify({version: '1.0.1', buildId: '1.0.1-abc'}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      });
+    },
+  });
+  assert.equal(sameBuild.hasUpdate, false);
+  assert.ok(fetchedUrls[0].includes('_cr_v='));
+
+  const newerBuildSameVersion = await checkForWebBundleUpdate({
+    versionUrl: 'https://example.com/version.json',
+    currentVersion: '1.0.1',
+    currentBuildId: '1.0.1-abc',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({version: '1.0.1', buildId: '1.0.1-xyz'}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      }),
+  });
+  assert.equal(newerBuildSameVersion.hasUpdate, true);
+  assert.equal(newerBuildSameVersion.remoteBuildId, '1.0.1-xyz');
+});
+

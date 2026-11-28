@@ -135,6 +135,47 @@ function handleGlobalPointerDown(e: PointerEvent | MouseEvent) {
   }
 }
 
+const TEXT_INPUT_SELECTOR =
+  'input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]):not([type="image"]):not([type="reset"]), textarea, [contenteditable="true"]';
+
+const INTERACTIVE_SELECTORS = [
+  'button',
+  'a[href]',
+  'input[type="button"]',
+  'input[type="submit"]',
+  'input[type="checkbox"]',
+  'input[type="radio"]',
+  'input[type="image"]',
+  'input[type="reset"]',
+  'select',
+  'option',
+  'summary',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="link"]',
+  '.rabbit-checkbox-container',
+  '.rabbit-checkbox',
+  '.rabbit-checkbox-wrapper',
+  '.cyber-interactive',
+  '.interior-button',
+  '.interior-nav-item',
+  '.archive-hero-open',
+  '.desktop-icon',
+  '.cyber-start-button',
+  '.cyber-taskbar-tabs button',
+  '.cyber-start-entries button',
+  '.cyber-window-quick-close',
+  '.window-control-btn',
+  '[data-interactive="true"]',
+  '[data-clickable="true"]',
+  '[data-start-entry]',
+  '[data-taskbar-window]',
+  '[data-desktop-icon]',
+].join(', ');
+
 /**
  * Checks if target is an interactive UI control
  */
@@ -142,67 +183,19 @@ function isInteractiveControl(target: EventTarget | null): boolean {
   if (!target || !(target instanceof Element)) return false;
 
   // Never play on text input / textarea / editable areas
-  const isTextInput = target.closest(
-    'input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]):not([type="image"]):not([type="reset"]), textarea, [contenteditable="true"]'
-  );
-  if (isTextInput) return false;
-
-  // Common interactive UI elements across CyberRabbitOS
-  const INTERACTIVE_SELECTORS = [
-    'button',
-    'a[href]',
-    'input[type="button"]',
-    'input[type="submit"]',
-    'input[type="checkbox"]',
-    'input[type="radio"]',
-    'input[type="image"]',
-    'input[type="reset"]',
-    'select',
-    'option',
-    'summary',
-    '[role="button"]',
-    '[role="checkbox"]',
-    '[role="switch"]',
-    '[role="tab"]',
-    '[role="menuitem"]',
-    '[role="link"]',
-    '.rabbit-checkbox-container',
-    '.rabbit-checkbox',
-    '.rabbit-checkbox-wrapper',
-    '.cyber-interactive',
-    '.interior-button',
-    '.interior-nav-item',
-    '.archive-hero-open',
-    '.desktop-icon',
-    '.cyber-start-button',
-    '.cyber-taskbar-tabs button',
-    '.cyber-start-entries button',
-    '.cyber-window-quick-close',
-    '.window-control-btn',
-    '[data-interactive="true"]',
-    '[data-clickable="true"]',
-    '[data-start-entry]',
-    '[data-taskbar-window]',
-    '[data-desktop-icon]',
-  ].join(', ');
+  if (target.closest(TEXT_INPUT_SELECTOR)) return false;
 
   if (target.closest(INTERACTIVE_SELECTORS)) {
     return true;
   }
 
-  // Check ancestor tree up to 4 levels for pointer cursor or role
+  // Check ancestor tree up to 4 levels for pointer cursor class without forcing style recalc
   let el: Element | null = target;
   let depth = 0;
   while (el && depth < 4 && el !== document.body) {
     if (el.classList.contains('cursor-pointer') || el.classList.contains('cyber-interactive')) {
       return true;
     }
-    try {
-      const style = window.getComputedStyle(el);
-      if (style.cursor === 'pointer') {
-        return true;
-      }
-    } catch {}
     el = el.parentElement;
     depth++;
   }

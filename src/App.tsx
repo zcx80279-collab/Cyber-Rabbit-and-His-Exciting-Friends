@@ -6,11 +6,13 @@ import {sanitizeLegacyStorage} from './utils/storageSanitizer';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {hydrateDiaryStorage} from './utils/diaryStorage';
-import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
+const CyberRabbitSettingsModal = React.lazy(() =>
+  import('./components/SettingsWindowV4').then((m) => ({ default: m.CyberRabbitSettingsModal }))
+);
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
 import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
-import { CyberFrameMark } from './components/CyberWindowFrame';
+import { CyberFrameMark, CyberWindowControls } from './components/CyberWindowFrame';
 import { OSIcon, getFolderIconKind } from './components/OSIconV4';
 import { CyberDesktopBar, StartMenuEntry } from './components/CyberDesktopBar';
 import { NeonParticleEngine } from './components/NeonParticleEngine';
@@ -24,7 +26,7 @@ import {
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
   Plus,
@@ -47,7 +49,9 @@ import {
   NeonEcgWaveform,
   NeonSakuraFlower,
 } from './components/CyberDashboardHud';
-import { FolderWindowModal } from './components/FolderWindowModal';
+const FolderWindowModal = React.lazy(() =>
+  import('./components/FolderWindowModal').then((m) => ({ default: m.FolderWindowModal }))
+);
 import { CyberTargetingCursor } from './components/CyberTargetingCursor';
 import {
   MUSIC_TRACKS,
@@ -59,12 +63,13 @@ import { useImageGallery } from './context/ImageGalleryContext';
 import { useWindowManager } from './context/WindowManagerContext';
 import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
-import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
-import { ConvenienceWindow } from './components/ConvenienceWindowV4';
-import { CreativeAiWindow } from './components/CreativeAiWindow';
-import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
+const MechanicalImageViewerModal = React.lazy(() => import('./components/MechanicalImageViewerModal').then((m) => ({ default: m.MechanicalImageViewerModal })));
+const ConvenienceWindow = React.lazy(() => import('./components/ConvenienceWindowV4').then((m) => ({ default: m.ConvenienceWindow })));
+const CreativeAiWindow = React.lazy(() => import('./components/CreativeAiWindow').then((m) => ({ default: m.CreativeAiWindow })));
+const ControlCenterWindow = React.lazy(() => import('./components/ControlCenterWindow'));
+const CyberRabbitDeckWindow = React.lazy(() => import('./components/CyberRabbitDeckWindow').then((m) => ({ default: m.CyberRabbitDeckWindow })));
 import { StoredImage } from './components/StoredImage';
-import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
+const StorageSummaryOverlay = React.lazy(() => import('./components/StorageSummaryOverlay').then((m) => ({ default: m.StorageSummaryOverlay })));
 import { deleteImage, persistImageToIdb } from './utils/imageStorage';
 import {
   isAutoMemoryOptimizationEnabled,
@@ -74,8 +79,10 @@ import { getStoredCharacters } from './utils/characterArchiveStorage';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import {
   checkForAppUpdate,
+  compareVersions,
   detectUpdatePlatform,
   getCurrentAppVersion,
+  stripUpdateCacheQueryParam,
   type UpdateCheckResult,
 } from './utils/appUpdater';
 import {
@@ -102,18 +109,48 @@ export default function App() {
   const localWriteCacheRef = useRef<Record<string, unknown>>({});
   const legacyLoreDepsRef = useRef<unknown[]>([]);
 
+  const [animationsEnabled, setAnimationsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cyberrabbit_animations_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
   useEffect(() => {
-    const handleVisibility = () => {
-      if (document.hidden) {
-        document.documentElement.classList.add('page-hidden');
-      } else {
+    document.documentElement.classList.toggle('cyber-animations-off', !animationsEnabled);
+    document.documentElement.dataset.animations = animationsEnabled ? 'on' : 'off';
+    try {
+      localStorage.setItem('cyberrabbit_animations_enabled', String(animationsEnabled));
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }, [animationsEnabled]);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      const isHidden = document.visibilityState === 'hidden' || document.hidden;
+      document.documentElement.classList.toggle('page-hidden', isHidden);
+    };
+    const clearIfVisible = () => {
+      if (!document.hidden && document.visibilityState !== 'hidden') {
         document.documentElement.classList.remove('page-hidden');
       }
     };
-    handleVisibility();
-    document.addEventListener('visibilitychange', handleVisibility);
+    syncVisibility();
+    const rafId = requestAnimationFrame(syncVisibility);
+    const timerId = window.setTimeout(syncVisibility, 400);
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('focus', clearIfVisible);
+    window.addEventListener('pageshow', syncVisibility);
+    window.addEventListener('pointerdown', clearIfVisible, { passive: true });
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('focus', clearIfVisible);
+      window.removeEventListener('pageshow', syncVisibility);
+      window.removeEventListener('pointerdown', clearIfVisible);
       document.documentElement.classList.remove('page-hidden');
     };
   }, []);
@@ -132,49 +169,102 @@ export default function App() {
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const autoUpdatePromptedRef = useRef(false);
   const updateCheckingRef = useRef(false);
+  const lastUpdateCheckAtRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  const runUpdateCheck = async (manual = false) => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const runUpdateCheck = useCallback(async (manual = false) => {
     if (updateCheckingRef.current) return;
     updateCheckingRef.current = true;
-    setUpdateChecking(true);
-    if (manual) {
-      setUpdateStatusText('GitHub에서 최신 릴리스를 확인하고 있어요…');
+    lastUpdateCheckAtRef.current = Date.now();
+    if (isMountedRef.current) {
+      setUpdateChecking(true);
+      if (manual) {
+        setUpdateStatusText(
+          detectUpdatePlatform() === 'web'
+            ? '서버 최신 웹 빌드와 릴리스 정보를 확인하고 있어요…'
+            : 'GitHub에서 최신 릴리스를 확인하고 있어요…'
+        );
+      }
     }
 
     try {
       const res = await checkForAppUpdate();
-      setAppVersion(res.currentVersion);
-      setUpdatePlatform(res.platform);
+      if (!isMountedRef.current) return;
+
+      setAppVersion((prev) => (prev === res.currentVersion ? prev : res.currentVersion));
+      setUpdatePlatform((prev) => (prev === res.platform ? prev : res.platform));
 
       if (res.status === 'update-available' && res.release) {
         setAvailableUpdate(res);
-        setUpdateStatusText(`새 버전 v${res.release.version}이 출시되었어요!`);
+        setUpdateStatusText(
+          res.platform === 'web'
+            ? res.latestWebVersion && compareVersions(res.latestWebVersion, res.currentVersion) > 0
+              ? `새 웹 버전 v${res.latestWebVersion}이 서버에 배포되었어요! 새로고침하면 적용됩니다.`
+              : '새 웹 빌드가 서버에 배포되었어요. 캐시를 비우고 새로고침하면 최신 상태가 적용됩니다.'
+            : `새 버전 v${res.release.version}이 출시되었어요!`
+        );
         if (manual) {
           setIsUpdateModalOpen(true);
         }
       } else if (res.status === 'up-to-date') {
         setAvailableUpdate(res);
         if (manual) {
-          setUpdateStatusText(`현재 최신 버전(v${res.currentVersion})을 사용 중이에요.`);
+          if (res.platform === 'web' && res.release && compareVersions(res.release.version, res.currentVersion) > 0) {
+            setUpdateStatusText(
+              `현재 최신 웹 버전(v${res.currentVersion})을 사용 중이에요. (참고: GitHub PC·Android 앱 최신 릴리스는 v${res.release.version}이며, 웹 새로고침으로는 앱 버전으로 변경되지 않습니다.)`
+            );
+          } else {
+            setUpdateStatusText(`현재 최신 버전(v${res.currentVersion})을 사용 중이에요.`);
+          }
         }
-      } else {
-        if (manual) {
-          setUpdateStatusText(res.errorMessage || '업데이트 확인 중 오류가 발생했어요.');
-        }
+      } else if (manual) {
+        setUpdateStatusText(res.errorMessage || '업데이트 확인 중 오류가 발생했어요.');
       }
     } catch (error: any) {
-      if (manual) {
+      if (manual && isMountedRef.current) {
         setUpdateStatusText(error?.message || '업데이트 확인 중 오류가 발생했어요.');
       }
     } finally {
       updateCheckingRef.current = false;
-      setUpdateChecking(false);
+      if (isMountedRef.current) {
+        setUpdateChecking(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
+    stripUpdateCacheQueryParam();
     void runUpdateCheck(false);
-  }, []);
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const latestVersion = getCurrentAppVersion();
+      const latestPlatform = detectUpdatePlatform();
+      setAppVersion((prev) => (prev === latestVersion ? prev : latestVersion));
+      setUpdatePlatform((prev) => (prev === latestPlatform ? prev : latestPlatform));
+      void runUpdateCheck(false);
+    };
+
+    const handleVisibilityCheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastUpdateCheckAtRef.current < 5 * 60 * 1000) return;
+      void runUpdateCheck(false);
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityCheck);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityCheck);
+    };
+  }, [runUpdateCheck]);
 
   useEffect(() => {
     if (
@@ -762,6 +852,7 @@ export default function App() {
       openMenuFolder('slot-archive');
       window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
     }},
+    {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
     {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
     {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
@@ -1700,10 +1791,13 @@ export default function App() {
           }}
           style={{
             ...mainOsWindowStyle,
-            width: windows.main_os.isMaximized ? undefined : windows.main_os.size.width,
-            height: windows.main_os.isMaximized ? undefined : windows.main_os.size.height,
-            maxWidth: windows.main_os.isMaximized ? 'calc(100vw - 12px)' : 'var(--main-os-max-width, calc(100vw - 12px))',
-            maxHeight: 'calc(100dvh - 66px)',
+            position: windows.main_os.isMaximized ? 'fixed' : mainOsWindowStyle.position,
+            left: windows.main_os.isMaximized ? '4px' : mainOsWindowStyle.left,
+            top: windows.main_os.isMaximized ? '4px' : mainOsWindowStyle.top,
+            width: windows.main_os.isMaximized ? 'calc(100vw - 8px)' : windows.main_os.size.width,
+            height: windows.main_os.isMaximized ? 'calc(100dvh - 60px)' : windows.main_os.size.height,
+            maxWidth: windows.main_os.isMaximized ? 'calc(100vw - 8px)' : 'var(--main-os-max-width, calc(100vw - 12px))',
+            maxHeight: windows.main_os.isMaximized ? 'calc(100dvh - 60px)' : 'calc(100dvh - 66px)',
             resize: 'none',
             overflow: 'visible',
           }}
@@ -1711,7 +1805,7 @@ export default function App() {
             isMainOsDragging ? 'transition-none select-none' : ''
           } ${
             windows.main_os.isMaximized
-              ? 'w-[calc(100vw-16px)] h-[calc(100dvh-66px)]'
+              ? 'w-[calc(100vw-8px)] h-[calc(100dvh-60px)]'
               : 'w-full max-w-[calc(100vw-12px)] sm:max-w-[calc(100vw-20px)] h-[calc(100dvh-68px)] sm:h-[min(720px,calc(100dvh-68px))]'
           } ${
             windows.main_os.isOpen && !windows.main_os.isMinimized
@@ -1827,21 +1921,13 @@ export default function App() {
                 </span>
               </div>
 
-              {/* 우측 핵심 윈도우 컨트롤 버튼 (닫기) */}
-              <div className="main-os-controls relative z-[48] flex items-center gap-2 shrink-0" data-no-drag="true">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeWindow('main_os');
-                    playCyberBlip(280, 0.1);
-                  }}
-                  title="창 닫기"
-                  aria-label="사이버토끼OS 창 닫기"
-                  className="text-[#f5d0fe] hover:text-[#ff4da6] p-1 cursor-pointer transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              {/* 우측 핵심 윈도우 컨트롤 버튼 (최소화 / 최대화·복원 / 닫기) */}
+              <div className="main-os-controls relative z-[48] flex items-center shrink-0" data-no-drag="true">
+                <CyberWindowControls
+                  windowId="main_os"
+                  windowLabel="사이버토끼OS"
+                  onPlaySound={playCyberBlip}
+                />
               </div>
             </div>
 
@@ -1890,7 +1976,7 @@ export default function App() {
                       strokeWidth="2.4"
                       strokeLinecap="round"
                       className="cyber-zigzag-pulse pointer-events-none"
-                      filter="drop-shadow(0 0 4px #00f3ff) drop-shadow(0 0 8px #00f3ff)"
+                      style={{ filter: 'drop-shadow(0 0 4px #00f3ff) drop-shadow(0 0 8px #00f3ff)' }}
                     />
                     <polygon points="16,14 48,14 54,8 22,8" fill="#e879f9" />
                     <polygon points="84,14 114,14 118,9 88,9" fill="#a855f7" />
@@ -2029,9 +2115,68 @@ export default function App() {
               </div>
             </section>
 
-            {/* 3. 오른쪽: 창작 AI, 다이어리, 서브보드, 아카이브 바로가기 */}
+            {/* 3. 오른쪽: AI 중앙통제실, 창작 AI, 다이어리, 서브보드, 아카이브, 매크로 스트림덱 바로가기 */}
             <aside className="w-[72px] sm:w-[80px] shrink-0 h-full flex flex-col items-center justify-between relative z-20">
-              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 1} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
+              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 2} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
+                {/* 0번째 도크 슬롯: AI 중앙통제실 (창작 AI 바로 위) */}
+                <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
+                  <button
+                    type="button"
+                    aria-label="AI 중앙통제실"
+                    title="AI 중앙통제실 (클릭하여 열기)"
+                    onTouchStart={() => {
+                      isFolderLongPressedRef.current = false;
+                      if (folderLongPressTimerRef.current) {
+                        clearTimeout(folderLongPressTimerRef.current);
+                      }
+                      folderLongPressTimerRef.current = setTimeout(() => {
+                        isFolderLongPressedRef.current = true;
+                        setActiveFolderTooltip('slot-control-center');
+                        playCyberBlip(640, 0.05);
+                      }, 380);
+                    }}
+                    onTouchEnd={(e) => {
+                      if (folderLongPressTimerRef.current) {
+                        clearTimeout(folderLongPressTimerRef.current);
+                        folderLongPressTimerRef.current = null;
+                      }
+                      if (isFolderLongPressedRef.current) {
+                        e.preventDefault();
+                        setTimeout(() => {
+                          setActiveFolderTooltip((prev) =>
+                            prev === 'slot-control-center' ? null : prev
+                          );
+                        }, 1400);
+                      }
+                    }}
+                    onClick={() => {
+                      if (isFolderLongPressedRef.current) {
+                        isFolderLongPressedRef.current = false;
+                        return;
+                      }
+                      openWindow('control_center');
+                      playCyberBlip(760, 0.08);
+                    }}
+                    className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
+                  >
+                    <OSIcon
+                      fill
+                      kind="control_center"
+                      className="w-full h-full shrink-0 aspect-square flex items-center justify-center transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </button>
+
+                  <div
+                    className={`pointer-events-none absolute right-[calc(100%+10px)] top-1/2 -translate-y-1/2 z-50 px-3 py-1.5 rounded-lg bg-[#120624]/95 border border-[#00f3ff] text-[#fae8ff] font-mono text-xs font-extrabold tracking-wider whitespace-nowrap shadow-[0_0_18px_rgba(0,243,255,0.55),0_0_10px_rgba(217,70,239,0.5)] transition-all duration-150 flex items-center gap-1.5 ${
+                      activeFolderTooltip === 'slot-control-center'
+                        ? 'opacity-100 translate-x-0 scale-100'
+                        : 'opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100'
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00f3ff] shadow-[0_0_6px_#00f3ff]" />
+                    <span>AI 중앙통제실</span>
+                  </div>
+                </div>
                 {resolvedDashboardFolders.map((slot) => {
                   const folder = slot.folder;
                   const isEditing = editingFolderId === folder.id && editingFolderSource === 'dock';
@@ -2048,12 +2193,6 @@ export default function App() {
                         type="button"
                         aria-label={isCreativeAi ? '창작 AI' : slot.displayLabel}
                         title={`${isCreativeAi ? '창작 AI' : slot.displayLabel} (클릭하여 열기 / 우클릭 속성 변경)`}
-                        onMouseEnter={() => setActiveFolderTooltip(slot.slotKey)}
-                        onMouseLeave={() => {
-                          if (activeFolderTooltip === slot.slotKey) {
-                            setActiveFolderTooltip(null);
-                          }
-                        }}
                         onTouchStart={() => {
                           isFolderLongPressedRef.current = false;
                           if (folderLongPressTimerRef.current) {
@@ -2167,12 +2306,6 @@ export default function App() {
                     type="button"
                     aria-label="매크로 스트림덱"
                     title="매크로 스트림덱 (클릭하여 열기)"
-                    onMouseEnter={() => setActiveFolderTooltip('slot-stream-deck')}
-                    onMouseLeave={() => {
-                      if (activeFolderTooltip === 'slot-stream-deck') {
-                        setActiveFolderTooltip(null);
-                      }
-                    }}
                     onTouchStart={() => {
                       isFolderLongPressedRef.current = false;
                       if (folderLongPressTimerRef.current) {
@@ -2236,37 +2369,47 @@ export default function App() {
             </aside>
           </div>
 
-          {!windows.main_os.isPinned && mainOsResizeHandles}
+          {!windows.main_os.isPinned && !windows.main_os.isMaximized && mainOsResizeHandles}
         </div>
 
         {/* Cyber Rabbit OS Settings Modal (멀티 윈도우 지원) */}
-        <CyberRabbitSettingsModal
-          isOpen={windows.settings.isOpen}
-          isFocused={isWindowFocused('settings')}
-          onClose={() => {
-            closeWindow('settings');
-            setSettingsNotice(null);
-          }}
-          windowRef={settingsWindowRef}
-          titleBarProps={settingsTitleBarProps}
-          windowStyle={settingsWindowStyle}
-          resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
-          mainDisplayImage={mainDisplayImage}
-          zoneImages={zoneImages}
-          triggerZoneUpload={triggerZoneUpload}
-          clearZoneImage={clearZoneImage}
-          settingsNotice={settingsNotice}
-          isMaximized={windows.settings.isMaximized}
-          bringToFront={() => bringToFront('settings')}
-          appVersion={appVersion}
-          updatePlatform={updatePlatform}
-          updateChecking={updateChecking}
-          updateStatusText={updateStatusText}
-          availableUpdate={availableUpdate}
-          onCheckUpdate={() => runUpdateCheck(true)}
-          onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
-        />
+        {windows.settings.isOpen && (
+          <React.Suspense fallback={null}>
+            <CyberRabbitSettingsModal
+              isOpen={windows.settings.isOpen}
+              isFocused={isWindowFocused('settings')}
+              onClose={() => {
+                closeWindow('settings');
+                setSettingsNotice(null);
+              }}
+              windowRef={settingsWindowRef}
+              titleBarProps={settingsTitleBarProps}
+              windowStyle={settingsWindowStyle}
+              resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
+              mainDisplayImage={mainDisplayImage}
+              zoneImages={zoneImages}
+              triggerZoneUpload={triggerZoneUpload}
+              clearZoneImage={clearZoneImage}
+              settingsNotice={settingsNotice}
+              isMaximized={windows.settings.isMaximized}
+              bringToFront={() => bringToFront('settings')}
+              appVersion={appVersion}
+              updatePlatform={updatePlatform}
+              updateChecking={updateChecking}
+              updateStatusText={updateStatusText}
+              availableUpdate={availableUpdate}
+              onCheckUpdate={() => runUpdateCheck(true)}
+              onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+              animationsEnabled={animationsEnabled}
+              onToggleAnimations={(nextEnabled) => {
+                setAnimationsEnabled(nextEnabled);
+                playCyberBlip(nextEnabled ? 740 : 420, 0.06);
+              }}
+            />
+          </React.Suspense>
+        )}
         {windows.convenience?.isOpen && (
+          <React.Suspense fallback={null}>
           <ConvenienceWindow
             onOpenShortcut={openConvenienceShortcut}
             folders={folders}
@@ -2278,14 +2421,20 @@ export default function App() {
               openWindow(matched.id);
             }}
           />
+          </React.Suspense>
         )}
-        {windows.creative_ai?.isOpen && <CreativeAiWindow />}
-        {windows.stream_deck?.isOpen && <CyberRabbitDeckWindow />}
+        {windows.creative_ai?.isOpen && <React.Suspense fallback={null}><CreativeAiWindow /></React.Suspense>}
+        {windows.control_center?.isOpen && (
+          <React.Suspense fallback={null}>
+            <ControlCenterWindow />
+          </React.Suspense>
+        )}
+        {windows.stream_deck?.isOpen && <React.Suspense fallback={null}><CyberRabbitDeckWindow /></React.Suspense>}
         {/* 다중 창(Multi-Window) 동시 렌더링: openWindows 배열을 순회하며 각 폴더/아카이브 창을 독립적으로 표시 */}
         {openWindows
           .filter(
             (winId) =>
-              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai' && winId !== 'stream_deck'
+              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'stream_deck'
           )
           .map((winId) => {
             const matchedFolder =
@@ -2302,9 +2451,9 @@ export default function App() {
             if (!matchedFolder) return null;
 
             return (
-              <FolderWindowModal
-                key={winId}
-                windowId={winId}
+              <React.Suspense key={winId} fallback={null}>
+                <FolderWindowModal
+                  windowId={winId}
                 folder={matchedFolder}
                 editingFolderId={editingFolderSource === 'window' ? editingFolderId : null}
                 editingFolderName={editingFolderName}
@@ -2370,7 +2519,8 @@ export default function App() {
                 slideInterval={slideInterval}
                 onSelectSlideInterval={(sec: number) => setSlideInterval(sec)}
                 mediaSlides={mediaSlides}
-              />
+                />
+              </React.Suspense>
             );
           })}
 
@@ -2390,20 +2540,28 @@ export default function App() {
       </main>
 
       {/* 사진첩 전용 사이버 메카닉 이미지 뷰어 모달 */}
-      <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
+      {windows.image_viewer?.isOpen && (
+        <React.Suspense fallback={null}>
+          <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
+        </React.Suspense>
+      )}
 
       {/* 로컬 스토리지 & 메모리 정리 실시간 알림 토스트 */}
       <MemoryCleanupToast />
 
       {/* 바탕화면 '데이터 저장소 관리' 요약 오버레이 */}
-      <StorageSummaryOverlay
-        isOpen={isStorageSummaryOpen}
-        onClose={() => setIsStorageSummaryOpen(false)}
-        onOpenSettingsSection={(section) => {
-          openWindow('settings');
-          window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: section }));
-        }}
-      />
+      {isStorageSummaryOpen && (
+        <React.Suspense fallback={null}>
+          <StorageSummaryOverlay
+            isOpen={isStorageSummaryOpen}
+            onClose={() => setIsStorageSummaryOpen(false)}
+            onOpenSettingsSection={(section) => {
+              openWindow('settings');
+              window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: section }));
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* 바탕화면 우클릭 컨텍스트 메뉴 */}
       {desktopContextMenu.isOpen && (

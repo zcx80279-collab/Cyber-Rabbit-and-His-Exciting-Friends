@@ -14,6 +14,8 @@ export function useResizableWindow(
   minSize: WindowSize = { width: 320, height: 240 }
 ) {
   const { windows, updateWindowSize, updateWindowPosition, setMaximizeWindow } = useWindowManager();
+  const windowsRef = useRef(windows);
+  windowsRef.current = windows;
   const [isResizing, setIsResizing] = useState<boolean>(false);
   const [, setDirection] = useState<ResizeDirection | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -21,7 +23,7 @@ export function useResizableWindow(
 
   const startResize = useCallback((dir: ResizeDirection, e: React.PointerEvent | React.MouseEvent | React.TouchEvent) => {
     if (cleanupRef.current) return;
-    const state = windows[windowId] || createDefaultFolderWindowState(windowId);
+    const state = windowsRef.current[windowId] || createDefaultFolderWindowState(windowId);
     if (state.isPinned) return;
     if ('pointerType' in e) {
       if (e.pointerType === 'mouse' && e.button !== 0 && e.buttons !== 1) return;
@@ -202,12 +204,14 @@ export function useResizableWindow(
         updateWindowSize(windowId, { width: pending.width, height: pending.height });
         updateWindowPosition(windowId, { x: pending.x, y: pending.y });
       }
+      document.documentElement.classList.remove('cyber-window-interacting');
       setIsResizing(false);
       setDirection(null);
     };
 
     cleanupRef.current = () => finish();
     setIsResizing(true);
+    document.documentElement.classList.add('cyber-window-interacting');
     setDirection(dir);
     window.addEventListener(family + 'move', move, { passive: family !== 'touch' });
     window.addEventListener(
@@ -219,7 +223,7 @@ export function useResizableWindow(
     if (targetEl) {
       targetEl.addEventListener('lostpointercapture', finish);
     }
-  }, [windows, windowId, windowRef, minSize.width, minSize.height, updateWindowSize, updateWindowPosition, setMaximizeWindow]);
+  }, [windowId, windowRef, minSize.width, minSize.height, updateWindowSize, updateWindowPosition, setMaximizeWindow]);
 
   const createHandle = (dir: ResizeDirection, className: string) => ({
     onPointerDown: (e: React.PointerEvent) => startResize(dir, e),

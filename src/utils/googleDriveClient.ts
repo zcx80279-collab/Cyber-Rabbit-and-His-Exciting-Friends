@@ -46,17 +46,22 @@ async function parseDriveErrorMessage(res: Response): Promise<string> {
 }
 
 const DRIVE_FETCH_TIMEOUT_MS = 15000;
+const DRIVE_SMALL_UPLOAD_TIMEOUT_MS = 60000;
+const DRIVE_CHUNK_UPLOAD_TIMEOUT_MS = 120000;
+const DRIVE_MULTIPART_MAX_BYTES = 4 * 1024 * 1024;
+const DRIVE_RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024;
 
 async function driveFetch(
   url: string,
   accessToken: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs = DRIVE_FETCH_TIMEOUT_MS
 ): Promise<Response> {
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${accessToken}`);
 
-  const controller = !init.signal ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), DRIVE_FETCH_TIMEOUT_MS) : null;
+  const controller = !init.signal && timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let res: Response;
   try {
     res = await fetch(url, {
@@ -292,40 +297,108 @@ export async function uploadBackupJsonMultipart(options: {
     multipartBytes: multipartBlob.size,
   });
 
-  const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
-
-  const uploadRes = await driveFetch(uploadUrl, accessToken, {
-    method: 'POST',
-    headers: {
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body: multipartBlob,
-  });
-
-  if (!uploadRes.ok) {
-    throw new Error(await parseDriveErrorMessage(uploadRes));
-  }
-
-  const uploaded = (await uploadRes.json()) as {
+  const jsonBlob = new Blob([jsonContent], { type: 'application/json; charset=UTF-8' });
+  type UploadedDriveFile = {
     id?: string;
     name?: string;
     size?: string | number;
     createdTime?: string;
     modifiedTime?: string;
   };
+  let uploaded: UploadedDriveFile | null = null;
 
-  if (!uploaded?.id || typeof uploaded.id !== 'string' || !uploaded.id.trim()) {
+  if (jsonBlob.size <= DRIVE_MULTIPART_MAX_BYTES) {
+    const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
+
+    const uploadRes = await driveFetch(
+      uploadUrl,
+      accessToken,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBlob,
+      },
+      DRIVE_SMALL_UPLOAD_TIMEOUT_MS
+    );
+
+    if (!uploadRes.ok) {
+      throw new Error(await parseDriveErrorMessage(uploadRes));
+    }
+
+    uploaded = (await uploadRes.json()) as typeof uploaded;
+  } else {
+    const initUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=resumable${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
+    const initRes = await driveFetch(
+      initUrl,
+      accessToken,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Length': String(jsonBlob.size),
+        },
+        body: JSON.stringify(metadata),
+      },
+      DRIVE_SMALL_UPLOAD_TIMEOUT_MS
+    );
+
+    if (!initRes.ok) {
+      throw new Error(await parseDriveErrorMessage(initRes));
+    }
+
+    const sessionUri = initRes.headers.get('Location') || initRes.headers.get('location');
+    if (!sessionUri) {
+      throw new Error('Google Drive 분할 업로드 세션을 시작하지 못했어요.');
+    }
+
+    let offset = 0;
+    while (offset < jsonBlob.size) {
+      const end = Math.min(offset + DRIVE_RESUMABLE_CHUNK_BYTES, jsonBlob.size);
+      const chunk = jsonBlob.slice(offset, end);
+      const chunkRes = await driveFetch(
+        sessionUri,
+        accessToken,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json; charset=UTF-8',
+            'Content-Range': `bytes ${offset}-${end - 1}/${jsonBlob.size}`,
+          },
+          body: chunk,
+        },
+        DRIVE_CHUNK_UPLOAD_TIMEOUT_MS
+      );
+
+      if (chunkRes.status === 308) {
+        offset = end;
+        continue;
+      }
+
+      if (!chunkRes.ok) {
+        throw new Error(await parseDriveErrorMessage(chunkRes));
+      }
+
+      uploaded = (await chunkRes.json()) as typeof uploaded;
+      offset = end;
+    }
+  }
+
+  const uploadedFile = uploaded as UploadedDriveFile | null;
+  if (!uploadedFile?.id || typeof uploadedFile.id !== 'string' || !uploadedFile.id.trim()) {
     throw new Error('Google Drive 업로드 응답에서 유효한 파일 ID가 검증되지 않았어요.');
   }
 
   console.info('[GoogleDriveClient] Upload response received, verifying file ID metadata', {
-    fileId: uploaded.id,
-    fileName: uploaded.name || fileName,
+    fileId: uploadedFile.id,
+    fileName: uploadedFile.name || fileName,
   });
 
   // Secondary metadata verification check to guarantee the file exists in Drive
   const verifyUrl = `${DRIVE_API_BASE}/files/${encodeURIComponent(
-    uploaded.id
+    uploadedFile.id
   )}?${options.fileId ? 'supportsAllDrives=true&' : ''}fields=id,name,size,createdTime,trashed`;
   const verifyRes = await driveFetch(verifyUrl, accessToken, { method: 'GET' });
   if (!verifyRes.ok) {
@@ -339,24 +412,24 @@ export async function uploadBackupJsonMultipart(options: {
     trashed?: boolean;
   };
 
-  if (!verified?.id || verified.id !== uploaded.id || verified.trashed) {
+  if (!verified?.id || verified.id !== uploadedFile.id || verified.trashed) {
     throw new Error('Google Drive에서 업로드된 백업 파일의 무결성을 확인하지 못했어요.');
   }
 
-  const resolvedSize = Number(verified.size ?? uploaded.size ?? multipartBlob.size) || multipartBlob.size;
+  const resolvedSize = Number(verified.size ?? uploadedFile.size ?? multipartBlob.size) || multipartBlob.size;
 
   console.info('[GoogleDriveClient] Verified uploaded Drive file', {
     fileId: verified.id,
-    fileName: verified.name || uploaded.name || fileName,
+    fileName: verified.name || uploadedFile.name || fileName,
     size: resolvedSize,
-    createdTime: verified.createdTime || uploaded.createdTime,
+    createdTime: verified.createdTime || uploadedFile.createdTime,
   });
 
   return {
     id: verified.id,
-    name: verified.name || uploaded.name || fileName,
+    name: verified.name || uploadedFile.name || fileName,
     size: resolvedSize,
-    createdTime: verified.createdTime || uploaded.createdTime || new Date().toISOString(),
+    createdTime: verified.createdTime || uploadedFile.createdTime || new Date().toISOString(),
   };
 }
 

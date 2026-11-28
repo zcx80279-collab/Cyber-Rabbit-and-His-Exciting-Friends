@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 // 간단한 파티클 인터페이스
 interface Particle {
@@ -10,17 +10,26 @@ interface Particle {
   speed: number;
 }
 
+const MAX_ACTIVE_PARTICLES = 48;
+
 export const NeonParticleEngine: React.FC = () => {
   const [particles, setParticles] = useState<Particle[]>([]);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const trigger = useCallback((e: CustomEvent) => {
-    const { x, y } = e.detail;
+    if (document.documentElement.classList.contains('cyber-animations-off')) return;
+    const detail = e.detail;
+    if (!detail || !Number.isFinite(detail.x) || !Number.isFinite(detail.y)) return;
+    const { x, y } = detail;
     const newParticles: Particle[] = [];
+    const newIds = new Set<number>();
     const colors = ['#00ff9d', '#ff00ff', '#00f3ff', '#ff4da6'];
     
     for (let i = 0; i < 8; i++) {
+      const id = Date.now() + Math.random();
+      newIds.add(id);
       newParticles.push({
-        id: Date.now() + Math.random(),
+        id,
         x,
         y,
         color: colors[Math.floor(Math.random() * colors.length)],
@@ -29,15 +38,22 @@ export const NeonParticleEngine: React.FC = () => {
       });
     }
 
-    setParticles((prev) => [...prev, ...newParticles]);
-    setTimeout(() => {
-      setParticles((prev) => prev.filter(p => !newParticles.find(np => np.id === p.id)));
+    setParticles((prev) => [...prev.slice(-(MAX_ACTIVE_PARTICLES - newParticles.length)), ...newParticles]);
+    const timer = setTimeout(() => {
+      timersRef.current.delete(timer);
+      setParticles((prev) => prev.filter((p) => !newIds.has(p.id)));
     }, 600);
+    timersRef.current.add(timer);
   }, []);
 
   useEffect(() => {
+    const timers = timersRef.current;
     window.addEventListener('trigger-neon-particle', trigger as EventListener);
-    return () => window.removeEventListener('trigger-neon-particle', trigger as EventListener);
+    return () => {
+      window.removeEventListener('trigger-neon-particle', trigger as EventListener);
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
   }, [trigger]);
 
   return (
@@ -51,7 +67,8 @@ export const NeonParticleEngine: React.FC = () => {
             top: p.y,
             backgroundColor: p.color,
             boxShadow: `0 0 8px 2px ${p.color}`,
-            transform: `translate(${Math.cos(p.angle) * p.speed * 20}px, ${Math.sin(p.angle) * p.speed * 20}px)`,
+            ['--particle-dx' as string]: `${Math.cos(p.angle) * p.speed * 18}px`,
+            ['--particle-dy' as string]: `${Math.sin(p.angle) * p.speed * 18}px`,
           }}
         />
       ))}

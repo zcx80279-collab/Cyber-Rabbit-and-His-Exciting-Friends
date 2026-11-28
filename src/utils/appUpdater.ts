@@ -44,6 +44,8 @@ export interface UpdateCheckResult {
   platform: UpdatePlatform;
   release?: ReleaseInfo;
   matchedAsset?: ReleaseAsset | null;
+  webUpdateAvailable?: boolean;
+  latestWebVersion?: string;
   errorMessage?: string;
 }
 
@@ -54,6 +56,8 @@ export interface UpdateExecutionResult {
   message: string;
 }
 
+export const UPDATE_CACHE_QUERY_PARAM = '_cr_refresh';
+
 export function getCurrentAppVersion(): string {
   if (typeof window !== 'undefined' && window.cyberRabbitDesktop?.version) {
     return normalizeVersionString(window.cyberRabbitDesktop.version);
@@ -61,7 +65,76 @@ export function getCurrentAppVersion(): string {
   if (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) {
     return normalizeVersionString(__APP_VERSION__);
   }
+  if (typeof document !== 'undefined') {
+    const metaVer = document
+      .querySelector('meta[name="cyberrabbit-app-version"]')
+      ?.getAttribute('content')
+      ?.trim();
+    if (metaVer) return normalizeVersionString(metaVer);
+  }
   return FALLBACK_APP_VERSION;
+}
+
+export function getCurrentAppBuildId(): string | null {
+  if (typeof __APP_BUILD_ID__ !== 'undefined' && __APP_BUILD_ID__) {
+    return String(__APP_BUILD_ID__).trim() || null;
+  }
+  if (typeof document !== 'undefined') {
+    return (
+      document
+        .querySelector('meta[name="cyberrabbit-build-id"]')
+        ?.getAttribute('content')
+        ?.trim() || null
+    );
+  }
+  return null;
+}
+
+export function getCurrentAppBuildTimestamp(): string | null {
+  if (typeof __APP_BUILD_TIMESTAMP__ !== 'undefined' && __APP_BUILD_TIMESTAMP__) {
+    return String(__APP_BUILD_TIMESTAMP__).trim() || null;
+  }
+  if (typeof document !== 'undefined') {
+    return (
+      document
+        .querySelector('meta[name="cyberrabbit-build-timestamp"]')
+        ?.getAttribute('content')
+        ?.trim() || null
+    );
+  }
+  return null;
+}
+
+export function buildCacheBustedUrl(
+  rawUrl: string,
+  paramName = UPDATE_CACHE_QUERY_PARAM,
+  token = Date.now().toString(36)
+): string {
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+    const parsed = new URL(rawUrl, base);
+    parsed.searchParams.set(paramName, token);
+    return /^https?:\/\//i.test(rawUrl)
+      ? parsed.toString()
+      : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    return `${rawUrl}${sep}${encodeURIComponent(paramName)}=${encodeURIComponent(token)}`;
+  }
+}
+
+export function stripUpdateCacheQueryParam(): boolean {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return false;
+  try {
+    const current = new URL(window.location.href);
+    if (!current.searchParams.has(UPDATE_CACHE_QUERY_PARAM)) return false;
+    current.searchParams.delete(UPDATE_CACHE_QUERY_PARAM);
+    const cleaned = `${current.pathname}${current.search}${current.hash}`;
+    window.history.replaceState(window.history.state, '', cleaned);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function extractVersionTuple(raw: string): [number, number, number] | null {
@@ -281,8 +354,185 @@ export function pickLatestOsRelease(list: unknown, platform?: UpdatePlatform): a
   if (!Array.isArray(list)) return null;
   const prefix = getOsReleaseTagPrefix(platform);
   return list.find((item: any) =>
-    item && !item.draft && String(item.tag_name || '').startsWith(prefix)
+    item && !item.draft && !item.prerelease && String(item.tag_name || '').startsWith(prefix)
   ) || null;
+}
+
+export interface WebBuildMeta {
+  appVersion: string | null;
+  buildId: string | null;
+  entryScripts: string[];
+}
+
+export function parseWebBuildMetaFromHtml(html: string): WebBuildMeta {
+  if (!html || typeof html !== 'string') {
+    return { appVersion: null, buildId: null, entryScripts: [] };
+  }
+
+  const readMeta = (name: string): string | null => {
+    const patternA = new RegExp(`<meta[^>]+name=["']${name}["'][^>]+content=["']([^"']+)["']`, 'i');
+    const patternB = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+name=["']${name}["']`, 'i');
+    const match = html.match(patternA) || html.match(patternB);
+    return match?.[1]?.trim() || null;
+  };
+
+  const entryScripts: string[] = [];
+  const scriptRe = /<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = scriptRe.exec(html)) !== null) {
+    const src = match[1]?.trim() || '';
+    if (/\/assets\/index-[^"']+\.js|\/src\/main\.tsx/i.test(src)) {
+      entryScripts.push(src);
+    }
+  }
+
+  return {
+    appVersion: readMeta('cyberrabbit-app-version'),
+    buildId: readMeta('cyberrabbit-build-id'),
+    entryScripts,
+  };
+}
+
+export interface WebBundleCheckResult {
+  hasUpdate: boolean;
+  remoteVersion: string | null;
+  remoteBuildId: string | null;
+}
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-cache, no-store, max-age=0',
+  Pragma: 'no-cache',
+};
+
+export async function checkForWebBundleUpdate(options?: {
+  fetchImpl?: typeof fetch;
+  versionUrl?: string;
+  pageUrl?: string;
+  currentVersion?: string;
+  currentBuildId?: string | null;
+  currentEntryScripts?: string[];
+}): Promise<WebBundleCheckResult> {
+  const fetchFn = options?.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
+  const hasWindow = typeof window !== 'undefined';
+  const hasDoc = typeof document !== 'undefined';
+
+  if (!fetchFn) {
+    return { hasUpdate: false, remoteVersion: null, remoteBuildId: null };
+  }
+
+  const currentVersion = options?.currentVersion ?? getCurrentAppVersion();
+  const currentBuildId =
+    options?.currentBuildId !== undefined
+      ? options.currentBuildId
+      : getCurrentAppBuildId();
+  const currentEntryScripts =
+    options?.currentEntryScripts ??
+    (hasDoc
+      ? Array.from(document.querySelectorAll('script[type="module"][src]'))
+          .map((el) => (el.getAttribute('src') || '').trim())
+          .filter((src) => /\/assets\/index-[^"']+\.js|\/src\/main\.tsx/i.test(src))
+      : []);
+
+  const originPrefix = hasWindow ? window.location.origin : '';
+  const rawVersionUrl = options?.versionUrl ?? (originPrefix ? `${originPrefix}/version.json` : '/version.json');
+  const rawPageUrl =
+    options?.pageUrl ??
+    (hasWindow ? `${window.location.origin}${window.location.pathname || '/'}` : '/');
+
+  // 1) Fast path: check cache-busted /version.json endpoint emitted by Vite in both dev & prod
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let versionRes: Response;
+    try {
+      versionRes = await fetchFn(buildCacheBustedUrl(rawVersionUrl, '_cr_v'), {
+        cache: 'no-store',
+        headers: {
+          ...NO_CACHE_HEADERS,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (versionRes.ok) {
+      const ct = versionRes.headers?.get?.('content-type') || '';
+      if (!ct || /application\/json/i.test(ct)) {
+        const data = (await versionRes.json()) as { version?: unknown; buildId?: unknown } | null;
+        const remoteVersion = typeof data?.version === 'string' ? data.version.trim() : null;
+        const remoteBuildId = typeof data?.buildId === 'string' ? data.buildId.trim() : null;
+        if (remoteVersion || remoteBuildId) {
+          const versionChanged = Boolean(
+            remoteVersion && compareVersions(remoteVersion, currentVersion) > 0
+          );
+          const buildIdChanged = Boolean(
+            currentBuildId && remoteBuildId && remoteBuildId !== currentBuildId
+          );
+          return {
+            hasUpdate: versionChanged || buildIdChanged,
+            remoteVersion,
+            remoteBuildId,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall through to HTML check when /version.json is unavailable
+  }
+
+  // 2) Fallback: fetch same-origin index.html bypassing caches and compare meta/entry bundle scripts
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let response: Response;
+    try {
+      response = await fetchFn(buildCacheBustedUrl(rawPageUrl, '_cr_v'), {
+        cache: 'no-store',
+        headers: {
+          ...NO_CACHE_HEADERS,
+          Accept: 'text/html',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) {
+      return { hasUpdate: false, remoteVersion: null, remoteBuildId: null };
+    }
+
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (contentType && !/text\/html/i.test(contentType)) {
+      return { hasUpdate: false, remoteVersion: null, remoteBuildId: null };
+    }
+
+    const html = await response.text();
+    const remote = parseWebBuildMetaFromHtml(html);
+
+    const versionChanged = Boolean(
+      remote.appVersion && compareVersions(remote.appVersion, currentVersion) > 0
+    );
+    const buildIdChanged = Boolean(
+      currentBuildId && remote.buildId && remote.buildId !== currentBuildId
+    );
+    const entryScriptsChanged = Boolean(
+      currentEntryScripts.length > 0 &&
+      remote.entryScripts.length > 0 &&
+      (currentEntryScripts.length !== remote.entryScripts.length ||
+        currentEntryScripts.some((src, idx) => src !== remote.entryScripts[idx]))
+    );
+
+    return {
+      hasUpdate: versionChanged || buildIdChanged || entryScriptsChanged,
+      remoteVersion: remote.appVersion,
+      remoteBuildId: remote.buildId,
+    };
+  } catch {
+    return { hasUpdate: false, remoteVersion: null, remoteBuildId: null };
+  }
 }
 
 export async function fetchLatestMagicRabbitRelease(platform?: UpdatePlatform): Promise<ReleaseInfo> {
@@ -306,6 +556,47 @@ export async function fetchLatestMagicRabbitRelease(platform?: UpdatePlatform): 
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = getCurrentAppVersion();
   const platform = detectUpdatePlatform();
+
+  if (platform === 'web') {
+    const [webCheck, nativeRelease] = await Promise.all([
+      checkForWebBundleUpdate({ currentVersion }),
+      fetchLatestMagicRabbitRelease('web').catch(() => null),
+    ]);
+
+    if (webCheck.hasUpdate) {
+      const nextWebVersion = webCheck.remoteVersion
+        ? normalizeVersionString(webCheck.remoteVersion)
+        : currentVersion;
+      const webRelease: ReleaseInfo = {
+        version: nextWebVersion,
+        tagName: `cyberrabbit-os/web/v${nextWebVersion}`,
+        title: `CyberRabbit OS 웹 빌드 v${nextWebVersion}`,
+        notes: '서버에 새로운 웹 빌드가 배포되었습니다. 캐시를 비우고 새로고침하면 최신 버전이 적용됩니다.',
+        htmlUrl: nativeRelease?.htmlUrl || GITHUB_RELEASES_PAGE_URL,
+        publishedAt: new Date().toISOString(),
+        assets: [],
+      };
+      return {
+        status: 'update-available',
+        currentVersion,
+        platform,
+        release: webRelease,
+        matchedAsset: null,
+        webUpdateAvailable: true,
+        latestWebVersion: nextWebVersion,
+      };
+    }
+
+    return {
+      status: 'up-to-date',
+      currentVersion,
+      platform,
+      release: nativeRelease ?? undefined,
+      matchedAsset: null,
+      webUpdateAvailable: false,
+      latestWebVersion: currentVersion,
+    };
+  }
 
   try {
     const release = await fetchLatestMagicRabbitRelease(platform);
@@ -349,24 +640,94 @@ function triggerBrowserDownload(url: string, fileName: string) {
   anchor.remove();
 }
 
+export async function forceBrowserCacheBustReload(options?: {
+  reloadPage?: (bustedUrl?: string) => void;
+}): Promise<void> {
+  if (typeof caches !== 'undefined') {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    } catch {}
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        registrations.map(async (reg) => {
+          try {
+            await reg.update();
+            await reg.unregister();
+          } catch {}
+        })
+      );
+    } catch {}
+  }
+
+  const bustedUrl =
+    typeof window !== 'undefined'
+      ? buildCacheBustedUrl(window.location.href)
+      : buildCacheBustedUrl('/');
+
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+    try {
+      await fetch(bustedUrl, {
+        cache: 'reload',
+        headers: NO_CACHE_HEADERS,
+      });
+    } catch {}
+  }
+
+  if (options?.reloadPage) {
+    options.reloadPage(bustedUrl);
+  } else if (typeof window !== 'undefined') {
+    window.location.replace(bustedUrl);
+  }
+}
+
 export async function performPlatformUpdate(options: {
   platform: UpdatePlatform;
   release: ReleaseInfo;
   matchedAsset?: ReleaseAsset | null;
+  webUpdateAvailable?: boolean;
   onProgress?: (percent: number) => void;
   nativeAndroidDownloader?: (url: string, fileName: string) => Promise<boolean>;
+  reloadPage?: (bustedUrl?: string) => void;
+  openExternalUrl?: (url: string) => void;
 }): Promise<UpdateExecutionResult> {
-  const {platform, release, matchedAsset, onProgress, nativeAndroidDownloader} = options;
+  const {
+    platform,
+    release,
+    matchedAsset,
+    webUpdateAvailable,
+    onProgress,
+    nativeAndroidDownloader,
+    reloadPage,
+    openExternalUrl,
+  } = options;
 
   if (platform === 'web') {
-    if (typeof window !== 'undefined') {
-      window.location.reload();
+    if (webUpdateAvailable) {
+      await forceBrowserCacheBustReload({ reloadPage });
+      return {
+        ok: true,
+        mode: 'web',
+        reloaded: true,
+        message: '브라우저 캐시를 완전히 비우고 최신 웹 버전을 불러오기 위해 강제 새로고침합니다.',
+      };
+    }
+
+    const releaseUrl = release?.htmlUrl || GITHUB_RELEASES_PAGE_URL;
+    if (openExternalUrl) {
+      openExternalUrl(releaseUrl);
+    } else if (typeof window !== 'undefined') {
+      window.open(releaseUrl, '_blank', 'noopener,noreferrer');
     }
     return {
       ok: true,
       mode: 'web',
-      reloaded: true,
-      message: '최신 웹 버전을 불러오기 위해 페이지를 새로고침합니다.',
+      reloaded: false,
+      message: '현재 웹 브라우저는 서버의 최신 웹 버전으로 실행 중이에요. PC(.exe)·Android(.apk) 설치용 버전은 GitHub 릴리스 페이지를 열었어요.',
     };
   }
 

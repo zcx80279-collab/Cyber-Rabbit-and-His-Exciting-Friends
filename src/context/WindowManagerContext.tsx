@@ -1,6 +1,6 @@
 import {isRetiredWindow} from '../utils/retiredFeatures';
 import {fitWindowPosition} from '../utils/windowGeometry';
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import { loadAppState, saveAppState } from '../utils/idbStorage';
 
 export type WindowId =
@@ -10,6 +10,7 @@ export type WindowId =
   | 'settings'
   | 'convenience'
   | 'creative_ai'
+  | 'control_center'
   | 'stream_deck'
   | 'folder-1'
   | 'folder-2'
@@ -79,7 +80,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     title: '사이버토끼OS',
     isOpen: true,
     isMinimized: false,
-    isMaximized: false,
+    isMaximized: true,
     isPinned: true,
     isAspectRatioLocked: false,
     position: { x: 0, y: 0 },
@@ -126,6 +127,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
   creative_ai: {
     ...createDefaultFolderWindowState('creative_ai', '창작 AI'),
     size: { width: 1080, height: 720 },
+    position: { x: 0, y: 0 },
+  },
+  control_center: {
+    ...createDefaultFolderWindowState('control_center', 'AI 중앙통제실'),
+    size: { width: 1180, height: 740 },
     position: { x: 0, y: 0 },
   },
   stream_deck: {
@@ -180,7 +186,7 @@ function sanitizeWindowsRecord(
         title: normalizedTitle,
         isOpen: id === 'main_os' && forceMainOsOpen ? true : typeof item.isOpen === 'boolean' ? item.isOpen : def.isOpen,
         isMinimized: id === 'main_os' && forceMainOsOpen ? false : typeof item.isMinimized === 'boolean' ? item.isMinimized : def.isMinimized,
-        isMaximized: typeof item.isMaximized === 'boolean' ? item.isMaximized : def.isMaximized,
+        isMaximized: id === 'main_os' && forceMainOsOpen ? true : typeof item.isMaximized === 'boolean' ? item.isMaximized : def.isMaximized,
         isPinned: typeof item.isPinned === 'boolean' ? item.isPinned : def.isPinned,
         isAspectRatioLocked:
           typeof item.isAspectRatioLocked === 'boolean'
@@ -262,19 +268,29 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
-    const keepControlsVisible = () => setWindows(previous => {
-      let next = previous;
-      for (const [id, item] of Object.entries(previous)) {
-        if (id === 'main_os' || item.isMaximized) continue;
-        const position = fitWindowPosition(item.position, item.size);
-        if (position.x === item.position.x && position.y === item.position.y) continue;
-        if (next === previous) next = {...previous};
-        next[id] = {...item, position};
-      }
-      return next;
-    });
-    window.addEventListener('resize', keepControlsVisible);
-    return () => window.removeEventListener('resize', keepControlsVisible);
+    let rafId = 0;
+    const keepControlsVisible = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        setWindows(previous => {
+          let next = previous;
+          for (const [id, item] of Object.entries(previous)) {
+            if (id === 'main_os' || item.isMaximized) continue;
+            const position = fitWindowPosition(item.position, item.size);
+            if (position.x === item.position.x && position.y === item.position.y) continue;
+            if (next === previous) next = {...previous};
+            next[id] = {...item, position};
+          }
+          return next;
+        });
+      });
+    };
+    window.addEventListener('resize', keepControlsVisible, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', keepControlsVisible);
+    };
   }, []);
 
   // 창 상태나 z-index 순서 변경 시 IndexedDB에 실시간 자동 동기화
@@ -512,28 +528,49 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     [windowOrder]
   );
 
+  const contextValue = useMemo(
+    () => ({
+      windows,
+      openWindows,
+      windowOrder,
+      openWindow,
+      closeWindow,
+      minimizeWindow,
+      toggleWindow,
+      toggleMaximizeWindow,
+      setMaximizeWindow,
+      togglePinWindow,
+      toggleAspectRatioLock,
+      bringToFront,
+      updateWindowPosition,
+      updateWindowSize,
+      resetWindowPosition,
+      getZIndex,
+      isWindowFocused,
+    }),
+    [
+      windows,
+      openWindows,
+      windowOrder,
+      openWindow,
+      closeWindow,
+      minimizeWindow,
+      toggleWindow,
+      toggleMaximizeWindow,
+      setMaximizeWindow,
+      togglePinWindow,
+      toggleAspectRatioLock,
+      bringToFront,
+      updateWindowPosition,
+      updateWindowSize,
+      resetWindowPosition,
+      getZIndex,
+      isWindowFocused,
+    ]
+  );
+
   return (
-    <WindowManagerContext.Provider
-      value={{
-        windows,
-        openWindows,
-        windowOrder,
-        openWindow,
-        closeWindow,
-        minimizeWindow,
-        toggleWindow,
-        toggleMaximizeWindow,
-        setMaximizeWindow,
-        togglePinWindow,
-        toggleAspectRatioLock,
-        bringToFront,
-        updateWindowPosition,
-        updateWindowSize,
-        resetWindowPosition,
-        getZIndex,
-        isWindowFocused,
-      }}
-    >
+    <WindowManagerContext.Provider value={contextValue}>
       {children}
     </WindowManagerContext.Provider>
   );

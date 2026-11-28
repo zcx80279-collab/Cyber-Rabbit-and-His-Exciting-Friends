@@ -2,20 +2,113 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
 
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+interface BuildMetadata {
+  version: string;
+  buildId: string;
+  builtAt: string;
+}
 
-export default defineConfig(() => {
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+    return String(pkg.version || '1.0.1').trim() || '1.0.1';
+  } catch {
+    return '1.0.1';
+  }
+}
+
+function createBuildMetadata(version = readPackageVersion()): BuildMetadata {
+  const now = Date.now();
+  return {
+    version,
+    buildId: `${version}-${now.toString(36)}`,
+    builtAt: new Date(now).toISOString(),
+  };
+}
+
+function createBuildMetaPlugin(initialMeta: BuildMetadata, isServe: boolean): Plugin {
+  let activeMeta = initialMeta;
+
+  const getCurrentMeta = (): BuildMetadata => {
+    if (isServe) {
+      const latestVersion = readPackageVersion();
+      if (latestVersion !== activeMeta.version) {
+        activeMeta = createBuildMetadata(latestVersion);
+      }
+    }
+    return activeMeta;
+  };
+
+  return {
+    name: 'cyberrabbit-build-meta',
+    transformIndexHtml(html) {
+      const meta = getCurrentMeta();
+      const cleaned = html
+        .replace(/<meta[^>]+name=["']cyberrabbit-(?:app-version|build-id|build-timestamp)["'][^>]*>\s*/gi, '');
+      const tags = [
+        `    <meta name="cyberrabbit-app-version" content="${meta.version}" />`,
+        `    <meta name="cyberrabbit-build-id" content="${meta.buildId}" />`,
+        `    <meta name="cyberrabbit-build-timestamp" content="${meta.builtAt}" />`,
+      ].join('\n');
+      return cleaned.replace('</head>', `${tags}\n  </head>`);
+    },
+    configureServer(server) {
+      server.middlewares.use('/version.json', (_req, res) => {
+        const meta = getCurrentMeta();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.end(JSON.stringify(meta));
+      });
+    },
+    generateBundle() {
+      const meta = getCurrentMeta();
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(meta, null, 2) + '\n',
+      });
+    },
+  };
+}
+
+export default defineConfig(({command}) => {
+  const meta = createBuildMetadata();
+  const isServe = command === 'serve';
+
   return {
     root: fileURLToPath(new URL('.', import.meta.url)),
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      createBuildMetaPlugin(meta, isServe),
+    ],
     define: {
-      __APP_VERSION__: JSON.stringify(pkg.version || '1.0.1'),
+      __APP_VERSION__: JSON.stringify(meta.version),
+      __APP_BUILD_ID__: JSON.stringify(meta.buildId),
+      __APP_BUILD_TIMESTAMP__: JSON.stringify(meta.builtAt),
     },
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('.', import.meta.url)),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('firebase')) return 'vendor-firebase';
+            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            return undefined;
+          },
+        },
       },
     },
     server: {

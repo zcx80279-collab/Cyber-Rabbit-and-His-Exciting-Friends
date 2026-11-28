@@ -9,7 +9,7 @@
 @container (max-width:950px){.realm-heading p{display:none}.realm-sidebar{width:145px}.realm-heading h1{font-size:18px}.realm-cards{gap:9px}.realm-filters button{padding:7px 9px;font-size:10px}.realm-landscape{height:95px}}
 @container (max-width:710px){.realm-sidebar{width:54px;padding:6px}.realm-brand{padding:7px 4px}.realm-brand span,.realm-sidebar nav span,.realm-portal{display:none}.realm-sidebar nav button{padding:9px;justify-content:center}.realm-main{padding:10px}.realm-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.realm-heading h1{font-size:17px}.realm-orbit{width:29px}.realm-actions button{font-size:10px;padding:6px 8px}.realm-filters{align-items:start}.realm-filters button{font-size:10px}.realm-banner{height:55px}.realm-card h2{font-size:12px}.realm-card h2 span{font-size:10px}.realm-overlay{padding:12px}}
 @container (max-width:420px){.realm-sidebar{display:none}.realm-main{border-radius:15px}.realm-cards{grid-template-columns:1fr}.realm-breadcrumb{font-size:11px}.realm-heading h1{font-size:16px}.realm-view-toggle{display:none}.realm-form-pair{flex-direction:column}.realm-search>span{display:none}.realm-cards.is-list .realm-landscape{width:100px}.realm-detail-tabs button{font-size:10px}.realm-modal{padding:12px}}
-@media(prefers-reduced-motion:reduce){.realm-card,.realm-landscape img{transition:none}}
+.cyber-animations-off .realm-card,.cyber-animations-off .realm-landscape img,.cyber-animations-off .realm-orbit{transition:none !important;animation:none !important}
 
 /* 6157 reference: archive dock + one full window + card grid / world inspector. */
 .realm-reference-layout{gap:9px;padding:6px 9px 9px;background:radial-gradient(ellipse at 50% 0,#361b5a66,transparent 55%),#080410;container-type:size}
