@@ -681,7 +681,7 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
               </div>
             ) : (
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {state.backupFiles.map((file) => (
+                {state.backupFiles.map((file: DriveBackupFileEntry) => (
                   <div
                     key={file.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#b085cd33] bg-[#150d24] px-2.5 py-2 text-xs"
