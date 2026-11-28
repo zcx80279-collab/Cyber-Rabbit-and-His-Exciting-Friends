@@ -5,6 +5,7 @@ import type {
   ConnectionStatus,
   DepartmentId,
   TaskStatus,
+  WorkPlanStatus,
   WorkStatus,
 } from '../types/controlCenter.ts';
 
@@ -17,7 +18,7 @@ export const DEPARTMENT_ICONS: Record<DepartmentId, string> = {
 export const DEPARTMENT_DISPLAY_NAMES: Record<DepartmentId, string> = {
   general_chat: '일반팀',
   development: '코딩팀',
-  shared_support: '공용 지원',
+  shared_support: '통합팀',
 };
 
 export const AGENT_ICONS: Record<AIServiceId, string> = {
@@ -299,8 +300,37 @@ export function formatRecipientLabel(toId: string): string {
     case 'gemini_work':
       return 'Gemini Work 신입사원';
     case 'SHARED_SUPPORT':
-      return '공용 지원';
+      return '통합팀';
     default:
       return toId;
+  }
+}
+
+export function getWorkPlanStatusMeta(status: WorkPlanStatus): {
+  label: string;
+  badge: string;
+} {
+  switch (status) {
+    case 'APPROVED':
+      return {
+        label: '승인됨',
+        badge: 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300',
+      };
+    case 'DISCARDED':
+      return {
+        label: '폐기됨',
+        badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
+      };
+    case 'SAVED':
+      return {
+        label: '저장됨',
+        badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
+      };
+    case 'DRAFT':
+    default:
+      return {
+        label: '작성 중',
+        badge: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
+      };
   }
 }

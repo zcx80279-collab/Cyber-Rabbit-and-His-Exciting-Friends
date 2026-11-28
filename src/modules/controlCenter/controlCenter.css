@@ -68,11 +68,18 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 8px;
 }
 
-.cc-left-pane > .cc-panel {
-  flex: 1;
-  min-height: 0;
+.cc-left-roster-panel {
+  flex: 0 1 auto;
+  max-height: 56%;
+  min-height: 132px;
+}
+
+.cc-left-workplan-panel {
+  flex: 1 1 0;
+  min-height: 120px;
 }
 
 .cc-right-pane {
@@ -248,7 +255,7 @@
   }
 
   .cc-left-pane {
-    max-height: 250px;
+    max-height: 380px;
     flex: 0 0 auto;
   }
 

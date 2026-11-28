@@ -135,6 +135,19 @@ export interface TeamPromptDoc {
 
 export type TeamPromptsMap = Record<TeamPromptId, TeamPromptDoc>;
 
+export type WorkPlanStatus = 'DRAFT' | 'SAVED' | 'APPROVED' | 'DISCARDED';
+
+export interface WorkPlanRecord {
+  id: string;
+  title: string;
+  content: string;
+  status: WorkPlanStatus;
+  createdAt: string;
+  updatedAt: string;
+  approvedAt?: string | null;
+  discardedAt?: string | null;
+}
+
 export type ReferenceDocumentFormat = 'md' | 'txt';
 
 export interface ReferenceDocument {
@@ -150,12 +163,54 @@ export interface ReferenceDocument {
   updatedAt: string;
 }
 
+export type StorageDriveKey = 'driveD' | 'driveG';
+
+export type StorageVaultKind =
+  | 'backup'
+  | 'project_hub'
+  | 'central_db'
+  | 'plan_room'
+  | 'work_reports'
+  | 'handoff';
+
+export interface StorageVaultEntry {
+  kind: StorageVaultKind;
+  driveD: string | null;
+  driveG: string | null;
+  updatedAt: string | null;
+}
+
+export type StorageVaultRegistry = Record<StorageVaultKind, StorageVaultEntry>;
+
+export interface ProjectStoragePaths {
+  driveD: string | null;
+  driveG: string | null;
+}
+
+export interface ProjectAdditionalRecordSlot {
+  id: string;
+  category: 'work_log' | 'memo' | 'other';
+  title: string;
+  createdAt: string;
+}
+
+export interface ProjectAdditionalRecordsSection {
+  workLogIds: string[];
+  extraItems: ProjectAdditionalRecordSlot[];
+}
+
 export interface ReferenceProject {
   id: string;
   name: string;
   summary: string;
   folderName?: string;
   documents: ReferenceDocument[];
+  /** Linked WorkPlanRecord IDs from store.workPlans (single source of truth) */
+  linkedWorkPlanIds?: string[];
+  /** Independent D-drive (primary) and G-drive (backup) paths per project */
+  storagePaths?: ProjectStoragePaths;
+  /** Reserved extension container for future work logs and project records */
+  additionalRecords?: ProjectAdditionalRecordsSection;
   createdAt: string;
   updatedAt: string;
 }
@@ -407,6 +462,8 @@ export interface SharedControlStore {
   layoutPreferences?: ControlCenterLayoutPreferences;
   unifiedGuidelines?: UnifiedGuidelinesDoc;
   teamPrompts?: Partial<Record<TeamPromptId, TeamPromptDoc>>;
+  workPlans?: WorkPlanRecord[];
+  storageVaults?: Partial<Record<StorageVaultKind, Partial<StorageVaultEntry>>>;
   referenceLibrary?: ReferenceProject[];
   referenceStorageDir?: string | null;
   referenceReportFormat?: ReferenceDocumentFormat;

@@ -393,26 +393,26 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
         : null;
 
     return (
-      <div key={deptId} className="space-y-1.5">
+      <div key={deptId} className="space-y-1">
         {/* Department Header Button */}
         <button
           type="button"
           onClick={() => onSelect({ scope: 'department', department: deptId })}
-          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+          className={`flex w-full items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-left transition-colors cursor-pointer ${
             isDeptSelected
               ? 'border-purple-400 bg-purple-500/20 text-white'
               : 'border-purple-400/20 bg-[#191430]/80 text-purple-100 hover:border-purple-400/45 hover:bg-[#221a40]'
           }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <img
               src={DEPARTMENT_ICONS[deptId]}
               alt={`${DEPARTMENT_DISPLAY_NAMES[deptId]} 아이콘`}
-              className="h-5 w-5 shrink-0 object-contain select-none"
+              className="h-4 w-4 shrink-0 object-contain select-none"
               draggable={false}
             />
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="truncate text-xs font-semibold">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="truncate text-[11px] font-semibold">
                 {DEPARTMENT_DISPLAY_NAMES[deptId]}
               </span>
               {deptId === 'development' && (
@@ -432,13 +432,13 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
           </span>
         </button>
 
-        {/* Compact Enlarged Icon Grid (Name/Rank/Calls hidden by default; click icon for details) */}
+        {/* Compact Icon Grid (Maintains existing h-14 w-14 icon size/design/colors; shrinks surrounding card & padding) */}
         {deptAgents.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-purple-400/20 px-2.5 py-2 text-[11px] text-slate-400">
+          <div className="rounded-md border border-dashed border-purple-400/20 px-2 py-1.5 text-[10.5px] text-slate-400">
             배치된 AI 직원이 없습니다.
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2 px-0.5">
+          <div className="grid grid-cols-2 gap-1">
             {deptAgents.map((agent) => {
               const isSelected =
                 selection.scope === 'agent' && selection.agentId === agent.id;
@@ -458,7 +458,7 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                   title={`${agent.name} ${displayRank} · ${agent.workStatus} (${agent.connectionStatus}) — 클릭하여 상세 확인`}
                   aria-label={`${agent.name} ${displayRank} (${agent.workStatus}, ${agent.connectionStatus})`}
                   aria-pressed={isSelected}
-                  className={`group relative flex items-center justify-center rounded-xl border py-2.5 px-2 transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${
+                  className={`group relative flex items-center justify-center rounded-lg border py-1 px-1 transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${
                     isSelected
                       ? `${accent.selectedBorder} ${accent.selectedBg}`
                       : `${accent.idleBorder} bg-[#141028]/90 hover:bg-[#1c1636]`
@@ -468,9 +468,9 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                   {isActiveCoder && (
                     <span
                       title="현재 순차 코딩 담당"
-                      className="absolute top-1.5 left-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-cyan-400/55 bg-cyan-500/20 text-cyan-200"
+                      className="absolute top-1 left-1 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-cyan-400/55 bg-cyan-500/20 text-cyan-200"
                     >
-                      <Lock className="h-2.5 w-2.5" />
+                      <Lock className="h-2 w-2" />
                     </span>
                   )}
 
@@ -478,10 +478,10 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                   <span
                     aria-hidden="true"
                     title={`근무 상태: ${agent.workStatus}`}
-                    className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ${workTone.dot}`}
+                    className={`absolute top-1 right-1 h-2 w-2 rounded-full ${workTone.dot}`}
                   />
 
-                  {/* Enlarged Existing Rabbit Character Icon */}
+                  {/* Preserved Existing Rabbit Character Icon (size/design/color unchanged) */}
                   <div className="relative">
                     <img
                       src={AGENT_ICONS[agent.id]}
@@ -507,11 +507,14 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   };
 
   return (
-    <aside className="cc-panel cc-left-col" aria-label="조직도 및 직원 관리">
-      <div className="flex items-center justify-between gap-1.5 border-b border-purple-400/20 px-2.5 py-2 shrink-0">
+    <aside
+      className="cc-panel cc-left-col cc-left-roster-panel"
+      aria-label="조직도 및 직원 관리"
+    >
+      <div className="flex items-center justify-between gap-1.5 border-b border-purple-400/20 px-2 py-1.5 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <Users className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-          <h2 className="truncate text-xs font-bold tracking-wide text-purple-100">
+          <h2 className="truncate text-[11.5px] font-bold tracking-wide text-purple-100">
             조직도 · 직원
           </h2>
         </div>
@@ -541,8 +544,8 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
         </div>
       </div>
 
-      {/* Independent Scroll Staff List */}
-      <div className="cc-scroll flex-1 min-h-0 space-y-3 p-2">
+      {/* Independent Compact Scroll Staff List */}
+      <div className="cc-scroll flex-1 min-h-0 space-y-1.5 p-1.5">
         {departments.map(renderDepartmentGroup)}
       </div>
     </aside>

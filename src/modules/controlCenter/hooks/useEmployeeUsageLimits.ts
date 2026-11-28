@@ -57,6 +57,16 @@ function areUsageLimitsEqual(
   return true;
 }
 
+/**
+ * [후속 담당자 연동 가이드 — 직원별 한도 조회 폴링 훅]
+ * - 30초 주기(`POLL_INTERVAL_MS = 30000`)로 `GET /api/control-center/usage-limits`를 폴링하며,
+ *   응답 데이터가 이전 스냅샷과 동일할 경우(`areUsageLimitsEqual`) 리렌더링을 건너뜁니다.
+ * - `startAutoRefresh(employeeId, intervalMinutes)` / `stopAutoRefresh(employeeId)`는
+ *   `POST /api/control-center/usage-limits/:employeeId/start|stop`을 호출하여 백그라운드 스케줄러(기본 5분 주기)를 제어합니다.
+ * - 현재 `codex`가 활성화되어 있으며, 백엔드 `/api/control-center/usage-limits`의 `employees` 맵에
+ *   `gpt`, `gemini`, `antigravity`, `gemini_work` 상태를 추가하면 본 훅과 `ControlCenterWindow`의
+ *   `buildControlCenterDataReference()`에 자동 반영됩니다.
+ */
 export function useEmployeeUsageLimits() {
   const [usageLimits, setUsageLimits] = useState<EmployeeUsageLimitsMap>({});
   const [loading, setLoading] = useState(false);

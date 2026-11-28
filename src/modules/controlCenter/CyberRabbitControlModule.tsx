@@ -30,6 +30,8 @@ import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
+import { WorkPlanModal } from './components/WorkPlanModal.tsx';
+import { WorkPlanPanel } from './components/WorkPlanPanel.tsx';
 import {
   getTaskDisplayGroup,
   type ControlCenterSelection,
@@ -43,7 +45,9 @@ import {
 import {
   DEFAULT_LAYOUT_PREFERENCES,
   LAYOUT_BOUNDS,
+  buildControlCenterDataReference,
   clampLayoutPreferences,
+  type ControlCenterDataReferenceSnapshot,
 } from './engine/governancePolicy.ts';
 import {
   defaultRuntimeBridge,
@@ -73,15 +77,19 @@ import type {
   DepartmentId,
   GeneralTeamPolicy,
   HandoffRecord,
+  ProjectStoragePaths,
   Rank,
   ReferenceDocumentFormat,
   ReferenceProject,
   RuntimeInfo,
   SavedDeliverable,
   SharedControlStore,
+  StorageDriveKey,
+  StorageVaultKind,
   TaskStatus,
   TeamPromptId,
   WorkLogEntry,
+  WorkPlanRecord,
 } from './types/controlCenter.ts';
 import { detectLocalBackupDriver } from '../../utils/localBackupPlatform.ts';
 import './controlCenter.css';
@@ -90,20 +98,28 @@ export interface CyberRabbitControlModuleProps {
   runtimeBridge?: RuntimeBridge;
   storageProvider?: SharedStorageProvider;
   windowTitle?: string;
+  /**
+   * [후속 담당자 연동 콜백]
+   * ControlCenterWindow로부터 전달받아 직원별 한도 조회(`quotaByAgentId`) 및
+   * 업무 배정 가능 여부(`assignmentByAgentId`) 정규화 스냅샷을 외부로 전달합니다.
+   */
+  onDataReferenceChange?: (snapshot: ControlCenterDataReferenceSnapshot) => void;
 }
 
-type ActiveModal = 'none' | 'settings' | 'handoff';
+type ActiveModal = 'none' | 'settings' | 'handoff' | 'work_plan';
 
 const EMPTY_DELIVERABLES: SavedDeliverable[] = [];
 const EMPTY_WORK_LOGS: WorkLogEntry[] = [];
 const EMPTY_HANDOFFS: HandoffRecord[] = [];
 const EMPTY_REFERENCE_LIBRARY: ReferenceProject[] = [];
+const EMPTY_WORK_PLANS: WorkPlanRecord[] = [];
 const CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
   storageProvider,
   windowTitle = 'AI 중앙통제실',
+  onDataReferenceChange,
 }: CyberRabbitControlModuleProps) {
   const [store, setStore] = useState<SharedControlStore>(() =>
     createInitialStore()
@@ -121,6 +137,10 @@ export function CyberRabbitControlModule({
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [settingsTab, setSettingsTab] =
     useState<ControlCenterSettingsTab>('connections');
+  const [activeWorkPlanId, setActiveWorkPlanId] = useState<string | null>(null);
+  const [workPlanSessionKey, setWorkPlanSessionKey] = useState<number>(0);
+  // [한도 조회 참조 1] 백그라운드 스케줄러(5분 주기) + UI 폴링(30초 주기) 한도 상태 맵
+  // - 실시간 커넥터 프로브 한도는 `store.agents[i].probe?.quota`에서 함께 참조됩니다.
   const {
     usageLimits,
     actionPendingById: usageActionPendingById,
@@ -146,6 +166,17 @@ export function CyberRabbitControlModule({
   const engineRef = useRef<CentralControlEngine | null>(null);
   const storeRef = useRef<SharedControlStore>(store);
   storeRef.current = store;
+
+  useEffect(() => {
+    if (!onDataReferenceChange) return;
+    onDataReferenceChange(
+      buildControlCenterDataReference(
+        store,
+        usageLimits,
+        linkedTaskId ?? undefined
+      )
+    );
+  }, [onDataReferenceChange, store, usageLimits, linkedTaskId]);
 
   useEffect(() => {
     let mounted = true;
@@ -241,16 +272,23 @@ export function CyberRabbitControlModule({
     };
   }, [runtimeBridge, storageProvider, fsAdapter]);
 
+  // ControlCenterSettingsModal('settings') and WorkPlanModal('work_plan') manage their own Escape listeners.
+  // Here we handle Escape for pendingApproval (highest priority overlay) and HandoffVerifyModal('handoff') without duplicate listeners.
   useEffect(() => {
-    if (activeModal === 'none') return;
+    const hasPendingApproval = pendingApproval !== null;
+    if (!hasPendingApproval && activeModal !== 'handoff') return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActiveModal('none');
+      if (e.key !== 'Escape') return;
+      if (hasPendingApproval) {
+        e.stopImmediatePropagation();
+        setPendingApproval(null);
+        return;
       }
+      setActiveModal('none');
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeModal]);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [activeModal, pendingApproval]);
 
   const layoutPrefs: ControlCenterLayoutPreferences = useMemo(
     () =>
@@ -855,6 +893,62 @@ export function CyberRabbitControlModule({
     []
   );
 
+  // Work Plan CRUD handlers (independent from task assignment/execution)
+  const handleCreateWorkPlan = useCallback(() => {
+    setActiveWorkPlanId(null);
+    setWorkPlanSessionKey((prev) => prev + 1);
+    setActiveModal('work_plan');
+  }, []);
+
+  const handleOpenWorkPlan = useCallback((planId: string) => {
+    setActiveWorkPlanId(planId);
+    setWorkPlanSessionKey((prev) => prev + 1);
+    setActiveModal('work_plan');
+  }, []);
+
+  const handleSaveWorkPlan = useCallback(
+    async (params: { id?: string; title: string; content: string }) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        throw new Error('엔진이 초기화되지 않았습니다.');
+      }
+      const saved = await engine.upsertWorkPlan({
+        id: params.id,
+        title: params.title,
+        content: params.content,
+        status: 'SAVED',
+      });
+      setActiveWorkPlanId(saved.id);
+      return saved;
+    },
+    []
+  );
+
+  const handleApproveWorkPlan = useCallback(
+    async (params: { id?: string; title: string; content: string }) => {
+      const engine = engineRef.current;
+      if (!engine) return null;
+      const saved = await engine.upsertWorkPlan({
+        id: params.id,
+        title: params.title,
+        content: params.content,
+        status: 'APPROVED',
+      });
+      setActiveWorkPlanId(saved.id);
+      return saved;
+    },
+    []
+  );
+
+  const handleDiscardWorkPlan = useCallback(async (planId: string) => {
+    await engineRef.current?.discardWorkPlan(planId);
+  }, []);
+
+  const handleDeleteWorkPlan = useCallback(async (planId: string) => {
+    await engineRef.current?.deleteWorkPlan(planId);
+    setActiveWorkPlanId((prev) => (prev === planId ? null : prev));
+  }, []);
+
   const handleRefreshProjectDiskFiles = useCallback(
     async (projectId?: string) => {
       const engine = engineRef.current;
@@ -877,6 +971,76 @@ export function CyberRabbitControlModule({
       }
     },
     [fsAdapter]
+  );
+
+  const handlePickLocalFolder = useCallback(
+    async (title: string) => {
+      if (!fsAdapter.isAvailable()) {
+        return {
+          ok: false,
+          error:
+            '웹 미리보기 환경에서는 로컬 폴더에 접근할 수 없습니다. Windows 설치형(Electron) 환경에서 폴더를 지정해 주세요.',
+        };
+      }
+      try {
+        const picked = await fsAdapter.pickDirectory(title);
+        if (picked.canceled || !picked.dirPath) {
+          return { ok: false, canceled: true };
+        }
+        return { ok: true, path: picked.dirPath };
+      } catch (err: unknown) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : '폴더 경로 선택에 실패했습니다.',
+        };
+      }
+    },
+    [fsAdapter]
+  );
+
+  const handleSaveStorageVaults = useCallback(
+    async (
+      updates: Array<{
+        kind: StorageVaultKind;
+        drive: StorageDriveKey;
+        path: string | null;
+      }>
+    ) => {
+      await engineRef.current?.saveStorageVaultPaths(updates);
+    },
+    []
+  );
+
+  const handleLinkWorkPlanToProject = useCallback(
+    async (projectId: string, planId: string) => {
+      await engineRef.current?.linkWorkPlanToProject(projectId, planId);
+    },
+    []
+  );
+
+  const handleUnlinkWorkPlanFromProject = useCallback(
+    async (projectId: string, planId: string) => {
+      await engineRef.current?.unlinkWorkPlanFromProject(projectId, planId);
+    },
+    []
+  );
+
+  const handleCreateAndLinkWorkPlan = useCallback(
+    async (params: { projectId: string; title: string; content: string }) => {
+      const engine = engineRef.current;
+      if (!engine) return null;
+      const created = await engine.upsertWorkPlan({
+        title: params.title,
+        content: params.content,
+        status: 'SAVED',
+      });
+      await engine.linkWorkPlanToProject(params.projectId, created.id);
+      return created;
+    },
+    []
   );
 
   const handlePickReferenceStorageDir = useCallback(async () => {
@@ -997,7 +1161,13 @@ export function CyberRabbitControlModule({
   );
 
   const handleUpsertReferenceProject = useCallback(
-    async (params: { id?: string; name: string; summary: string }) => {
+    async (params: {
+      id?: string;
+      name: string;
+      summary: string;
+      storagePaths?: Partial<ProjectStoragePaths>;
+      linkedWorkPlanIds?: string[];
+    }) => {
       const engine = engineRef.current;
       if (!engine) return null;
       const saved = await engine.upsertReferenceProject(params);
@@ -1343,6 +1513,14 @@ export function CyberRabbitControlModule({
             onToggleManualWorkStatus={handleToggleManualWorkStatus}
             onCollapseLeft={handleToggleLeftPanel}
           />
+          <WorkPlanPanel
+            workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
+            selectedPlanId={
+              activeModal === 'work_plan' ? activeWorkPlanId : null
+            }
+            onCreatePlan={handleCreateWorkPlan}
+            onOpenPlan={handleOpenWorkPlan}
+          />
         </div>
 
         {/* Left-Center Resize Handle */}
@@ -1458,6 +1636,8 @@ export function CyberRabbitControlModule({
         probing={probing}
         unifiedGuidelines={store.unifiedGuidelines}
         teamPrompts={store.teamPrompts}
+        storageVaults={store.storageVaults}
+        workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
         referenceLibrary={referenceLibrary}
         referenceStorageDir={store.referenceStorageDir ?? null}
         referenceReportFormat={store.referenceReportFormat ?? 'md'}
@@ -1478,6 +1658,8 @@ export function CyberRabbitControlModule({
         onOpenHandoffVerifyModal={handleOpenHandoffModal}
         onSaveUnifiedGuidelines={handleSaveUnifiedGuidelines}
         onSaveTeamPrompt={handleSaveTeamPrompt}
+        onPickLocalFolder={handlePickLocalFolder}
+        onSaveStorageVaults={handleSaveStorageVaults}
         onPickReferenceStorageDir={handlePickReferenceStorageDir}
         onClearReferenceStorageDir={handleClearReferenceStorageDir}
         onChangeReferenceReportFormat={handleChangeReferenceReportFormat}
@@ -1488,6 +1670,10 @@ export function CyberRabbitControlModule({
         onDeleteReferenceProject={handleDeleteReferenceProject}
         onUpsertReferenceDocument={handleUpsertReferenceDocument}
         onDeleteReferenceDocument={handleDeleteReferenceDocument}
+        onLinkWorkPlanToProject={handleLinkWorkPlanToProject}
+        onUnlinkWorkPlanFromProject={handleUnlinkWorkPlanFromProject}
+        onCreateAndLinkWorkPlan={handleCreateAndLinkWorkPlan}
+        onOpenWorkPlanModal={handleOpenWorkPlan}
         onUpdateAgentDetailedConfig={handleUpdateAgentDetailedConfig}
         onSetCentralLead={handleSetCentralLead}
         onUpdateGeneralTeamPolicy={handleUpdateGeneralTeamPolicy}
@@ -1502,6 +1688,25 @@ export function CyberRabbitControlModule({
         isRunning={isRunning}
         onClose={handleCloseModal}
         onVerifyHandoff={handleVerifyHandoffRequest}
+      />
+
+      {/* Work Plan Detail / Editor Modal */}
+      <WorkPlanModal
+        isOpen={activeModal === 'work_plan'}
+        plan={
+          activeWorkPlanId
+            ? (store.workPlans ?? EMPTY_WORK_PLANS).find(
+                (item) => item.id === activeWorkPlanId
+              ) ?? null
+            : null
+        }
+        sessionKey={workPlanSessionKey}
+        onClose={handleCloseModal}
+        onStartNewPlan={handleCreateWorkPlan}
+        onSavePlan={handleSaveWorkPlan}
+        onApprovePlan={handleApproveWorkPlan}
+        onDiscardPlan={handleDiscardWorkPlan}
+        onDeletePlan={handleDeleteWorkPlan}
       />
 
       {/* Execution Approval Modal */}

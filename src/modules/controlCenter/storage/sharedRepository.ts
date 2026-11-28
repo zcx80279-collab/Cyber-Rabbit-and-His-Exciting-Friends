@@ -4,8 +4,11 @@ import {
   createDefaultCodingTeamLock,
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
+  createDefaultStorageVaultRegistry,
   createDefaultTeamPrompts,
   createDefaultUnifiedGuidelines,
+  hydrateReferenceProject,
+  hydrateStorageVaultRegistry,
   hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
@@ -18,6 +21,7 @@ import type {
   AgentPersonalGuideline,
   DepartmentDefinition,
   SharedControlStore,
+  WorkPlanRecord,
 } from '../types/controlCenter.ts';
 
 export const DEPARTMENTS: Record<
@@ -48,7 +52,7 @@ export const DEPARTMENTS: Record<
   },
   shared_support: {
     id: 'shared_support',
-    name: '공용 지원',
+    name: '통합팀',
     responsibilities: [
       '일반 업무 지원 (일반팀 규칙 적용)',
       '개발 업무 지원 (코딩팀 순차 작업 및 인수인계 규칙 적용)',
@@ -188,6 +192,8 @@ export function createInitialStore(): SharedControlStore {
     layoutPreferences: clampLayoutPreferences(undefined),
     unifiedGuidelines: createDefaultUnifiedGuidelines(),
     teamPrompts: createDefaultTeamPrompts(),
+    workPlans: [],
+    storageVaults: createDefaultStorageVaultRegistry(),
     referenceLibrary: [],
     agentSettingsById: hydrateAgentSettingsMap(agents),
     personalGuidelinesById: hydratePersonalGuidelinesMap(agents),
@@ -258,8 +264,19 @@ export function createSharedRepository(
                 }
               : defaultGuidelines,
           teamPrompts: hydrateTeamPromptsMap(existing.teamPrompts),
+          workPlans: Array.isArray(existing.workPlans)
+            ? existing.workPlans.filter(
+                (item): item is WorkPlanRecord =>
+                  Boolean(item) &&
+                  typeof item === 'object' &&
+                  typeof item.id === 'string' &&
+                  typeof item.title === 'string' &&
+                  typeof item.content === 'string'
+              )
+            : [],
+          storageVaults: hydrateStorageVaultRegistry(existing.storageVaults),
           referenceLibrary: Array.isArray(existing.referenceLibrary)
-            ? existing.referenceLibrary
+            ? existing.referenceLibrary.map(hydrateReferenceProject)
             : [],
           agentSettingsById: hydrateAgentSettingsMap(
             normalizedAgents,

@@ -1,3 +1,7 @@
+import {
+  isOpenWorkOrderStatus,
+  resolveAgentSelectedModel,
+} from './chatModePolicy.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
@@ -6,17 +10,37 @@ import type {
   AgentPersonalGuideline,
   AgentWorkPermissions,
   CodingTeamLockState,
+  ConnectionStatus,
   ControlCenterLayoutPreferences,
+  DepartmentId,
   GeneralTeamPolicy,
+  JobTrack,
+  ProjectAdditionalRecordsSection,
+  ProjectStoragePaths,
+  QuotaInfo,
   Rank,
   ReferenceDocument,
   ReferenceProject,
+  SharedControlStore,
+  StorageDriveKey,
+  StorageVaultEntry,
+  StorageVaultKind,
+  StorageVaultRegistry,
+  TaskAssignment,
+  TaskRecord,
   TeamPromptDoc,
   TeamPromptId,
   TeamPromptsMap,
   UnifiedGuidelinesDoc,
   WorkLogEntry,
+  WorkPlanRecord,
+  WorkStatus,
 } from '../types/controlCenter.ts';
+import type {
+  EmployeeUsageLimitStatus,
+  EmployeeUsageLimitsMap,
+} from '../types/usageLimits.ts';
+
 
 /**
  * Organization rank hierarchy (Section 5):
@@ -404,6 +428,231 @@ export function buildReferenceIndexCatalog(
   }));
 }
 
+export const STORAGE_VAULT_DEFINITIONS: ReadonlyArray<{
+  kind: StorageVaultKind;
+  order: number;
+  label: string;
+  description: string;
+}> = [
+  {
+    kind: 'backup',
+    order: 1,
+    label: '백업',
+    description: '시스템 및 작업 데이터 백업 보관 경로',
+  },
+  {
+    kind: 'project_hub',
+    order: 2,
+    label: '프로젝트 모음실',
+    description: '전체 프로젝트 통합 보관 경로',
+  },
+  {
+    kind: 'central_db',
+    order: 3,
+    label: '중앙 데이터베이스',
+    description: '전사 공통 기준 자료 및 데이터베이스 보관 경로',
+  },
+  {
+    kind: 'plan_room',
+    order: 4,
+    label: '계획소',
+    description: '작업 계획서 문서 보관 경로',
+  },
+  {
+    kind: 'work_reports',
+    order: 5,
+    label: '작업완료보고서',
+    description: '완료 및 서명된 업무 보고서 보관 경로',
+  },
+  {
+    kind: 'handoff',
+    order: 6,
+    label: '인수인계',
+    description: '직원 간 작업 인수인계 기록 보관 경로',
+  },
+];
+
+export function createDefaultStorageVaultRegistry(): StorageVaultRegistry {
+  return {
+    backup: { kind: 'backup', driveD: null, driveG: null, updatedAt: null },
+    project_hub: {
+      kind: 'project_hub',
+      driveD: null,
+      driveG: null,
+      updatedAt: null,
+    },
+    central_db: {
+      kind: 'central_db',
+      driveD: null,
+      driveG: null,
+      updatedAt: null,
+    },
+    plan_room: {
+      kind: 'plan_room',
+      driveD: null,
+      driveG: null,
+      updatedAt: null,
+    },
+    work_reports: {
+      kind: 'work_reports',
+      driveD: null,
+      driveG: null,
+      updatedAt: null,
+    },
+    handoff: { kind: 'handoff', driveD: null, driveG: null, updatedAt: null },
+  };
+}
+
+export function hydrateStorageVaultRegistry(
+  raw?: Partial<Record<StorageVaultKind, Partial<StorageVaultEntry>>> | null
+): StorageVaultRegistry {
+  const defaults = createDefaultStorageVaultRegistry();
+  const hydrateEntry = (kind: StorageVaultKind): StorageVaultEntry => {
+    const candidate = raw?.[kind];
+    if (!candidate || typeof candidate !== 'object') {
+      return defaults[kind];
+    }
+    const driveD =
+      typeof candidate.driveD === 'string' && candidate.driveD.trim()
+        ? candidate.driveD.trim()
+        : null;
+    const driveG =
+      typeof candidate.driveG === 'string' && candidate.driveG.trim()
+        ? candidate.driveG.trim()
+        : null;
+    return {
+      kind,
+      driveD,
+      driveG,
+      updatedAt:
+        typeof candidate.updatedAt === 'string' && candidate.updatedAt
+          ? candidate.updatedAt
+          : null,
+    };
+  };
+
+  return {
+    backup: hydrateEntry('backup'),
+    project_hub: hydrateEntry('project_hub'),
+    central_db: hydrateEntry('central_db'),
+    plan_room: hydrateEntry('plan_room'),
+    work_reports: hydrateEntry('work_reports'),
+    handoff: hydrateEntry('handoff'),
+  };
+}
+
+export function createDefaultProjectStoragePaths(): ProjectStoragePaths {
+  return { driveD: null, driveG: null };
+}
+
+export function createDefaultProjectAdditionalRecords(): ProjectAdditionalRecordsSection {
+  return { workLogIds: [], extraItems: [] };
+}
+
+export function hydrateReferenceProject(
+  project: ReferenceProject
+): ReferenceProject {
+  const rawPaths = project.storagePaths;
+  const storagePaths: ProjectStoragePaths = {
+    driveD:
+      typeof rawPaths?.driveD === 'string' && rawPaths.driveD.trim()
+        ? rawPaths.driveD.trim()
+        : null,
+    driveG:
+      typeof rawPaths?.driveG === 'string' && rawPaths.driveG.trim()
+        ? rawPaths.driveG.trim()
+        : null,
+  };
+  const linkedWorkPlanIds = Array.isArray(project.linkedWorkPlanIds)
+    ? Array.from(
+        new Set(
+          project.linkedWorkPlanIds.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+          )
+        )
+      )
+    : [];
+  const rawExtra = project.additionalRecords;
+  const additionalRecords: ProjectAdditionalRecordsSection = {
+    workLogIds: Array.isArray(rawExtra?.workLogIds)
+      ? rawExtra.workLogIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    extraItems: Array.isArray(rawExtra?.extraItems)
+      ? rawExtra.extraItems.filter(
+          (item) =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.title === 'string'
+        )
+      : [],
+  };
+
+  return {
+    ...project,
+    documents: Array.isArray(project.documents) ? project.documents : [],
+    linkedWorkPlanIds,
+    storagePaths,
+    additionalRecords,
+  };
+}
+
+/**
+ * Structured lookup helper: resolves a single vault path by kind and drive
+ * so future Control Center dispatch can retrieve only the required path without broadcasting all storage configs.
+ */
+export function resolveStorageVaultPath(
+  registry:
+    | Partial<Record<StorageVaultKind, Partial<StorageVaultEntry>>>
+    | undefined
+    | null,
+  kind: StorageVaultKind,
+  drive: StorageDriveKey
+): string | null {
+  const hydrated = hydrateStorageVaultRegistry(registry);
+  return hydrated[kind][drive];
+}
+
+/**
+ * Structured lookup helper: resolves a single project's storage & plan metadata by project ID.
+ */
+export function resolveProjectStorageEntry(
+  projects: ReadonlyArray<ReferenceProject> | undefined,
+  projectId: string
+): {
+  projectId: string;
+  projectName: string;
+  storagePaths: ProjectStoragePaths;
+  linkedWorkPlanIds: string[];
+  additionalRecords: ProjectAdditionalRecordsSection;
+} | null {
+  const found = (projects ?? []).find((p) => p.id === projectId);
+  if (!found) return null;
+  const hydrated = hydrateReferenceProject(found);
+  return {
+    projectId: hydrated.id,
+    projectName: hydrated.name,
+    storagePaths: hydrated.storagePaths ?? createDefaultProjectStoragePaths(),
+    linkedWorkPlanIds: hydrated.linkedWorkPlanIds ?? [],
+    additionalRecords:
+      hydrated.additionalRecords ?? createDefaultProjectAdditionalRecords(),
+  };
+}
+
+export function getProjectLinkedWorkPlans(
+  project: Pick<ReferenceProject, 'linkedWorkPlanIds'> | null | undefined,
+  workPlans: ReadonlyArray<WorkPlanRecord> | undefined
+): WorkPlanRecord[] {
+  if (!project?.linkedWorkPlanIds?.length || !workPlans?.length) return [];
+  const planById = new Map(workPlans.map((p) => [p.id, p]));
+  const linked: WorkPlanRecord[] = [];
+  for (const id of project.linkedWorkPlanIds) {
+    const plan = planById.get(id);
+    if (plan) linked.push(plan);
+  }
+  return linked;
+}
+
 export function getReferenceDocumentBody(
   projects: ReadonlyArray<ReferenceProject> | undefined,
   projectId: string,
@@ -618,3 +867,287 @@ export const HANDOFF_PROCEDURE_STEPS: ReadonlyArray<{
     detail: '다음 담당자가 인계 내용을 확인한 뒤 작업을 시작합니다.',
   },
 ];
+
+const APPROACHING_LIMIT_PERCENT_THRESHOLD = 15;
+
+export interface AgentQuotaReferenceEntry {
+  agentId: AIServiceId;
+  agentName: string;
+  department: DepartmentId;
+  rank: Exclude<Rank, '신입'>;
+  connectionStatus: ConnectionStatus;
+  workStatus: WorkStatus;
+  /** 커넥터 상태 점검(probe) 및 실행 응답 헤더 기반 실시간 한도 정보 */
+  probeQuota: QuotaInfo | null;
+  /** 5분 주기 백그라운드 스케줄러 + 30초 UI 폴링 기반 한도 정보 (현재 codex 연동, 타 직원 확장 가능) */
+  scheduledUsageLimit: EmployeeUsageLimitStatus | null;
+  /** 한도 소진 또는 퇴근 상태 여부 */
+  isExhausted: boolean;
+  /** 한도 임박 여부 (프로브 임박 플래그 또는 스케줄러 잔여 한도 15% 이하) */
+  isApproachingLimit: boolean;
+  /** 현재 업무 배정(호출) 가능 한도 상태인지 여부 */
+  isQuotaAvailableForDispatch: boolean;
+  /** 배정 불가 시 구체적 차단 사유 */
+  quotaBlockReason: string | null;
+}
+
+export interface AgentAssignmentEligibility {
+  agentId: AIServiceId;
+  agentName: string;
+  department: DepartmentId;
+  rank: Exclude<Rank, '신입'>;
+  jobTrack: JobTrack;
+  isCentralLead: boolean;
+  /** 부장 직급 명령 권한 보유 여부 (`resolveCommandAuthority`) */
+  hasCommandAuthority: boolean;
+  /** 일반 업무 배정 가능 여부 (연결됨 + 근무 중 + 한도 미소진) */
+  canAssignGeneralWork: boolean;
+  /** 코딩 업무 배정 가능 여부 (일반 조건 + 코딩팀 순차 작업 잠금 `canCodingAgentStartWork` 통과) */
+  canAssignCodingWork: boolean;
+  /** 직원의 기본 소속 부서 기준 즉시 업무 배정 가능 여부 */
+  canAssign: boolean;
+  /** 배정 불가 시 차단 사유 (미연결 / 퇴근·한도 소진 / 코딩팀 순차 대기 등) */
+  blockReason: string | null;
+  /** 해당 직원에 설정된 런타임 모델 ID (유료 연결 시) */
+  selectedModelId: string | null;
+}
+
+export interface ControlCenterDataReferenceSnapshot {
+  /** 현재 지정된 중앙 통제 담당자 ID (예: 'gpt') */
+  centralLeadAgentId: AIServiceId | null;
+  /** 명령 권한(부장 직급)을 보유한 직원 ID 목록 */
+  commandAuthorityAgentIds: AIServiceId[];
+  /** 직원별 한도 조회 정규화 맵 (`gpt`, `gemini`, `codex`, `antigravity`, `gemini_work`) */
+  quotaByAgentId: Record<AIServiceId, AgentQuotaReferenceEntry>;
+  /** 직원별 업무 배정 가능 여부 및 잠금·권한 상태 맵 */
+  assignmentByAgentId: Record<AIServiceId, AgentAssignmentEligibility>;
+  /** 코딩팀 순차 작업 잠금 상태 */
+  codingTeamLock: CodingTeamLockState;
+  /** 현재 진행 중(열려 있는) 업무 지시 목록 */
+  activeTasks: TaskRecord[];
+  /** 관리자 서명/폐기 검토 대기 중인 완료 보고 업무 목록 */
+  reviewPendingTasks: TaskRecord[];
+  /** 업무 ID(`taskId`)별 세부 AI 배정 이력 맵 */
+  assignmentsByTaskId: Record<string, TaskAssignment[]>;
+  /** 승인 완료(`APPROVED`)되어 즉시 업무 지시로 전환 가능한 작업 계획서 목록 */
+  approvedWorkPlans: WorkPlanRecord[];
+  /** 사전 지정된 6종 보관소(D 원본 / G 백업) 경로 조회 헬퍼 (토큰 소모 없는 즉시 참조) */
+  resolveVaultPath: (
+    kind: StorageVaultKind,
+    drive: StorageDriveKey
+  ) => string | null;
+  /** 프로젝트 ID별 연동된 계획서 ID 및 D/G 저장 경로 조회 헬퍼 */
+  resolveProjectStorage: (
+    projectId: string
+  ) => ReturnType<typeof resolveProjectStorageEntry>;
+}
+
+export function resolveAgentJobTrack(agent: {
+  id: AIServiceId;
+  department: DepartmentId;
+  jobTrack?: JobTrack;
+}): JobTrack {
+  if (agent.jobTrack) return agent.jobTrack;
+  if (agent.id === 'gemini_work' || agent.department === 'shared_support') {
+    return 'multi';
+  }
+  return agent.department === 'development' ? 'development' : 'general';
+}
+
+function resolveAgentQuotaReference(
+  agent: AIAgentConfig,
+  scheduledLimit?: EmployeeUsageLimitStatus
+): AgentQuotaReferenceEntry {
+  const rank = normalizeRank(agent.rank);
+  const probeQuota = agent.probe?.quota ?? null;
+  const scheduled = scheduledLimit ?? null;
+
+  const shortTermRemaining = scheduled?.data?.shortTerm?.remainingPercent;
+  const weeklyRemaining = scheduled?.data?.weekly?.remainingPercent;
+
+  const isScheduledExhausted =
+    (typeof shortTermRemaining === 'number' && shortTermRemaining <= 0) ||
+    (typeof weeklyRemaining === 'number' && weeklyRemaining <= 0);
+
+  const isScheduledApproaching =
+    !isScheduledExhausted &&
+    ((typeof shortTermRemaining === 'number' &&
+      shortTermRemaining <= APPROACHING_LIMIT_PERCENT_THRESHOLD) ||
+      (typeof weeklyRemaining === 'number' &&
+        weeklyRemaining <= APPROACHING_LIMIT_PERCENT_THRESHOLD));
+
+  const isExhausted =
+    Boolean(probeQuota?.isExhausted) ||
+    isScheduledExhausted ||
+    agent.workStatus === '퇴근';
+
+  const isApproachingLimit =
+    !isExhausted &&
+    (Boolean(probeQuota?.isApproachingLimit) ||
+      isScheduledApproaching ||
+      agent.workStatus === '한도 임박');
+
+  let quotaBlockReason: string | null = null;
+  if (agent.connectionStatus !== '연결됨') {
+    quotaBlockReason =
+      agent.probe?.reason ?? `${agent.name} 서비스가 현재 미연결 상태입니다.`;
+  } else if (Boolean(probeQuota?.isExhausted) || isScheduledExhausted) {
+    quotaBlockReason = `${agent.name}의 사용 한도가 소진되었습니다.`;
+  } else if (agent.workStatus === '퇴근') {
+    quotaBlockReason = `${agent.name}이(가) 현재 퇴근(근무 종료 또는 한도 소진) 상태입니다.`;
+  }
+
+  return {
+    agentId: agent.id,
+    agentName: agent.name,
+    department: agent.department,
+    rank,
+    connectionStatus: agent.connectionStatus,
+    workStatus: agent.workStatus,
+    probeQuota,
+    scheduledUsageLimit: scheduled,
+    isExhausted,
+    isApproachingLimit,
+    isQuotaAvailableForDispatch:
+      agent.connectionStatus === '연결됨' && !isExhausted,
+    quotaBlockReason,
+  };
+}
+
+/**
+ * `SharedControlStore`와 `EmployeeUsageLimitsMap`으로부터
+ * AI 직원별 한도 조회 및 업무 배정 가능 상태를 단일 스냅샷으로 계산합니다.
+ */
+export function buildControlCenterDataReference(
+  store: SharedControlStore,
+  usageLimits: EmployeeUsageLimitsMap = {},
+  activeTaskId?: string
+): ControlCenterDataReferenceSnapshot {
+  const codingTeamLock =
+    store.codingTeamLock ?? createDefaultCodingTeamLock();
+  const workLogs = store.workLogs ?? [];
+
+  const quotaByAgentId = {} as Record<AIServiceId, AgentQuotaReferenceEntry>;
+  const assignmentByAgentId = {} as Record<
+    AIServiceId,
+    AgentAssignmentEligibility
+  >;
+  const commandAuthorityAgentIds: AIServiceId[] = [];
+  let centralLeadAgentId: AIServiceId | null = null;
+
+  for (const agent of store.agents) {
+    const rank = normalizeRank(agent.rank);
+    const jobTrack = resolveAgentJobTrack({
+      id: agent.id,
+      department: agent.department,
+      jobTrack: agent.jobTrack,
+    });
+    const hasCommandAuthority = resolveCommandAuthority({
+      rank,
+      hasCommandAuthority: agent.hasCommandAuthority,
+    });
+
+    if (agent.isCentralLead) {
+      centralLeadAgentId = agent.id;
+    }
+    if (hasCommandAuthority) {
+      commandAuthorityAgentIds.push(agent.id);
+    }
+
+    const quotaEntry = resolveAgentQuotaReference(
+      agent,
+      usageLimits[agent.id]
+    );
+    quotaByAgentId[agent.id] = quotaEntry;
+
+    const canAssignGeneralWork = quotaEntry.isQuotaAvailableForDispatch;
+    const codingLockCheck = canCodingAgentStartWork({
+      agents: store.agents,
+      codingTeamLock,
+      agentId: agent.id,
+      taskId: activeTaskId,
+      workLogs,
+    });
+
+    const canAssignCodingWork =
+      quotaEntry.isQuotaAvailableForDispatch && codingLockCheck.allowed;
+
+    const isCodingPrimary = agent.department === 'development';
+    const canAssign = isCodingPrimary
+      ? canAssignCodingWork
+      : canAssignGeneralWork;
+
+    const blockReason = !quotaEntry.isQuotaAvailableForDispatch
+      ? quotaEntry.quotaBlockReason
+      : isCodingPrimary && !codingLockCheck.allowed
+        ? codingLockCheck.reason ??
+          '코딩팀 순차 작업 규칙에 따라 현재 작업을 대기합니다.'
+        : null;
+
+    assignmentByAgentId[agent.id] = {
+      agentId: agent.id,
+      agentName: agent.name,
+      department: agent.department,
+      rank,
+      jobTrack,
+      isCentralLead: agent.isCentralLead,
+      hasCommandAuthority,
+      canAssignGeneralWork,
+      canAssignCodingWork,
+      canAssign,
+      blockReason,
+      selectedModelId:
+        resolveAgentSelectedModel(agent, store.selectedModelsByAgent) ?? null,
+    };
+  }
+
+  const signedTaskIdSet = new Set(
+    (store.savedDeliverables ?? []).map((d) => d.taskId)
+  );
+  const activeTasks: TaskRecord[] = [];
+  const reviewPendingTasks: TaskRecord[] = [];
+
+  for (const task of store.tasks) {
+    if (isOpenWorkOrderStatus(task.status)) {
+      activeTasks.push(task);
+    }
+    if (
+      !task.signedAt &&
+      !signedTaskIdSet.has(task.id) &&
+      (task.status === 'NEEDS_USER_CONFIRMATION' ||
+        task.status === 'COMPLETED' ||
+        task.status === 'PARTIAL')
+    ) {
+      reviewPendingTasks.push(task);
+    }
+  }
+
+  const assignmentsByTaskId: Record<string, TaskAssignment[]> = {};
+  for (const assign of store.assignments) {
+    if (!assignmentsByTaskId[assign.taskId]) {
+      assignmentsByTaskId[assign.taskId] = [];
+    }
+    assignmentsByTaskId[assign.taskId].push(assign);
+  }
+
+  const approvedWorkPlans = (store.workPlans ?? []).filter(
+    (plan) => plan.status === 'APPROVED'
+  );
+
+  return {
+    centralLeadAgentId,
+    commandAuthorityAgentIds,
+    quotaByAgentId,
+    assignmentByAgentId,
+    codingTeamLock,
+    activeTasks,
+    reviewPendingTasks,
+    assignmentsByTaskId,
+    approvedWorkPlans,
+    resolveVaultPath: (kind, drive) =>
+      resolveStorageVaultPath(store.storageVaults, kind, drive),
+    resolveProjectStorage: (projectId) =>
+      resolveProjectStorageEntry(store.referenceLibrary, projectId),
+  };
+}
+

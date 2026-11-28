@@ -4,18 +4,13 @@ import {
   ArrowRightLeft,
   BookMarked,
   ExternalLink,
-  FileText,
   FolderOpen,
   Gauge,
-  HardDrive,
   Layers,
   Lock,
-  Plus,
-  RefreshCw,
   Save,
   Shield,
   SlidersHorizontal,
-  Trash2,
   Unlock,
   UserCog,
   X,
@@ -48,13 +43,18 @@ import type {
   CodingTeamLockState,
   DepartmentId,
   GeneralTeamPolicy,
+  ProjectStoragePaths,
   Rank,
   ReferenceDocumentFormat,
   ReferenceProject,
   RuntimeInfo,
+  StorageDriveKey,
+  StorageVaultEntry,
+  StorageVaultKind,
   TeamPromptDoc,
   TeamPromptId,
   UnifiedGuidelinesDoc,
+  WorkPlanRecord,
 } from '../types/controlCenter.ts';
 import type { EmployeeUsageLimitsMap } from '../types/usageLimits.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
@@ -62,6 +62,10 @@ import {
   AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
 } from './controlCenterAssets.ts';
+import {
+  ReferenceLibrarySection,
+  type PickLocalFolderResult,
+} from './ReferenceLibrarySection.tsx';
 import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 
 export type ControlCenterSettingsTab =
@@ -80,6 +84,8 @@ export interface ControlCenterSettingsModalProps {
   probing: boolean;
   unifiedGuidelines?: UnifiedGuidelinesDoc;
   teamPrompts?: Partial<Record<TeamPromptId, TeamPromptDoc>>;
+  storageVaults?: Partial<Record<StorageVaultKind, Partial<StorageVaultEntry>>>;
+  workPlans?: WorkPlanRecord[];
   referenceLibrary: ReferenceProject[];
   referenceStorageDir?: string | null;
   referenceReportFormat?: ReferenceDocumentFormat;
@@ -100,12 +106,15 @@ export interface ControlCenterSettingsModalProps {
   onOpenHandoffVerifyModal: () => void;
   onSaveUnifiedGuidelines: (content: string) => void;
   onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => void;
-  onPickReferenceStorageDir?: () => Promise<{
-    ok: boolean;
-    path?: string;
-    canceled?: boolean;
-    error?: string;
-  }>;
+  onPickLocalFolder?: (title: string) => Promise<PickLocalFolderResult>;
+  onSaveStorageVaults?: (
+    updates: Array<{
+      kind: StorageVaultKind;
+      drive: StorageDriveKey;
+      path: string | null;
+    }>
+  ) => Promise<void> | void;
+  onPickReferenceStorageDir?: () => Promise<PickLocalFolderResult>;
   onClearReferenceStorageDir?: () => void;
   onChangeReferenceReportFormat?: (format: ReferenceDocumentFormat) => void;
   onChangeDefaultReportProject?: (projectId: string | null) => void;
@@ -118,6 +127,8 @@ export interface ControlCenterSettingsModalProps {
     id?: string;
     name: string;
     summary: string;
+    storagePaths?: Partial<ProjectStoragePaths>;
+    linkedWorkPlanIds?: string[];
   }) => Promise<ReferenceProject | null> | void;
   onDeleteReferenceProject: (projectId: string) => void;
   onUpsertReferenceDocument: (params: {
@@ -128,6 +139,20 @@ export interface ControlCenterSettingsModalProps {
     content: string;
   }) => Promise<void> | void;
   onDeleteReferenceDocument: (projectId: string, docId: string) => void;
+  onLinkWorkPlanToProject?: (
+    projectId: string,
+    planId: string
+  ) => Promise<void> | void;
+  onUnlinkWorkPlanFromProject?: (
+    projectId: string,
+    planId: string
+  ) => Promise<void> | void;
+  onCreateAndLinkWorkPlan?: (params: {
+    projectId: string;
+    title: string;
+    content: string;
+  }) => Promise<WorkPlanRecord | null>;
+  onOpenWorkPlanModal?: (planId: string) => void;
   onUpdateAgentDetailedConfig: (params: {
     agentId: AIServiceId;
     name?: string;
@@ -202,6 +227,8 @@ export const ControlCenterSettingsModal = memo(
     probing,
     unifiedGuidelines,
     teamPrompts,
+    storageVaults,
+    workPlans = [],
     referenceLibrary,
     referenceStorageDir = null,
     referenceReportFormat = 'md',
@@ -222,6 +249,8 @@ export const ControlCenterSettingsModal = memo(
     onOpenHandoffVerifyModal,
     onSaveUnifiedGuidelines,
     onSaveTeamPrompt,
+    onPickLocalFolder,
+    onSaveStorageVaults,
     onPickReferenceStorageDir,
     onClearReferenceStorageDir,
     onChangeReferenceReportFormat,
@@ -232,6 +261,10 @@ export const ControlCenterSettingsModal = memo(
     onDeleteReferenceProject,
     onUpsertReferenceDocument,
     onDeleteReferenceDocument,
+    onLinkWorkPlanToProject,
+    onUnlinkWorkPlanFromProject,
+    onCreateAndLinkWorkPlan,
+    onOpenWorkPlanModal,
     onUpdateAgentDetailedConfig,
     onSetCentralLead,
     onUpdateGeneralTeamPolicy,
@@ -259,29 +292,6 @@ export const ControlCenterSettingsModal = memo(
       coding: currentTeamPrompts.coding.content,
       unified: currentTeamPrompts.unified.content,
     }));
-
-    // Reference Library local state
-    const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-      null
-    );
-    const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
-    const [projectNameDraft, setProjectNameDraft] = useState('');
-    const [projectSummaryDraft, setProjectSummaryDraft] = useState('');
-    const [editingProjectId, setEditingProjectId] = useState<string | null>(
-      null
-    );
-    const [docTitleDraft, setDocTitleDraft] = useState('');
-    const [docFormatDraft, setDocFormatDraft] =
-      useState<ReferenceDocumentFormat>('md');
-    const [docContentDraft, setDocContentDraft] = useState('');
-    const [editingDocId, setEditingDocId] = useState<string | null>(null);
-    const [loadedDiskContents, setLoadedDiskContents] = useState<
-      Record<string, string>
-    >({});
-    const [loadingDiskDocId, setLoadingDiskDocId] = useState<string | null>(
-      null
-    );
-    const [storageBusy, setStorageBusy] = useState(false);
 
     // Per-Agent Detailed Settings & Personal Guideline draft
     const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId>(
@@ -381,19 +391,6 @@ export const ControlCenterSettingsModal = memo(
       setPersonalRulesDraft(savedPersonal.workRules);
     }, [isOpen, selectedAgent, agentSettingsById, personalGuidelinesById]);
 
-    // Ensure selectedProjectId stays valid
-    useEffect(() => {
-      if (!selectedProjectId && referenceLibrary.length > 0) {
-        setSelectedProjectId(referenceLibrary[0].id);
-      } else if (
-        selectedProjectId &&
-        !referenceLibrary.some((p) => p.id === selectedProjectId)
-      ) {
-        setSelectedProjectId(referenceLibrary[0]?.id ?? null);
-        setSelectedDocId(null);
-      }
-    }, [referenceLibrary, selectedProjectId]);
-
     useEffect(() => {
       if (!isOpen) return;
       const handleKeyDown = (e: KeyboardEvent) => {
@@ -424,17 +421,6 @@ export const ControlCenterSettingsModal = memo(
       [referenceLibrary]
     );
 
-    const selectedProject = useMemo(
-      () => referenceLibrary.find((p) => p.id === selectedProjectId) ?? null,
-      [referenceLibrary, selectedProjectId]
-    );
-
-    const selectedDoc = useMemo(
-      () =>
-        selectedProject?.documents.find((d) => d.id === selectedDocId) ?? null,
-      [selectedProject, selectedDocId]
-    );
-
     const codingAgents = useMemo(
       () =>
         agents.filter(
@@ -463,131 +449,6 @@ export const ControlCenterSettingsModal = memo(
         teamId;
       onSaveTeamPrompt?.(teamId, teamPromptDrafts[teamId]);
       setFeedback(`${label}가 저장되었습니다.`);
-    };
-
-    const handlePickStorageFolder = async () => {
-      if (!onPickReferenceStorageDir) return;
-      setStorageBusy(true);
-      try {
-        const res = await onPickReferenceStorageDir();
-        if (res.canceled) return;
-        if (res.ok && res.path) {
-          setFeedback(`통합 자료실 저장 폴더를 지정했습니다: ${res.path}`);
-        } else {
-          setFeedback(res.error || '저장 폴더를 지정할 수 없습니다.');
-        }
-      } finally {
-        setStorageBusy(false);
-      }
-    };
-
-    const handleRefreshStorageFolders = async () => {
-      if (!onRefreshProjectDiskFiles) return;
-      setStorageBusy(true);
-      try {
-        await onRefreshProjectDiskFiles();
-        setFeedback('프로젝트 저장 폴더의 자료 목록을 새로고침했습니다.');
-      } finally {
-        setStorageBusy(false);
-      }
-    };
-
-    const handleToggleViewDocument = async (
-      projectId: string,
-      doc: ReferenceProject['documents'][number]
-    ) => {
-      if (selectedDocId === doc.id) {
-        setSelectedDocId(null);
-        return;
-      }
-      setSelectedDocId(doc.id);
-      if (
-        !doc.content &&
-        doc.fileName &&
-        loadedDiskContents[doc.id] === undefined &&
-        onReadProjectDiskFile
-      ) {
-        setLoadingDiskDocId(doc.id);
-        try {
-          const res = await onReadProjectDiskFile(projectId, doc.fileName);
-          if (res.ok && typeof res.content === 'string') {
-            setLoadedDiskContents((prev) => ({
-              ...prev,
-              [doc.id]: res.content!,
-            }));
-          } else {
-            setFeedback(res.error || '자료 파일을 열람할 수 없습니다.');
-          }
-        } finally {
-          setLoadingDiskDocId((curr) => (curr === doc.id ? null : curr));
-        }
-      }
-    };
-
-    const handleEditDocument = async (
-      projectId: string,
-      doc: ReferenceProject['documents'][number]
-    ) => {
-      let body = doc.content || loadedDiskContents[doc.id] || '';
-      if (!body && doc.fileName && onReadProjectDiskFile) {
-        setLoadingDiskDocId(doc.id);
-        try {
-          const res = await onReadProjectDiskFile(projectId, doc.fileName);
-          if (res.ok && typeof res.content === 'string') {
-            body = res.content;
-            setLoadedDiskContents((prev) => ({ ...prev, [doc.id]: body }));
-          }
-        } finally {
-          setLoadingDiskDocId((curr) => (curr === doc.id ? null : curr));
-        }
-      }
-      setEditingDocId(doc.id);
-      setDocTitleDraft(doc.title);
-      setDocFormatDraft(doc.format);
-      setDocContentDraft(body);
-    };
-
-    const handleSaveProject = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!projectNameDraft.trim()) return;
-      const created = await onUpsertReferenceProject({
-        id: editingProjectId ?? undefined,
-        name: projectNameDraft.trim(),
-        summary: projectSummaryDraft.trim(),
-      });
-      if (created && created.id) {
-        setSelectedProjectId(created.id);
-      }
-      setEditingProjectId(null);
-      setProjectNameDraft('');
-      setProjectSummaryDraft('');
-      setFeedback(
-        referenceStorageDir
-          ? '프로젝트를 등록하고 지정된 저장소에 하위 폴더를 준비했습니다.'
-          : '프로젝트 자료실 항목을 저장했습니다.'
-      );
-    };
-
-    const handleSaveDocument = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!selectedProject || !docTitleDraft.trim()) return;
-      await onUpsertReferenceDocument({
-        projectId: selectedProject.id,
-        docId: editingDocId ?? undefined,
-        title: docTitleDraft.trim(),
-        format: docFormatDraft,
-        content: docContentDraft,
-      });
-      if (editingDocId) {
-        setLoadedDiskContents((prev) => ({
-          ...prev,
-          [editingDocId]: docContentDraft,
-        }));
-      }
-      setEditingDocId(null);
-      setDocTitleDraft('');
-      setDocContentDraft('');
-      setFeedback('프로젝트 자료 문서를 저장했습니다.');
     };
 
     const handleSaveAgentSettings = (e: React.FormEvent) => {
@@ -1218,463 +1079,35 @@ export const ControlCenterSettingsModal = memo(
                 </section>
               )}
 
-              {/* 4-4. 통합 자료실 */}
+              {/* 4-4. 통합 자료실 (보관소 관리 · 프로젝트 관리) */}
               {activeTab === 'library' && (
-                <section className="space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/20 pb-2.5">
-                    <div>
-                      <h3 className="text-sm font-semibold text-purple-100">
-                        프로젝트별 통합 자료실 (Markdown · TXT)
-                      </h3>
-                      <p className="mt-1 text-[11px] text-slate-300">
-                        모든 직원은 <strong>프로젝트명과 자료 목록(인덱스)</strong>만
-                        인지하며, 업무에 필요한 자료만 선택적으로 열람합니다.
-                      </p>
-                    </div>
-                    <span className="rounded border border-cyan-400/40 bg-cyan-500/12 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
-                      인덱스 프로젝트 {referenceIndex.length}개
-                    </span>
-                  </div>
-
-                  {/* Storage Folder Configuration Bar */}
-                  <div className="rounded-xl border border-purple-400/30 bg-[#120e26] p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-purple-100">
-                        <HardDrive className="h-3.5 w-3.5 text-cyan-300" />
-                        <span>저장 폴더 지정 (로컬 저장소 연동)</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={storageBusy || !onPickReferenceStorageDir}
-                          onClick={() => void handlePickStorageFolder()}
-                          className="inline-flex items-center gap-1 rounded-md border border-cyan-400/55 bg-cyan-600/25 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-45 cursor-pointer"
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                          <span>
-                            {referenceStorageDir
-                              ? '저장 폴더 변경'
-                              : '저장 폴더 지정'}
-                          </span>
-                        </button>
-                        {referenceStorageDir && onRefreshProjectDiskFiles && (
-                          <button
-                            type="button"
-                            disabled={storageBusy}
-                            onClick={() => void handleRefreshStorageFolders()}
-                            className="inline-flex items-center gap-1 rounded-md border border-purple-400/35 bg-[#1b1535] px-2 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 disabled:opacity-45 cursor-pointer"
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                            <span>목록 새로고침</span>
-                          </button>
-                        )}
-                        {referenceStorageDir && onClearReferenceStorageDir && (
-                          <button
-                            type="button"
-                            disabled={storageBusy}
-                            onClick={() => {
-                              onClearReferenceStorageDir();
-                              setFeedback(
-                                '통합 자료실 저장 폴더 지정을 해제했습니다.'
-                              );
-                            }}
-                            className="rounded-md border border-rose-400/35 bg-rose-500/12 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25 cursor-pointer"
-                          >
-                            지정 해제
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg border border-purple-400/20 bg-[#0c0918] px-2.5 py-2 font-mono text-[11px] break-all">
-                      {referenceStorageDir ? (
-                        <span className="text-emerald-200">
-                          {referenceStorageDir}
-                        </span>
-                      ) : (
-                        <span className="text-amber-200/90">
-                          저장 폴더 미지정 — 관리자가 직접 폴더를 지정하기 전에는 임의 경로에 보고서를 저장하지 않습니다.
-                        </span>
-                      )}
-                    </div>
-
-                    {!isDesktopStorageAvailable && (
-                      <p className="text-[10.5px] text-slate-400">
-                        Windows 파일 탐색기를 통한 로컬 폴더 지정 및 파일 저장은 Windows 설치형(Electron) 환경에서 활성화됩니다.
-                      </p>
-                    )}
-
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <label className="flex items-center justify-between gap-2 rounded-lg border border-purple-400/20 bg-[#0e0a1d] px-2.5 py-1.5 text-[11px]">
-                        <span className="text-slate-300">
-                          서명 보고서 저장 형식
-                        </span>
-                        <select
-                          aria-label="서명 보고서 기본 저장 형식"
-                          value={referenceReportFormat}
-                          onChange={(e) =>
-                            onChangeReferenceReportFormat?.(
-                              e.target.value as ReferenceDocumentFormat
-                            )
-                          }
-                          className="rounded border border-purple-400/30 bg-[#17122e] px-2 py-0.5 font-mono text-[11px] text-purple-100"
-                        >
-                          <option value="md">.md (Markdown)</option>
-                          <option value="txt">.txt (TXT)</option>
-                        </select>
-                      </label>
-
-                      <label className="flex items-center justify-between gap-2 rounded-lg border border-purple-400/20 bg-[#0e0a1d] px-2.5 py-1.5 text-[11px]">
-                        <span className="shrink-0 text-slate-300">
-                          기본 보고서 프로젝트
-                        </span>
-                        <select
-                          aria-label="기본 서명 보고서 저장 프로젝트"
-                          value={defaultReportProjectId ?? ''}
-                          onChange={(e) =>
-                            onChangeDefaultReportProject?.(
-                              e.target.value || null
-                            )
-                          }
-                          disabled={referenceLibrary.length === 0}
-                          className="min-w-0 max-w-[180px] rounded border border-purple-400/30 bg-[#17122e] px-2 py-0.5 text-[11px] text-purple-100 disabled:opacity-45"
-                        >
-                          {referenceLibrary.length === 0 ? (
-                            <option value="">등록된 프로젝트 없음</option>
-                          ) : (
-                            referenceLibrary.map((proj) => (
-                              <option key={proj.id} value={proj.id}>
-                                {proj.name}
-                              </option>
-                            ))
-                          )}
-                        </select>
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                    {/* Left: Project list + add/edit form */}
-                    <div className="space-y-2.5 lg:col-span-5">
-                      <form
-                        onSubmit={(e) => void handleSaveProject(e)}
-                        className="space-y-2 rounded-xl border border-purple-400/25 bg-[#110d22] p-3"
-                      >
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-purple-200">
-                          <span>
-                            {editingProjectId ? '프로젝트 수정' : '새 프로젝트 등록'}
-                          </span>
-                          {editingProjectId && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingProjectId(null);
-                                setProjectNameDraft('');
-                                setProjectSummaryDraft('');
-                              }}
-                              className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
-                            >
-                              취소
-                            </button>
-                          )}
-                        </div>
-                        <input
-                          type="text"
-                          required
-                          value={projectNameDraft}
-                          onChange={(e) => setProjectNameDraft(e.target.value)}
-                          placeholder="프로젝트명"
-                          className="w-full rounded-md border border-purple-400/30 bg-[#0c0918] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                        />
-                        <textarea
-                          rows={2}
-                          value={projectSummaryDraft}
-                          onChange={(e) =>
-                            setProjectSummaryDraft(e.target.value)
-                          }
-                          placeholder="한두 문장 분량의 간략한 설명"
-                          className="w-full rounded-md border border-purple-400/30 bg-[#0c0918] p-2 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!projectNameDraft.trim()}
-                          className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-purple-400/60 bg-purple-600/80 py-1.5 text-[11px] font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>
-                            {editingProjectId ? '프로젝트 수정 저장' : '프로젝트 추가'}
-                          </span>
-                        </button>
-                      </form>
-
-                      <div className="space-y-1.5">
-                        {referenceLibrary.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#100c20] p-4 text-center text-[11px] text-slate-400">
-                            등록된 프로젝트가 없습니다.
-                          </div>
-                        ) : (
-                          referenceLibrary.map((proj) => {
-                            const active = proj.id === selectedProjectId;
-                            return (
-                              <div
-                                key={proj.id}
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => {
-                                  setSelectedProjectId(proj.id);
-                                  setSelectedDocId(null);
-                                  setEditingDocId(null);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    setSelectedProjectId(proj.id);
-                                    setSelectedDocId(null);
-                                  }
-                                }}
-                                className={`rounded-lg border p-2.5 text-xs cursor-pointer transition-colors ${
-                                  active
-                                    ? 'border-purple-400 bg-purple-500/20'
-                                    : 'border-purple-400/20 bg-[#120d24] hover:border-purple-400/45'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-1.5">
-                                    <span className="truncate font-semibold text-white">
-                                      {proj.name}
-                                    </span>
-                                    {proj.id === defaultReportProjectId && (
-                                      <span className="shrink-0 rounded border border-emerald-400/40 bg-emerald-500/15 px-1 py-0.2 text-[9px] text-emerald-200">
-                                        기본 보고서
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="shrink-0 font-mono text-[10px] text-purple-300">
-                                    자료 {proj.documents.length}건
-                                  </span>
-                                </div>
-                                {referenceStorageDir && proj.folderName && (
-                                  <div className="mt-0.5 truncate font-mono text-[10px] text-cyan-300/85">
-                                    /{proj.folderName}
-                                  </div>
-                                )}
-                                {proj.summary && (
-                                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
-                                    {proj.summary}
-                                  </p>
-                                )}
-                                <div className="mt-1.5 flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setEditingProjectId(proj.id);
-                                      setProjectNameDraft(proj.name);
-                                      setProjectSummaryDraft(proj.summary);
-                                    }}
-                                    className="rounded border border-purple-400/30 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-purple-500/20 cursor-pointer"
-                                  >
-                                    수정
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onDeleteReferenceProject(proj.id);
-                                      setFeedback('프로젝트를 삭제했습니다.');
-                                    }}
-                                    className="rounded border border-rose-500/35 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/20 cursor-pointer"
-                                  >
-                                    삭제
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Right: Documents inside selected project */}
-                    <div className="space-y-2.5 lg:col-span-7">
-                      {!selectedProject ? (
-                        <div className="rounded-xl border border-dashed border-purple-400/20 bg-[#100c20] p-6 text-center text-xs text-slate-400">
-                          왼쪽에서 프로젝트를 선택하거나 새 프로젝트를 추가하세요.
-                        </div>
-                      ) : (
-                        <>
-                          <form
-                            onSubmit={(e) => void handleSaveDocument(e)}
-                            className="space-y-2 rounded-xl border border-purple-400/25 bg-[#110d22] p-3"
-                          >
-                            <div className="flex items-center justify-between text-[11px] font-semibold text-purple-200">
-                              <span>
-                                [{selectedProject.name}]{' '}
-                                {editingDocId ? '자료 수정' : '새 자료 등록'}
-                              </span>
-                              {editingDocId && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingDocId(null);
-                                    setDocTitleDraft('');
-                                    setDocContentDraft('');
-                                  }}
-                                  className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
-                                >
-                                  취소
-                                </button>
-                              )}
-                            </div>
-
-                            <div className="flex gap-2">
-                              <input
-                                type="text"
-                                required
-                                value={docTitleDraft}
-                                onChange={(e) => setDocTitleDraft(e.target.value)}
-                                placeholder="자료 제목 (예: 아키텍처 개요)"
-                                className="flex-1 rounded-md border border-purple-400/30 bg-[#0c0918] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                              />
-                              <select
-                                aria-label="문서 형식 선택"
-                                value={docFormatDraft}
-                                onChange={(e) =>
-                                  setDocFormatDraft(
-                                    e.target.value as ReferenceDocumentFormat
-                                  )
-                                }
-                                className="rounded-md border border-purple-400/30 bg-[#0c0918] px-2 py-1.5 font-mono text-xs text-purple-100"
-                              >
-                                <option value="md">.md (Markdown)</option>
-                                <option value="txt">.txt (텍스트)</option>
-                              </select>
-                            </div>
-
-                            <textarea
-                              rows={5}
-                              value={docContentDraft}
-                              onChange={(e) => setDocContentDraft(e.target.value)}
-                              placeholder="자료 본문 (Markdown 또는 일반 텍스트)"
-                              className="w-full rounded-md border border-purple-400/30 bg-[#0c0918] p-2.5 font-mono text-[11.5px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                            />
-
-                            <div className="flex justify-end">
-                              <button
-                                type="submit"
-                                disabled={!docTitleDraft.trim()}
-                                className="inline-flex items-center gap-1 rounded-md border border-purple-400/60 bg-purple-600/80 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer"
-                              >
-                                <Save className="h-3.5 w-3.5" />
-                                <span>
-                                  {editingDocId ? '자료 수정 저장' : '자료 등록'}
-                                </span>
-                              </button>
-                            </div>
-                          </form>
-
-                          {/* Document List & Selective On-Demand Reader */}
-                          <div className="space-y-1.5">
-                            {selectedProject.documents.length === 0 ? (
-                              <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#100c20] p-4 text-center text-[11px] text-slate-400">
-                                이 프로젝트에 등록된 자료가 없습니다.
-                              </div>
-                            ) : (
-                              selectedProject.documents.map((doc) => {
-                                const isViewing = doc.id === selectedDoc?.id;
-                                const isLoadingBody = loadingDiskDocId === doc.id;
-                                const displayBody =
-                                  doc.content || loadedDiskContents[doc.id] || '';
-                                return (
-                                  <div
-                                    key={doc.id}
-                                    className="rounded-lg border border-purple-400/20 bg-[#120d24] p-2.5 text-xs"
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void handleToggleViewDocument(
-                                            selectedProject.id,
-                                            doc
-                                          )
-                                        }
-                                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
-                                      >
-                                        <FileText className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-                                        <span className="truncate font-semibold text-purple-100">
-                                          {doc.title}
-                                        </span>
-                                        <span className="shrink-0 rounded border border-purple-400/30 bg-purple-500/15 px-1 py-0.2 font-mono text-[9.5px] text-purple-200">
-                                          .{doc.format}
-                                        </span>
-                                        {doc.storageKind === 'filesystem' && (
-                                          <span className="shrink-0 rounded border border-cyan-400/35 bg-cyan-500/12 px-1 py-0.2 text-[9px] text-cyan-200">
-                                            로컬 파일
-                                          </span>
-                                        )}
-                                        {doc.sourceTaskId && (
-                                          <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200">
-                                            서명 보고서
-                                          </span>
-                                        )}
-                                      </button>
-                                      <div className="flex shrink-0 items-center gap-1">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            void handleEditDocument(
-                                              selectedProject.id,
-                                              doc
-                                            )
-                                          }
-                                          className="rounded border border-purple-400/30 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-purple-500/20 cursor-pointer"
-                                        >
-                                          편집
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            onDeleteReferenceDocument(
-                                              selectedProject.id,
-                                              doc.id
-                                            );
-                                            if (selectedDocId === doc.id) {
-                                              setSelectedDocId(null);
-                                            }
-                                            setFeedback('자료를 삭제했습니다.');
-                                          }}
-                                          aria-label="자료 삭제"
-                                          className="rounded border border-rose-500/35 p-1 text-rose-200 hover:bg-rose-500/20 cursor-pointer"
-                                        >
-                                          <Trash2 className="h-3 w-3" />
-                                        </button>
-                                      </div>
-                                    </div>
-
-                                    {doc.fileName && (
-                                      <div className="mt-0.5 truncate pl-5 font-mono text-[10px] text-slate-400">
-                                        {doc.fileName}
-                                      </div>
-                                    )}
-
-                                    {isViewing && (
-                                      <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-purple-400/20 bg-[#0b0816] p-2.5 font-mono text-[11px] leading-relaxed text-slate-200">
-                                        {isLoadingBody
-                                          ? '로컬 파일 내용을 불러오는 중...'
-                                          : displayBody || '(내용 없음)'}
-                                      </pre>
-                                    )}
-                                  </div>
-                                );
-                              })
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </section>
+                <ReferenceLibrarySection
+                  storageVaults={storageVaults}
+                  referenceLibrary={referenceLibrary}
+                  referenceIndex={referenceIndex}
+                  workPlans={workPlans}
+                  referenceStorageDir={referenceStorageDir}
+                  referenceReportFormat={referenceReportFormat}
+                  defaultReportProjectId={defaultReportProjectId}
+                  isDesktopStorageAvailable={isDesktopStorageAvailable}
+                  onFeedback={setFeedback}
+                  onPickLocalFolder={onPickLocalFolder}
+                  onSaveStorageVaults={onSaveStorageVaults}
+                  onPickReferenceStorageDir={onPickReferenceStorageDir}
+                  onClearReferenceStorageDir={onClearReferenceStorageDir}
+                  onChangeReferenceReportFormat={onChangeReferenceReportFormat}
+                  onChangeDefaultReportProject={onChangeDefaultReportProject}
+                  onRefreshProjectDiskFiles={onRefreshProjectDiskFiles}
+                  onReadProjectDiskFile={onReadProjectDiskFile}
+                  onUpsertReferenceProject={onUpsertReferenceProject}
+                  onDeleteReferenceProject={onDeleteReferenceProject}
+                  onUpsertReferenceDocument={onUpsertReferenceDocument}
+                  onDeleteReferenceDocument={onDeleteReferenceDocument}
+                  onLinkWorkPlanToProject={onLinkWorkPlanToProject}
+                  onUnlinkWorkPlanFromProject={onUnlinkWorkPlanFromProject}
+                  onCreateAndLinkWorkPlan={onCreateAndLinkWorkPlan}
+                  onOpenWorkPlanModal={onOpenWorkPlanModal}
+                />
               )}
 
               {/* 4-5 & 4-6. 직원별 세부 설정 & 개인별 지침서 */}
@@ -1741,7 +1174,7 @@ export const ControlCenterSettingsModal = memo(
                         >
                           <option value="general_chat">일반팀</option>
                           <option value="development">코딩팀</option>
-                          <option value="shared_support">공용 지원 (멀티)</option>
+                          <option value="shared_support">통합팀 (멀티)</option>
                         </select>
                       </label>
                       <label className="block space-y-1">
@@ -2056,7 +1489,7 @@ export const ControlCenterSettingsModal = memo(
                                   >
                                     <option value="general_chat">일반팀</option>
                                     <option value="development">코딩팀</option>
-                                    <option value="shared_support">공용 지원 (멀티)</option>
+                                    <option value="shared_support">통합팀 (멀티)</option>
                                   </select>
                                 </td>
                                 <td className="px-2 py-2">

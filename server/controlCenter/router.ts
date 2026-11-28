@@ -252,12 +252,33 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
+  /**
+   * [후속 담당자 연동 가이드 — AI 직원 한도 조회 (Usage Limits) 확장]
+   * ----------------------------------------------------------------------------
+   * 현재 `codex` 직원은 `codexUsageService.ts`를 통해 로컬 JSON 및 Windows 작업 스케줄러
+   * (5분 주기 자동 갱신)와 연동되어 있습니다.
+   *
+   * 후속 담당자가 `gpt`, `gemini`, `antigravity`, `gemini_work` 직원의 백그라운드 한도 조회를
+   * 추가할 때는:
+   * 1. 각 직원별 한도 조회 서비스(`get*UsageLimitStatus`, `start*AutoUpdater`, `stop*AutoUpdater`)를
+   *    `EmployeeUsageLimitStatus` 규격(`src/modules/controlCenter/types/usageLimits.ts`)으로 구현합니다.
+   * 2. 아래 `GET /api/control-center/usage-limits`의 `employees` 맵에 해당 직원 키를 추가하면
+   *    프런트엔드 `useEmployeeUsageLimits()`(30초 주기 폴링)와 `ControlCenterWindow`의
+   *    `buildControlCenterDataReference()`가 별도 UI 수정 없이 즉시 한도 상태를 반영합니다.
+   * 3. 아래 `POST /api/control-center/usage-limits/:employeeId/start` 및 `/stop`의 `switch (employeeId)`에
+   *    해당 직원의 스케줄러 시작/중지 함수를 연결합니다.
+   */
   app.get('/api/control-center/usage-limits', async (_req, res) => {
     try {
       const codex = await getCodexUsageLimitStatus();
       res.json({
         employees: {
           codex,
+          // [미구현 후속 연동 위치]
+          // gpt: await getGptUsageLimitStatus(),
+          // gemini: await getGeminiUsageLimitStatus(),
+          // antigravity: await getAntigravityUsageLimitStatus(),
+          // gemini_work: await getGeminiWorkUsageLimitStatus(),
         },
         checkedAt: new Date().toISOString(),
       });
@@ -270,31 +291,79 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/control-center/usage-limits/codex/start', async (req, res) => {
+  app.post('/api/control-center/usage-limits/:employeeId/start', async (req, res) => {
+    const employeeId = req.params.employeeId as AIServiceId;
+    if (!ALLOWED_SERVICES.has(employeeId)) {
+      res.status(400).json({
+        errorCode: 'INVALID_SERVICE',
+        error: '허용되지 않은 AI 서비스 ID입니다.',
+      });
+      return;
+    }
+
     try {
       const body = req.body as { intervalMinutes?: unknown } | undefined;
-      const intervalMinutes = Number(body?.intervalMinutes ?? 5);
-      const codex = await startCodexAutoUpdater(intervalMinutes);
-      res.json({ employee: codex });
+      const rawInterval = Number(body?.intervalMinutes ?? 5);
+      const intervalMinutes = Number.isFinite(rawInterval)
+        ? Math.max(1, Math.min(60, Math.round(rawInterval)))
+        : 5;
+
+      switch (employeeId) {
+        case 'codex': {
+          const codex = await startCodexAutoUpdater(intervalMinutes);
+          res.json({ employee: codex });
+          return;
+        }
+        default: {
+          // [미구현 안내] codex 외 직원(gpt, gemini, antigravity, gemini_work)의 자동 한도 갱신 스케줄러 연결 위치
+          res.status(501).json({
+            errorCode: 'USAGE_UPDATER_NOT_INTEGRATED',
+            error: `${employeeId} 직원의 자동 한도 갱신 스케줄러는 후속 연동 예정입니다.`,
+          });
+          return;
+        }
+      }
     } catch (err: unknown) {
-      safeServerLog('control-center/usage-limits/codex/start', err);
+      safeServerLog(`control-center/usage-limits/${employeeId}/start`, err);
       res.status(500).json({
-        errorCode: 'CODEX_UPDATER_START_FAILED',
-        error: sanitizeUserError('Codex 자동 갱신 시작에 실패했습니다.'),
+        errorCode: 'USAGE_UPDATER_START_FAILED',
+        error: sanitizeUserError('자동 갱신 시작에 실패했습니다.'),
       });
     }
   });
 
-  app.post('/api/control-center/usage-limits/codex/stop', async (_req, res) => {
+  app.post('/api/control-center/usage-limits/:employeeId/stop', async (req, res) => {
+    const employeeId = req.params.employeeId as AIServiceId;
+    if (!ALLOWED_SERVICES.has(employeeId)) {
+      res.status(400).json({
+        errorCode: 'INVALID_SERVICE',
+        error: '허용되지 않은 AI 서비스 ID입니다.',
+      });
+      return;
+    }
+
     try {
-      const codex = await stopCodexAutoUpdater();
-      res.json({ employee: codex });
+      switch (employeeId) {
+        case 'codex': {
+          const codex = await stopCodexAutoUpdater();
+          res.json({ employee: codex });
+          return;
+        }
+        default: {
+          res.status(501).json({
+            errorCode: 'USAGE_UPDATER_NOT_INTEGRATED',
+            error: `${employeeId} 직원의 자동 한도 갱신 스케줄러는 후속 연동 예정입니다.`,
+          });
+          return;
+        }
+      }
     } catch (err: unknown) {
-      safeServerLog('control-center/usage-limits/codex/stop', err);
+      safeServerLog(`control-center/usage-limits/${employeeId}/stop`, err);
       res.status(500).json({
-        errorCode: 'CODEX_UPDATER_STOP_FAILED',
-        error: sanitizeUserError('Codex 자동 갱신 중지에 실패했습니다.'),
+        errorCode: 'USAGE_UPDATER_STOP_FAILED',
+        error: sanitizeUserError('자동 갱신 중지에 실패했습니다.'),
       });
     }
   });
 }
+

@@ -20,17 +20,23 @@ import type {
   GeneralTeamPolicy,
   HandoffRecord,
   HandoffStage,
+  ProjectAdditionalRecordsSection,
+  ProjectStoragePaths,
   Rank,
   ReferenceDocument,
   ReferenceDocumentFormat,
   ReferenceProject,
   SavedDeliverable,
   SharedControlStore,
+  StorageDriveKey,
+  StorageVaultKind,
   TaskAssignment,
   TaskRecord,
   TaskStatus,
   TeamPromptId,
   WorkLogEntry,
+  WorkPlanRecord,
+  WorkPlanStatus,
 } from '../types/controlCenter.ts';
 import {
   assertAdminReviewAuthority,
@@ -55,8 +61,11 @@ import {
   createDefaultCodingTeamLock,
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
+  createDefaultProjectAdditionalRecords,
   createDefaultUnifiedGuidelines,
   findRelevantReferenceMatches,
+  hydrateReferenceProject,
+  hydrateStorageVaultRegistry,
   hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
@@ -321,6 +330,187 @@ export class CentralControlEngine {
     });
   }
 
+  public async upsertWorkPlan(params: {
+    id?: string;
+    title: string;
+    content: string;
+    status?: WorkPlanStatus;
+  }): Promise<WorkPlanRecord> {
+    const now = new Date().toISOString();
+    const cleanTitle = params.title.trim() || '제목 없는 작업 계획서';
+    let resultRecord: WorkPlanRecord | null = null;
+
+    await this.commit((prev) => {
+      const list = prev.workPlans ?? [];
+      const existing = params.id
+        ? list.find((item) => item.id === params.id)
+        : undefined;
+      const nextStatus: WorkPlanStatus =
+        params.status ??
+        (existing
+          ? existing.status === 'DRAFT' || existing.status === 'DISCARDED'
+            ? 'SAVED'
+            : existing.status
+          : 'SAVED');
+
+      if (existing) {
+        const updated: WorkPlanRecord = {
+          ...existing,
+          title: cleanTitle,
+          content: params.content,
+          status: nextStatus,
+          updatedAt: now,
+          approvedAt:
+            nextStatus === 'APPROVED'
+              ? existing.approvedAt ?? now
+              : nextStatus === 'SAVED' || nextStatus === 'DRAFT'
+                ? null
+                : existing.approvedAt ?? null,
+          discardedAt:
+            nextStatus === 'DISCARDED'
+              ? existing.discardedAt ?? now
+              : null,
+        };
+        resultRecord = updated;
+        return {
+          ...prev,
+          workPlans: list.map((item) =>
+            item.id === existing.id ? updated : item
+          ),
+        };
+      }
+
+      const created: WorkPlanRecord = {
+        id:
+          params.id?.trim() ||
+          `plan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: cleanTitle,
+        content: params.content,
+        status: nextStatus,
+        createdAt: now,
+        updatedAt: now,
+        approvedAt: nextStatus === 'APPROVED' ? now : null,
+        discardedAt: nextStatus === 'DISCARDED' ? now : null,
+      };
+      resultRecord = created;
+      return {
+        ...prev,
+        workPlans: [created, ...list],
+      };
+    });
+
+    return resultRecord!;
+  }
+
+  public async approveWorkPlan(planId: string): Promise<WorkPlanRecord | null> {
+    const now = new Date().toISOString();
+    let updated: WorkPlanRecord | null = null;
+    await this.commit((prev) => {
+      const list = prev.workPlans ?? [];
+      if (!list.some((item) => item.id === planId)) {
+        return prev;
+      }
+      return {
+        ...prev,
+        workPlans: list.map((item) => {
+          if (item.id !== planId) return item;
+          updated = {
+            ...item,
+            status: 'APPROVED',
+            updatedAt: now,
+            approvedAt: now,
+            discardedAt: null,
+          };
+          return updated;
+        }),
+      };
+    });
+    return updated;
+  }
+
+  public async discardWorkPlan(planId: string): Promise<WorkPlanRecord | null> {
+    const now = new Date().toISOString();
+    let updated: WorkPlanRecord | null = null;
+    await this.commit((prev) => {
+      const list = prev.workPlans ?? [];
+      if (!list.some((item) => item.id === planId)) {
+        return prev;
+      }
+      return {
+        ...prev,
+        workPlans: list.map((item) => {
+          if (item.id !== planId) return item;
+          updated = {
+            ...item,
+            status: 'DISCARDED',
+            updatedAt: now,
+            discardedAt: now,
+          };
+          return updated;
+        }),
+      };
+    });
+    return updated;
+  }
+
+  public async deleteWorkPlan(planId: string): Promise<void> {
+    await this.commit((prev) => {
+      const list = prev.workPlans ?? [];
+      const next = list.filter((item) => item.id !== planId);
+      const nextLibrary = (prev.referenceLibrary ?? []).map((proj) => {
+        if (!proj.linkedWorkPlanIds?.includes(planId)) return proj;
+        return {
+          ...proj,
+          linkedWorkPlanIds: proj.linkedWorkPlanIds.filter(
+            (id) => id !== planId
+          ),
+        };
+      });
+      if (next.length === list.length) {
+        return prev;
+      }
+      return {
+        ...prev,
+        workPlans: next,
+        referenceLibrary: nextLibrary,
+      };
+    });
+  }
+
+  public async saveStorageVaultPaths(
+    updates: ReadonlyArray<{
+      kind: StorageVaultKind;
+      drive: StorageDriveKey;
+      path: string | null;
+    }>
+  ): Promise<void> {
+    if (updates.length === 0) return;
+    const now = new Date().toISOString();
+    await this.commit((prev) => {
+      const current = hydrateStorageVaultRegistry(prev.storageVaults);
+      const next = { ...current };
+      let changed = false;
+
+      for (const update of updates) {
+        const cleanPath = update.path?.trim() || null;
+        const entry = next[update.kind];
+        if (entry[update.drive] === cleanPath) continue;
+        next[update.kind] = {
+          ...entry,
+          [update.drive]: cleanPath,
+          updatedAt: now,
+        };
+        changed = true;
+      }
+
+      if (!changed) return prev;
+      return {
+        ...prev,
+        storageVaults: next,
+      };
+    });
+  }
+
   public async setReferenceStorageConfig(patch: {
     referenceStorageDir?: string | null;
     referenceReportFormat?: ReferenceDocumentFormat;
@@ -362,6 +552,9 @@ export class CentralControlEngine {
     name: string;
     summary: string;
     folderName?: string;
+    storagePaths?: Partial<ProjectStoragePaths>;
+    linkedWorkPlanIds?: string[];
+    additionalRecords?: ProjectAdditionalRecordsSection;
   }): Promise<ReferenceProject | null> {
     const trimmedName = params.name.trim();
     if (!trimmedName) return null;
@@ -373,15 +566,43 @@ export class CentralControlEngine {
       if (params.id) {
         const exists = list.find((p) => p.id === params.id);
         if (exists) {
+          const hydrated = hydrateReferenceProject(exists);
           const nextFolderName =
             params.folderName?.trim() ||
-            exists.folderName ||
+            hydrated.folderName ||
             sanitizeWindowsEntryName(trimmedName, 'project');
+          const nextStoragePaths: ProjectStoragePaths = {
+            driveD:
+              params.storagePaths && params.storagePaths.driveD !== undefined
+                ? params.storagePaths.driveD?.trim() || null
+                : hydrated.storagePaths?.driveD ?? null,
+            driveG:
+              params.storagePaths && params.storagePaths.driveG !== undefined
+                ? params.storagePaths.driveG?.trim() || null
+                : hydrated.storagePaths?.driveG ?? null,
+          };
+          const nextLinkedWorkPlanIds =
+            params.linkedWorkPlanIds !== undefined
+              ? Array.from(
+                  new Set(
+                    params.linkedWorkPlanIds.filter(
+                      (id) => typeof id === 'string' && id.trim().length > 0
+                    )
+                  )
+                )
+              : hydrated.linkedWorkPlanIds ?? [];
+
           result = {
-            ...exists,
+            ...hydrated,
             name: trimmedName,
             summary: params.summary.trim(),
             folderName: nextFolderName,
+            storagePaths: nextStoragePaths,
+            linkedWorkPlanIds: nextLinkedWorkPlanIds,
+            additionalRecords:
+              params.additionalRecords ??
+              hydrated.additionalRecords ??
+              createDefaultProjectAdditionalRecords(),
             updatedAt: now,
           };
           return {
@@ -393,12 +614,29 @@ export class CentralControlEngine {
       const folderName =
         params.folderName?.trim() ||
         sanitizeWindowsEntryName(trimmedName, 'project');
+      const nextStoragePaths: ProjectStoragePaths = {
+        driveD: params.storagePaths?.driveD?.trim() || null,
+        driveG: params.storagePaths?.driveG?.trim() || null,
+      };
+      const nextLinkedWorkPlanIds = Array.isArray(params.linkedWorkPlanIds)
+        ? Array.from(
+            new Set(
+              params.linkedWorkPlanIds.filter(
+                (id) => typeof id === 'string' && id.trim().length > 0
+              )
+            )
+          )
+        : [];
       result = {
         id: params.id ?? uid('refproj'),
         name: trimmedName,
         summary: params.summary.trim(),
         folderName,
         documents: [],
+        linkedWorkPlanIds: nextLinkedWorkPlanIds,
+        storagePaths: nextStoragePaths,
+        additionalRecords:
+          params.additionalRecords ?? createDefaultProjectAdditionalRecords(),
         createdAt: now,
         updatedAt: now,
       };
@@ -410,6 +648,66 @@ export class CentralControlEngine {
     });
 
     return result;
+  }
+
+  public async linkWorkPlanToProject(
+    projectId: string,
+    planId: string
+  ): Promise<void> {
+    if (!projectId || !planId) return;
+    const now = new Date().toISOString();
+    await this.commit((prev) => {
+      const list = prev.referenceLibrary ?? [];
+      const planExists = (prev.workPlans ?? []).some((p) => p.id === planId);
+      if (!planExists) return prev;
+      let changed = false;
+      const nextList = list.map((proj) => {
+        if (proj.id !== projectId) return proj;
+        const hydrated = hydrateReferenceProject(proj);
+        if (hydrated.linkedWorkPlanIds?.includes(planId)) return hydrated;
+        changed = true;
+        return {
+          ...hydrated,
+          linkedWorkPlanIds: [...(hydrated.linkedWorkPlanIds ?? []), planId],
+          updatedAt: now,
+        };
+      });
+      if (!changed) return prev;
+      return {
+        ...prev,
+        referenceLibrary: nextList,
+      };
+    });
+  }
+
+  public async unlinkWorkPlanFromProject(
+    projectId: string,
+    planId: string
+  ): Promise<void> {
+    if (!projectId || !planId) return;
+    const now = new Date().toISOString();
+    await this.commit((prev) => {
+      const list = prev.referenceLibrary ?? [];
+      let changed = false;
+      const nextList = list.map((proj) => {
+        if (proj.id !== projectId) return proj;
+        const hydrated = hydrateReferenceProject(proj);
+        if (!hydrated.linkedWorkPlanIds?.includes(planId)) return hydrated;
+        changed = true;
+        return {
+          ...hydrated,
+          linkedWorkPlanIds: (hydrated.linkedWorkPlanIds ?? []).filter(
+            (id) => id !== planId
+          ),
+          updatedAt: now,
+        };
+      });
+      if (!changed) return prev;
+      return {
+        ...prev,
+        referenceLibrary: nextList,
+      };
+    });
   }
 
   public async deleteReferenceProject(projectId: string): Promise<void> {
@@ -1132,6 +1430,8 @@ export class CentralControlEngine {
       layoutPreferences: this.store.layoutPreferences,
       unifiedGuidelines: this.store.unifiedGuidelines,
       teamPrompts: this.store.teamPrompts,
+      workPlans: this.store.workPlans,
+      storageVaults: this.store.storageVaults,
       referenceLibrary: this.store.referenceLibrary,
       referenceStorageDir: this.store.referenceStorageDir,
       referenceReportFormat: this.store.referenceReportFormat,
@@ -1181,6 +1481,19 @@ export class CentralControlEngine {
    *   know what reference materials exist.
    * - Only loads/injects full document contents on demand when the current prompt
    *   references a specific project or document.
+   *
+   * [후속 담당자 연동 가이드 — 프롬프트 자동 조합 및 전달 (미구현 항목)]
+   * 현재 중앙 프롬프트(`this.store.unifiedGuidelines`), 팀별 프롬프트(`this.store.teamPrompts`),
+   * 개인 지침(`this.store.personalGuidelinesById[agent.id]`)은 저장소(`SharedControlStore`)에
+   * 영구 보존되며, 프롬프트 관리 UI까지만 구현된 상태입니다.
+   * 후속 담당자가 AI 호출 시 프롬프트 자동 전달·조합을 활성화할 때는:
+   * 1. `agent.department`에 따라 팀 프롬프트 키를 매핑합니다:
+   *    - `'general_chat'` -> `this.store.teamPrompts?.general.content`
+   *    - `'development'`  -> `this.store.teamPrompts?.coding.content`
+   *    - `'shared_support'` -> `this.store.teamPrompts?.unified.content`
+   * 2. `buildGuidelineInjectionContract()`(`governancePolicy.ts`) 또는 아래 조합 순서로
+   *    `[중앙 프롬프트] -> [소속 팀 프롬프트] -> [직원 개인 지침] -> [baseInstruction] -> [통합 자료실 선택 블록]`을
+   *    병합하여 반환하도록 확장하세요.
    */
   private async buildReferenceAwareSystemInstruction(
     baseInstruction: string,
@@ -1233,6 +1546,20 @@ export class CentralControlEngine {
     return combined.length <= 9600 ? combined : combined.slice(0, 9600);
   }
 
+  /**
+   * [후속 담당자 연동 가이드 — 단일 AI 직원 실행, 한도 차감 반영 및 세부 권한 게이트]
+   * 1. 사전 한도/근무 상태 검증:
+   *    - `agent.connectionStatus !== '연결됨'` -> `NOT_CONNECTED` 차단
+   *    - `agent.workStatus === '퇴근'` (한도 소진 또는 수동 퇴근) -> `QUOTA_EXHAUSTED` 차단
+   *    - 후속 담당자가 `useEmployeeUsageLimits`의 백그라운드 한도(`shortTerm.remainingPercent <= 0`)를
+   *      엔진 내부에서도 강제 차단하려면 `agent.probe.quota.isExhausted` 동기화 또는 이곳에서 추가 검증하세요.
+   * 2. [미구현 항목] 직원별 세부 작업/외부 접근 권한(`this.store.agentSettingsById[agent.id]`) 런타임 제어:
+   *    - 현재 `workPermissions.noSmallTalk`(잡담 금지)만 `dispatchCommand`에서 강제되며,
+   *      `webSearch`, `imageGeneration`, `coding`, `programExecution`, `fileRead`, `fileWrite` 및
+   *      `externalAccess`(`github`, `googleDrive`, `driveC`, `driveD`)는 설정 저장까지만 구현되어 있습니다.
+   *    - 외부 AI 어댑터(`ExecuteConnectorRequest`)에 도구 실행 권한을 전달할 때
+   *      `this.store.agentSettingsById?.[agent.id]` 값을 참조하여 허용된 도구만 활성화하세요.
+   */
   private async executeSingleAgent(params: {
     taskId: string;
     agent: AIAgentConfig;
