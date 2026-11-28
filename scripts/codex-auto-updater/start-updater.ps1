@@ -7,10 +7,10 @@ $ErrorActionPreference = 'Stop'
 
 $TaskName = 'CodexUsageAutoUpdater'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$NodeScript = Join-Path $ScriptDir 'update-codex-usage.mjs'
-$NodeExe = (Get-Command node).Source
+$VbsScript = Join-Path $ScriptDir 'run-silent.vbs'
+$WScriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 
-$Action = New-ScheduledTaskAction -Execute $NodeExe -Argument "`"$NodeScript`"" -WorkingDirectory $ScriptDir
+$Action = New-ScheduledTaskAction -Execute $WScriptExe -Argument "`"$VbsScript`"" -WorkingDirectory $ScriptDir
 $Trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($IntervalMinutes) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
 $Settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
@@ -19,15 +19,11 @@ $Settings = New-ScheduledTaskSettingsSet `
     -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 
-Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Description "Auto-updates Codex usage limits every $IntervalMinutes minutes" -Force | Out-Null
+Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Description "Auto-updates Codex usage limits every $IntervalMinutes minutes (silent background)" -Force | Out-Null
 
-Write-Host "[CodexAutoUpdater] Scheduled task '$TaskName' registered ($IntervalMinutes-minute interval)."
-Write-Host "[CodexAutoUpdater] Running initial update immediately..."
+Write-Host "[CodexAutoUpdater] Scheduled task '$TaskName' registered ($IntervalMinutes-minute interval, silent mode)."
+Write-Host "[CodexAutoUpdater] Running initial update immediately in silent mode..."
 
-& $NodeExe $NodeScript
-if ($LASTEXITCODE -ne 0) {
-    Write-Warning "[CodexAutoUpdater] Initial update exited with code $LASTEXITCODE. Check updater.log."
-    exit $LASTEXITCODE
-}
+Start-Process -FilePath $WScriptExe -ArgumentList "`"$VbsScript`"" -WorkingDirectory $ScriptDir -WindowStyle Hidden
 
-Write-Host "[CodexAutoUpdater] Initial update completed successfully."
+Write-Host "[CodexAutoUpdater] Initial update triggered."
