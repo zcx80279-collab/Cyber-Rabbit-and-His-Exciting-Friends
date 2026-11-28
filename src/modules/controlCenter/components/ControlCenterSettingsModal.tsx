@@ -7,9 +7,11 @@ import {
   FileText,
   FolderOpen,
   Gauge,
+  HardDrive,
   Layers,
   Lock,
   Plus,
+  RefreshCw,
   Save,
   Shield,
   SlidersHorizontal,
@@ -75,6 +77,10 @@ export interface ControlCenterSettingsModalProps {
   probing: boolean;
   unifiedGuidelines?: UnifiedGuidelinesDoc;
   referenceLibrary: ReferenceProject[];
+  referenceStorageDir?: string | null;
+  referenceReportFormat?: ReferenceDocumentFormat;
+  defaultReportProjectId?: string | null;
+  isDesktopStorageAvailable?: boolean;
   agentSettingsById?: Partial<Record<AIServiceId, AgentDetailedSettings>>;
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
@@ -89,6 +95,20 @@ export interface ControlCenterSettingsModalProps {
   onRefreshProbe: () => void;
   onOpenHandoffVerifyModal: () => void;
   onSaveUnifiedGuidelines: (content: string) => void;
+  onPickReferenceStorageDir?: () => Promise<{
+    ok: boolean;
+    path?: string;
+    canceled?: boolean;
+    error?: string;
+  }>;
+  onClearReferenceStorageDir?: () => void;
+  onChangeReferenceReportFormat?: (format: ReferenceDocumentFormat) => void;
+  onChangeDefaultReportProject?: (projectId: string | null) => void;
+  onRefreshProjectDiskFiles?: (projectId?: string) => Promise<void>;
+  onReadProjectDiskFile?: (
+    projectId: string,
+    fileName: string
+  ) => Promise<{ ok: boolean; content?: string; error?: string }>;
   onUpsertReferenceProject: (params: {
     id?: string;
     name: string;
@@ -101,7 +121,7 @@ export interface ControlCenterSettingsModalProps {
     title: string;
     format: ReferenceDocumentFormat;
     content: string;
-  }) => void;
+  }) => Promise<void> | void;
   onDeleteReferenceDocument: (projectId: string, docId: string) => void;
   onUpdateAgentDetailedConfig: (params: {
     agentId: AIServiceId;
@@ -143,6 +163,10 @@ export const ControlCenterSettingsModal = memo(
     probing,
     unifiedGuidelines,
     referenceLibrary,
+    referenceStorageDir = null,
+    referenceReportFormat = 'md',
+    defaultReportProjectId = null,
+    isDesktopStorageAvailable = false,
     agentSettingsById,
     personalGuidelinesById,
     generalTeamPolicy,
@@ -157,6 +181,12 @@ export const ControlCenterSettingsModal = memo(
     onRefreshProbe,
     onOpenHandoffVerifyModal,
     onSaveUnifiedGuidelines,
+    onPickReferenceStorageDir,
+    onClearReferenceStorageDir,
+    onChangeReferenceReportFormat,
+    onChangeDefaultReportProject,
+    onRefreshProjectDiskFiles,
+    onReadProjectDiskFile,
     onUpsertReferenceProject,
     onDeleteReferenceProject,
     onUpsertReferenceDocument,
@@ -193,6 +223,13 @@ export const ControlCenterSettingsModal = memo(
       useState<ReferenceDocumentFormat>('md');
     const [docContentDraft, setDocContentDraft] = useState('');
     const [editingDocId, setEditingDocId] = useState<string | null>(null);
+    const [loadedDiskContents, setLoadedDiskContents] = useState<
+      Record<string, string>
+    >({});
+    const [loadingDiskDocId, setLoadingDiskDocId] = useState<string | null>(
+      null
+    );
+    const [storageBusy, setStorageBusy] = useState(false);
 
     // Per-Agent Detailed Settings & Personal Guideline draft
     const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId>(
@@ -343,6 +380,88 @@ export const ControlCenterSettingsModal = memo(
       setFeedback('통합 지침서가 저장되었습니다. (관리자 전용)');
     };
 
+    const handlePickStorageFolder = async () => {
+      if (!onPickReferenceStorageDir) return;
+      setStorageBusy(true);
+      try {
+        const res = await onPickReferenceStorageDir();
+        if (res.canceled) return;
+        if (res.ok && res.path) {
+          setFeedback(`통합 자료실 저장 폴더를 지정했습니다: ${res.path}`);
+        } else {
+          setFeedback(res.error || '저장 폴더를 지정할 수 없습니다.');
+        }
+      } finally {
+        setStorageBusy(false);
+      }
+    };
+
+    const handleRefreshStorageFolders = async () => {
+      if (!onRefreshProjectDiskFiles) return;
+      setStorageBusy(true);
+      try {
+        await onRefreshProjectDiskFiles();
+        setFeedback('프로젝트 저장 폴더의 자료 목록을 새로고침했습니다.');
+      } finally {
+        setStorageBusy(false);
+      }
+    };
+
+    const handleToggleViewDocument = async (
+      projectId: string,
+      doc: ReferenceProject['documents'][number]
+    ) => {
+      if (selectedDocId === doc.id) {
+        setSelectedDocId(null);
+        return;
+      }
+      setSelectedDocId(doc.id);
+      if (
+        !doc.content &&
+        doc.fileName &&
+        loadedDiskContents[doc.id] === undefined &&
+        onReadProjectDiskFile
+      ) {
+        setLoadingDiskDocId(doc.id);
+        try {
+          const res = await onReadProjectDiskFile(projectId, doc.fileName);
+          if (res.ok && typeof res.content === 'string') {
+            setLoadedDiskContents((prev) => ({
+              ...prev,
+              [doc.id]: res.content!,
+            }));
+          } else {
+            setFeedback(res.error || '자료 파일을 열람할 수 없습니다.');
+          }
+        } finally {
+          setLoadingDiskDocId((curr) => (curr === doc.id ? null : curr));
+        }
+      }
+    };
+
+    const handleEditDocument = async (
+      projectId: string,
+      doc: ReferenceProject['documents'][number]
+    ) => {
+      let body = doc.content || loadedDiskContents[doc.id] || '';
+      if (!body && doc.fileName && onReadProjectDiskFile) {
+        setLoadingDiskDocId(doc.id);
+        try {
+          const res = await onReadProjectDiskFile(projectId, doc.fileName);
+          if (res.ok && typeof res.content === 'string') {
+            body = res.content;
+            setLoadedDiskContents((prev) => ({ ...prev, [doc.id]: body }));
+          }
+        } finally {
+          setLoadingDiskDocId((curr) => (curr === doc.id ? null : curr));
+        }
+      }
+      setEditingDocId(doc.id);
+      setDocTitleDraft(doc.title);
+      setDocFormatDraft(doc.format);
+      setDocContentDraft(body);
+    };
+
     const handleSaveProject = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!projectNameDraft.trim()) return;
@@ -357,19 +476,29 @@ export const ControlCenterSettingsModal = memo(
       setEditingProjectId(null);
       setProjectNameDraft('');
       setProjectSummaryDraft('');
-      setFeedback('프로젝트 자료실 항목을 저장했습니다.');
+      setFeedback(
+        referenceStorageDir
+          ? '프로젝트를 등록하고 지정된 저장소에 하위 폴더를 준비했습니다.'
+          : '프로젝트 자료실 항목을 저장했습니다.'
+      );
     };
 
-    const handleSaveDocument = (e: React.FormEvent) => {
+    const handleSaveDocument = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!selectedProject || !docTitleDraft.trim()) return;
-      onUpsertReferenceDocument({
+      await onUpsertReferenceDocument({
         projectId: selectedProject.id,
         docId: editingDocId ?? undefined,
         title: docTitleDraft.trim(),
         format: docFormatDraft,
         content: docContentDraft,
       });
+      if (editingDocId) {
+        setLoadedDiskContents((prev) => ({
+          ...prev,
+          [editingDocId]: docContentDraft,
+        }));
+      }
       setEditingDocId(null);
       setDocTitleDraft('');
       setDocContentDraft('');
@@ -908,13 +1037,129 @@ export const ControlCenterSettingsModal = memo(
                       </h3>
                       <p className="mt-1 text-[11px] text-slate-300">
                         모든 직원은 <strong>프로젝트명과 자료 목록(인덱스)</strong>만
-                        인지하며, 개별 자료 본문은 업무에 필요할 때만 선택적으로
-                        열람하는 구조로 설계되어 있습니다.
+                        인지하며, 업무에 필요한 자료만 선택적으로 열람합니다.
                       </p>
                     </div>
                     <span className="rounded border border-cyan-400/40 bg-cyan-500/12 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
                       인덱스 프로젝트 {referenceIndex.length}개
                     </span>
+                  </div>
+
+                  {/* Storage Folder Configuration Bar */}
+                  <div className="rounded-xl border border-purple-400/30 bg-[#120e26] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-purple-100">
+                        <HardDrive className="h-3.5 w-3.5 text-cyan-300" />
+                        <span>저장 폴더 지정 (로컬 저장소 연동)</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={storageBusy || !onPickReferenceStorageDir}
+                          onClick={() => void handlePickStorageFolder()}
+                          className="inline-flex items-center gap-1 rounded-md border border-cyan-400/55 bg-cyan-600/25 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-45 cursor-pointer"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          <span>
+                            {referenceStorageDir
+                              ? '저장 폴더 변경'
+                              : '저장 폴더 지정'}
+                          </span>
+                        </button>
+                        {referenceStorageDir && onRefreshProjectDiskFiles && (
+                          <button
+                            type="button"
+                            disabled={storageBusy}
+                            onClick={() => void handleRefreshStorageFolders()}
+                            className="inline-flex items-center gap-1 rounded-md border border-purple-400/35 bg-[#1b1535] px-2 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 disabled:opacity-45 cursor-pointer"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>목록 새로고침</span>
+                          </button>
+                        )}
+                        {referenceStorageDir && onClearReferenceStorageDir && (
+                          <button
+                            type="button"
+                            disabled={storageBusy}
+                            onClick={() => {
+                              onClearReferenceStorageDir();
+                              setFeedback(
+                                '통합 자료실 저장 폴더 지정을 해제했습니다.'
+                              );
+                            }}
+                            className="rounded-md border border-rose-400/35 bg-rose-500/12 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                          >
+                            지정 해제
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-purple-400/20 bg-[#0c0918] px-2.5 py-2 font-mono text-[11px] break-all">
+                      {referenceStorageDir ? (
+                        <span className="text-emerald-200">
+                          {referenceStorageDir}
+                        </span>
+                      ) : (
+                        <span className="text-amber-200/90">
+                          저장 폴더 미지정 — 관리자가 직접 폴더를 지정하기 전에는 임의 경로에 보고서를 저장하지 않습니다.
+                        </span>
+                      )}
+                    </div>
+
+                    {!isDesktopStorageAvailable && (
+                      <p className="text-[10.5px] text-slate-400">
+                        Windows 파일 탐색기를 통한 로컬 폴더 지정 및 파일 저장은 Windows 설치형(Electron) 환경에서 활성화됩니다.
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <label className="flex items-center justify-between gap-2 rounded-lg border border-purple-400/20 bg-[#0e0a1d] px-2.5 py-1.5 text-[11px]">
+                        <span className="text-slate-300">
+                          서명 보고서 저장 형식
+                        </span>
+                        <select
+                          aria-label="서명 보고서 기본 저장 형식"
+                          value={referenceReportFormat}
+                          onChange={(e) =>
+                            onChangeReferenceReportFormat?.(
+                              e.target.value as ReferenceDocumentFormat
+                            )
+                          }
+                          className="rounded border border-purple-400/30 bg-[#17122e] px-2 py-0.5 font-mono text-[11px] text-purple-100"
+                        >
+                          <option value="md">.md (Markdown)</option>
+                          <option value="txt">.txt (TXT)</option>
+                        </select>
+                      </label>
+
+                      <label className="flex items-center justify-between gap-2 rounded-lg border border-purple-400/20 bg-[#0e0a1d] px-2.5 py-1.5 text-[11px]">
+                        <span className="shrink-0 text-slate-300">
+                          기본 보고서 프로젝트
+                        </span>
+                        <select
+                          aria-label="기본 서명 보고서 저장 프로젝트"
+                          value={defaultReportProjectId ?? ''}
+                          onChange={(e) =>
+                            onChangeDefaultReportProject?.(
+                              e.target.value || null
+                            )
+                          }
+                          disabled={referenceLibrary.length === 0}
+                          className="min-w-0 max-w-[180px] rounded border border-purple-400/30 bg-[#17122e] px-2 py-0.5 text-[11px] text-purple-100 disabled:opacity-45"
+                        >
+                          {referenceLibrary.length === 0 ? (
+                            <option value="">등록된 프로젝트 없음</option>
+                          ) : (
+                            referenceLibrary.map((proj) => (
+                              <option key={proj.id} value={proj.id}>
+                                {proj.name}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </label>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
@@ -1003,13 +1248,25 @@ export const ControlCenterSettingsModal = memo(
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="truncate font-semibold text-white">
-                                    {proj.name}
-                                  </span>
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span className="truncate font-semibold text-white">
+                                      {proj.name}
+                                    </span>
+                                    {proj.id === defaultReportProjectId && (
+                                      <span className="shrink-0 rounded border border-emerald-400/40 bg-emerald-500/15 px-1 py-0.2 text-[9px] text-emerald-200">
+                                        기본 보고서
+                                      </span>
+                                    )}
+                                  </div>
                                   <span className="shrink-0 font-mono text-[10px] text-purple-300">
                                     자료 {proj.documents.length}건
                                   </span>
                                 </div>
+                                {referenceStorageDir && proj.folderName && (
+                                  <div className="mt-0.5 truncate font-mono text-[10px] text-cyan-300/85">
+                                    /{proj.folderName}
+                                  </div>
+                                )}
                                 {proj.summary && (
                                   <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
                                     {proj.summary}
@@ -1056,7 +1313,7 @@ export const ControlCenterSettingsModal = memo(
                       ) : (
                         <>
                           <form
-                            onSubmit={handleSaveDocument}
+                            onSubmit={(e) => void handleSaveDocument(e)}
                             className="space-y-2 rounded-xl border border-purple-400/25 bg-[#110d22] p-3"
                           >
                             <div className="flex items-center justify-between text-[11px] font-semibold text-purple-200">
@@ -1125,7 +1382,7 @@ export const ControlCenterSettingsModal = memo(
                             </div>
                           </form>
 
-                          {/* Document List & Reader */}
+                          {/* Document List & Selective On-Demand Reader */}
                           <div className="space-y-1.5">
                             {selectedProject.documents.length === 0 ? (
                               <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#100c20] p-4 text-center text-[11px] text-slate-400">
@@ -1134,6 +1391,9 @@ export const ControlCenterSettingsModal = memo(
                             ) : (
                               selectedProject.documents.map((doc) => {
                                 const isViewing = doc.id === selectedDoc?.id;
+                                const isLoadingBody = loadingDiskDocId === doc.id;
+                                const displayBody =
+                                  doc.content || loadedDiskContents[doc.id] || '';
                                 return (
                                   <div
                                     key={doc.id}
@@ -1143,8 +1403,9 @@ export const ControlCenterSettingsModal = memo(
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          setSelectedDocId(
-                                            isViewing ? null : doc.id
+                                          void handleToggleViewDocument(
+                                            selectedProject.id,
+                                            doc
                                           )
                                         }
                                         className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
@@ -1156,16 +1417,26 @@ export const ControlCenterSettingsModal = memo(
                                         <span className="shrink-0 rounded border border-purple-400/30 bg-purple-500/15 px-1 py-0.2 font-mono text-[9.5px] text-purple-200">
                                           .{doc.format}
                                         </span>
+                                        {doc.storageKind === 'filesystem' && (
+                                          <span className="shrink-0 rounded border border-cyan-400/35 bg-cyan-500/12 px-1 py-0.2 text-[9px] text-cyan-200">
+                                            로컬 파일
+                                          </span>
+                                        )}
+                                        {doc.sourceTaskId && (
+                                          <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200">
+                                            서명 보고서
+                                          </span>
+                                        )}
                                       </button>
                                       <div className="flex shrink-0 items-center gap-1">
                                         <button
                                           type="button"
-                                          onClick={() => {
-                                            setEditingDocId(doc.id);
-                                            setDocTitleDraft(doc.title);
-                                            setDocFormatDraft(doc.format);
-                                            setDocContentDraft(doc.content);
-                                          }}
+                                          onClick={() =>
+                                            void handleEditDocument(
+                                              selectedProject.id,
+                                              doc
+                                            )
+                                          }
                                           className="rounded border border-purple-400/30 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-purple-500/20 cursor-pointer"
                                         >
                                           편집
@@ -1190,9 +1461,17 @@ export const ControlCenterSettingsModal = memo(
                                       </div>
                                     </div>
 
+                                    {doc.fileName && (
+                                      <div className="mt-0.5 truncate pl-5 font-mono text-[10px] text-slate-400">
+                                        {doc.fileName}
+                                      </div>
+                                    )}
+
                                     {isViewing && (
                                       <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-purple-400/20 bg-[#0b0816] p-2.5 font-mono text-[11px] leading-relaxed text-slate-200">
-                                        {doc.content || '(내용 없음)'}
+                                        {isLoadingBody
+                                          ? '로컬 파일 내용을 불러오는 중...'
+                                          : displayBody || '(내용 없음)'}
                                       </pre>
                                     )}
                                   </div>

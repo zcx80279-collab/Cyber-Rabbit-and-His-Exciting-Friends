@@ -322,10 +322,12 @@ export function createDefaultPersonalGuideline(
 export interface ReferenceIndexEntry {
   projectId: string;
   projectName: string;
+  folderName?: string;
   summary: string;
   documents: Array<{
     docId: string;
     title: string;
+    fileName?: string;
     format: ReferenceDocument['format'];
     updatedAt: string;
   }>;
@@ -338,10 +340,12 @@ export function buildReferenceIndexCatalog(
   return projects.map((project: ReferenceProject) => ({
     projectId: project.id,
     projectName: project.name,
+    folderName: project.folderName,
     summary: project.summary,
     documents: project.documents.map((doc: ReferenceDocument) => ({
       docId: doc.id,
       title: doc.title,
+      fileName: doc.fileName,
       format: doc.format,
       updatedAt: doc.updatedAt,
     })),
@@ -356,6 +360,91 @@ export function getReferenceDocumentBody(
   const project = (projects ?? []).find((p) => p.id === projectId);
   if (!project) return null;
   return project.documents.find((d) => d.id === docId) ?? null;
+}
+
+export interface SelectiveReferenceMatch {
+  projectId: string;
+  projectName: string;
+  doc: ReferenceDocument;
+}
+
+/**
+ * Selects ONLY documents explicitly referenced by title/filename in the active instruction
+ * so AI employees stay aware of the catalog without loading unrelated full documents.
+ */
+export function findRelevantReferenceMatches(
+  projects: ReadonlyArray<ReferenceProject> | undefined,
+  queryText: string,
+  maxMatches = 2
+): SelectiveReferenceMatch[] {
+  if (!projects || projects.length === 0) return [];
+  const normalizedQuery = queryText.trim().toLowerCase();
+  if (!normalizedQuery) return [];
+
+  const matches: SelectiveReferenceMatch[] = [];
+  for (const project of projects) {
+    for (const doc of project.documents) {
+      const titleKey = doc.title.trim().toLowerCase();
+      const fileKey = doc.fileName?.trim().toLowerCase() ?? '';
+      const matchedTitle = titleKey.length >= 2 && normalizedQuery.includes(titleKey);
+      const matchedFile = fileKey.length >= 3 && normalizedQuery.includes(fileKey);
+      if (matchedTitle || matchedFile) {
+        matches.push({
+          projectId: project.id,
+          projectName: project.name,
+          doc,
+        });
+        if (matches.length >= maxMatches) {
+          return matches;
+        }
+      }
+    }
+  }
+  return matches;
+}
+
+export function buildSelectiveReferencePromptBlock(params: {
+  projects: ReadonlyArray<ReferenceProject> | undefined;
+  queryText?: string;
+  resolvedBodies?: ReadonlyArray<{
+    projectName: string;
+    title: string;
+    format: ReferenceDocument['format'];
+    content: string;
+  }>;
+}): string {
+  const catalog = buildReferenceIndexCatalog(params.projects);
+  if (catalog.length === 0) return '';
+
+  const lines: string[] = [
+    '[통합 자료실 인덱스 — 프로젝트명 및 자료 목록만 기본 제공, 필요한 자료만 선택 열람]',
+  ];
+  for (const entry of catalog) {
+    const docList =
+      entry.documents.length > 0
+        ? entry.documents
+            .map((d) => `${d.title}.${d.format}`)
+            .slice(0, 12)
+            .join(', ')
+        : '(등록된 자료 없음)';
+    lines.push(
+      `- ${entry.projectName}${entry.summary ? ` (${entry.summary})` : ''}: ${docList}`
+    );
+  }
+
+  const bodies = params.resolvedBodies ?? [];
+  if (bodies.length > 0) {
+    lines.push('', '[선택 열람된 참조 자료 본문]');
+    for (const body of bodies) {
+      const snippet = body.content.trim().slice(0, 2000);
+      lines.push(
+        `--- ${body.projectName} / ${body.title}.${body.format} ---`,
+        snippet || '(내용 없음)'
+      );
+    }
+  }
+
+  return lines.join('\n');
 }
 
 /**

@@ -8,7 +8,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
-  Activity,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -55,6 +54,15 @@ import {
   createSharedRepository,
   type SharedStorageProvider,
 } from './storage/sharedRepository.ts';
+import {
+  createDesktopReferenceLibraryFsAdapter,
+  ensureProjectSubfolder,
+  listProjectDiskDocuments,
+  readProjectDiskDocument,
+  sanitizeWindowsEntryName,
+  saveSignedReportToProjectFolder,
+  writeManualDocumentToProjectFolder,
+} from './storage/referenceLibraryStorage.ts';
 import type {
   AIServiceId,
   AgentDetailedSettings,
@@ -130,6 +138,10 @@ export function CyberRabbitControlModule({
   const dragWidthsRef = useRef<{ left?: number; right?: number } | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
+  const fsAdapter = useMemo(
+    () => createDesktopReferenceLibraryFsAdapter(),
+    []
+  );
   const engineRef = useRef<CentralControlEngine | null>(null);
   const storeRef = useRef<SharedControlStore>(store);
   storeRef.current = store;
@@ -157,11 +169,51 @@ export function CyberRabbitControlModule({
               setStore(next);
             }
           },
+          readDiskReferenceDocument: async (project, doc) => {
+            const rootDir = engineRef.current?.getStore().referenceStorageDir;
+            if (!rootDir || !doc.fileName || !fsAdapter.isAvailable()) {
+              return null;
+            }
+            const folderName =
+              project.folderName ||
+              sanitizeWindowsEntryName(project.name, 'project');
+            try {
+              return await readProjectDiskDocument(
+                fsAdapter,
+                rootDir,
+                folderName,
+                doc.fileName
+              );
+            } catch {
+              return null;
+            }
+          },
         });
         engineRef.current = engine;
         await engine.runScheduledChatCleanup();
         setStore(engine.getStore());
         await engine.refreshConnectorProbes();
+
+        // Sync disk index metadata for existing projects if storage folder is already set
+        const currentStore = engine.getStore();
+        if (
+          mounted &&
+          currentStore.referenceStorageDir &&
+          fsAdapter.isAvailable()
+        ) {
+          for (const proj of currentStore.referenceLibrary ?? []) {
+            const folderName =
+              proj.folderName || sanitizeWindowsEntryName(proj.name, 'project');
+            const diskFiles = await listProjectDiskDocuments(
+              fsAdapter,
+              currentStore.referenceStorageDir,
+              folderName
+            );
+            if (mounted) {
+              await engine.syncProjectDiskDocuments(proj.id, diskFiles);
+            }
+          }
+        }
       } catch (err: unknown) {
         if (mounted) {
           setUiNotice(
@@ -186,7 +238,7 @@ export function CyberRabbitControlModule({
       resizeCleanupRef.current?.();
       engineRef.current?.abortCurrentExecution();
     };
-  }, [runtimeBridge, storageProvider]);
+  }, [runtimeBridge, storageProvider, fsAdapter]);
 
   useEffect(() => {
     if (activeModal === 'none') return;
@@ -505,11 +557,6 @@ export function CyberRabbitControlModule({
     []
   );
 
-  const handleOpenDiagnosticsTab = useCallback(() => {
-    setSettingsTab('connections');
-    setActiveModal('settings');
-  }, []);
-
   const handleOpenHandoffModal = useCallback(() => {
     setActiveModal('handoff');
   }, []);
@@ -679,14 +726,85 @@ export function CyberRabbitControlModule({
       taskId: string;
       finalReport?: string;
       artifactReferences?: string[];
+      projectId?: string;
+      format?: ReferenceDocumentFormat;
     }) => {
-      void engineRef.current
-        ?.signAndArchiveTask({ ...params, actorId: 'USER' })
-        .then((saved) => {
-          if (saved) {
-            setLinkedTaskId((prev) => (prev === params.taskId ? null : prev));
-            setUiNotice('관리자 서명을 완료하여 업무 저장에 등록했습니다.');
+      const engine = engineRef.current;
+      if (!engine) return;
+      const currentBeforeSign = storeRef.current;
+      const resolvedProjectId =
+        params.projectId ??
+        currentBeforeSign.defaultReportProjectId ??
+        currentBeforeSign.referenceLibrary?.[0]?.id;
+
+      void engine
+        .signAndArchiveTask({
+          ...params,
+          projectId: resolvedProjectId,
+          actorId: 'USER',
+        })
+        .then(async (saved) => {
+          if (!saved) return;
+          setLinkedTaskId((prev) => (prev === params.taskId ? null : prev));
+
+          const latestStore = engine.getStore();
+          const rootDir = latestStore.referenceStorageDir;
+          const targetProject = resolvedProjectId
+            ? (latestStore.referenceLibrary ?? []).find(
+                (p) => p.id === resolvedProjectId
+              )
+            : undefined;
+
+          // Only save to filesystem when administrator explicitly configured a storage folder
+          if (rootDir && targetProject && fsAdapter.isAvailable()) {
+            const reportFormat =
+              params.format ?? latestStore.referenceReportFormat ?? 'md';
+            const agentLabels: Partial<Record<AIServiceId, string>> = {};
+            for (const a of latestStore.agents) {
+              agentLabels[a.id] = `${a.name} ${a.rank}`;
+            }
+            try {
+              const exportRes = await saveSignedReportToProjectFolder({
+                adapter: fsAdapter,
+                rootDir,
+                project: targetProject,
+                deliverable: saved,
+                format: reportFormat,
+                agentLabels,
+              });
+              if (exportRes.saved && exportRes.fileName && exportRes.filePath) {
+                await engine.recordSignedReportExport({
+                  taskId: saved.taskId,
+                  projectId: targetProject.id,
+                  title: saved.title,
+                  fileName: exportRes.fileName,
+                  filePath: exportRes.filePath,
+                  format: reportFormat,
+                });
+                setUiNotice(
+                  `관리자 서명 완료 및 프로젝트 보고서 저장: ${exportRes.filePath}`
+                );
+                return;
+              }
+              if (exportRes.skippedDuplicate) {
+                setUiNotice(
+                  `관리자 서명 완료 (기존 보고서 파일 유지${exportRes.filePath ? `: ${exportRes.filePath}` : ''})`
+                );
+                return;
+              }
+            } catch (exportErr: unknown) {
+              setUiNotice(
+                `관리자 서명 및 업무 저장은 완료되었으나 로컬 보고서 저장에 실패했습니다: ${
+                  exportErr instanceof Error
+                    ? exportErr.message
+                    : String(exportErr)
+                }`
+              );
+              return;
+            }
           }
+
+          setUiNotice('관리자 서명을 완료하여 업무 저장에 등록했습니다.');
         })
         .catch((err: unknown) => {
           setUiNotice(
@@ -696,7 +814,7 @@ export function CyberRabbitControlModule({
           );
         });
     },
-    []
+    [fsAdapter]
   );
 
   const handleSignTaskFromChat = useCallback(
@@ -724,17 +842,188 @@ export function CyberRabbitControlModule({
       });
   }, []);
 
-  // Settings modal governance handlers
+  // Settings modal governance & reference library storage handlers
   const handleSaveUnifiedGuidelines = useCallback((content: string) => {
     void engineRef.current?.saveUnifiedGuidelines(content);
   }, []);
 
-  const handleUpsertReferenceProject = useCallback(
-    async (params: { id?: string; name: string; summary: string }) => {
-      if (!engineRef.current) return null;
-      return engineRef.current.upsertReferenceProject(params);
+  const handleRefreshProjectDiskFiles = useCallback(
+    async (projectId?: string) => {
+      const engine = engineRef.current;
+      if (!engine || !fsAdapter.isAvailable()) return;
+      const current = engine.getStore();
+      const rootDir = current.referenceStorageDir;
+      if (!rootDir) return;
+      const targets = projectId
+        ? (current.referenceLibrary ?? []).filter((p) => p.id === projectId)
+        : current.referenceLibrary ?? [];
+      for (const proj of targets) {
+        const folderName =
+          proj.folderName || sanitizeWindowsEntryName(proj.name, 'project');
+        const diskFiles = await listProjectDiskDocuments(
+          fsAdapter,
+          rootDir,
+          folderName
+        );
+        await engine.syncProjectDiskDocuments(proj.id, diskFiles);
+      }
+    },
+    [fsAdapter]
+  );
+
+  const handlePickReferenceStorageDir = useCallback(async () => {
+    if (!fsAdapter.isAvailable()) {
+      return {
+        ok: false,
+        error:
+          'Windows 설치형(Electron) 환경에서만 파일 탐색기로 저장 폴더를 지정할 수 있습니다.',
+      };
+    }
+    try {
+      const picked = await fsAdapter.pickDirectory('통합 자료실 저장 폴더 선택');
+      if (picked.canceled || !picked.dirPath) {
+        return { ok: false, canceled: true };
+      }
+      const engine = engineRef.current;
+      if (!engine) {
+        return { ok: false, error: '엔진이 초기화되지 않았습니다.' };
+      }
+      await engine.setReferenceStorageConfig({
+        referenceStorageDir: picked.dirPath,
+      });
+      // Ensure subfolders exist for already-registered projects and sync disk index
+      const projects = engine.getStore().referenceLibrary ?? [];
+      for (const proj of projects) {
+        const folderName =
+          proj.folderName || sanitizeWindowsEntryName(proj.name, 'project');
+        const ensured = await ensureProjectSubfolder(
+          fsAdapter,
+          picked.dirPath,
+          folderName
+        );
+        if (ensured.ok) {
+          const diskFiles = await listProjectDiskDocuments(
+            fsAdapter,
+            picked.dirPath,
+            ensured.folderName
+          );
+          await engine.syncProjectDiskDocuments(proj.id, diskFiles);
+        }
+      }
+      return { ok: true, path: picked.dirPath };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : '저장 폴더 선택에 실패했습니다.',
+      };
+    }
+  }, [fsAdapter]);
+
+  const handleClearReferenceStorageDir = useCallback(() => {
+    void engineRef.current?.setReferenceStorageConfig({
+      referenceStorageDir: null,
+    });
+  }, []);
+
+  const handleChangeReferenceReportFormat = useCallback(
+    (format: ReferenceDocumentFormat) => {
+      void engineRef.current?.setReferenceStorageConfig({
+        referenceReportFormat: format,
+      });
     },
     []
+  );
+
+  const handleChangeDefaultReportProject = useCallback(
+    (projectId: string | null) => {
+      void engineRef.current?.setReferenceStorageConfig({
+        defaultReportProjectId: projectId,
+      });
+    },
+    []
+  );
+
+  const handleReadProjectDiskFile = useCallback(
+    async (projectId: string, fileName: string) => {
+      const current = engineRef.current?.getStore();
+      const rootDir = current?.referenceStorageDir;
+      if (!rootDir) {
+        return { ok: false, error: '저장 폴더가 지정되어 있지 않습니다.' };
+      }
+      if (!fsAdapter.isAvailable()) {
+        return {
+          ok: false,
+          error: '로컬 파일 열람은 Windows 설치형 환경에서 지원됩니다.',
+        };
+      }
+      const proj = (current?.referenceLibrary ?? []).find(
+        (p) => p.id === projectId
+      );
+      if (!proj) {
+        return { ok: false, error: '프로젝트를 찾을 수 없습니다.' };
+      }
+      const folderName =
+        proj.folderName || sanitizeWindowsEntryName(proj.name, 'project');
+      try {
+        const content = await readProjectDiskDocument(
+          fsAdapter,
+          rootDir,
+          folderName,
+          fileName
+        );
+        return { ok: true, content };
+      } catch (err: unknown) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : '자료 파일을 열람할 수 없습니다.',
+        };
+      }
+    },
+    [fsAdapter]
+  );
+
+  const handleUpsertReferenceProject = useCallback(
+    async (params: { id?: string; name: string; summary: string }) => {
+      const engine = engineRef.current;
+      if (!engine) return null;
+      const saved = await engine.upsertReferenceProject(params);
+      if (!saved) return null;
+
+      const rootDir = engine.getStore().referenceStorageDir;
+      if (rootDir && fsAdapter.isAvailable()) {
+        try {
+          const folderName =
+            saved.folderName || sanitizeWindowsEntryName(saved.name, 'project');
+          const ensured = await ensureProjectSubfolder(
+            fsAdapter,
+            rootDir,
+            folderName
+          );
+          if (ensured.ok) {
+            const diskFiles = await listProjectDiskDocuments(
+              fsAdapter,
+              rootDir,
+              ensured.folderName
+            );
+            await engine.syncProjectDiskDocuments(saved.id, diskFiles);
+          }
+        } catch (err: unknown) {
+          setUiNotice(
+            `프로젝트는 등록되었으나 저장 폴더 생성에 실패했습니다: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+      return saved;
+    },
+    [fsAdapter]
   );
 
   const handleDeleteReferenceProject = useCallback((projectId: string) => {
@@ -742,16 +1031,56 @@ export function CyberRabbitControlModule({
   }, []);
 
   const handleUpsertReferenceDocument = useCallback(
-    (params: {
+    async (params: {
       projectId: string;
       docId?: string;
       title: string;
       format: ReferenceDocumentFormat;
       content: string;
     }) => {
-      void engineRef.current?.upsertReferenceDocument(params);
+      const engine = engineRef.current;
+      if (!engine) return;
+      const current = engine.getStore();
+      const rootDir = current.referenceStorageDir;
+      const proj = (current.referenceLibrary ?? []).find(
+        (p) => p.id === params.projectId
+      );
+
+      if (rootDir && proj && fsAdapter.isAvailable()) {
+        try {
+          const existingDoc = params.docId
+            ? proj.documents.find((d) => d.id === params.docId)
+            : undefined;
+          const written = await writeManualDocumentToProjectFolder({
+            adapter: fsAdapter,
+            rootDir,
+            project: proj,
+            title: params.title,
+            format: params.format,
+            content: params.content,
+            existingFileName: existingDoc?.fileName,
+          });
+          if (written.saved && written.fileName && written.filePath) {
+            await engine.upsertReferenceDocument({
+              ...params,
+              fileName: written.fileName,
+              filePath: written.filePath,
+              storageKind: 'filesystem',
+            });
+            return;
+          }
+        } catch (err: unknown) {
+          setUiNotice(
+            `로컬 파일 저장에 실패하여 앱 자료실에만 보관했습니다: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+
+      await engine.upsertReferenceDocument(params);
     },
-    []
+    [fsAdapter]
   );
 
   const handleDeleteReferenceDocument = useCallback(
@@ -800,17 +1129,8 @@ export function CyberRabbitControlModule({
   }, []);
 
   // Real system metrics derived strictly from store
-  const {
-    totalAgents,
-    workingCount,
-    displayActiveTasks,
-    systemConnectionMeta,
-  } = useMemo(() => {
+  const { totalAgents, workingCount, displayActiveTasks } = useMemo(() => {
     const total = store.agents.length;
-    const connected = store.agents.filter(
-      (a) => a.connectionStatus === '연결됨'
-    ).length;
-    const hasError = store.agents.some((a) => a.connectionStatus === '오류');
     const working = store.agents.filter(
       (a) => a.workStatus === '근무 중' || a.workStatus === '업무 진행 중'
     ).length;
@@ -818,51 +1138,12 @@ export function CyberRabbitControlModule({
       isOpenWorkOrderStatus(t.status)
     ).length;
 
-    let meta;
-    if (probing) {
-      meta = {
-        label: '연결 진단 중',
-        dot: 'bg-amber-400',
-        text: 'text-amber-200',
-        border: 'border-amber-400/35 bg-amber-500/10',
-      };
-    } else if (total > 0 && connected === total) {
-      meta = {
-        label: `연결 정상 (${connected}/${total})`,
-        dot: 'bg-emerald-400',
-        text: 'text-emerald-200',
-        border: 'border-emerald-400/40 bg-emerald-500/10',
-      };
-    } else if (connected > 0) {
-      meta = {
-        label: `부분 연결 (${connected}/${total})`,
-        dot: 'bg-amber-400',
-        text: 'text-amber-200',
-        border: 'border-amber-400/40 bg-amber-500/10',
-      };
-    } else if (hasError) {
-      meta = {
-        label: `연결 오류 (0/${total})`,
-        dot: 'bg-rose-400',
-        text: 'text-rose-200',
-        border: 'border-rose-400/40 bg-rose-500/10',
-      };
-    } else {
-      meta = {
-        label: `연결 끊김 (0/${total})`,
-        dot: 'bg-slate-400',
-        text: 'text-slate-300',
-        border: 'border-slate-500/35 bg-slate-800/60',
-      };
-    }
-
     return {
       totalAgents: total,
       workingCount: working,
       displayActiveTasks: activeTasks,
-      systemConnectionMeta: meta,
     };
-  }, [probing, store.agents, store.tasks]);
+  }, [store.agents, store.tasks]);
 
   const savedDeliverables = store.savedDeliverables ?? EMPTY_DELIVERABLES;
   const workLogs = store.workLogs ?? EMPTY_WORK_LOGS;
@@ -958,15 +1239,6 @@ export function CyberRabbitControlModule({
 
         {/* Real System Metrics + Control Center Controls */}
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <div
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium whitespace-nowrap ${systemConnectionMeta.border} ${systemConnectionMeta.text}`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${systemConnectionMeta.dot}`}
-            />
-            <span>{systemConnectionMeta.label}</span>
-          </div>
-
           <div className="inline-flex items-center gap-1 rounded-md border border-purple-400/25 bg-[#18132e] px-2 py-1 text-purple-100 whitespace-nowrap">
             <span className="text-slate-400">근무</span>
             <span className="font-mono font-semibold text-white">
@@ -992,16 +1264,6 @@ export function CyberRabbitControlModule({
               {displayActiveTasks}건
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={handleOpenDiagnosticsTab}
-            title="AI 연동 상태 및 진단 열기"
-            className="inline-flex items-center gap-1 rounded-md border border-purple-400/35 bg-[#1d1638] px-2 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 hover:bg-[#271e49] whitespace-nowrap cursor-pointer"
-          >
-            <Activity className="h-3.5 w-3.5 text-purple-300" />
-            <span>{probing ? '진단 중...' : '연결 진단'}</span>
-          </button>
 
           <button
             type="button"
@@ -1171,6 +1433,10 @@ export function CyberRabbitControlModule({
             onDeleteSavedDeliverable={handleDeleteSavedDeliverable}
             onBackupWorkArchive={handleBackupWorkArchive}
             onCollapseRight={handleToggleRightPanel}
+            referenceProjects={referenceLibrary}
+            defaultReportProjectId={store.defaultReportProjectId ?? null}
+            referenceStorageDir={store.referenceStorageDir ?? null}
+            referenceReportFormat={store.referenceReportFormat ?? 'md'}
           />
         </div>
       </main>
@@ -1184,6 +1450,10 @@ export function CyberRabbitControlModule({
         probing={probing}
         unifiedGuidelines={store.unifiedGuidelines}
         referenceLibrary={referenceLibrary}
+        referenceStorageDir={store.referenceStorageDir ?? null}
+        referenceReportFormat={store.referenceReportFormat ?? 'md'}
+        defaultReportProjectId={store.defaultReportProjectId ?? null}
+        isDesktopStorageAvailable={fsAdapter.isAvailable()}
         agentSettingsById={store.agentSettingsById}
         personalGuidelinesById={store.personalGuidelinesById}
         generalTeamPolicy={store.generalTeamPolicy}
@@ -1198,6 +1468,12 @@ export function CyberRabbitControlModule({
         onRefreshProbe={handleRefreshProbeAction}
         onOpenHandoffVerifyModal={handleOpenHandoffModal}
         onSaveUnifiedGuidelines={handleSaveUnifiedGuidelines}
+        onPickReferenceStorageDir={handlePickReferenceStorageDir}
+        onClearReferenceStorageDir={handleClearReferenceStorageDir}
+        onChangeReferenceReportFormat={handleChangeReferenceReportFormat}
+        onChangeDefaultReportProject={handleChangeDefaultReportProject}
+        onRefreshProjectDiskFiles={handleRefreshProjectDiskFiles}
+        onReadProjectDiskFile={handleReadProjectDiskFile}
         onUpsertReferenceProject={handleUpsertReferenceProject}
         onDeleteReferenceProject={handleDeleteReferenceProject}
         onUpsertReferenceDocument={handleUpsertReferenceDocument}

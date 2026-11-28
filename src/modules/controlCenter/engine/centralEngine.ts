@@ -46,6 +46,7 @@ import {
   shouldRegisterTaskForMode,
 } from './chatModePolicy.ts';
 import {
+  buildSelectiveReferencePromptBlock,
   canCodingAgentStartWork,
   checkCommandAuthorityForAssignment,
   clampLayoutPreferences,
@@ -54,9 +55,14 @@ import {
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
   createDefaultUnifiedGuidelines,
+  findRelevantReferenceMatches,
   normalizeRank,
   resolveCommandAuthority,
 } from './governancePolicy.ts';
+import {
+  sanitizeWindowsEntryName,
+  type DiskReferenceFileEntry,
+} from '../storage/referenceLibraryStorage.ts';
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -114,23 +120,31 @@ function tryParseDelegationPlan(
   }
 }
 
+export type ReadDiskReferenceDocumentFn = (
+  project: ReferenceProject,
+  doc: ReferenceDocument
+) => Promise<string | null>;
+
 export class CentralControlEngine {
   private store: SharedControlStore;
   private storage: SharedStorageProvider;
   private bridge: RuntimeBridge;
   private abortController: AbortController | null = null;
   private onStoreChange: (next: SharedControlStore) => void;
+  private readDiskReferenceDocument?: ReadDiskReferenceDocumentFn;
 
   constructor(options: {
     initialStore: SharedControlStore;
     storage: SharedStorageProvider;
     bridge?: RuntimeBridge;
     onStoreChange: (next: SharedControlStore) => void;
+    readDiskReferenceDocument?: ReadDiskReferenceDocumentFn;
   }) {
     this.store = options.initialStore;
     this.storage = options.storage;
     this.bridge = options.bridge ?? defaultRuntimeBridge;
     this.onStoreChange = options.onStoreChange;
+    this.readDiskReferenceDocument = options.readDiskReferenceDocument;
   }
 
   public getStore(): SharedControlStore {
@@ -280,10 +294,47 @@ export class CentralControlEngine {
     });
   }
 
+  public async setReferenceStorageConfig(patch: {
+    referenceStorageDir?: string | null;
+    referenceReportFormat?: ReferenceDocumentFormat;
+    defaultReportProjectId?: string | null;
+  }): Promise<void> {
+    await this.commit((prev) => {
+      const nextDir =
+        patch.referenceStorageDir !== undefined
+          ? patch.referenceStorageDir?.trim() || null
+          : prev.referenceStorageDir ?? null;
+      const nextFormat =
+        patch.referenceReportFormat !== undefined
+          ? patch.referenceReportFormat
+          : prev.referenceReportFormat ?? 'md';
+      const nextDefaultProjectId =
+        patch.defaultReportProjectId !== undefined
+          ? patch.defaultReportProjectId || null
+          : prev.defaultReportProjectId ?? null;
+
+      if (
+        (prev.referenceStorageDir ?? null) === nextDir &&
+        (prev.referenceReportFormat ?? 'md') === nextFormat &&
+        (prev.defaultReportProjectId ?? null) === nextDefaultProjectId
+      ) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        referenceStorageDir: nextDir,
+        referenceReportFormat: nextFormat,
+        defaultReportProjectId: nextDefaultProjectId,
+      };
+    });
+  }
+
   public async upsertReferenceProject(params: {
     id?: string;
     name: string;
     summary: string;
+    folderName?: string;
   }): Promise<ReferenceProject | null> {
     const trimmedName = params.name.trim();
     if (!trimmedName) return null;
@@ -295,10 +346,15 @@ export class CentralControlEngine {
       if (params.id) {
         const exists = list.find((p) => p.id === params.id);
         if (exists) {
+          const nextFolderName =
+            params.folderName?.trim() ||
+            exists.folderName ||
+            sanitizeWindowsEntryName(trimmedName, 'project');
           result = {
             ...exists,
             name: trimmedName,
             summary: params.summary.trim(),
+            folderName: nextFolderName,
             updatedAt: now,
           };
           return {
@@ -307,10 +363,14 @@ export class CentralControlEngine {
           };
         }
       }
+      const folderName =
+        params.folderName?.trim() ||
+        sanitizeWindowsEntryName(trimmedName, 'project');
       result = {
         id: params.id ?? uid('refproj'),
         name: trimmedName,
         summary: params.summary.trim(),
+        folderName,
         documents: [],
         createdAt: now,
         updatedAt: now,
@@ -318,6 +378,7 @@ export class CentralControlEngine {
       return {
         ...prev,
         referenceLibrary: [result, ...list],
+        defaultReportProjectId: prev.defaultReportProjectId ?? result.id,
       };
     });
 
@@ -328,9 +389,15 @@ export class CentralControlEngine {
     await this.commit((prev) => {
       const list = prev.referenceLibrary ?? [];
       if (!list.some((p) => p.id === projectId)) return prev;
+      const nextList = list.filter((p) => p.id !== projectId);
+      const nextDefault =
+        prev.defaultReportProjectId === projectId
+          ? nextList[0]?.id ?? null
+          : prev.defaultReportProjectId ?? null;
       return {
         ...prev,
-        referenceLibrary: list.filter((p) => p.id !== projectId),
+        referenceLibrary: nextList,
+        defaultReportProjectId: nextDefault,
       };
     });
   }
@@ -341,6 +408,10 @@ export class CentralControlEngine {
     title: string;
     format: ReferenceDocumentFormat;
     content: string;
+    fileName?: string;
+    filePath?: string;
+    sourceTaskId?: string;
+    storageKind?: 'inline' | 'filesystem';
   }): Promise<ReferenceDocument | null> {
     const trimmedTitle = params.title.trim();
     if (!trimmedTitle) return null;
@@ -356,13 +427,19 @@ export class CentralControlEngine {
           if (proj.id !== params.projectId) return proj;
           const existingDoc = params.docId
             ? proj.documents.find((d) => d.id === params.docId)
-            : undefined;
+            : params.sourceTaskId
+              ? proj.documents.find((d) => d.sourceTaskId === params.sourceTaskId)
+              : undefined;
           savedDoc = existingDoc
             ? {
                 ...existingDoc,
                 title: trimmedTitle,
                 format: params.format,
                 content: params.content,
+                fileName: params.fileName ?? existingDoc.fileName,
+                filePath: params.filePath ?? existingDoc.filePath,
+                sourceTaskId: params.sourceTaskId ?? existingDoc.sourceTaskId,
+                storageKind: params.storageKind ?? existingDoc.storageKind,
                 updatedAt: now,
               }
             : {
@@ -370,6 +447,10 @@ export class CentralControlEngine {
                 title: trimmedTitle,
                 format: params.format,
                 content: params.content,
+                fileName: params.fileName,
+                filePath: params.filePath,
+                sourceTaskId: params.sourceTaskId,
+                storageKind: params.storageKind ?? 'inline',
                 createdAt: now,
                 updatedAt: now,
               };
@@ -386,6 +467,153 @@ export class CentralControlEngine {
     });
 
     return savedDoc;
+  }
+
+  public async syncProjectDiskDocuments(
+    projectId: string,
+    diskFiles: DiskReferenceFileEntry[]
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    await this.commit((prev) => {
+      const list = prev.referenceLibrary ?? [];
+      const target = list.find((p) => p.id === projectId);
+      if (!target) return prev;
+
+      const diskByLowerName = new Map(
+        diskFiles.map((f) => [f.fileName.toLowerCase(), f])
+      );
+
+      const retainedDocs: ReferenceDocument[] = [];
+      const seenLowerNames = new Set<string>();
+
+      for (const existing of target.documents) {
+        const key = existing.fileName?.toLowerCase();
+        if (key && diskByLowerName.has(key)) {
+          const disk = diskByLowerName.get(key)!;
+          seenLowerNames.add(key);
+          retainedDocs.push({
+            ...existing,
+            fileName: disk.fileName,
+            filePath: disk.fullPath,
+            format: disk.format,
+            updatedAt: disk.modifiedAt || existing.updatedAt,
+          });
+        } else if (existing.storageKind !== 'filesystem') {
+          retainedDocs.push(existing);
+        }
+      }
+
+      const newlyDiscovered: ReferenceDocument[] = [];
+      for (const disk of diskFiles) {
+        const key = disk.fileName.toLowerCase();
+        if (seenLowerNames.has(key)) continue;
+        newlyDiscovered.push({
+          id: uid('refdoc'),
+          title: disk.title,
+          format: disk.format,
+          content: '',
+          fileName: disk.fileName,
+          filePath: disk.fullPath,
+          storageKind: 'filesystem',
+          createdAt: disk.modifiedAt || now,
+          updatedAt: disk.modifiedAt || now,
+        });
+      }
+
+      const nextDocs = [...newlyDiscovered, ...retainedDocs];
+      return {
+        ...prev,
+        referenceLibrary: list.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                documents: nextDocs,
+                updatedAt: now,
+              }
+            : p
+        ),
+      };
+    });
+  }
+
+  public async recordSignedReportExport(params: {
+    taskId: string;
+    projectId: string;
+    title: string;
+    fileName: string;
+    filePath: string;
+    format: ReferenceDocumentFormat;
+  }): Promise<void> {
+    const now = new Date().toISOString();
+    await this.commit((prev) => {
+      const nextDeliverables = (prev.savedDeliverables ?? []).map((d) => {
+        if (d.taskId !== params.taskId) return d;
+        const refs = Array.from(
+          new Set([...(d.artifactReferences ?? []), params.filePath])
+        );
+        return {
+          ...d,
+          projectId: params.projectId,
+          exportedFilePath: params.filePath,
+          exportedFormat: params.format,
+          artifactReferences: refs,
+          updatedAt: now,
+        };
+      });
+
+      const nextLibrary = (prev.referenceLibrary ?? []).map((proj) => {
+        if (proj.id !== params.projectId) return proj;
+        const existingIndex = proj.documents.findIndex(
+          (doc) =>
+            doc.sourceTaskId === params.taskId ||
+            (doc.fileName &&
+              doc.fileName.toLowerCase() === params.fileName.toLowerCase())
+        );
+        const docRecord: ReferenceDocument =
+          existingIndex >= 0
+            ? {
+                ...proj.documents[existingIndex],
+                title: params.title,
+                format: params.format,
+                fileName: params.fileName,
+                filePath: params.filePath,
+                sourceTaskId: params.taskId,
+                storageKind: 'filesystem',
+                updatedAt: now,
+              }
+            : {
+                id: uid('refdoc'),
+                title: params.title,
+                format: params.format,
+                content: '',
+                fileName: params.fileName,
+                filePath: params.filePath,
+                sourceTaskId: params.taskId,
+                storageKind: 'filesystem',
+                createdAt: now,
+                updatedAt: now,
+              };
+
+        const nextDocs =
+          existingIndex >= 0
+            ? proj.documents.map((doc, idx) =>
+                idx === existingIndex ? docRecord : doc
+              )
+            : [docRecord, ...proj.documents];
+
+        return {
+          ...proj,
+          documents: nextDocs,
+          updatedAt: now,
+        };
+      });
+
+      return {
+        ...prev,
+        savedDeliverables: nextDeliverables,
+        referenceLibrary: nextLibrary,
+      };
+    });
   }
 
   public async deleteReferenceDocument(
@@ -768,6 +996,7 @@ export class CentralControlEngine {
     actorId?: AIServiceId | 'USER';
     finalReport?: string;
     artifactReferences?: string[];
+    projectId?: string;
   }): Promise<SavedDeliverable | null> {
     assertAdminReviewAuthority(params.actorId, 'sign');
     const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
@@ -826,6 +1055,8 @@ export class CentralControlEngine {
       (h) => h.taskId === targetTask.id
     );
 
+    const resolvedProjectId = params.projectId ?? targetTask.projectId;
+
     const deliverable: SavedDeliverable = {
       id: uid('deliverable'),
       taskId: targetTask.id,
@@ -841,6 +1072,7 @@ export class CentralControlEngine {
       updatedAt: now,
       signedBy: '관리자',
       signedAt: now,
+      projectId: resolvedProjectId,
     };
 
     await this.commit((prev) => {
@@ -866,13 +1098,16 @@ export class CentralControlEngine {
   }
 
   public async resetAllRecords(): Promise<void> {
-    // Preserve administrator settings, unified guidelines, reference library, and layout preferences
+    // Preserve administrator settings, unified guidelines, reference library, storage config, and layout preferences
     const preserved = {
       agents: this.store.agents,
       selectedModelsByAgent: this.store.selectedModelsByAgent,
       layoutPreferences: this.store.layoutPreferences,
       unifiedGuidelines: this.store.unifiedGuidelines,
       referenceLibrary: this.store.referenceLibrary,
+      referenceStorageDir: this.store.referenceStorageDir,
+      referenceReportFormat: this.store.referenceReportFormat,
+      defaultReportProjectId: this.store.defaultReportProjectId,
       agentSettingsById: this.store.agentSettingsById,
       personalGuidelinesById: this.store.personalGuidelinesById,
       generalTeamPolicy: this.store.generalTeamPolicy,
@@ -910,6 +1145,64 @@ export class CentralControlEngine {
         };
       }),
     }));
+  }
+
+  /**
+   * Builds a selective reference-aware system instruction:
+   * - Always exposes compact project names & document title index so all employees
+   *   know what reference materials exist.
+   * - Only loads/injects full document contents on demand when the current prompt
+   *   references a specific project or document.
+   */
+  private async buildReferenceAwareSystemInstruction(
+    baseInstruction: string,
+    promptText: string
+  ): Promise<string> {
+    const projects = this.store.referenceLibrary ?? [];
+    if (projects.length === 0) {
+      return baseInstruction;
+    }
+
+    const matches = findRelevantReferenceMatches(projects, promptText, 2);
+    const resolvedBodies: Array<{
+      projectName: string;
+      title: string;
+      format: ReferenceDocumentFormat;
+      content: string;
+    }> = [];
+
+    for (const match of matches) {
+      const matchedProject = projects.find((p) => p.id === match.projectId);
+      let body: string | null = match.doc.content?.trim() || null;
+      if (!body && matchedProject && this.readDiskReferenceDocument) {
+        try {
+          body = await this.readDiskReferenceDocument(
+            matchedProject,
+            match.doc
+          );
+        } catch {
+          body = null;
+        }
+      }
+      if (body && body.trim().length > 0) {
+        resolvedBodies.push({
+          projectName: match.projectName,
+          title: match.doc.title,
+          format: match.doc.format,
+          content: body.trim().slice(0, 1400),
+        });
+      }
+    }
+
+    const block = buildSelectiveReferencePromptBlock({
+      projects,
+      queryText: promptText,
+      resolvedBodies,
+    });
+    if (!block) return baseInstruction;
+
+    const combined = `${baseInstruction}\n\n${block}`;
+    return combined.length <= 9600 ? combined : combined.slice(0, 9600);
   }
 
   private async executeSingleAgent(params: {
@@ -967,12 +1260,17 @@ export class CentralControlEngine {
         agent,
         this.store.selectedModelsByAgent
       );
+      const enrichedSystemInstruction =
+        await this.buildReferenceAwareSystemInstruction(
+          params.systemInstruction,
+          params.prompt
+        );
       const res = await connector.execute(
         this.bridge,
         {
           serviceId: agent.id,
           prompt: params.prompt,
-          systemInstruction: params.systemInstruction,
+          systemInstruction: enrichedSystemInstruction,
           model: preferredModel,
           userApprovedExecution: params.userApprovedExecution,
           contextMessages: params.contextMessages,

@@ -131,6 +131,10 @@ export interface ReferenceDocument {
   title: string;
   format: ReferenceDocumentFormat;
   content: string;
+  fileName?: string;
+  filePath?: string;
+  sourceTaskId?: string;
+  storageKind?: 'inline' | 'filesystem';
   createdAt: string;
   updatedAt: string;
 }
@@ -139,6 +143,7 @@ export interface ReferenceProject {
   id: string;
   name: string;
   summary: string;
+  folderName?: string;
   documents: ReferenceDocument[];
   createdAt: string;
   updatedAt: string;
@@ -343,6 +348,7 @@ export interface TaskRecord {
   completedAt?: string;
   signedBy?: '관리자';
   signedAt?: string;
+  projectId?: string;
 }
 
 export interface SavedDeliverable {
@@ -360,6 +366,9 @@ export interface SavedDeliverable {
   updatedAt?: string;
   signedBy?: '관리자';
   signedAt?: string;
+  projectId?: string;
+  exportedFilePath?: string;
+  exportedFormat?: ReferenceDocumentFormat;
 }
 
 export interface ErrorRecord {
@@ -387,6 +396,9 @@ export interface SharedControlStore {
   layoutPreferences?: ControlCenterLayoutPreferences;
   unifiedGuidelines?: UnifiedGuidelinesDoc;
   referenceLibrary?: ReferenceProject[];
+  referenceStorageDir?: string | null;
+  referenceReportFormat?: ReferenceDocumentFormat;
+  defaultReportProjectId?: string | null;
   agentSettingsById?: Partial<Record<AIServiceId, AgentDetailedSettings>>;
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;

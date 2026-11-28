@@ -19,6 +19,8 @@ import type {
   AIServiceId,
   ErrorRecord,
   HandoffRecord,
+  ReferenceDocumentFormat,
+  ReferenceProject,
   SavedDeliverable,
   TaskRecord,
   TaskStatus,
@@ -88,12 +90,18 @@ interface RightOperationsPanelProps {
     taskId: string;
     finalReport?: string;
     artifactReferences?: string[];
+    projectId?: string;
+    format?: ReferenceDocumentFormat;
   }) => void;
   onDiscardTask?: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onDeleteSavedDeliverable: (deliverableId: string) => void;
   onBackupWorkArchive: () => void;
   onCollapseRight?: () => void;
+  referenceProjects?: ReferenceProject[];
+  defaultReportProjectId?: string | null;
+  referenceStorageDir?: string | null;
+  referenceReportFormat?: ReferenceDocumentFormat;
 }
 
 type TaskFilter = 'all' | TaskDisplayGroup;
@@ -131,6 +139,10 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onDeleteSavedDeliverable,
   onBackupWorkArchive,
   onCollapseRight,
+  referenceProjects = [],
+  defaultReportProjectId = null,
+  referenceStorageDir = null,
+  referenceReportFormat = 'md',
 }: RightOperationsPanelProps) {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -655,6 +667,10 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         onCompleteAndArchiveTask={onCompleteAndArchiveTask}
         onSignAndArchiveTask={onSignAndArchiveTask}
         onDiscardTask={onDiscardTask}
+        referenceProjects={referenceProjects}
+        defaultReportProjectId={defaultReportProjectId}
+        referenceStorageDir={referenceStorageDir}
+        referenceReportFormat={referenceReportFormat}
         onRequestDeleteTask={(task) =>
           setPendingDeleteTarget({
             kind: 'task',

@@ -24,6 +24,8 @@ import type {
   AIAgentConfig,
   AIServiceId,
   HandoffRecord,
+  ReferenceDocumentFormat,
+  ReferenceProject,
   SavedDeliverable,
   TaskRecord,
   TaskStatus,
@@ -122,9 +124,15 @@ export interface WorkOrderDetailModalProps {
     taskId: string;
     finalReport?: string;
     artifactReferences?: string[];
+    projectId?: string;
+    format?: ReferenceDocumentFormat;
   }) => void;
   onDiscardTask?: (taskId: string) => void;
   onRequestDeleteTask?: (task: TaskRecord) => void;
+  referenceProjects?: ReferenceProject[];
+  defaultReportProjectId?: string | null;
+  referenceStorageDir?: string | null;
+  referenceReportFormat?: ReferenceDocumentFormat;
 }
 
 type DetailTab = 'overview' | 'worklog' | 'handoff' | 'complete';
@@ -144,6 +152,10 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   onSignAndArchiveTask,
   onDiscardTask,
   onRequestDeleteTask,
+  referenceProjects = [],
+  defaultReportProjectId = null,
+  referenceStorageDir = null,
+  referenceReportFormat = 'md',
 }: WorkOrderDetailModalProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
@@ -175,6 +187,10 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   // Completion / archive form state
   const [finalReportText, setFinalReportText] = useState('');
   const [completeArtifactsText, setCompleteArtifactsText] = useState('');
+  const [reportProjectId, setReportProjectId] = useState<string>('');
+  const [reportFormat, setReportFormat] = useState<ReferenceDocumentFormat>(
+    referenceReportFormat
+  );
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   useEffect(() => {
@@ -210,6 +226,13 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
       task.finalReport ?? task.latestOutput ?? ''
     );
     setCompleteArtifactsText((task.artifactReferences ?? []).join('\n'));
+    setReportProjectId(
+      task.projectId ??
+        defaultReportProjectId ??
+        referenceProjects[0]?.id ??
+        ''
+    );
+    setReportFormat(referenceReportFormat);
   }, [task?.id]);
 
   useEffect(() => {
@@ -315,6 +338,8 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
       taskId: task.id,
       finalReport: finalReportText.trim() || undefined,
       artifactReferences: parseListInput(completeArtifactsText),
+      projectId: reportProjectId || undefined,
+      format: reportFormat,
     };
     if (onSignAndArchiveTask) {
       onSignAndArchiveTask(payload);
@@ -975,6 +1000,61 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 />
               </label>
 
+              <div className="rounded-lg border border-purple-400/25 bg-[#110d22] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-purple-100">
+                    통합 자료실 보고서 폴더 저장
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {referenceStorageDir ? '저장 폴더 지정됨' : '저장 폴더 미지정'}
+                  </span>
+                </div>
+                {referenceStorageDir && referenceProjects.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="text-[10.5px] text-slate-300">
+                        저장 대상 프로젝트 폴더
+                      </span>
+                      <select
+                        value={reportProjectId}
+                        onChange={(e) => setReportProjectId(e.target.value)}
+                        className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] px-2 py-1.5 text-[11px] text-white"
+                      >
+                        {referenceProjects.map((proj) => (
+                          <option key={proj.id} value={proj.id}>
+                            {proj.name}
+                            {proj.folderName ? ` (/${proj.folderName})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[10.5px] text-slate-300">
+                        보고서 형식
+                      </span>
+                      <select
+                        value={reportFormat}
+                        onChange={(e) =>
+                          setReportFormat(
+                            e.target.value as ReferenceDocumentFormat
+                          )
+                        }
+                        className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] px-2 py-1.5 font-mono text-[11px] text-purple-100"
+                      >
+                        <option value="md">.md (Markdown)</option>
+                        <option value="txt">.txt (TXT)</option>
+                      </select>
+                    </label>
+                  </div>
+                ) : (
+                  <p className="text-[10.5px] text-slate-400">
+                    {!referenceStorageDir
+                      ? '통합 자료실 저장 폴더가 지정되지 않아 로컬 파일로는 저장하지 않고 업무 저장 목록에만 보관합니다.'
+                      : '등록된 프로젝트가 없어 업무 저장 목록에만 보관합니다. 환경설정 > 통합 자료실에서 프로젝트를 등록하세요.'}
+                  </p>
+                )}
+              </div>
+
               <label className="block space-y-1">
                 <span className="text-[11px] font-semibold text-slate-200">
                   실제 결과물 저장 위치 및 참조 정보 (줄바꿈 또는 쉼표 구분)
@@ -1164,6 +1244,12 @@ export const SavedDeliverableDetailModal = memo(
                   {deliverable.artifactReferences?.length ?? 0}건)
                 </span>
               </div>
+              {deliverable.exportedFilePath && (
+                <div className="rounded border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[10.5px] text-cyan-200 break-all">
+                  자료실 저장 보고서 ({deliverable.exportedFormat?.toUpperCase() ?? 'MD'}):{' '}
+                  {deliverable.exportedFilePath}
+                </div>
+              )}
               {(deliverable.artifactReferences?.length ?? 0) === 0 ? (
                 <div className="text-[11px] text-slate-400">
                   등록된 결과물 경로가 없습니다.
