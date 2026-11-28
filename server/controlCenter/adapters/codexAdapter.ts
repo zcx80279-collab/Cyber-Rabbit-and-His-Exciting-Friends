@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type {
@@ -11,18 +13,36 @@ const execFileAsync = promisify(execFile);
 
 let sessionCallCount = 0;
 
-async function checkCliExists(binary: string): Promise<boolean> {
-  const cmd = process.platform === 'win32' ? 'where' : 'which';
-  try {
-    await execFileAsync(cmd, [binary], { timeout: 2000 });
-    return true;
-  } catch {
-    return false;
+async function findCodexCli(): Promise<string | null> {
+  const appData = process.env.APPDATA || '';
+  const candidates = [
+    process.env.AI_MANAGER_CODEX_PATH || '',
+    'D:\\새 폴더 (4)\\npm-global\\node_modules\\.bin\\codex.cmd',
+    'D:\\npm-global\\node_modules\\.bin\\codex.cmd',
+    appData ? path.join(appData, 'npm', 'codex.cmd') : '',
+    'codex',
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (candidate.includes('\\') || candidate.includes('/')) {
+      if (fs.existsSync(candidate)) return candidate;
+      continue;
+    }
+    const cmd = process.platform === 'win32' ? 'where' : 'which';
+    try {
+      const { stdout } = await execFileAsync(cmd, [candidate], { timeout: 2000 });
+      const firstLine = stdout.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim();
+      if (firstLine) return firstLine;
+    } catch {
+      // Try next candidate
+    }
   }
+  return null;
 }
 
 export async function probeCodexConnector(): Promise<ConnectorProbeResult> {
-  const hasCodexCli = await checkCliExists('codex');
+  const codexBin = await findCodexCli();
+  const hasCodexCli = Boolean(codexBin);
   const hasOpenAiKey = Boolean(
     process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim().length > 0
   );
@@ -87,8 +107,8 @@ export async function executeCodexConnector(
     };
   }
 
-  const hasCodexCli = await checkCliExists('codex');
-  if (!hasCodexCli) {
+  const codexBin = await findCodexCli();
+  if (!codexBin) {
     return {
       ok: false,
       serviceId: 'codex',
@@ -110,11 +130,12 @@ export async function executeCodexConnector(
 
     const safePrompt = `${req.systemInstruction ? `[역할 지침]\n${req.systemInstruction}\n\n` : ''}${contextHeader}${req.prompt}`;
     const { stdout } = await execFileAsync(
-      'codex',
+      codexBin,
       ['exec', '--skip-git-repo-check', safePrompt],
       {
         timeout: 45000,
         maxBuffer: 1024 * 1024,
+        shell: process.platform === 'win32',
       }
     );
 
