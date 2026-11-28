@@ -27,6 +27,7 @@ import {
   ControlCenterSettingsModal,
   type ControlCenterSettingsTab,
 } from './components/ControlCenterSettingsModal.tsx';
+import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
@@ -107,6 +108,14 @@ export function CyberRabbitControlModule({
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [settingsTab, setSettingsTab] =
     useState<ControlCenterSettingsTab>('connections');
+  const {
+    usageLimits,
+    actionPendingById: usageActionPendingById,
+    actionErrorById: usageActionErrorById,
+    refreshUsageLimits,
+    startAutoRefresh: handleStartUsageAutoRefresh,
+    stopAutoRefresh: handleStopUsageAutoRefresh,
+  } = useEmployeeUsageLimits();
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
 
   // Live drag-resize preview state (only persists to SharedControlStore once on pointerup)
@@ -949,6 +958,7 @@ export function CyberRabbitControlModule({
             agents={store.agents}
             selection={selection}
             codingTeamLock={store.codingTeamLock}
+            usageLimits={usageLimits}
             onSelect={setSelection}
             onToggleManualWorkStatus={handleToggleManualWorkStatus}
             onCollapseLeft={handleToggleLeftPanel}
@@ -1062,6 +1072,18 @@ export function CyberRabbitControlModule({
         personalGuidelinesById={store.personalGuidelinesById}
         generalTeamPolicy={store.generalTeamPolicy}
         codingTeamLock={store.codingTeamLock}
+        usageLimits={usageLimits}
+        usageActionPendingById={usageActionPendingById}
+        usageActionErrorById={usageActionErrorById}
+        onRefreshUsageLimits={() => {
+          void refreshUsageLimits();
+        }}
+        onStartUsageAutoRefresh={(agentId, intervalMinutes) => {
+          void handleStartUsageAutoRefresh(agentId, intervalMinutes);
+        }}
+        onStopUsageAutoRefresh={(agentId) => {
+          void handleStopUsageAutoRefresh(agentId);
+        }}
         onClose={() => setActiveModal('none')}
         onRefreshProbe={() => {
           void handleRefreshProbe();

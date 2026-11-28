@@ -43,6 +43,11 @@ import {
   readLocalStore,
   writeLocalStore,
 } from './storage/localFileStore.ts';
+import {
+  getCodexUsageLimitStatus,
+  startCodexAutoUpdater,
+  stopCodexAutoUpdater,
+} from './codexUsageService.ts';
 
 export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/runtime', (_req, res) => {
@@ -243,6 +248,52 @@ export function installControlCenterRoutes(app: Express): void {
       res.status(500).json({
         errorCode: 'STORAGE_CLEAR_FAILED',
         error: sanitizeUserError('공용 저장소 초기화에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.get('/api/control-center/usage-limits', async (_req, res) => {
+    try {
+      const codex = await getCodexUsageLimitStatus();
+      res.json({
+        employees: {
+          codex,
+        },
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      safeServerLog('control-center/usage-limits/get', err);
+      res.status(500).json({
+        errorCode: 'USAGE_LIMITS_READ_FAILED',
+        error: sanitizeUserError('직원 한도 정보를 불러오지 못했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/usage-limits/codex/start', async (req, res) => {
+    try {
+      const body = req.body as { intervalMinutes?: unknown } | undefined;
+      const intervalMinutes = Number(body?.intervalMinutes ?? 5);
+      const codex = await startCodexAutoUpdater(intervalMinutes);
+      res.json({ employee: codex });
+    } catch (err: unknown) {
+      safeServerLog('control-center/usage-limits/codex/start', err);
+      res.status(500).json({
+        errorCode: 'CODEX_UPDATER_START_FAILED',
+        error: sanitizeUserError('Codex 자동 갱신 시작에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/usage-limits/codex/stop', async (_req, res) => {
+    try {
+      const codex = await stopCodexAutoUpdater();
+      res.json({ employee: codex });
+    } catch (err: unknown) {
+      safeServerLog('control-center/usage-limits/codex/stop', err);
+      res.status(500).json({
+        errorCode: 'CODEX_UPDATER_STOP_FAILED',
+        error: sanitizeUserError('Codex 자동 갱신 중지에 실패했습니다.'),
       });
     }
   });

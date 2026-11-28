@@ -11,6 +11,7 @@ import type {
   CodingTeamLockState,
   DepartmentId,
 } from '../types/controlCenter.ts';
+import type { EmployeeUsageLimitsMap } from '../types/usageLimits.ts';
 import {
   AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
@@ -24,6 +25,7 @@ interface DepartmentRosterPanelProps {
   agents: AIAgentConfig[];
   selection: ControlCenterSelection;
   codingTeamLock?: CodingTeamLockState;
+  usageLimits?: EmployeeUsageLimitsMap;
   onSelect: (next: ControlCenterSelection) => void;
   onToggleManualWorkStatus: (
     agentId: AIServiceId,
@@ -32,10 +34,17 @@ interface DepartmentRosterPanelProps {
   onCollapseLeft?: () => void;
 }
 
+function getGaugeBarTone(remainingPercent: number): string {
+  if (remainingPercent <= 15) return 'bg-rose-400';
+  if (remainingPercent <= 35) return 'bg-amber-400';
+  return 'bg-cyan-400';
+}
+
 export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   agents,
   selection,
   codingTeamLock,
+  usageLimits,
   onSelect,
   onToggleManualWorkStatus,
   onCollapseLeft,
@@ -241,6 +250,102 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                           </button>
                         )}
                       </div>
+
+                      {usageLimits?.[agent.id]?.supported && (() => {
+                        const limit = usageLimits[agent.id]!;
+                        const shortTerm = limit.data?.shortTerm;
+                        const weekly = limit.data?.weekly;
+                        const hasQueryError = limit.data?.success === false;
+
+                        return (
+                          <div className="mt-1.5 space-y-1 rounded-lg border border-purple-400/20 bg-[#100c20]/90 p-1.5 text-[9.5px]">
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-1 py-0.2 font-semibold ${
+                                  limit.schedulerStatus === 'running'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : limit.schedulerStatus === 'error'
+                                      ? 'bg-rose-500/15 text-rose-300'
+                                      : 'bg-slate-600/30 text-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    limit.schedulerStatus === 'running'
+                                      ? 'bg-emerald-400'
+                                      : limit.schedulerStatus === 'error'
+                                        ? 'bg-rose-400'
+                                        : 'bg-slate-400'
+                                  }`}
+                                />
+                                {limit.schedulerStatus === 'running'
+                                  ? '자동갱신 중'
+                                  : limit.schedulerStatus === 'error'
+                                    ? '스케줄러 오류'
+                                    : '갱신 중지'}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {limit.isStale && (
+                                  <span
+                                    title="마지막 정상 조회 이후 10분이 경과했습니다."
+                                    className="rounded border border-amber-400/45 bg-amber-500/15 px-1 py-0.2 font-semibold text-amber-200"
+                                  >
+                                    갱신 지연
+                                  </span>
+                                )}
+                                {hasQueryError && (
+                                  <span
+                                    title={limit.data?.lastError ?? '한도 조회 오류'}
+                                    className="rounded border border-rose-400/45 bg-rose-500/15 px-1 py-0.2 font-semibold text-rose-200"
+                                  >
+                                    조회 오류
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {shortTerm && (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center justify-between text-slate-300">
+                                  <span>5시간 잔여</span>
+                                  <span className="font-mono tabular-nums text-white">
+                                    {shortTerm.remainingPercent}%
+                                  </span>
+                                </div>
+                                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${getGaugeBarTone(shortTerm.remainingPercent)}`}
+                                    style={{ width: `${Math.min(100, Math.max(0, shortTerm.remainingPercent))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {weekly && (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center justify-between text-slate-300">
+                                  <span>주간 잔여</span>
+                                  <span className="font-mono tabular-nums text-white">
+                                    {weekly.remainingPercent}%
+                                  </span>
+                                </div>
+                                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${getGaugeBarTone(weekly.remainingPercent)}`}
+                                    style={{ width: `${Math.min(100, Math.max(0, weekly.remainingPercent))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {!shortTerm && !weekly && (
+                              <div className="text-[9px] text-slate-400">
+                                한도 데이터 대기 중
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
