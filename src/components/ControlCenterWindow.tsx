@@ -39,8 +39,13 @@ export const ControlCenterWindow: React.FC = () => {
       style={{
         ...windowStyle,
         position: 'fixed',
-        width: win.isMaximized ? '100vw' : win.size.width,
-        height: win.isMaximized ? 'calc(100vh - 52px)' : win.size.height,
+        left: win.isMaximized ? '4px' : (windowStyle.left ?? '50%'),
+        top: win.isMaximized ? '4px' : (windowStyle.top ?? 'calc(50% - 26px)'),
+        transform: !win.isMaximized && windowStyle.left === undefined ? 'translate(-50%, -50%)' : undefined,
+        width: win.isMaximized ? 'calc(100vw - 8px)' : win.size.width,
+        height: win.isMaximized ? 'calc(100dvh - 60px)' : win.size.height,
+        maxWidth: win.isMaximized ? 'calc(100vw - 8px)' : 'calc(100vw - 16px)',
+        maxHeight: win.isMaximized ? 'calc(100dvh - 60px)' : 'calc(100dvh - 68px)',
         zIndex: getZIndex(CONTROL_CENTER_WINDOW_ID),
       }}
       onMouseDown={() => bringToFront(CONTROL_CENTER_WINDOW_ID)}

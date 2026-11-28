@@ -80,7 +80,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     title: '사이버토끼OS',
     isOpen: true,
     isMinimized: false,
-    isMaximized: false,
+    isMaximized: true,
     isPinned: true,
     isAspectRatioLocked: false,
     position: { x: 0, y: 0 },
@@ -186,7 +186,7 @@ function sanitizeWindowsRecord(
         title: normalizedTitle,
         isOpen: id === 'main_os' && forceMainOsOpen ? true : typeof item.isOpen === 'boolean' ? item.isOpen : def.isOpen,
         isMinimized: id === 'main_os' && forceMainOsOpen ? false : typeof item.isMinimized === 'boolean' ? item.isMinimized : def.isMinimized,
-        isMaximized: typeof item.isMaximized === 'boolean' ? item.isMaximized : def.isMaximized,
+        isMaximized: id === 'main_os' && forceMainOsOpen ? true : typeof item.isMaximized === 'boolean' ? item.isMaximized : def.isMaximized,
         isPinned: typeof item.isPinned === 'boolean' ? item.isPinned : def.isPinned,
         isAspectRatioLocked:
           typeof item.isAspectRatioLocked === 'boolean'

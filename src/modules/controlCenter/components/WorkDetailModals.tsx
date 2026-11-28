@@ -8,6 +8,7 @@ import {
   FolderArchive,
   Link2,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -116,6 +117,7 @@ export interface WorkOrderDetailModalProps {
     finalReport?: string;
     artifactReferences?: string[];
   }) => void;
+  onRequestDeleteTask?: (task: TaskRecord) => void;
 }
 
 type DetailTab = 'overview' | 'worklog' | 'handoff' | 'complete';
@@ -132,6 +134,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   onAddWorkLog,
   onAddHandoffRecord,
   onCompleteAndArchiveTask,
+  onRequestDeleteTask,
 }: WorkOrderDetailModalProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
@@ -343,14 +346,28 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="업무 상세 닫기"
-            className="rounded-md border border-purple-400/25 p-1 text-slate-300 hover:border-purple-400/55 hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onRequestDeleteTask && (
+              <button
+                type="button"
+                onClick={() => onRequestDeleteTask(task)}
+                title="이 업무 지시 삭제"
+                aria-label="이 업무 지시 삭제"
+                className="inline-flex items-center gap-1 rounded-md border border-rose-400/35 bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-200 hover:border-rose-400/70 hover:bg-rose-500/25 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>삭제</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="업무 상세 닫기"
+              className="rounded-md border border-purple-400/25 p-1 text-slate-300 hover:border-purple-400/55 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Visual Progress / Status Bar Banner */}
@@ -981,6 +998,7 @@ export interface SavedDeliverableDetailModalProps {
   relatedWorkLogs: WorkLogEntry[];
   relatedHandoffs: HandoffRecord[];
   onClose: () => void;
+  onRequestDeleteDeliverable?: (deliverable: SavedDeliverable) => void;
 }
 
 export const SavedDeliverableDetailModal = memo(
@@ -990,6 +1008,7 @@ export const SavedDeliverableDetailModal = memo(
     relatedWorkLogs,
     relatedHandoffs,
     onClose,
+    onRequestDeleteDeliverable,
   }: SavedDeliverableDetailModalProps) {
     useEffect(() => {
       if (!deliverable) return;
@@ -1059,14 +1078,28 @@ export const SavedDeliverableDetailModal = memo(
                   )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="저장 업무 상세 닫기"
-              className="rounded-md border border-emerald-400/25 p-1 text-slate-300 hover:border-emerald-400/55 hover:text-white cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onRequestDeleteDeliverable && (
+                <button
+                  type="button"
+                  onClick={() => onRequestDeleteDeliverable(deliverable)}
+                  title="이 저장 업무 기록 삭제"
+                  aria-label="이 저장 업무 기록 삭제"
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-400/35 bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-200 hover:border-rose-400/70 hover:bg-rose-500/25 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>삭제</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="저장 업무 상세 닫기"
+                className="rounded-md border border-emerald-400/25 p-1 text-slate-300 hover:border-emerald-400/55 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {/* Body */}

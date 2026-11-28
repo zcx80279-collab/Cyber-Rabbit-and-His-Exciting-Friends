@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
@@ -162,8 +162,15 @@ async function start() {
   });
   const { startServer } = await import(pathToFileURL(path.join(__dirname, '../desktop-build/server.mjs')).href);
   server = await startServer({ port: PORT, host: '127.0.0.1', distPath: path.join(__dirname, '../dist'), desktopToken: token });
+  const primaryWorkArea = screen.getPrimaryDisplay().workArea;
   mainWindow = new BrowserWindow({
-    title: '사이버토끼OS', width: 1440, height: 960, minWidth: 800, minHeight: 600,
+    title: '사이버토끼OS',
+    x: primaryWorkArea.x,
+    y: primaryWorkArea.y,
+    width: primaryWorkArea.width,
+    height: primaryWorkArea.height,
+    minWidth: 800,
+    minHeight: 600,
     backgroundColor: '#050208', show: false, autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
@@ -300,7 +307,7 @@ async function start() {
     }
   });
   makeMenu();
-  mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.maximize(); mainWindow.show(); } });
+  mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.setBounds(screen.getPrimaryDisplay().workArea); mainWindow.maximize(); mainWindow.show(); } });
   mainWindow.webContents.on('render-process-gone', () => {
     if (!quitting) void dialog.showMessageBox({ type: 'error', message: '화면을 불러오는 중 문제가 생겼어요. 앱을 다시 실행해 주세요.' });
   });

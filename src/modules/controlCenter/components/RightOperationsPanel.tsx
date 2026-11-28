@@ -4,9 +4,11 @@ import {
   Archive,
   CheckCircle2,
   ClipboardList,
+  Download,
   Link2,
   PanelRightClose,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import {
   deriveTaskTitle,
@@ -81,6 +83,9 @@ interface RightOperationsPanelProps {
     finalReport?: string;
     artifactReferences?: string[];
   }) => void;
+  onDeleteTask: (taskId: string) => void;
+  onDeleteSavedDeliverable: (deliverableId: string) => void;
+  onBackupWorkArchive: () => void;
   onCollapseRight?: () => void;
 }
 
@@ -118,12 +123,20 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onAddWorkLog,
   onAddHandoffRecord,
   onCompleteAndArchiveTask,
+  onDeleteTask,
+  onDeleteSavedDeliverable,
+  onBackupWorkArchive,
   onCollapseRight,
 }: RightOperationsPanelProps) {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<
     string | null
+  >(null);
+  const [pendingDeleteTarget, setPendingDeleteTarget] = useState<
+    | { kind: 'task'; id: string; title: string }
+    | { kind: 'deliverable'; id: string; title: string }
+    | null
   >(null);
 
   const taskCounts = useMemo(
@@ -403,6 +416,18 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                             <span>{isLinked ? '연결됨' : '연결'}</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          title="업무 지시 삭제"
+                          aria-label={`${title} 업무 지시 삭제`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingDeleteTarget({ kind: 'task', id: task.id, title });
+                          }}
+                          className="inline-flex items-center justify-center rounded border border-rose-400/25 bg-rose-500/10 p-0.5 text-rose-300/85 hover:border-rose-400/65 hover:bg-rose-500/25 hover:text-rose-100 cursor-pointer"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
                       </div>
                     </div>
 
@@ -455,12 +480,23 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 {savedDeliverables.length}
               </span>
             </div>
-            <span
-              className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400"
-              title="마지막 저장 동기화 시각"
-            >
-              {formattedLastSavedAt}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onBackupWorkArchive}
+                title="업무 기록, 작업일지, 결과물, 인수인계 기록 백업 (저장 위치 선택)"
+                className="inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-100 hover:border-emerald-300/75 hover:bg-emerald-500/25 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="h-2.5 w-2.5" />
+                <span>백업</span>
+              </button>
+              <span
+                className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400"
+                title="마지막 저장 동기화 시각"
+              >
+                {formattedLastSavedAt}
+              </span>
+            </div>
           </div>
 
           {/* Independent Scroll Archive List */}
@@ -504,11 +540,29 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                           {item.title}
                         </span>
                       </div>
-                      <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200 whitespace-nowrap">
-                        {item.kind === 'final_report'
-                          ? '최종 보고서'
-                          : '완료 결과물'}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200 whitespace-nowrap">
+                          {item.kind === 'final_report'
+                            ? '최종 보고서'
+                            : '완료 결과물'}
+                        </span>
+                        <button
+                          type="button"
+                          title="저장된 업무 기록 삭제"
+                          aria-label={`${item.title} 저장된 업무 기록 삭제`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingDeleteTarget({
+                              kind: 'deliverable',
+                              id: item.id,
+                              title: item.title,
+                            });
+                          }}
+                          className="inline-flex items-center justify-center rounded border border-rose-400/25 bg-rose-500/10 p-0.5 text-rose-300/85 hover:border-rose-400/65 hover:bg-rose-500/25 hover:text-rose-100 cursor-pointer"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-slate-400">
@@ -562,6 +616,13 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         onAddWorkLog={onAddWorkLog}
         onAddHandoffRecord={onAddHandoffRecord}
         onCompleteAndArchiveTask={onCompleteAndArchiveTask}
+        onRequestDeleteTask={(task) =>
+          setPendingDeleteTarget({
+            kind: 'task',
+            id: task.id,
+            title: task.title ?? deriveTaskTitle(task.commandText),
+          })
+        }
       />
 
       {/* Saved Deliverable Detail Modal */}
@@ -571,7 +632,79 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         relatedWorkLogs={selectedDeliverableWorkLogs}
         relatedHandoffs={selectedDeliverableHandoffs}
         onClose={() => setSelectedDeliverableId(null)}
+        onRequestDeleteDeliverable={(deliverable) =>
+          setPendingDeleteTarget({
+            kind: 'deliverable',
+            id: deliverable.id,
+            title: deliverable.title,
+          })
+        }
       />
+
+      {/* Delete Confirmation Modal */}
+      {pendingDeleteTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#06040e]/80 p-4 backdrop-blur-sm"
+          role="presentation"
+          onClick={() => setPendingDeleteTarget(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="삭제 확인"
+            className="w-full max-w-sm overflow-hidden rounded-xl border border-rose-400/50 bg-[#161026] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.7)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 border-b border-rose-400/25 bg-[#22132b] px-4 py-3">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+              <h3 className="text-sm font-bold text-rose-100">
+                {pendingDeleteTarget.kind === 'task'
+                  ? '업무 지시 삭제 확인'
+                  : '저장된 업무 기록 삭제 확인'}
+              </h3>
+            </div>
+            <div className="space-y-2 p-4 text-xs leading-relaxed text-slate-200">
+              <p>
+                <strong className="text-white">{pendingDeleteTarget.title}</strong>
+                {pendingDeleteTarget.kind === 'task'
+                  ? ' 업무 지시를 삭제하시겠습니까?'
+                  : ' 저장된 업무 기록을 삭제하시겠습니까?'}
+              </p>
+              <p className="text-[11px] text-rose-200/80">
+                삭제된 항목은 복구할 수 없습니다.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-purple-400/15 bg-[#120d20] px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteTarget(null)}
+                className="rounded-lg border border-purple-400/30 bg-[#1b1533] px-3 py-1.5 text-xs text-slate-200 hover:bg-[#241c44] cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingDeleteTarget;
+                  setPendingDeleteTarget(null);
+                  if (target.kind === 'task') {
+                    onDeleteTask(target.id);
+                    if (selectedTaskId === target.id) setSelectedTaskId(null);
+                  } else {
+                    onDeleteSavedDeliverable(target.id);
+                    if (selectedDeliverableId === target.id) {
+                      setSelectedDeliverableId(null);
+                    }
+                  }
+                }}
+                className="rounded-lg border border-rose-400/70 bg-rose-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+              >
+                삭제
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 });

@@ -642,6 +642,56 @@ export class CentralControlEngine {
     });
   }
 
+  public async deleteTask(taskId: string): Promise<void> {
+    await this.commit((prev) => {
+      const nextTasks = prev.tasks.filter((t) => t.id !== taskId);
+      const nextAssignments = prev.assignments.filter((a) => a.taskId !== taskId);
+      const shouldReleaseLock = prev.codingTeamLock?.activeTaskId === taskId;
+      return {
+        ...prev,
+        tasks: nextTasks,
+        assignments: nextAssignments,
+        codingTeamLock: shouldReleaseLock
+          ? createDefaultCodingTeamLock()
+          : prev.codingTeamLock,
+      };
+    });
+  }
+
+  public async deleteSavedDeliverable(deliverableId: string): Promise<void> {
+    await this.commit((prev) => {
+      const target = (prev.savedDeliverables ?? []).find(
+        (d) => d.id === deliverableId
+      );
+      const nextDeliverables = (prev.savedDeliverables ?? []).filter(
+        (d) => d.id !== deliverableId
+      );
+      if (!target) {
+        return {
+          ...prev,
+          savedDeliverables: nextDeliverables,
+        };
+      }
+      const taskStillInOrders = prev.tasks.some((t) => t.id === target.taskId);
+      const taskStillInArchive = nextDeliverables.some(
+        (d) => d.taskId === target.taskId
+      );
+      const shouldCleanOrphans = !taskStillInOrders && !taskStillInArchive;
+      return {
+        ...prev,
+        savedDeliverables: nextDeliverables,
+        workLogs: shouldCleanOrphans
+          ? (prev.workLogs ?? []).filter((w) => w.taskId !== target.taskId)
+          : prev.workLogs,
+        handoffRecords: shouldCleanOrphans
+          ? (prev.handoffRecords ?? []).filter(
+              (h) => h.taskId !== target.taskId
+            )
+          : prev.handoffRecords,
+      };
+    });
+  }
+
   public async resetAllRecords(): Promise<void> {
     // Preserve administrator settings, unified guidelines, reference library, and layout preferences
     const preserved = {

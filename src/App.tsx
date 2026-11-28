@@ -10,7 +10,7 @@ import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
 import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
-import { CyberFrameMark } from './components/CyberWindowFrame';
+import { CyberFrameMark, CyberWindowControls } from './components/CyberWindowFrame';
 import { OSIcon, getFolderIconKind } from './components/OSIconV4';
 import { CyberDesktopBar, StartMenuEntry } from './components/CyberDesktopBar';
 import { NeonParticleEngine } from './components/NeonParticleEngine';
@@ -1787,10 +1787,13 @@ export default function App() {
           }}
           style={{
             ...mainOsWindowStyle,
-            width: windows.main_os.isMaximized ? undefined : windows.main_os.size.width,
-            height: windows.main_os.isMaximized ? undefined : windows.main_os.size.height,
-            maxWidth: windows.main_os.isMaximized ? 'calc(100vw - 12px)' : 'var(--main-os-max-width, calc(100vw - 12px))',
-            maxHeight: 'calc(100dvh - 66px)',
+            position: windows.main_os.isMaximized ? 'fixed' : mainOsWindowStyle.position,
+            left: windows.main_os.isMaximized ? '4px' : mainOsWindowStyle.left,
+            top: windows.main_os.isMaximized ? '4px' : mainOsWindowStyle.top,
+            width: windows.main_os.isMaximized ? 'calc(100vw - 8px)' : windows.main_os.size.width,
+            height: windows.main_os.isMaximized ? 'calc(100dvh - 60px)' : windows.main_os.size.height,
+            maxWidth: windows.main_os.isMaximized ? 'calc(100vw - 8px)' : 'var(--main-os-max-width, calc(100vw - 12px))',
+            maxHeight: windows.main_os.isMaximized ? 'calc(100dvh - 60px)' : 'calc(100dvh - 66px)',
             resize: 'none',
             overflow: 'visible',
           }}
@@ -1798,7 +1801,7 @@ export default function App() {
             isMainOsDragging ? 'transition-none select-none' : ''
           } ${
             windows.main_os.isMaximized
-              ? 'w-[calc(100vw-16px)] h-[calc(100dvh-66px)]'
+              ? 'w-[calc(100vw-8px)] h-[calc(100dvh-60px)]'
               : 'w-full max-w-[calc(100vw-12px)] sm:max-w-[calc(100vw-20px)] h-[calc(100dvh-68px)] sm:h-[min(720px,calc(100dvh-68px))]'
           } ${
             windows.main_os.isOpen && !windows.main_os.isMinimized
@@ -1914,21 +1917,13 @@ export default function App() {
                 </span>
               </div>
 
-              {/* 우측 핵심 윈도우 컨트롤 버튼 (닫기) */}
-              <div className="main-os-controls relative z-[48] flex items-center gap-2 shrink-0" data-no-drag="true">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeWindow('main_os');
-                    playCyberBlip(280, 0.1);
-                  }}
-                  title="창 닫기"
-                  aria-label="사이버토끼OS 창 닫기"
-                  className="text-[#f5d0fe] hover:text-[#ff4da6] p-1 cursor-pointer transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              {/* 우측 핵심 윈도우 컨트롤 버튼 (최소화 / 최대화·복원 / 닫기) */}
+              <div className="main-os-controls relative z-[48] flex items-center shrink-0" data-no-drag="true">
+                <CyberWindowControls
+                  windowId="main_os"
+                  windowLabel="사이버토끼OS"
+                  onPlaySound={playCyberBlip}
+                />
               </div>
             </div>
 
@@ -2388,7 +2383,7 @@ export default function App() {
             </aside>
           </div>
 
-          {!windows.main_os.isPinned && mainOsResizeHandles}
+          {!windows.main_os.isPinned && !windows.main_os.isMaximized && mainOsResizeHandles}
         </div>
 
         {/* Cyber Rabbit OS Settings Modal (멀티 윈도우 지원) */}

@@ -70,6 +70,7 @@ import type {
   TaskStatus,
   WorkLogEntry,
 } from './types/controlCenter.ts';
+import { detectLocalBackupDriver } from '../../utils/localBackupPlatform.ts';
 import './controlCenter.css';
 
 export interface CyberRabbitControlModuleProps {
@@ -480,6 +481,63 @@ export function CyberRabbitControlModule({
 
   const handleResetRecords = useCallback(() => {
     void engineRef.current?.resetAllRecords();
+  }, []);
+
+  const handleDeleteTask = useCallback((taskId: string) => {
+    void engineRef.current?.deleteTask(taskId);
+    setLinkedTaskId((prev) => (prev === taskId ? null : prev));
+  }, []);
+
+  const handleDeleteSavedDeliverable = useCallback((deliverableId: string) => {
+    void engineRef.current?.deleteSavedDeliverable(deliverableId);
+  }, []);
+
+  const handleBackupWorkArchive = useCallback(async () => {
+    const current = storeRef.current;
+    const tasks = current.tasks ?? [];
+    const savedDeliverables = current.savedDeliverables ?? [];
+    const workLogs = current.workLogs ?? [];
+    const handoffRecords = current.handoffRecords ?? [];
+
+    const payload = {
+      type: 'CYBER_RABBIT_CONTROL_CENTER_WORK_BACKUP',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      summary: {
+        tasksCount: tasks.length,
+        savedDeliverablesCount: savedDeliverables.length,
+        workLogsCount: workLogs.length,
+        handoffRecordsCount: handoffRecords.length,
+      },
+      tasks,
+      savedDeliverables,
+      workLogs,
+      handoffRecords,
+    };
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const defaultFileName = `cyberrabbit-control-center-backup-${stamp}.json`;
+
+    try {
+      const adapter = detectLocalBackupDriver();
+      const result = await adapter.manualBackupSave({
+        content: JSON.stringify(payload, null, 2),
+        defaultFileName,
+      });
+      if (result.canceled) return;
+      if (result.ok) {
+        const locationLabel = result.filePath || result.fileName || defaultFileName;
+        setUiNotice(
+          `업무 백업이 완료되었습니다: ${locationLabel} (업무 ${tasks.length}건, 저장 ${savedDeliverables.length}건, 작업일지 ${workLogs.length}건, 인수인계 ${handoffRecords.length}건)`
+        );
+      } else {
+        setUiNotice(result.error || '업무 백업 저장에 실패했습니다.');
+      }
+    } catch (err: unknown) {
+      setUiNotice(
+        err instanceof Error ? err.message : '업무 백업 저장 중 오류가 발생했습니다.'
+      );
+    }
   }, []);
 
   const handleAbort = useCallback(() => {
@@ -983,6 +1041,9 @@ export function CyberRabbitControlModule({
             onAddWorkLog={handleAddWorkLog}
             onAddHandoffRecord={handleAddHandoffRecord}
             onCompleteAndArchiveTask={handleCompleteAndArchiveTask}
+            onDeleteTask={handleDeleteTask}
+            onDeleteSavedDeliverable={handleDeleteSavedDeliverable}
+            onBackupWorkArchive={handleBackupWorkArchive}
             onCollapseRight={handleToggleRightPanel}
           />
         </div>
