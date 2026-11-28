@@ -36,6 +36,17 @@ import {
   getTaskDisplayGroup,
   type ControlCenterSelection,
 } from './components/controlCenterAssets.ts';
+import {
+  excludeConversationParticipant,
+  getChiefAgent,
+  mergeConversationParticipants,
+  resolveConversationDispatchPlan,
+  resolvePrimaryConversationAgent,
+} from './engine/callRoutingPolicy.ts';
+import {
+  buildControlCenterDataReference,
+  type ControlCenterDataReferenceSnapshot,
+} from './engine/controlCenterDataReference.ts';
 import { CentralControlEngine } from './engine/centralEngine.ts';
 import {
   deriveTaskTitle,
@@ -45,9 +56,7 @@ import {
 import {
   DEFAULT_LAYOUT_PREFERENCES,
   LAYOUT_BOUNDS,
-  buildControlCenterDataReference,
   clampLayoutPreferences,
-  type ControlCenterDataReferenceSnapshot,
 } from './engine/governancePolicy.ts';
 import {
   defaultRuntimeBridge,
@@ -72,7 +81,6 @@ import type {
   AgentDetailedSettings,
   AgentPersonalGuideline,
   ChatMode,
-  CommandTargetMode,
   ControlCenterLayoutPreferences,
   DepartmentId,
   GeneralTeamPolicy,
@@ -134,6 +142,9 @@ export function CyberRabbitControlModule({
   const [selection, setSelection] = useState<ControlCenterSelection>({
     scope: 'all',
   });
+  const [overrideSpeakerId, setOverrideSpeakerId] =
+    useState<AIServiceId | null>(null);
+  const [invitedAgentIds, setInvitedAgentIds] = useState<AIServiceId[]>([]);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [settingsTab, setSettingsTab] =
     useState<ControlCenterSettingsTab>('connections');
@@ -417,42 +428,107 @@ export function CyberRabbitControlModule({
     [handleStopUsageAutoRefresh]
   );
 
-  const resolveTargetsForPreview = useCallback(
-    (
-      targetMode: CommandTargetMode,
-      targetAiId: AIServiceId | undefined,
-      chatMode: ChatMode
-    ) => {
-      const agents = storeRef.current.agents;
-      switch (targetMode) {
-        case 'central_lead_auto': {
-          const lead = agents.find((a) => a.isCentralLead);
-          if (chatMode !== 'work_order') {
-            return lead ? [lead] : agents.slice(0, 1);
-          }
-          return lead
-            ? [lead, ...agents.filter((a) => a.id !== lead.id)]
-            : agents;
-        }
-        case 'broadcast_all':
-          return agents;
-        case 'department_general':
-          return agents.filter((a) => a.department === 'general_chat');
-        case 'department_dev':
-          return agents.filter((a) => a.department === 'development');
-        case 'individual':
-          return targetAiId ? agents.filter((a) => a.id === targetAiId) : [];
+  const chiefAgent = useMemo(() => getChiefAgent(store.agents), [store.agents]);
+
+  const primaryTargetAgent = useMemo(
+    () =>
+      resolvePrimaryConversationAgent(
+        store.agents,
+        selection,
+        overrideSpeakerId
+      ),
+    [store.agents, selection, overrideSpeakerId]
+  );
+
+  const participantAgentIds = useMemo(
+    () => mergeConversationParticipants(primaryTargetAgent?.id, invitedAgentIds),
+    [primaryTargetAgent?.id, invitedAgentIds]
+  );
+
+  const handleRosterSelect = useCallback((next: ControlCenterSelection) => {
+    setSelection(next);
+    setOverrideSpeakerId(null);
+    if (next.scope === 'agent') {
+      // Clicking an employee profile on the left starts a solo conversation without deleting existing history
+      setInvitedAgentIds([]);
+    }
+  }, []);
+
+  const handleMessageFilterSelect = useCallback(
+    (next: ControlCenterSelection) => {
+      setSelection(next);
+      if (next.scope === 'agent') {
+        setOverrideSpeakerId(null);
       }
     },
     []
+  );
+
+  const handleCallChief = useCallback(() => {
+    setSelection({ scope: 'all' });
+    setOverrideSpeakerId(null);
+    setInvitedAgentIds([]);
+  }, []);
+
+  const handleInviteParticipant = useCallback(
+    (agentId: AIServiceId) => {
+      const currentPrimaryId = primaryTargetAgent?.id ?? chiefAgent?.id;
+      setInvitedAgentIds((prev) => {
+        const merged = mergeConversationParticipants(currentPrimaryId, prev, [
+          agentId,
+        ]);
+        return currentPrimaryId
+          ? merged.filter((id) => id !== currentPrimaryId)
+          : merged;
+      });
+    },
+    [chiefAgent?.id, primaryTargetAgent?.id]
+  );
+
+  const handleFocusParticipant = useCallback(
+    (agentId: AIServiceId) => {
+      const prevPrimaryId = primaryTargetAgent?.id;
+      setOverrideSpeakerId(agentId);
+      setInvitedAgentIds((prev) => {
+        const merged = mergeConversationParticipants(prevPrimaryId, prev, [
+          agentId,
+        ]);
+        return merged.filter((id) => id !== agentId);
+      });
+    },
+    [primaryTargetAgent?.id]
+  );
+
+  const handleExcludeParticipant = useCallback(
+    (agentId: AIServiceId) => {
+      const currentPrimaryId = primaryTargetAgent?.id;
+      const result = excludeConversationParticipant({
+        targetToExclude: agentId,
+        primaryId: currentPrimaryId,
+        invitedIds: invitedAgentIds,
+        chiefId: chiefAgent?.id,
+      });
+      setInvitedAgentIds(result.nextInvitedIds);
+      if (currentPrimaryId === agentId) {
+        if (selection.scope === 'agent' && selection.agentId === agentId) {
+          if (result.nextPrimaryId && result.nextPrimaryId !== chiefAgent?.id) {
+            setSelection({ scope: 'agent', agentId: result.nextPrimaryId });
+          } else {
+            setSelection({ scope: 'all' });
+          }
+          setOverrideSpeakerId(null);
+        } else {
+          setOverrideSpeakerId(result.nextPrimaryId ?? null);
+        }
+      }
+    },
+    [chiefAgent?.id, invitedAgentIds, primaryTargetAgent?.id, selection]
   );
 
   const executeDispatch = useCallback(
     async (
       params: {
         commandText: string;
-        targetMode: CommandTargetMode;
-        targetAiId?: AIServiceId;
         chatMode: ChatMode;
         linkedTaskId?: string | null;
         maxHops: number;
@@ -463,9 +539,43 @@ export function CyberRabbitControlModule({
       setUiNotice(null);
       setIsRunning(true);
       try {
+        const currentAgents = storeRef.current.agents;
+        const currentPrimaryId = primaryTargetAgent?.id ?? chiefAgent?.id;
+        const plan = resolveConversationDispatchPlan({
+          agents: currentAgents,
+          chatMode: params.chatMode,
+          primaryTargetId: currentPrimaryId,
+          invitedAgentIds,
+          commandText: params.commandText,
+        });
+
+        // Add `@직원명` targets into active participants while preserving existing ones
+        if (plan.mentionedAgentIds.length > 0) {
+          setInvitedAgentIds((prev) => {
+            const merged = mergeConversationParticipants(
+              currentPrimaryId,
+              prev,
+              plan.mentionedAgentIds
+            );
+            return currentPrimaryId
+              ? merged.filter((id) => id !== currentPrimaryId)
+              : merged;
+          });
+        }
+
         const result = await engineRef.current.dispatchCommand({
-          ...params,
+          commandText: params.commandText,
+          targetMode: plan.targetMode,
+          targetAiId: plan.targetAiId,
+          chatMode: params.chatMode,
+          linkedTaskId: params.linkedTaskId,
+          maxHops: params.maxHops,
           userApprovedExecution: approved,
+          explicitTargetAgentIds: plan.explicitTargetAgentIds,
+          participantAgentIds: plan.nextParticipantIds,
+          conversationOwnerId:
+            selection.scope === 'agent' ? selection.agentId : undefined,
+          mentionedAgentIds: plan.mentionedAgentIds,
         });
         if (result?.skippedDuplicate) {
           setUiNotice(
@@ -482,14 +592,12 @@ export function CyberRabbitControlModule({
         setIsRunning(false);
       }
     },
-    []
+    [chiefAgent?.id, invitedAgentIds, primaryTargetAgent?.id, selection]
   );
 
   const handleDispatchRequest = useCallback(
     (params: {
       commandText: string;
-      targetMode: CommandTargetMode;
-      targetAiId?: AIServiceId;
       chatMode: ChatMode;
       linkedTaskId?: string | null;
       maxHops: number;
@@ -499,21 +607,26 @@ export function CyberRabbitControlModule({
         return;
       }
 
-      const targets = resolveTargetsForPreview(
-        params.targetMode,
-        params.targetAiId,
-        params.chatMode
-      );
+      const plan = resolveConversationDispatchPlan({
+        agents: storeRef.current.agents,
+        chatMode: params.chatMode,
+        primaryTargetId: primaryTargetAgent?.id ?? chiefAgent?.id,
+        invitedAgentIds,
+        commandText: params.commandText,
+      });
       const modeLabel = getChatModeMeta(params.chatMode).label;
+      const targetNames = plan.previewTargetAgents
+        .map((a) => `${a.name} ${a.rank}`)
+        .join(', ');
       setPendingApproval({
-        title: `${modeLabel} 실행 승인 (${params.targetMode})`,
+        title: `${modeLabel} 실행 승인 (${targetNames || plan.targetMode})`,
         description:
           params.chatMode === 'work_order'
             ? params.linkedTaskId
               ? '연결된 기존 업무에 추가 설명/수정 요청을 전달합니다. (새 업무 중복 생성 안 함)'
               : '선택한 대상 AI 서비스에 확정된 업무 지시를 전달하고 우측 업무 지시 패널에 등록합니다.'
-            : `선택한 대상 AI 서비스에 [${modeLabel}] 메시지를 전달합니다. (업무 목록에 등록되지 않음)`,
-        targetAgents: targets,
+            : `지정된 대상 AI(${targetNames || 'GPT 부장'})에게 [${modeLabel}] 메시지를 전달합니다. (업무 목록에 등록되지 않음)`,
+        targetAgents: plan.previewTargetAgents,
         promptPreview: params.commandText,
         onConfirm: (rememberForSession) => {
           if (rememberForSession) {
@@ -524,7 +637,13 @@ export function CyberRabbitControlModule({
         },
       });
     },
-    [executeDispatch, resolveTargetsForPreview, sessionApproved]
+    [
+      chiefAgent?.id,
+      executeDispatch,
+      invitedAgentIds,
+      primaryTargetAgent?.id,
+      sessionApproved,
+    ]
   );
 
   const executeHandoff = useCallback(
@@ -1509,7 +1628,7 @@ export function CyberRabbitControlModule({
             selection={selection}
             codingTeamLock={store.codingTeamLock}
             usageLimits={usageLimits}
-            onSelect={setSelection}
+            onSelect={handleRosterSelect}
             onToggleManualWorkStatus={handleToggleManualWorkStatus}
             onCollapseLeft={handleToggleLeftPanel}
           />
@@ -1547,22 +1666,30 @@ export function CyberRabbitControlModule({
             agents={store.agents}
             messages={store.messages}
             selection={selection}
+            primaryTargetAgent={primaryTargetAgent}
+            chiefAgentId={chiefAgent?.id}
+            participantAgentIds={participantAgentIds}
             reviewPendingTaskIds={reviewPendingTaskIds}
             signedTaskIds={signedTaskIds}
-            onSelect={setSelection}
+            onSelect={handleMessageFilterSelect}
             onResetRecords={handleResetRecords}
+            onInviteParticipant={handleInviteParticipant}
+            onExcludeParticipant={handleExcludeParticipant}
+            onFocusParticipant={handleFocusParticipant}
             onSignTask={handleSignTaskFromChat}
             onDiscardTask={handleDiscardTask}
           />
 
           <CentralCommandPanel
             agents={store.agents}
-            selection={selection}
+            primaryTargetAgent={primaryTargetAgent}
+            chiefAgentId={chiefAgent?.id}
             isRunning={isRunning}
             sessionApproved={sessionApproved}
             selectedModelsByAgent={store.selectedModelsByAgent}
             linkedTask={linkedTask}
             onClearLinkedTask={handleClearLinkedTask}
+            onCallChief={handleCallChief}
             onSelectAgentModel={handleSelectAgentModel}
             onToggleSessionApproved={setSessionApproved}
             onDispatch={handleDispatchRequest}

@@ -4,6 +4,20 @@ import type {
   ExecuteConnectorResponse,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 
+/**
+ * ============================================================================
+ * [후속 담당자 연동 가이드 — 미구현 항목: Gemini Work 커넥터 상태 점검(Probe)]
+ * ============================================================================
+ * 현재 `gemini_work`는 통합팀(`shared_support`, `multi` 직군) 신입사원 슬롯으로
+ * UI·조직도·업무배정 데이터 구조에만 편입된 미연동 상태입니다.
+ *
+ * 후속 연동 시 아래 항목을 실제 점검 로직으로 교체하세요:
+ * 1. 설치형(Electron) CLI 또는 Google Workspace OAuth 토큰 유효성 확인
+ * 2. 연결 성공 시 `connectionStatus: '연결됨'`, `activeChannel` 설정
+ * 3. `quota` (`remainingQuotaLabel`, `resetTimeLabel`, `isExhausted`, `isApproachingLimit`, `source`) 갱신
+ * 4. `modelCatalog.models`에 사용 가능 모델 목록을 채우면 중앙통제실 유료/런타임 모델 선택기가 자동 노출됩니다.
+ * ============================================================================
+ */
 export async function probeGeminiWorkConnector(): Promise<ConnectorProbeResult> {
   return {
     serviceId: 'gemini_work',
@@ -46,6 +60,17 @@ export async function probeGeminiWorkConnector(): Promise<ConnectorProbeResult> 
   };
 }
 
+/**
+ * ============================================================================
+ * [후속 담당자 연동 가이드 — 미구현 항목: Gemini Work 실제 명령 실행]
+ * ============================================================================
+ * 1. `req.userApprovedExecution` 검증 후 Google Workspace / Gemini Work SDK 또는 CLI 실행
+ * 2. `req.systemInstruction`, `req.prompt`, `req.contextMessages`, `req.model` 전달
+ * 3. 실행 결과 텍스트(`text`), 사용 채널(`channelUsed`), 모델명(`modelUsed`),
+ *    응답 헤더 기반 실시간 한도(`quotaUpdate`)를 반환하면 `CentralControlEngine`이
+ *    자동으로 메시지 기록·한도 상태(`근무 중`/`한도 임박`/`퇴근`)를 갱신합니다.
+ * ============================================================================
+ */
 export async function executeGeminiWorkConnector(
   _req: ExecuteConnectorRequest
 ): Promise<ExecuteConnectorResponse> {

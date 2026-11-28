@@ -1,5 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, Cpu, Link2, Send, Square, X } from 'lucide-react';
+import { ArrowRightLeft, Cpu, Link2, Send, Square, UserCheck, X } from 'lucide-react';
+import {
+  extractActiveMentionQuery,
+  filterMentionCandidates,
+  formatMentionToken,
+  getChiefAgent,
+  parseAgentMentions,
+} from '../engine/callRoutingPolicy.ts';
 import {
   CHAT_MODE_OPTIONS,
   DEFAULT_CHAT_MODE,
@@ -8,28 +15,28 @@ import {
   resolveAgentSelectedModel,
   shouldSubmitOnEnterKeyDown,
 } from '../engine/chatModePolicy.ts';
+import { normalizeRank } from '../engine/governancePolicy.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
   ChatMode,
-  CommandTargetMode,
 } from '../types/controlCenter.ts';
-import type { ControlCenterSelection } from './controlCenterAssets.ts';
+import { AGENT_ICONS, getConnectionTone } from './controlCenterAssets.ts';
 
 interface CentralCommandPanelProps {
   agents: AIAgentConfig[];
-  selection: ControlCenterSelection;
+  primaryTargetAgent?: AIAgentConfig;
+  chiefAgentId?: AIServiceId;
   isRunning: boolean;
   sessionApproved: boolean;
   selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
   linkedTask?: { id: string; title: string } | null;
   onClearLinkedTask?: () => void;
+  onCallChief: () => void;
   onSelectAgentModel: (agentId: AIServiceId, modelId: string) => void;
   onToggleSessionApproved: (next: boolean) => void;
   onDispatch: (params: {
     commandText: string;
-    targetMode: CommandTargetMode;
-    targetAiId?: AIServiceId;
     chatMode: ChatMode;
     linkedTaskId?: string | null;
     maxHops: number;
@@ -41,83 +48,82 @@ const IME_POST_COMPOSITION_GUARD_MS = 40;
 
 export const CentralCommandPanel = memo(function CentralCommandPanel({
   agents,
-  selection,
+  primaryTargetAgent,
+  chiefAgentId,
   isRunning,
   sessionApproved,
   selectedModelsByAgent,
   linkedTask,
   onClearLinkedTask,
+  onCallChief,
   onSelectAgentModel,
   onToggleSessionApproved,
   onDispatch,
   onAbort,
 }: CentralCommandPanelProps) {
   const [commandText, setCommandText] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
   const [chatMode, setChatMode] = useState<ChatMode>(DEFAULT_CHAT_MODE);
-  const [targetMode, setTargetMode] =
-    useState<CommandTargetMode>('central_lead_auto');
-  const [individualAi, setIndividualAi] = useState<AIServiceId>('gpt');
   const [maxHops, setMaxHops] = useState<number>(4);
+  const [highlightMentionIndex, setHighlightMentionIndex] = useState(0);
+  const [dismissedMentionAt, setDismissedMentionAt] = useState<number | null>(
+    null
+  );
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isComposingRef = useRef(false);
   const compositionJustEndedAtRef = useRef(0);
 
-  const centralLead = useMemo(
-    () => agents.find((a) => a.isCentralLead) ?? agents[0],
-    [agents]
+  const resolvedChief = useMemo(
+    () =>
+      (chiefAgentId
+        ? agents.find((a) => a.id === chiefAgentId)
+        : undefined) ?? getChiefAgent(agents),
+    [agents, chiefAgentId]
   );
 
-  // Sync convenient call target when clicking a department or employee in the left roster or top filter
-  useEffect(() => {
-    if (selection.scope === 'all') {
-      setTargetMode((prev) =>
-        prev === 'department_general' || prev === 'department_dev'
-          ? 'central_lead_auto'
-          : prev
-      );
-    } else if (selection.scope === 'department') {
-      if (selection.department === 'general_chat') {
-        setTargetMode('department_general');
-      } else if (selection.department === 'development') {
-        setTargetMode('department_dev');
-      } else {
-        const supportAgent = agents.find(
-          (a) => a.department === 'shared_support'
-        );
-        setTargetMode('individual');
-        if (supportAgent) {
-          setIndividualAi(supportAgent.id);
-        }
-      }
-    } else if (selection.scope === 'agent') {
-      setTargetMode('individual');
-      setIndividualAi(selection.agentId);
-    }
-  }, [selection, agents]);
+  const displayTargetAgent = primaryTargetAgent ?? resolvedChief;
+  const isDefaultChiefActive =
+    Boolean(resolvedChief) && displayTargetAgent?.id === resolvedChief?.id;
 
-  // Identify paid-account connected agents in the active target scope for independent model selectors
+  const { mentionedAgentIds } = useMemo(
+    () => parseAgentMentions(commandText, agents),
+    [commandText, agents]
+  );
+
+  const mentionedAgentsInDraft = useMemo(
+    () =>
+      mentionedAgentIds
+        .map((id) => agents.find((a) => a.id === id))
+        .filter((a): a is AIAgentConfig => Boolean(a)),
+    [agents, mentionedAgentIds]
+  );
+
+  const activeMentionQuery = useMemo(
+    () => extractActiveMentionQuery(commandText, cursorPos),
+    [commandText, cursorPos]
+  );
+
+  const mentionCandidates = useMemo(() => {
+    if (!activeMentionQuery) return [];
+    if (dismissedMentionAt === activeMentionQuery.startIndex) return [];
+    return filterMentionCandidates(agents, activeMentionQuery.query);
+  }, [activeMentionQuery, agents, dismissedMentionAt]);
+
+  useEffect(() => {
+    setHighlightMentionIndex(0);
+  }, [activeMentionQuery?.startIndex, activeMentionQuery?.query]);
+
+  // Identify paid-account connected agents in the active outgoing target scope for independent model selectors
   const paidTargetAgents = useMemo(() => {
-    let scoped: AIAgentConfig[];
-    switch (targetMode) {
-      case 'individual':
-        scoped = agents.filter((a) => a.id === individualAi);
-        break;
-      case 'central_lead_auto':
-        scoped = centralLead ? [centralLead] : [];
-        break;
-      case 'department_general':
-        scoped = agents.filter((a) => a.department === 'general_chat');
-        break;
-      case 'department_dev':
-        scoped = agents.filter((a) => a.department === 'development');
-        break;
-      case 'broadcast_all':
-        scoped = agents;
-        break;
-    }
+    const scoped =
+      mentionedAgentsInDraft.length > 0
+        ? mentionedAgentsInDraft
+        : displayTargetAgent
+          ? [displayTargetAgent]
+          : [];
     return scoped.filter((a) => isAgentPaidConnected(a));
-  }, [agents, centralLead, individualAi, targetMode]);
+  }, [displayTargetAgent, mentionedAgentsInDraft]);
 
   // Hide unimplemented placeholder selects when live model list is not yet connected
   const selectablePaidTargetAgents = useMemo(
@@ -130,19 +136,38 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
 
   const activeModeMeta = getChatModeMeta(chatMode);
 
+  const applyMentionCandidate = (agent: AIAgentConfig) => {
+    if (!activeMentionQuery) return;
+    const token = `${formatMentionToken(agent)} `;
+    const before = commandText.slice(0, activeMentionQuery.startIndex);
+    const after = commandText.slice(cursorPos);
+    const nextText = `${before}${token}${after}`;
+    const nextCursor = before.length + token.length;
+    setCommandText(nextText);
+    setCursorPos(nextCursor);
+    setDismissedMentionAt(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const submitMessage = () => {
     if (isComposingRef.current) return;
     const trimmed = commandText.trim();
     if (!trimmed || isRunning) return;
     onDispatch({
       commandText: trimmed,
-      targetMode,
-      targetAiId: targetMode === 'individual' ? individualAi : undefined,
       chatMode,
       linkedTaskId: chatMode === 'work_order' ? linkedTask?.id ?? null : null,
       maxHops,
     });
     setCommandText('');
+    setCursorPos(0);
+    setDismissedMentionAt(null);
     // Preserve input focus across submits/responses when no approval modal interrupts
     if (sessionApproved) {
       requestAnimationFrame(() => {
@@ -156,18 +181,9 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
     submitMessage();
   };
 
-  const targetOptions: Array<{ mode: CommandTargetMode; label: string }> =
-    useMemo(
-      () => [
-        {
-          mode: 'central_lead_auto',
-          label: `중앙 자동 (${centralLead?.name ?? 'GPT'})`,
-        },
-        { mode: 'broadcast_all', label: '전체 호출' },
-        { mode: 'individual', label: '개별 직원' },
-      ],
-      [centralLead?.name]
-    );
+  const connTone = displayTargetAgent
+    ? getConnectionTone(displayTargetAgent.connectionStatus)
+    : null;
 
   return (
     <section
@@ -262,47 +278,63 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           </div>
         )}
 
-        {/* Call Target Selector Strip (Department filters live in top bar & left roster) */}
-        <div className="flex flex-wrap items-center gap-1">
-          {targetOptions.map((opt) => (
+        {/* Default Single Call Button ('부장 호출') + Current Conversation Target Profile */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
-              key={opt.mode}
               type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setTargetMode(opt.mode)}
-              className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                targetMode === opt.mode
-                  ? 'border-purple-400 bg-purple-500/25 text-white'
-                  : 'border-purple-400/20 bg-[#141028] text-slate-300 hover:border-purple-400/45 hover:text-white'
+              onClick={onCallChief}
+              title="기본 부장 대화(GPT 부장)로 돌아갑니다"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                isDefaultChiefActive && mentionedAgentsInDraft.length === 0
+                  ? 'border-purple-400 bg-purple-600/35 text-white'
+                  : 'border-purple-400/30 bg-[#141028] text-purple-100 hover:border-purple-400/60 hover:text-white'
               }`}
             >
-              {opt.label}
+              <UserCheck className="h-3 w-3 shrink-0 text-purple-200" />
+              <span>부장 호출</span>
             </button>
-          ))}
 
-          {(targetMode === 'department_general' ||
-            targetMode === 'department_dev') && (
-            <span className="rounded-md border border-purple-400/50 bg-purple-500/20 px-2 py-1 text-[10.5px] font-semibold text-purple-100 whitespace-nowrap">
-              {targetMode === 'department_general'
-                ? '일반팀 대상'
-                : '코딩팀 대상'}
-            </span>
-          )}
+            {displayTargetAgent && connTone && (
+              <div
+                className="inline-flex items-center gap-2 rounded-lg border border-purple-400/25 bg-[#130f26] px-2.5 py-1 text-[10.5px]"
+                aria-label="현재 대화 대상"
+              >
+                <img
+                  src={AGENT_ICONS[displayTargetAgent.id]}
+                  alt={`${displayTargetAgent.name} 프로필`}
+                  className="h-5 w-5 shrink-0 object-contain select-none"
+                  draggable={false}
+                />
+                <span className="text-slate-400 whitespace-nowrap">
+                  현재 대화 대상
+                </span>
+                <span className="font-bold text-white whitespace-nowrap">
+                  {displayTargetAgent.name}{' '}
+                  <span className="font-medium text-purple-300">
+                    {normalizeRank(displayTargetAgent.rank)}
+                  </span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.2 text-[9.5px] whitespace-nowrap ${connTone.badge}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${connTone.dot}`} />
+                  {displayTargetAgent.connectionStatus}
+                </span>
+              </div>
+            )}
+          </div>
 
-          {targetMode === 'individual' && (
-            <select
-              aria-label="개별 호출 직원 선택"
-              value={individualAi}
-              onChange={(e) => setIndividualAi(e.target.value as AIServiceId)}
-              className="rounded-md border border-purple-400/45 bg-[#120d24] px-2 py-1 text-[10.5px] text-purple-100 focus:border-purple-400 focus:outline-none"
-            >
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} {a.rank} ({a.connectionStatus}
-                  {isAgentPaidConnected(a) ? ' · 유료' : ''})
-                </option>
+          {mentionedAgentsInDraft.length > 0 && (
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/12 px-2 py-0.5 text-[10px] text-cyan-100">
+              <span className="text-cyan-300">@지목 호출:</span>
+              {mentionedAgentsInDraft.map((a) => (
+                <span key={a.id} className="font-semibold">
+                  {a.name}
+                </span>
               ))}
-            </select>
+            </div>
           )}
         </div>
 
@@ -352,24 +384,132 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           </div>
         )}
 
-        {/* Command Input & Actions (Never disabled during AI response to preserve Korean IME & focus) */}
-        <div className="flex items-end gap-2">
+        {/* Command Input & Actions (with @직원명 autocomplete; preserves Korean IME & focus) */}
+        <div className="relative flex items-end gap-2">
+          {activeMentionQuery && mentionCandidates.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="@직원명 호출 자동완성"
+              className="absolute bottom-full left-0 z-30 mb-1.5 w-72 rounded-xl border border-purple-400/45 bg-[#15102b] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.7)]"
+            >
+              <div className="border-b border-purple-400/20 px-2 py-1 text-[10px] font-semibold text-purple-200">
+                @직원명 호출 (해당 직원만 응답 · 기존 참여자 유지)
+              </div>
+              <div className="mt-1 space-y-0.5">
+                {mentionCandidates.map((agent, idx) => {
+                  const isHighlighted = idx === highlightMentionIndex;
+                  const agentConnTone = getConnectionTone(agent.connectionStatus);
+                  return (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyMentionCandidate(agent);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] cursor-pointer ${
+                        isHighlighted
+                          ? 'bg-purple-600/35 text-white'
+                          : 'text-slate-200 hover:bg-purple-500/20'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <img
+                          src={AGENT_ICONS[agent.id]}
+                          alt={`${agent.name} 프로필`}
+                          className="h-5 w-5 shrink-0 object-contain"
+                          draggable={false}
+                        />
+                        <span className="truncate font-semibold">
+                          @{agent.name}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-purple-300">
+                          {normalizeRank(agent.rank)}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-[10px] text-slate-300">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${agentConnTone.dot}`}
+                        />
+                        {agent.connectionStatus}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={2}
             value={commandText}
-            onChange={(e) => setCommandText(e.target.value)}
+            onChange={(e) => {
+              setCommandText(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+              setDismissedMentionAt(null);
+            }}
+            onClick={(e) => {
+              setCursorPos(e.currentTarget.selectionStart ?? 0);
+            }}
+            onKeyUp={(e) => {
+              setCursorPos(e.currentTarget.selectionStart ?? 0);
+            }}
             onCompositionStart={() => {
               isComposingRef.current = true;
             }}
-            onCompositionEnd={() => {
+            onCompositionEnd={(e) => {
               isComposingRef.current = false;
               compositionJustEndedAtRef.current = Date.now();
+              setCursorPos(e.currentTarget.selectionStart ?? commandText.length);
             }}
             onKeyDown={(e) => {
               const compositionJustEnded =
                 Date.now() - compositionJustEndedAtRef.current <
                 IME_POST_COMPOSITION_GUARD_MS;
+
+              const mentionOpen =
+                Boolean(activeMentionQuery) && mentionCandidates.length > 0;
+              if (
+                mentionOpen &&
+                !isComposingRef.current &&
+                !e.nativeEvent.isComposing
+              ) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setHighlightMentionIndex(
+                    (prev) => (prev + 1) % mentionCandidates.length
+                  );
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setHighlightMentionIndex(
+                    (prev) =>
+                      (prev - 1 + mentionCandidates.length) %
+                      mentionCandidates.length
+                  );
+                  return;
+                }
+                if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                  e.preventDefault();
+                  const chosen =
+                    mentionCandidates[highlightMentionIndex] ??
+                    mentionCandidates[0];
+                  if (chosen) {
+                    applyMentionCandidate(chosen);
+                  }
+                  return;
+                }
+                if (e.key === 'Escape' && activeMentionQuery) {
+                  e.preventDefault();
+                  setDismissedMentionAt(activeMentionQuery.startIndex);
+                  return;
+                }
+              }
+
               if (
                 shouldSubmitOnEnterKeyDown({
                   key: e.key,
@@ -387,7 +527,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             placeholder={
               isRunning
                 ? 'AI 응답 중... 다음 메시지를 입력할 수 있습니다.'
-                : activeModeMeta.placeholder
+                : `${displayTargetAgent?.name ?? 'GPT'}에게 ${activeModeMeta.placeholder} (@직원명으로 특정 직원 호출 가능)`
             }
             className="min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border border-purple-400/30 bg-[#110d22] px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
           />

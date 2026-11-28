@@ -289,6 +289,12 @@ export interface CommonAIMessage {
   modelUsed?: string;
   content: string;
   structuredPayload?: Record<string, unknown>;
+  /** 단독 직원 대화 또는 초대 세션의 주 대화 소유자 ID (직원 초대/제외 시에도 기존 대화 기록 보존용) */
+  conversationOwnerId?: AIServiceId;
+  /** 해당 발화 시점의 대화 참여 직원 목록 */
+  participantIds?: AIServiceId[];
+  /** `@직원명`으로 명시 호출된 대상 직원 목록 */
+  mentionedAgentIds?: AIServiceId[];
   hopCount: number;
   timestamp: string;
 }

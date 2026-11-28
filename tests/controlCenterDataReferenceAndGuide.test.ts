@@ -3,12 +3,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
-import { buildControlCenterDataReference } from '../src/modules/controlCenter/engine/governancePolicy.ts';
+import {
+  buildAssignmentEligibilityMap,
+  buildControlCenterDataReference,
+  buildQuotaReferenceMap,
+  buildStorageAndPlanReference,
+  buildTaskDataReference,
+  resolveAgentQuotaReference,
+} from '../src/modules/controlCenter/engine/controlCenterDataReference.ts';
 import { createInitialStore } from '../src/modules/controlCenter/storage/sharedRepository.ts';
 import type { EmployeeUsageLimitsMap } from '../src/modules/controlCenter/types/usageLimits.ts';
 import { installControlCenterRoutes } from '../server/controlCenter/router.ts';
 
-test('ControlCenterWindow re-exports buildControlCenterDataReference and documents integration guides', () => {
+test('ControlCenterWindow re-exports modularized data reference helpers and documents integration guides', () => {
   const windowSource = fs.readFileSync(
     path.resolve('src/components/ControlCenterWindow.tsx'),
     'utf-8'
@@ -18,8 +25,55 @@ test('ControlCenterWindow re-exports buildControlCenterDataReference and documen
       '[후속 담당자 연동 가이드 — AI 직원 한도 조회 및 업무 배정 데이터 참조 구조]'
     )
   );
-  assert.ok(windowSource.includes('buildControlCenterDataReference'));
-  assert.ok(windowSource.includes('ControlCenterDataReferenceSnapshot'));
+  for (const symbol of [
+    'buildControlCenterDataReference',
+    'buildQuotaReferenceMap',
+    'buildAssignmentEligibilityMap',
+    'buildTaskDataReference',
+    'buildStorageAndPlanReference',
+    'resolveAgentQuotaReference',
+    'ControlCenterDataReferenceSnapshot',
+  ]) {
+    assert.ok(windowSource.includes(symbol), `Missing symbol: ${symbol}`);
+  }
+
+  // Verify detailed guide comments exist directly above unimplemented hooks
+  const dataRefSource = fs.readFileSync(
+    path.resolve('src/modules/controlCenter/engine/controlCenterDataReference.ts'),
+    'utf-8'
+  );
+  assert.ok(dataRefSource.includes('[후속 담당자 연동 가이드 — 미구현 항목 1'));
+  assert.ok(dataRefSource.includes('[후속 담당자 연동 가이드 — 미구현 항목 2'));
+  assert.ok(dataRefSource.includes('[후속 담당자 연동 가이드 — 미구현 항목 3'));
+
+  const geminiWorkSource = fs.readFileSync(
+    path.resolve('server/controlCenter/adapters/geminiWorkAdapter.ts'),
+    'utf-8'
+  );
+  assert.ok(
+    geminiWorkSource.includes('[후속 담당자 연동 가이드 — 미구현 항목: Gemini Work 커넥터 상태 점검')
+  );
+  assert.ok(
+    geminiWorkSource.includes('[후속 담당자 연동 가이드 — 미구현 항목: Gemini Work 실제 명령 실행')
+  );
+
+  const engineSource = fs.readFileSync(
+    path.resolve('src/modules/controlCenter/engine/centralEngine.ts'),
+    'utf-8'
+  );
+  assert.ok(
+    engineSource.includes('[후속 담당자 연동 가이드 — 미구현 항목: D/G 보관소 6종 Vault 자동 저장')
+  );
+  assert.ok(
+    engineSource.includes('[후속 담당자 연동 가이드 — 미구현 항목: 승인된 작업 계획서 실행')
+  );
+
+  // Quick smoke check on individual modular helpers
+  assert.equal(typeof buildQuotaReferenceMap, 'function');
+  assert.equal(typeof buildAssignmentEligibilityMap, 'function');
+  assert.equal(typeof buildTaskDataReference, 'function');
+  assert.equal(typeof buildStorageAndPlanReference, 'function');
+  assert.equal(typeof resolveAgentQuotaReference, 'function');
 });
 
 test('buildControlCenterDataReference normalizes quota lookup from both connector probe and scheduled usageLimits', () => {

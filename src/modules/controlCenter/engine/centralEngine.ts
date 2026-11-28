@@ -1315,6 +1315,15 @@ export class CentralControlEngine {
   /**
    * Administrator-only signature approval: registers/deduplicates the task result
    * in savedDeliverables and moves the signed task out of the active work order list.
+   *
+   * [후속 담당자 연동 가이드 — 미구현 항목: D/G 보관소 6종 Vault 자동 저장 및 백업 미러링]
+   * - 현재 프로젝트 지정 폴더(`referenceStorageDir`)로 보고서를 저장하는 로직은
+   *   `CyberRabbitControlModule.handleSignAndArchiveTask()`에서 Electron IPC로 수행됩니다.
+   * - 환경설정 > 통합 자료실의 6종 보관소(`this.store.storageVaults`: `backup`, `project_hub`,
+   *   `central_db`, `plan_room`, `work_reports`, `handoff`) 및 프로젝트별 독립 D/G 경로
+   *   (`project.storagePaths.driveD` / `driveG`)를 활용한 자동 이중 백업은
+   *   `controlCenterDataReference.ts`의 `resolveVaultPath('work_reports', 'driveD' | 'driveG')`를
+   *   참조하여 후속 연동 시 연결하세요.
    */
   public async signAndArchiveTask(params: {
     taskId: string;
@@ -1726,6 +1735,14 @@ export class CentralControlEngine {
       }));
   }
 
+  /**
+   * [후속 담당자 연동 가이드 — 미구현 항목: 승인된 작업 계획서 실행 및 일반팀 교차 검증]
+   * 1. 승인된 작업 계획서(`this.store.workPlans` 중 `status === 'APPROVED'`)를 업무 지시로 전환할 때
+   *    `plan.content`와 `linkedWorkPlanIds`를 참조해 본 메서드를 호출하세요.
+   * 2. 일반팀 교차 검증(`this.store.generalTeamPolicy?.crossCheckEnabled`):
+   *    현재 설정 저장까지만 구현되어 있으며, 일반팀 직원의 `work_order` 완료 후 타 일반팀 직원의
+   *    후속 검토 호출을 추가하려면 아래 일반 대상 실행 분기에서 `this.store.generalTeamPolicy`를 참조하세요.
+   */
   public async dispatchCommand(params: {
     commandText: string;
     targetMode: CommandTargetMode;
@@ -1734,6 +1751,14 @@ export class CentralControlEngine {
     linkedTaskId?: string | null;
     maxHops: number;
     userApprovedExecution: boolean;
+    /** 명시 호출 대상 직원 ID (지정 시 참여자 전체를 호출하지 않고 해당 직원만 호출해 토큰 낭비 방지) */
+    explicitTargetAgentIds?: AIServiceId[];
+    /** 현재 대화방 참여 직원 목록 (대화 참여와 명령 권한은 별도 분리) */
+    participantAgentIds?: AIServiceId[];
+    /** 단독 직원 대화의 주 소유자 ID (직원 추가/제외 후에도 기존 대화 필터 유지) */
+    conversationOwnerId?: AIServiceId;
+    /** `@직원명` 멘션으로 호출된 직원 ID 목록 */
+    mentionedAgentIds?: AIServiceId[];
   }): Promise<{
     skippedDuplicate?: boolean;
     duplicateTaskId?: string;
@@ -1749,6 +1774,38 @@ export class CentralControlEngine {
     const boundedMaxHops = Math.max(1, Math.min(10, params.maxHops));
     const centralLead =
       this.store.agents.find((a) => a.isCentralLead) ?? this.store.agents[0];
+
+    const explicitTargets: AIAgentConfig[] | null =
+      params.explicitTargetAgentIds && params.explicitTargetAgentIds.length > 0
+        ? params.explicitTargetAgentIds
+            .map((id) => this.store.agents.find((a) => a.id === id))
+            .filter((a): a is AIAgentConfig => Boolean(a))
+        : null;
+
+    const conversationMeta: Pick<
+      CommonAIMessage,
+      'conversationOwnerId' | 'participantIds' | 'mentionedAgentIds'
+    > = {
+      ...(params.conversationOwnerId
+        ? { conversationOwnerId: params.conversationOwnerId }
+        : {}),
+      ...(params.participantAgentIds && params.participantAgentIds.length > 0
+        ? { participantIds: params.participantAgentIds }
+        : {}),
+      ...(params.mentionedAgentIds && params.mentionedAgentIds.length > 0
+        ? { mentionedAgentIds: params.mentionedAgentIds }
+        : {}),
+    };
+
+    const participantContextNote =
+      params.participantAgentIds && params.participantAgentIds.length > 1
+        ? ` 현재 대화 참여 직원: [${params.participantAgentIds
+            .map((id) => {
+              const a = this.store.agents.find((item) => item.id === id);
+              return a ? `${a.name}(${normalizeRank(a.rank)})` : id;
+            })
+            .join(', ')}]. 대화 참여만으로 타 직원에게 업무를 지시하는 명령권은 부여되지 않으며(명령권은 관리자·부장 전용), 협업이 필요한 다른 직원은 @직원명으로 참여를 요청할 수 있습니다.`
+        : '';
 
     let linkedExistingTask: TaskRecord | null = null;
     if (isWorkOrder) {
@@ -1789,15 +1846,19 @@ export class CentralControlEngine {
         : 'CHAT_SESSION';
 
     const recipientId: CommonAIMessage['toId'] =
-      params.targetMode === 'broadcast_all'
-        ? 'ALL'
-        : params.targetMode === 'department_general'
-          ? 'GENERAL_CHAT'
-          : params.targetMode === 'department_dev'
-            ? 'DEVELOPMENT'
-            : params.targetMode === 'individual' && params.targetAiId
-              ? params.targetAiId
-              : centralLead.id;
+      params.mentionedAgentIds && params.mentionedAgentIds.length === 1
+        ? params.mentionedAgentIds[0]
+        : explicitTargets && explicitTargets.length === 1
+          ? explicitTargets[0].id
+          : params.targetMode === 'broadcast_all'
+            ? 'ALL'
+            : params.targetMode === 'department_general'
+              ? 'GENERAL_CHAT'
+              : params.targetMode === 'department_dev'
+                ? 'DEVELOPMENT'
+                : params.targetMode === 'individual' && params.targetAiId
+                  ? params.targetAiId
+                  : centralLead.id;
 
     const userMsg: CommonAIMessage = {
       id: uid('msg'),
@@ -1807,16 +1868,19 @@ export class CentralControlEngine {
       messageType: 'USER_COMMAND',
       chatMode,
       content: params.commandText,
+      ...conversationMeta,
       hopCount: 0,
       timestamp: now,
     };
 
     const resolvedInitialAgentIds: AIServiceId[] =
-      params.targetMode === 'central_lead_auto'
-        ? [centralLead.id]
-        : this.resolveDirectTargets(params.targetMode, params.targetAiId).map(
-            (a) => a.id
-          );
+      explicitTargets && explicitTargets.length > 0
+        ? explicitTargets.map((a) => a.id)
+        : params.targetMode === 'central_lead_auto'
+          ? [centralLead.id]
+          : this.resolveDirectTargets(params.targetMode, params.targetAiId).map(
+              (a) => a.id
+            );
 
     if (isWorkOrder) {
       const commandRecord: CommandRecord = {
@@ -1904,9 +1968,11 @@ export class CentralControlEngine {
       // Non-work-order modes (일반 대화 / 회의): direct conversational or meeting responses, zero task registration & zero deliverable archiving
       if (!isWorkOrder) {
         const targets =
-          params.targetMode === 'central_lead_auto'
-            ? [centralLead]
-            : this.resolveDirectTargets(params.targetMode, params.targetAiId);
+          explicitTargets && explicitTargets.length > 0
+            ? explicitTargets
+            : params.targetMode === 'central_lead_auto'
+              ? [centralLead]
+              : this.resolveDirectTargets(params.targetMode, params.targetAiId);
         const recentContext = this.collectRecentConversationContext(chatMode);
 
         for (const target of targets) {
@@ -1926,6 +1992,7 @@ export class CentralControlEngine {
               messageType: 'BLOCKED',
               chatMode,
               content: `${target.name} 직원은 [잡담 금지] 설정이 활성화되어 일반 대화 응답을 생략했습니다. 회의 또는 업무 지시 모드를 사용하세요.`,
+              ...conversationMeta,
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
@@ -1938,8 +2005,8 @@ export class CentralControlEngine {
           callCount += 1;
           const systemInstruction =
             chatMode === 'meeting'
-              ? `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [회의] 모드입니다. 관리자와 의견을 교환하고 업무 방향·아이디어·검토 사항을 간결하고 명확하게 제안하세요. 아직 확정된 업무 지시가 아니므로 실행 착수나 작업 등록을 선언하지 마세요.`
-              : `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [일반 대화] 모드입니다. 관리자와 자연스럽고 정확하게 대화하세요.`;
+              ? `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [회의] 모드입니다. 관리자와 의견을 교환하고 업무 방향·아이디어·검토 사항을 간결하고 명확하게 제안하세요. 아직 확정된 업무 지시가 아니므로 실행 착수나 작업 등록을 선언하지 마세요.${participantContextNote}`
+              : `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [일반 대화] 모드입니다. 관리자와 자연스럽고 정확하게 대화하세요.${participantContextNote}`;
 
           const res = await this.executeSingleAgent({
             taskId,
@@ -1966,6 +2033,7 @@ export class CentralControlEngine {
               structuredPayload: res.channelUsed
                 ? { channelUsed: res.channelUsed }
                 : undefined,
+              ...conversationMeta,
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
@@ -1989,6 +2057,7 @@ export class CentralControlEngine {
               messageType: isError ? 'ERROR' : 'BLOCKED',
               chatMode,
               content: res.blockedReason ?? '실행 불가',
+              ...conversationMeta,
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
@@ -2025,7 +2094,15 @@ export class CentralControlEngine {
           : [];
 
       // Work Order Mode (업무 지시)
-      if (params.targetMode === 'central_lead_auto') {
+      const useChiefDelegation =
+        params.targetMode === 'central_lead_auto' &&
+        !(
+          explicitTargets &&
+          explicitTargets.length === 1 &&
+          explicitTargets[0].id !== centralLead.id
+        );
+
+      if (useChiefDelegation) {
         await this.runCentralLeadDelegation({
           taskId,
           commandText: params.commandText,
@@ -2033,6 +2110,7 @@ export class CentralControlEngine {
           maxHops: boundedMaxHops,
           userApprovedExecution: params.userApprovedExecution,
           contextMessages: taskContextMessages,
+          conversationMeta,
           signal,
           incrementCallCount: () => {
             callCount += 1;
@@ -2040,10 +2118,10 @@ export class CentralControlEngine {
           },
         });
       } else {
-        const targets = this.resolveDirectTargets(
-          params.targetMode,
-          params.targetAiId
-        );
+        const targets =
+          explicitTargets && explicitTargets.length > 0
+            ? explicitTargets
+            : this.resolveDirectTargets(params.targetMode, params.targetAiId);
         let successCount = 0;
         let blockedCount = 0;
         let hasError = false;
@@ -2081,6 +2159,7 @@ export class CentralControlEngine {
                 content:
                   lockCheck.reason ??
                   '코딩팀 순차 작업 규칙에 따라 현재 작업을 대기합니다.',
+                ...conversationMeta,
                 hopCount: callCount,
                 timestamp: new Date().toISOString(),
               };
@@ -2114,7 +2193,7 @@ export class CentralControlEngine {
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
-            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 실무 작업 결과와 확인이 필요한 사항을 정확히 보고하세요.`,
+            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 실무 작업 결과와 확인이 필요한 사항을 정확히 보고하세요.${participantContextNote}`,
             userApprovedExecution: params.userApprovedExecution,
             contextMessages:
               taskContextMessages.length > 0 ? taskContextMessages : undefined,
@@ -2140,6 +2219,7 @@ export class CentralControlEngine {
               modelUsed: res.modelUsed ?? undefined,
               content: res.text,
               structuredPayload: { channelUsed: res.channelUsed },
+              ...conversationMeta,
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
@@ -2181,6 +2261,7 @@ export class CentralControlEngine {
               messageType: status === 'ERROR' ? 'ERROR' : 'BLOCKED',
               chatMode: 'work_order',
               content: res.blockedReason ?? '실행 불가',
+              ...conversationMeta,
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
@@ -2282,10 +2363,15 @@ export class CentralControlEngine {
     maxHops: number;
     userApprovedExecution: boolean;
     contextMessages?: Array<{ from: string; content: string }>;
+    conversationMeta?: Pick<
+      CommonAIMessage,
+      'conversationOwnerId' | 'participantIds' | 'mentionedAgentIds'
+    >;
     signal: AbortSignal;
     incrementCallCount: () => number;
   }) {
     const { taskId, commandText, centralLead, maxHops, signal } = params;
+    const conversationMeta = params.conversationMeta ?? {};
     const rosterDescription = this.store.agents
       .map(
         (a) =>
@@ -2329,6 +2415,7 @@ export class CentralControlEngine {
         department: centralLead.department,
         messageType: leadRes.errorCode === 'ABORTED' ? 'SYSTEM' : 'BLOCKED',
         content: `중앙 통제 담당자(${centralLead.name}) 실행 불가: ${leadRes.blockedReason}. 상단 조직 관리에서 연결된 AI(예: Gemini)로 중앙 통제 담당자를 변경하거나 개별 명령을 사용하세요.`,
+        ...conversationMeta,
         hopCount: leadCallIndex,
         timestamp: new Date().toISOString(),
       };
@@ -2350,7 +2437,7 @@ export class CentralControlEngine {
       return;
     }
 
-      const plan = tryParseDelegationPlan(leadRes.text, this.store.agents, centralLead.id);
+    const plan = tryParseDelegationPlan(leadRes.text, this.store.agents, centralLead.id);
     const planMsg: CommonAIMessage = {
       id: uid('msg'),
       taskId,
@@ -2365,6 +2452,7 @@ export class CentralControlEngine {
       structuredPayload: plan
         ? { assignments: plan.assignments, directSummary: plan.directSummary }
         : undefined,
+      ...conversationMeta,
       hopCount: leadCallIndex,
       timestamp: new Date().toISOString(),
     };
@@ -2422,6 +2510,7 @@ export class CentralControlEngine {
           messageType: 'SYSTEM',
           chatMode: 'work_order',
           content: `최대 호출 제한(${maxHops}회)에 도달하여 추가 AI 전달을 중단했습니다.`,
+          ...conversationMeta,
           hopCount: currentCall,
           timestamp: new Date().toISOString(),
         };
@@ -2439,6 +2528,7 @@ export class CentralControlEngine {
         messageType: 'INTER_AI_HANDOFF',
         chatMode: 'work_order',
         content: item.instruction,
+        ...conversationMeta,
         hopCount: currentCall,
         timestamp: new Date().toISOString(),
       };
@@ -2489,6 +2579,7 @@ export class CentralControlEngine {
           chatMode: 'work_order',
           modelUsed: staffRes.modelUsed ?? undefined,
           content: staffRes.text,
+          ...conversationMeta,
           hopCount: currentCall,
           timestamp: new Date().toISOString(),
         };
@@ -2527,6 +2618,7 @@ export class CentralControlEngine {
           messageType: status === 'ERROR' ? 'ERROR' : 'BLOCKED',
           chatMode: 'work_order',
           content: staffRes.blockedReason ?? '실행 불가',
+          ...conversationMeta,
           hopCount: currentCall,
           timestamp: new Date().toISOString(),
         };

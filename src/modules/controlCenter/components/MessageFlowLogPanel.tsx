@@ -1,11 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   Cpu,
   MessageSquare,
   RotateCcw,
   User,
+  UserPlus,
+  Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -19,6 +23,7 @@ import {
   DEPARTMENT_ICONS,
   formatRecipientLabel,
   getChatModeBadge,
+  getConnectionTone,
   getMessageTypeLabel,
   type ControlCenterSelection,
 } from './controlCenterAssets.ts';
@@ -27,10 +32,16 @@ interface MessageFlowLogPanelProps {
   agents: AIAgentConfig[];
   messages: CommonAIMessage[];
   selection: ControlCenterSelection;
+  primaryTargetAgent?: AIAgentConfig;
+  chiefAgentId?: AIServiceId;
+  participantAgentIds?: AIServiceId[];
   reviewPendingTaskIds?: ReadonlySet<string>;
   signedTaskIds?: ReadonlySet<string>;
   onSelect: (next: ControlCenterSelection) => void;
   onResetRecords: () => void;
+  onInviteParticipant?: (agentId: AIServiceId) => void;
+  onExcludeParticipant?: (agentId: AIServiceId) => void;
+  onFocusParticipant?: (agentId: AIServiceId) => void;
   onSignTask?: (taskId: string) => void;
   onDiscardTask?: (taskId: string) => void;
 }
@@ -68,7 +79,11 @@ function matchesSelection(
     return false;
   }
   const agentId = selection.agentId;
-  return msg.fromId === agentId || msg.toId === agentId;
+  return (
+    msg.fromId === agentId ||
+    msg.toId === agentId ||
+    msg.conversationOwnerId === agentId
+  );
 }
 
 interface MessageRowProps {
@@ -275,16 +290,38 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
   agents,
   messages,
   selection,
+  primaryTargetAgent,
+  chiefAgentId,
+  participantAgentIds,
   reviewPendingTaskIds,
   signedTaskIds,
   onSelect,
   onResetRecords,
+  onInviteParticipant,
+  onExcludeParticipant,
+  onFocusParticipant,
   onSignTask,
   onDiscardTask,
 }: MessageFlowLogPanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const invitePopoverRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const [visibleLimit, setVisibleLimit] = useState(DEFAULT_VISIBLE_MESSAGES);
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  useEffect(() => {
+    if (!inviteOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        invitePopoverRef.current &&
+        !invitePopoverRef.current.contains(event.target as Node)
+      ) {
+        setInviteOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutsideClick);
+    return () => window.removeEventListener('mousedown', handleOutsideClick);
+  }, [inviteOpen]);
 
   const agentMap = useMemo(
     () => new Map<AIServiceId, AIAgentConfig>(agents.map((a) => [a.id, a])),
@@ -354,6 +391,26 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
     }
     return map;
   }, [filteredMessages]);
+
+  const resolvedParticipantIds = useMemo(() => {
+    if (participantAgentIds && participantAgentIds.length > 0) {
+      return participantAgentIds;
+    }
+    return primaryTargetAgent ? [primaryTargetAgent.id] : [];
+  }, [participantAgentIds, primaryTargetAgent]);
+
+  const participantAgents = useMemo(
+    () =>
+      resolvedParticipantIds
+        .map((id) => agentMap.get(id))
+        .filter((a): a is AIAgentConfig => Boolean(a)),
+    [agentMap, resolvedParticipantIds]
+  );
+
+  const participantSet = useMemo(
+    () => new Set(resolvedParticipantIds),
+    [resolvedParticipantIds]
+  );
 
   return (
     <section
@@ -428,6 +485,90 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
             </button>
           </div>
 
+          {onInviteParticipant && (
+            <div ref={invitePopoverRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setInviteOpen((prev) => !prev)}
+                aria-expanded={inviteOpen}
+                aria-haspopup="menu"
+                title="현재 대화에 다른 직원을 추가로 초대합니다 (기존 대화 유지)"
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-medium whitespace-nowrap cursor-pointer ${
+                  inviteOpen
+                    ? 'border-purple-400 bg-purple-600/35 text-white'
+                    : 'border-purple-400/35 bg-[#1b1536] text-purple-100 hover:border-purple-400/65 hover:text-white'
+                }`}
+              >
+                <UserPlus className="h-3 w-3 shrink-0 text-purple-300" />
+                <span>직원 초대</span>
+              </button>
+
+              {inviteOpen && (
+                <div
+                  role="menu"
+                  aria-label="대화 참여 직원 초대 목록"
+                  className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-purple-400/40 bg-[#15102b] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+                >
+                  <div className="border-b border-purple-400/20 px-2 py-1 text-[10px] font-semibold text-purple-200">
+                    현재 대화에 직원 추가 초대
+                  </div>
+                  <div className="mt-1 space-y-0.5">
+                    {agents.map((agent) => {
+                      const alreadyIn = participantSet.has(agent.id);
+                      const connTone = getConnectionTone(agent.connectionStatus);
+                      return (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          role="menuitem"
+                          disabled={alreadyIn}
+                          onClick={() => {
+                            onInviteParticipant(agent.id);
+                            setInviteOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition-colors ${
+                            alreadyIn
+                              ? 'cursor-default bg-purple-500/10 text-slate-400'
+                              : 'cursor-pointer text-slate-100 hover:bg-purple-500/25 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <img
+                              src={AGENT_ICONS[agent.id]}
+                              alt={`${agent.name} 프로필`}
+                              className="h-5 w-5 shrink-0 object-contain"
+                              draggable={false}
+                            />
+                            <span className="truncate font-medium">
+                              {agent.name}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-purple-300">
+                              {agent.rank}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1.5 text-[10px]">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${connTone.dot}`}
+                              title={agent.connectionStatus}
+                            />
+                            {alreadyIn ? (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-300">
+                                <Check className="h-3 w-3" />
+                                참여 중
+                              </span>
+                            ) : (
+                              <span className="text-purple-200">초대</span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onResetRecords}
@@ -439,6 +580,84 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
           </button>
         </div>
       </div>
+
+      {/* Active Conversation Participants Strip (preserves existing participants & history) */}
+      {participantAgents.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b border-purple-400/15 bg-[#120e24]/85 px-3.5 py-1.5 text-[10.5px] shrink-0"
+          aria-label="현재 참여 중인 직원 목록"
+        >
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 whitespace-nowrap">
+            <Users className="h-3 w-3 text-purple-300" />
+            <span>참여 직원 ({participantAgents.length})</span>
+          </span>
+
+          {participantAgents.map((agent) => {
+            const isPrimary = primaryTargetAgent?.id === agent.id;
+            const connTone = getConnectionTone(agent.connectionStatus);
+            const canExclude =
+              Boolean(onExcludeParticipant) &&
+              (participantAgents.length > 1 ||
+                (chiefAgentId !== undefined && agent.id !== chiefAgentId));
+
+            return (
+              <div
+                key={agent.id}
+                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
+                  isPrimary
+                    ? 'border-purple-400/70 bg-purple-600/25 text-white'
+                    : 'border-purple-400/25 bg-[#1a1533] text-slate-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onFocusParticipant?.(agent.id)}
+                  title={
+                    isPrimary
+                      ? `현재 기본 대화 대상: ${agent.name} ${agent.rank}`
+                      : `${agent.name} ${agent.rank}을(를) 기본 대화 대상으로 전환`
+                  }
+                  className="inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <img
+                    src={AGENT_ICONS[agent.id]}
+                    alt={`${agent.name} 프로필`}
+                    className="h-4 w-4 shrink-0 object-contain"
+                    draggable={false}
+                  />
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${connTone.dot}`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium whitespace-nowrap">
+                    {agent.name}
+                  </span>
+                  <span className="text-[9.5px] text-purple-300 whitespace-nowrap">
+                    {agent.rank}
+                  </span>
+                  {isPrimary && (
+                    <span className="rounded bg-purple-500/35 px-1 text-[9px] font-semibold text-purple-100 whitespace-nowrap">
+                      응답 대상
+                    </span>
+                  )}
+                </button>
+
+                {canExclude && onExcludeParticipant && (
+                  <button
+                    type="button"
+                    onClick={() => onExcludeParticipant(agent.id)}
+                    aria-label={`${agent.name} 대화에서 제외`}
+                    title={`${agent.name}을(를) 현재 대화 참여에서 제외 (대화 기록 유지)`}
+                    className="ml-0.5 rounded p-0.5 text-slate-400 hover:bg-rose-500/25 hover:text-rose-200 cursor-pointer"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Scrollable Message Thread */}
       <div
