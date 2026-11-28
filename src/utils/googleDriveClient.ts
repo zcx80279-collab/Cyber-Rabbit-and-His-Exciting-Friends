@@ -298,13 +298,14 @@ export async function uploadBackupJsonMultipart(options: {
   });
 
   const jsonBlob = new Blob([jsonContent], { type: 'application/json; charset=UTF-8' });
-  let uploaded: {
+  type UploadedDriveFile = {
     id?: string;
     name?: string;
     size?: string | number;
     createdTime?: string;
     modifiedTime?: string;
-  } | null = null;
+  };
+  let uploaded: UploadedDriveFile | null = null;
 
   if (jsonBlob.size <= DRIVE_MULTIPART_MAX_BYTES) {
     const uploadUrl = `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${options.fileId ? '&supportsAllDrives=true' : ''}&fields=id,name,size,createdTime,modifiedTime`;
@@ -385,18 +386,19 @@ export async function uploadBackupJsonMultipart(options: {
     }
   }
 
-  if (!uploaded?.id || typeof uploaded.id !== 'string' || !uploaded.id.trim()) {
+  const uploadedFile = uploaded as UploadedDriveFile | null;
+  if (!uploadedFile?.id || typeof uploadedFile.id !== 'string' || !uploadedFile.id.trim()) {
     throw new Error('Google Drive 업로드 응답에서 유효한 파일 ID가 검증되지 않았어요.');
   }
 
   console.info('[GoogleDriveClient] Upload response received, verifying file ID metadata', {
-    fileId: uploaded.id,
-    fileName: uploaded.name || fileName,
+    fileId: uploadedFile.id,
+    fileName: uploadedFile.name || fileName,
   });
 
   // Secondary metadata verification check to guarantee the file exists in Drive
   const verifyUrl = `${DRIVE_API_BASE}/files/${encodeURIComponent(
-    uploaded.id
+    uploadedFile.id
   )}?${options.fileId ? 'supportsAllDrives=true&' : ''}fields=id,name,size,createdTime,trashed`;
   const verifyRes = await driveFetch(verifyUrl, accessToken, { method: 'GET' });
   if (!verifyRes.ok) {
@@ -410,24 +412,24 @@ export async function uploadBackupJsonMultipart(options: {
     trashed?: boolean;
   };
 
-  if (!verified?.id || verified.id !== uploaded.id || verified.trashed) {
+  if (!verified?.id || verified.id !== uploadedFile.id || verified.trashed) {
     throw new Error('Google Drive에서 업로드된 백업 파일의 무결성을 확인하지 못했어요.');
   }
 
-  const resolvedSize = Number(verified.size ?? uploaded.size ?? multipartBlob.size) || multipartBlob.size;
+  const resolvedSize = Number(verified.size ?? uploadedFile.size ?? multipartBlob.size) || multipartBlob.size;
 
   console.info('[GoogleDriveClient] Verified uploaded Drive file', {
     fileId: verified.id,
-    fileName: verified.name || uploaded.name || fileName,
+    fileName: verified.name || uploadedFile.name || fileName,
     size: resolvedSize,
-    createdTime: verified.createdTime || uploaded.createdTime,
+    createdTime: verified.createdTime || uploadedFile.createdTime,
   });
 
   return {
     id: verified.id,
-    name: verified.name || uploaded.name || fileName,
+    name: verified.name || uploadedFile.name || fileName,
     size: resolvedSize,
-    createdTime: verified.createdTime || uploaded.createdTime || new Date().toISOString(),
+    createdTime: verified.createdTime || uploadedFile.createdTime || new Date().toISOString(),
   };
 }
 
