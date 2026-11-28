@@ -71,12 +71,29 @@ export function validateExecuteConnectorRequest(
       .slice(-MAX_CONTEXT_MESSAGES);
   }
 
+  let model: string | undefined;
+  if (body.model !== undefined) {
+    if (
+      typeof body.model !== 'string' ||
+      body.model.trim().length === 0 ||
+      body.model.trim().length > 120 ||
+      !/^[a-zA-Z0-9._:/-]+$/.test(body.model.trim())
+    ) {
+      return {
+        ok: false,
+        errorMessage: '모델 식별자 형식이 올바르지 않습니다.',
+      };
+    }
+    model = body.model.trim();
+  }
+
   return {
     ok: true,
     payload: {
       serviceId,
       prompt: body.prompt,
       systemInstruction: body.systemInstruction,
+      model,
       userApprovedExecution: body.userApprovedExecution === true,
       contextMessages,
     },

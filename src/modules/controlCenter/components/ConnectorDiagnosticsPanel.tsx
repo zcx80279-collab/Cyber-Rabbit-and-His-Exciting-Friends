@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { LogIn, LogOut, RefreshCw, RotateCcw } from 'lucide-react';
+import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
 import { defaultRuntimeBridge } from '../runtime/runtimeBridge.ts';
 import type { AIAgentConfig, RuntimeInfo } from '../types/controlCenter.ts';
 import {
@@ -81,11 +82,22 @@ export function ConnectorDiagnosticsPanel({
                     draggable={false}
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">
-                      {agent.name}{' '}
-                      <span className="text-[11px] font-normal text-purple-300">
+                    <div className="flex items-center gap-1.5 font-semibold text-white truncate">
+                      <span className="truncate">{agent.name}</span>
+                      <span className="text-[11px] font-normal text-purple-300 shrink-0">
                         {agent.rank}
                       </span>
+                      {isAgentPaidConnected(agent) && (
+                        <span
+                          title={
+                            agent.probe?.accountTierLabel ??
+                            '유료 계정으로 연결됨'
+                          }
+                          className="shrink-0 rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200 whitespace-nowrap"
+                        >
+                          유료
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-slate-400">
                       {DEPARTMENT_DISPLAY_NAMES[agent.department]} · {agent.id}

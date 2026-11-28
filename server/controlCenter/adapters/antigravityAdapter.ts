@@ -51,6 +51,14 @@ export async function probeAntigravityConnector(): Promise<ConnectorProbeResult>
     serviceId: 'antigravity',
     connectionStatus: hasAgyCli ? '연결됨' : '미연결',
     activeChannel: hasAgyCli ? 'Google Antigravity CLI (agy -p)' : null,
+    accountTier: 'unknown',
+    modelCatalog: {
+      source: 'unavailable',
+      models: [],
+      defaultModelId: null,
+      supportsRuntimeSelection: false,
+      note: 'Antigravity CLI 실시간 모델 목록 조회가 아직 연동되지 않았습니다. (추후 연동 예정)',
+    },
     officialMethods: [
       {
         method: 'Antigravity CLI (agy -p)',

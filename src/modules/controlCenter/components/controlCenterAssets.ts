@@ -1,5 +1,6 @@
 import type {
   AIServiceId,
+  ChatMode,
   CommonMessageType,
   ConnectionStatus,
   DepartmentId,
@@ -191,6 +192,31 @@ export function getMessageTypeLabel(type: CommonMessageType): {
     case 'SYSTEM':
     default:
       return { label: '시스템', tone: 'text-slate-300 border-slate-500/35 bg-slate-500/12' };
+  }
+}
+
+export function getChatModeBadge(mode?: ChatMode): {
+  label: string;
+  tone: string;
+} | null {
+  switch (mode) {
+    case 'chat':
+      return {
+        label: '일반 대화',
+        tone: 'text-slate-200 border-slate-400/35 bg-slate-500/15',
+      };
+    case 'meeting':
+      return {
+        label: '회의',
+        tone: 'text-cyan-200 border-cyan-400/40 bg-cyan-500/15',
+      };
+    case 'work_order':
+      return {
+        label: '업무 지시',
+        tone: 'text-purple-200 border-purple-400/45 bg-purple-500/20',
+      };
+    default:
+      return null;
   }
 }
 

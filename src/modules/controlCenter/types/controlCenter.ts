@@ -43,6 +43,25 @@ export interface QuotaInfo {
   lastUpdatedAt: string | null;
 }
 
+export type ChatMode = 'chat' | 'meeting' | 'work_order';
+
+export type AccountBillingTier = 'paid' | 'free' | 'unknown';
+
+export interface AIModelOption {
+  id: string;
+  label: string;
+}
+
+export type ModelCatalogSource = 'live' | 'configured' | 'unavailable';
+
+export interface AgentModelCatalog {
+  source: ModelCatalogSource;
+  models: AIModelOption[];
+  defaultModelId: string | null;
+  supportsRuntimeSelection: boolean;
+  note?: string;
+}
+
 export interface ConnectorProbeResult {
   serviceId: AIServiceId;
   connectionStatus: ConnectionStatus;
@@ -53,6 +72,9 @@ export interface ConnectorProbeResult {
   reason: string;
   quota: QuotaInfo;
   probedAt: string;
+  accountTier?: AccountBillingTier;
+  accountTierLabel?: string;
+  modelCatalog?: AgentModelCatalog;
 }
 
 export interface AIAgentConfig {
@@ -98,6 +120,8 @@ export interface CommonAIMessage {
   fromRank?: Rank;
   department?: DepartmentId;
   messageType: CommonMessageType;
+  chatMode?: ChatMode;
+  modelUsed?: string;
   content: string;
   structuredPayload?: Record<string, unknown>;
   hopCount: number;
@@ -141,6 +165,7 @@ export interface CommandRecord {
   rawCommand: string;
   targetMode: CommandTargetMode;
   targetAiId?: AIServiceId;
+  chatMode?: ChatMode;
   maxHops: number;
   approvedPaidExecution: boolean;
   createdAt: string;
@@ -151,13 +176,26 @@ export interface TaskRecord {
   commandText: string;
   targetMode: CommandTargetMode;
   targetAiId?: AIServiceId;
+  chatMode?: ChatMode;
+  dedupeKey?: string;
   centralLeadAtCreation: AIServiceId;
   status: TaskStatus;
   finalSummary: string;
+  finalReport?: string;
   totalAiCalls: number;
   maxHops: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SavedDeliverable {
+  id: string;
+  taskId: string;
+  title: string;
+  content: string;
+  kind: 'final_report' | 'deliverable';
+  agentIds: AIServiceId[];
+  savedAt: string;
 }
 
 export interface ErrorRecord {
@@ -177,6 +215,8 @@ export interface SharedControlStore {
   assignments: TaskAssignment[];
   messages: CommonAIMessage[];
   errors: ErrorRecord[];
+  savedDeliverables?: SavedDeliverable[];
+  selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
   lastSavedAt: string;
 }
 
@@ -184,6 +224,7 @@ export interface ExecuteConnectorRequest {
   serviceId: AIServiceId;
   prompt: string;
   systemInstruction?: string;
+  model?: string;
   userApprovedExecution: boolean;
   contextMessages?: Array<{
     from: string;
@@ -195,6 +236,7 @@ export interface ExecuteConnectorResponse {
   ok: boolean;
   serviceId: AIServiceId;
   channelUsed: string | null;
+  modelUsed?: string | null;
   text: string;
   quotaUpdate?: Partial<QuotaInfo>;
   errorCode?:

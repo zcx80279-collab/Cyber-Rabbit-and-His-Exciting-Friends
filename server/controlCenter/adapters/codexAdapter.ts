@@ -52,6 +52,15 @@ export async function probeCodexConnector(): Promise<ConnectorProbeResult> {
     serviceId: 'codex',
     connectionStatus: hasCodexCli ? '연결됨' : '미연결',
     activeChannel: hasCodexCli ? 'OpenAI Codex CLI (codex exec)' : null,
+    accountTier: hasCodexCli ? 'paid' : 'unknown',
+    accountTierLabel: hasCodexCli ? 'Codex 유료 구독/API CLI' : undefined,
+    modelCatalog: {
+      source: 'unavailable',
+      models: [],
+      defaultModelId: null,
+      supportsRuntimeSelection: false,
+      note: 'Codex CLI 실시간 모델 목록 조회가 아직 연동되지 않았습니다. (추후 연동 예정)',
+    },
     officialMethods: [
       {
         method: 'OpenAI Codex CLI (@openai/codex)',

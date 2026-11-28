@@ -1,4 +1,6 @@
+import { memo } from 'react';
 import { Activity, ArrowRightLeft, Layers, SlidersHorizontal, Users } from 'lucide-react';
+import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
@@ -27,7 +29,7 @@ interface DepartmentRosterPanelProps {
   onOpenHandoffModal: () => void;
 }
 
-export function DepartmentRosterPanel({
+export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   agents,
   selection,
   onSelect,
@@ -127,6 +129,17 @@ export function DepartmentRosterPanel({
                           <span className="shrink-0 text-[11px] font-medium text-purple-300">
                             {agent.rank}
                           </span>
+                          {isAgentPaidConnected(agent) && (
+                            <span
+                              title={
+                                agent.probe?.accountTierLabel ??
+                                '유료 계정으로 연결됨'
+                              }
+                              className="shrink-0 rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200 whitespace-nowrap"
+                            >
+                              유료
+                            </span>
+                          )}
                         </div>
                         {agent.isCentralLead && (
                           <span className="shrink-0 rounded border border-purple-400/45 bg-purple-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-purple-200 whitespace-nowrap">
@@ -250,7 +263,7 @@ export function DepartmentRosterPanel({
       </div>
     </aside>
   );
-}
+});
 
 interface OrganizationSettingsModalProps {
   isOpen: boolean;

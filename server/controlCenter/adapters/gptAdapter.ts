@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createChatGPT } from '../../../vendor/siwc-local/src/index.ts';
 import type { ChatGPTClient, SessionState } from '../../../vendor/siwc-local/src/types.ts';
 import type {
+  AIModelOption,
   ConnectorProbeResult,
   ExecuteConnectorRequest,
   ExecuteConnectorResponse,
@@ -27,6 +28,7 @@ let initialized = false;
 let sessionCallCount = 0;
 let exhausted = false;
 let selectedModel: string | null = null;
+let cachedModels: AIModelOption[] = [];
 let quotaStatePath: string | null = null;
 
 const quota = (): QuotaInfo => ({
@@ -100,6 +102,7 @@ export async function signInGpt(): Promise<SessionState> {
   if (!client) throw new Error('ChatGPT 로그인은 Windows 데스크톱 앱에서만 사용할 수 있습니다.');
   const session = await client.signIn();
   selectedModel = null;
+  cachedModels = [];
   return session;
 }
 
@@ -108,6 +111,7 @@ export async function signOutGpt(): Promise<SessionState> {
   if (!client) throw new Error('ChatGPT 연결이 초기화되지 않았습니다.');
   await client.disconnect();
   selectedModel = null;
+  cachedModels = [];
   return client.getSession();
 }
 
@@ -120,14 +124,24 @@ export async function probeGptConnector(): Promise<ConnectorProbeResult> {
     session = { status: 'reauth_required', sharing: false };
   }
   let authError: string | null = null;
+  let availableModels: AIModelOption[] = [];
   if (session.status === 'connected' && session.sharing && client) {
     try {
       const models = await client.listModels();
-      selectedModel = models[0]?.slug ?? null;
+      availableModels = models
+        .filter((m) => typeof m.slug === 'string' && m.slug.trim().length > 0)
+        .map((m) => ({
+          id: m.slug,
+          label: m.displayName?.trim() || m.slug,
+        }));
+      cachedModels = availableModels;
+      selectedModel = availableModels[0]?.id ?? null;
       if (!selectedModel) authError = '사용 가능한 ChatGPT 모델이 없습니다.';
     } catch (error) {
       authError = error instanceof Error ? error.message : 'ChatGPT 인증 확인 실패';
     }
+  } else {
+    cachedModels = [];
   }
   const connected = session.status === 'connected' && session.sharing && !authError;
   return {
@@ -138,6 +152,23 @@ export async function probeGptConnector(): Promise<ConnectorProbeResult> {
         ? '오류'
         : '미연결',
     activeChannel: connected ? 'Sign in with ChatGPT (Responses API)' : null,
+    accountTier: connected ? 'paid' : 'unknown',
+    accountTierLabel: connected ? 'ChatGPT 유료 구독' : undefined,
+    modelCatalog: connected
+      ? {
+          source: 'live',
+          models: availableModels,
+          defaultModelId: selectedModel,
+          supportsRuntimeSelection: availableModels.length > 0,
+          note: '연결된 ChatGPT 계정에서 조회된 실제 지원 모델 목록입니다.',
+        }
+      : {
+          source: 'unavailable',
+          models: [],
+          defaultModelId: null,
+          supportsRuntimeSelection: false,
+          note: 'ChatGPT 유료 계정 로그인 후 실제 지원 모델 목록을 불러옵니다.',
+        },
     officialMethods: [
       {
         method: 'Sign in with ChatGPT / Responses API',
@@ -201,18 +232,28 @@ export async function executeGptConnector(
     if (session.status !== 'connected' || !session.sharing) {
       return failure('NOT_CONNECTED', 'ChatGPT 로그인과 사용량 공유 동의가 필요합니다.');
     }
-    if (!selectedModel) {
+    if (!selectedModel || cachedModels.length === 0) {
       const models = await client.listModels();
-      selectedModel = models[0]?.slug ?? null;
+      cachedModels = models
+        .filter((m) => typeof m.slug === 'string' && m.slug.trim().length > 0)
+        .map((m) => ({
+          id: m.slug,
+          label: m.displayName?.trim() || m.slug,
+        }));
+      selectedModel = cachedModels[0]?.id ?? null;
     }
-    if (!selectedModel) {
+    const requestedModel =
+      req.model && cachedModels.some((m) => m.id === req.model)
+        ? req.model
+        : selectedModel;
+    if (!requestedModel) {
       return failure('EXECUTION_FAILED', '이 계정에서 사용할 수 있는 모델을 찾지 못했습니다.');
     }
     const context = req.contextMessages?.length
       ? `[이전 AI 전달 기록]\n${req.contextMessages.map((m) => `- ${m.from}: ${m.content}`).join('\n')}\n\n`
       : '';
     const result = await client.streamResponse({
-      model: selectedModel,
+      model: requestedModel,
       input: `${context}${req.prompt}`,
       instructions: req.systemInstruction,
     });
@@ -220,7 +261,8 @@ export async function executeGptConnector(
     return {
       ok: true,
       serviceId: 'gpt',
-      channelUsed: `ChatGPT plan / ${selectedModel}`,
+      channelUsed: `ChatGPT plan / ${requestedModel}`,
+      modelUsed: requestedModel,
       text: result.text,
       quotaUpdate: quota(),
       executedAt: new Date().toISOString(),

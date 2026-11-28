@@ -1,8 +1,17 @@
-import { useEffect, useState } from 'react';
-import { ArrowRightLeft, Send, Square, X } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, Cpu, Send, Square, X } from 'lucide-react';
+import {
+  CHAT_MODE_OPTIONS,
+  DEFAULT_CHAT_MODE,
+  getChatModeMeta,
+  isAgentPaidConnected,
+  resolveAgentSelectedModel,
+  shouldSubmitOnEnterKeyDown,
+} from '../engine/chatModePolicy.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
+  ChatMode,
   CommandTargetMode,
 } from '../types/controlCenter.ts';
 import type { ControlCenterSelection } from './controlCenterAssets.ts';
@@ -12,32 +21,47 @@ interface CentralCommandPanelProps {
   selection: ControlCenterSelection;
   isRunning: boolean;
   sessionApproved: boolean;
+  selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
+  onSelectAgentModel: (agentId: AIServiceId, modelId: string) => void;
   onToggleSessionApproved: (next: boolean) => void;
   onDispatch: (params: {
     commandText: string;
     targetMode: CommandTargetMode;
     targetAiId?: AIServiceId;
+    chatMode: ChatMode;
     maxHops: number;
   }) => void;
   onAbort: () => void;
 }
 
-export function CentralCommandPanel({
+const IME_POST_COMPOSITION_GUARD_MS = 40;
+
+export const CentralCommandPanel = memo(function CentralCommandPanel({
   agents,
   selection,
   isRunning,
   sessionApproved,
+  selectedModelsByAgent,
+  onSelectAgentModel,
   onToggleSessionApproved,
   onDispatch,
   onAbort,
 }: CentralCommandPanelProps) {
   const [commandText, setCommandText] = useState('');
+  const [chatMode, setChatMode] = useState<ChatMode>(DEFAULT_CHAT_MODE);
   const [targetMode, setTargetMode] =
     useState<CommandTargetMode>('central_lead_auto');
   const [individualAi, setIndividualAi] = useState<AIServiceId>('gpt');
   const [maxHops, setMaxHops] = useState<number>(4);
 
-  const centralLead = agents.find((a) => a.isCentralLead) ?? agents[0];
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isComposingRef = useRef(false);
+  const compositionJustEndedAtRef = useRef(0);
+
+  const centralLead = useMemo(
+    () => agents.find((a) => a.isCentralLead) ?? agents[0],
+    [agents]
+  );
 
   // Sync convenient call target when clicking a department or employee in the left roster
   useEffect(() => {
@@ -53,33 +77,120 @@ export function CentralCommandPanel({
     }
   }, [selection]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Identify paid-account connected agents in the active target scope for independent model selectors
+  const paidTargetAgents = useMemo(() => {
+    let scoped: AIAgentConfig[];
+    switch (targetMode) {
+      case 'individual':
+        scoped = agents.filter((a) => a.id === individualAi);
+        break;
+      case 'central_lead_auto':
+        scoped = centralLead ? [centralLead] : [];
+        break;
+      case 'department_general':
+        scoped = agents.filter((a) => a.department === 'general_chat');
+        break;
+      case 'department_dev':
+        scoped = agents.filter((a) => a.department === 'development');
+        break;
+      case 'broadcast_all':
+        scoped = agents;
+        break;
+    }
+    return scoped.filter((a) => isAgentPaidConnected(a));
+  }, [agents, centralLead, individualAi, targetMode]);
+
+  const activeModeMeta = getChatModeMeta(chatMode);
+
+  const submitMessage = () => {
+    if (isComposingRef.current) return;
     const trimmed = commandText.trim();
     if (!trimmed || isRunning) return;
     onDispatch({
       commandText: trimmed,
       targetMode,
       targetAiId: targetMode === 'individual' ? individualAi : undefined,
+      chatMode,
       maxHops,
     });
     setCommandText('');
+    // Preserve input focus across submits/responses when no approval modal interrupts
+    if (sessionApproved) {
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    }
   };
 
-  const targetOptions: Array<{ mode: CommandTargetMode; label: string }> = [
-    { mode: 'central_lead_auto', label: `중앙 자동 (${centralLead.name})` },
-    { mode: 'broadcast_all', label: '전체 호출' },
-    { mode: 'department_general', label: '일반 업무팀' },
-    { mode: 'department_dev', label: '개발팀' },
-    { mode: 'individual', label: '개별 직원' },
-  ];
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitMessage();
+  };
+
+  const targetOptions: Array<{ mode: CommandTargetMode; label: string }> =
+    useMemo(
+      () => [
+        {
+          mode: 'central_lead_auto',
+          label: `중앙 자동 (${centralLead?.name ?? 'GPT'})`,
+        },
+        { mode: 'broadcast_all', label: '전체 호출' },
+        { mode: 'department_general', label: '일반 업무팀' },
+        { mode: 'department_dev', label: '개발팀' },
+        { mode: 'individual', label: '개별 직원' },
+      ],
+      [centralLead?.name]
+    );
 
   return (
     <section
       className="cc-panel shrink-0 p-2.5"
-      aria-label="관리자 명령 입력"
+      aria-label="관리자 채팅 및 업무 지시 입력"
     >
       <form onSubmit={handleSubmit} className="space-y-2">
+        {/* Chat Mode Selector Strip (일반 대화 / 회의 / 업무 지시) */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-purple-400/15 pb-1.5">
+          <div
+            className="inline-flex items-center gap-1 rounded-lg border border-purple-400/25 bg-[#120d24] p-0.5"
+            role="radiogroup"
+            aria-label="채팅 모드 선택"
+          >
+            {CHAT_MODE_OPTIONS.map((opt) => {
+              const active = chatMode === opt.mode;
+              const activeClass =
+                opt.mode === 'work_order'
+                  ? 'border-purple-400/80 bg-purple-600/35 text-white'
+                  : opt.mode === 'meeting'
+                    ? 'border-cyan-400/65 bg-cyan-500/20 text-cyan-100'
+                    : 'border-purple-400/45 bg-purple-500/20 text-white';
+              return (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onMouseDown={(e) => {
+                    // Prevent blurring the textarea when switching modes mid-composition
+                    e.preventDefault();
+                  }}
+                  onClick={() => setChatMode(opt.mode)}
+                  className={`rounded-md border px-2.5 py-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? activeClass
+                      : 'border-transparent text-slate-300 hover:border-purple-400/25 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="text-[10px] text-slate-400 truncate">
+            {activeModeMeta.shortHint}
+          </span>
+        </div>
+
         {/* Call Target Selector Strip */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1">
@@ -87,9 +198,9 @@ export function CentralCommandPanel({
               <button
                 key={opt.mode}
                 type="button"
-                disabled={isRunning}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setTargetMode(opt.mode)}
-                className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   targetMode === opt.mode
                     ? 'border-purple-400 bg-purple-500/25 text-white'
                     : 'border-purple-400/20 bg-[#141028] text-slate-300 hover:border-purple-400/45 hover:text-white'
@@ -104,12 +215,12 @@ export function CentralCommandPanel({
                 aria-label="개별 호출 직원 선택"
                 value={individualAi}
                 onChange={(e) => setIndividualAi(e.target.value as AIServiceId)}
-                disabled={isRunning}
                 className="rounded-md border border-purple-400/45 bg-[#120d24] px-2 py-1 text-[10.5px] text-purple-100 focus:border-purple-400 focus:outline-none"
               >
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name} {a.rank} ({a.connectionStatus})
+                    {a.name} {a.rank} ({a.connectionStatus}
+                    {isAgentPaidConnected(a) ? ' · 유료' : ''})
                   </option>
                 ))}
               </select>
@@ -127,7 +238,6 @@ export function CentralCommandPanel({
                 max={10}
                 value={maxHops}
                 onChange={(e) => setMaxHops(Number(e.target.value) || 4)}
-                disabled={isRunning}
                 className="w-11 rounded border border-purple-400/30 bg-[#120d24] px-1.5 py-0.5 text-center font-mono text-[10.5px] tabular-nums text-white focus:border-purple-400 focus:outline-none"
               />
             </label>
@@ -144,27 +254,108 @@ export function CentralCommandPanel({
           </div>
         </div>
 
-        {/* Command Input & Actions */}
+        {/* Independent Per-Agent Model Selector for Paid-Account Connected AI Agents */}
+        {paidTargetAgents.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/25 bg-[#151029]/90 px-2.5 py-1.5 text-[10.5px]">
+            <span className="inline-flex items-center gap-1 font-semibold text-amber-200 whitespace-nowrap">
+              <Cpu className="h-3 w-3 text-amber-300" />
+              <span>유료 모델</span>
+            </span>
+
+            {paidTargetAgents.map((agent) => {
+              const catalog = agent.probe?.modelCatalog;
+              const models = catalog?.models ?? [];
+              const resolvedModelId =
+                resolveAgentSelectedModel(agent, selectedModelsByAgent) ?? '';
+              const canSelectModel =
+                Boolean(catalog?.supportsRuntimeSelection) && models.length > 0;
+
+              return (
+                <label
+                  key={agent.id}
+                  className="inline-flex items-center gap-1.5 text-slate-200"
+                  title={catalog?.note ?? '직원별 독립 모델 설정'}
+                >
+                  <span className="text-[10px] font-medium text-purple-200 whitespace-nowrap">
+                    {agent.name}
+                  </span>
+                  {models.length > 0 ? (
+                    <select
+                      aria-label={`${agent.name} 모델 선택`}
+                      value={resolvedModelId}
+                      disabled={!canSelectModel}
+                      onChange={(e) =>
+                        onSelectAgentModel(agent.id, e.target.value)
+                      }
+                      className="max-w-[220px] rounded border border-amber-400/35 bg-[#100c20] px-2 py-0.5 font-mono text-[10.5px] text-amber-100 focus:border-amber-400 focus:outline-none disabled:cursor-default disabled:opacity-80"
+                    >
+                      {models.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select
+                      aria-label={`${agent.name} 모델 선택 (추후 연동)`}
+                      value=""
+                      disabled
+                      className="max-w-[220px] rounded border border-purple-400/25 bg-[#100c20] px-2 py-0.5 text-[10.5px] text-slate-400 disabled:cursor-default"
+                    >
+                      <option value="">기본 모델 (실시간 목록 추후 연동)</option>
+                    </select>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Command Input & Actions (Never disabled during AI response to preserve Korean IME & focus) */}
         <div className="flex items-end gap-2">
           <textarea
+            ref={textareaRef}
             rows={2}
             value={commandText}
             onChange={(e) => setCommandText(e.target.value)}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+              compositionJustEndedAtRef.current = Date.now();
+            }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              const compositionJustEnded =
+                Date.now() - compositionJustEndedAtRef.current <
+                IME_POST_COMPOSITION_GUARD_MS;
+              if (
+                shouldSubmitOnEnterKeyDown({
+                  key: e.key,
+                  shiftKey: e.shiftKey,
+                  isComposing: e.nativeEvent.isComposing,
+                  keyCode: e.keyCode,
+                  composingRefActive: isComposingRef.current,
+                  compositionJustEnded,
+                })
+              ) {
                 e.preventDefault();
-                handleSubmit(e);
+                submitMessage();
               }
             }}
-            placeholder="AI 직원에게 업무 명령을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)"
-            disabled={isRunning}
-            className="min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border border-purple-400/30 bg-[#110d22] px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none disabled:opacity-60"
+            placeholder={
+              isRunning
+                ? 'AI 응답 수신 중... 다음 메시지를 미리 입력할 수 있습니다.'
+                : activeModeMeta.placeholder
+            }
+            className="min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border border-purple-400/30 bg-[#110d22] px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
           />
 
           <div className="flex shrink-0 items-center gap-1.5">
             {isRunning && (
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={onAbort}
                 className="inline-flex h-10 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-500/20 px-3 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 whitespace-nowrap cursor-pointer"
               >
@@ -174,18 +365,19 @@ export function CentralCommandPanel({
             )}
             <button
               type="submit"
+              onMouseDown={(e) => e.preventDefault()}
               disabled={isRunning || commandText.trim().length === 0}
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-purple-400/70 bg-purple-600/85 px-3.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:border-purple-400/20 disabled:bg-purple-900/40 disabled:text-slate-400 whitespace-nowrap cursor-pointer"
             >
               <Send className="h-3.5 w-3.5 shrink-0" />
-              <span>{isRunning ? '처리 중' : '명령 전송'}</span>
+              <span>{isRunning ? '처리 중' : activeModeMeta.submitLabel}</span>
             </button>
           </div>
         </div>
       </form>
     </section>
   );
-}
+});
 
 interface HandoffVerifyModalProps {
   isOpen: boolean;

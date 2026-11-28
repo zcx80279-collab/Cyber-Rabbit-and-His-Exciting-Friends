@@ -89,6 +89,8 @@ export function createInitialStore(): SharedControlStore {
     assignments: [],
     messages: [],
     errors: [],
+    savedDeliverables: [],
+    selectedModelsByAgent: {},
     lastSavedAt: new Date().toISOString(),
   };
 }
@@ -106,7 +108,17 @@ export function createSharedRepository(
     async load() {
       const existing = await bridge.loadStore();
       if (existing) {
-        return existing;
+        return {
+          ...existing,
+          savedDeliverables: Array.isArray(existing.savedDeliverables)
+            ? existing.savedDeliverables
+            : [],
+          selectedModelsByAgent:
+            existing.selectedModelsByAgent &&
+            typeof existing.selectedModelsByAgent === 'object'
+              ? existing.selectedModelsByAgent
+              : {},
+        };
       }
       const initial = createInitialStore();
       return bridge.saveStore(initial);

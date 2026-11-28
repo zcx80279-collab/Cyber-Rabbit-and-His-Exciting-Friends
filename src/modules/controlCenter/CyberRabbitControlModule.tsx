@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Settings, X } from 'lucide-react';
 import {
   ApprovalModal,
@@ -18,6 +18,9 @@ import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
 import type { ControlCenterSelection } from './components/controlCenterAssets.ts';
 import { CentralControlEngine } from './engine/centralEngine.ts';
 import {
+  getChatModeMeta,
+} from './engine/chatModePolicy.ts';
+import {
   defaultRuntimeBridge,
   type RuntimeBridge,
 } from './runtime/runtimeBridge.ts';
@@ -28,10 +31,12 @@ import {
 } from './storage/sharedRepository.ts';
 import type {
   AIServiceId,
+  ChatMode,
   CommandTargetMode,
   DepartmentId,
   Rank,
   RuntimeInfo,
+  SavedDeliverable,
   SharedControlStore,
 } from './types/controlCenter.ts';
 import './controlCenter.css';
@@ -43,6 +48,8 @@ export interface CyberRabbitControlModuleProps {
 }
 
 type ActiveModal = 'none' | 'diagnostics' | 'organization' | 'handoff';
+
+const EMPTY_DELIVERABLES: SavedDeliverable[] = [];
 
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
@@ -65,6 +72,8 @@ export function CyberRabbitControlModule({
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
 
   const engineRef = useRef<CentralControlEngine | null>(null);
+  const storeRef = useRef<SharedControlStore>(store);
+  storeRef.current = store;
 
   useEffect(() => {
     let mounted = true;
@@ -124,7 +133,7 @@ export function CyberRabbitControlModule({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeModal]);
 
-  const handleRefreshProbe = async () => {
+  const handleRefreshProbe = useCallback(async () => {
     if (!engineRef.current) return;
     setProbing(true);
     try {
@@ -132,205 +141,284 @@ export function CyberRabbitControlModule({
     } finally {
       setProbing(false);
     }
-  };
+  }, []);
 
-  const resolveTargetsForPreview = (
-    targetMode: CommandTargetMode,
-    targetAiId?: AIServiceId
-  ) => {
-    switch (targetMode) {
-      case 'central_lead_auto': {
-        const lead = store.agents.find((a) => a.isCentralLead);
-        return lead
-          ? [lead, ...store.agents.filter((a) => a.id !== lead.id)]
-          : store.agents;
+  const resolveTargetsForPreview = useCallback(
+    (
+      targetMode: CommandTargetMode,
+      targetAiId: AIServiceId | undefined,
+      chatMode: ChatMode
+    ) => {
+      const agents = storeRef.current.agents;
+      switch (targetMode) {
+        case 'central_lead_auto': {
+          const lead = agents.find((a) => a.isCentralLead);
+          if (chatMode !== 'work_order') {
+            return lead ? [lead] : agents.slice(0, 1);
+          }
+          return lead
+            ? [lead, ...agents.filter((a) => a.id !== lead.id)]
+            : agents;
+        }
+        case 'broadcast_all':
+          return agents;
+        case 'department_general':
+          return agents.filter((a) => a.department === 'general_chat');
+        case 'department_dev':
+          return agents.filter((a) => a.department === 'development');
+        case 'individual':
+          return targetAiId ? agents.filter((a) => a.id === targetAiId) : [];
       }
-      case 'broadcast_all':
-        return store.agents;
-      case 'department_general':
-        return store.agents.filter((a) => a.department === 'general_chat');
-      case 'department_dev':
-        return store.agents.filter((a) => a.department === 'development');
-      case 'individual':
-        return targetAiId
-          ? store.agents.filter((a) => a.id === targetAiId)
-          : [];
-    }
-  };
+    },
+    []
+  );
 
-  const executeDispatch = async (
-    params: {
+  const executeDispatch = useCallback(
+    async (
+      params: {
+        commandText: string;
+        targetMode: CommandTargetMode;
+        targetAiId?: AIServiceId;
+        chatMode: ChatMode;
+        maxHops: number;
+      },
+      approved: boolean
+    ) => {
+      if (!engineRef.current) return;
+      setUiNotice(null);
+      setIsRunning(true);
+      try {
+        const result = await engineRef.current.dispatchCommand({
+          ...params,
+          userApprovedExecution: approved,
+        });
+        if (result?.skippedDuplicate) {
+          setUiNotice(
+            '동일한 업무 지시가 이미 등록되어 있어 중복 등록을 방지했습니다.'
+          );
+        }
+      } catch (err: unknown) {
+        setUiNotice(err instanceof Error ? err.message : '요청 실행 오류');
+      } finally {
+        setIsRunning(false);
+      }
+    },
+    []
+  );
+
+  const handleDispatchRequest = useCallback(
+    (params: {
       commandText: string;
       targetMode: CommandTargetMode;
       targetAiId?: AIServiceId;
+      chatMode: ChatMode;
       maxHops: number;
-    },
-    approved: boolean
-  ) => {
-    if (!engineRef.current) return;
-    setUiNotice(null);
-    setIsRunning(true);
-    try {
-      await engineRef.current.dispatchCommand({
-        ...params,
-        userApprovedExecution: approved,
-      });
-    } catch (err: unknown) {
-      setUiNotice(err instanceof Error ? err.message : '명령 실행 오류');
-    } finally {
-      setIsRunning(false);
-    }
-  };
-
-  const handleDispatchRequest = (params: {
-    commandText: string;
-    targetMode: CommandTargetMode;
-    targetAiId?: AIServiceId;
-    maxHops: number;
-  }) => {
-    if (sessionApproved) {
-      void executeDispatch(params, true);
-      return;
-    }
-
-    const targets = resolveTargetsForPreview(
-      params.targetMode,
-      params.targetAiId
-    );
-    setPendingApproval({
-      title: `명령 실행 승인 (${params.targetMode})`,
-      description:
-        '선택한 대상 AI 서비스의 공식 연결 채널을 통해 명령을 전달합니다.',
-      targetAgents: targets,
-      promptPreview: params.commandText,
-      onConfirm: (rememberForSession) => {
-        if (rememberForSession) {
-          setSessionApproved(true);
-        }
-        setPendingApproval(null);
+    }) => {
+      if (sessionApproved) {
         void executeDispatch(params, true);
-      },
-    });
-  };
+        return;
+      }
 
-  const executeHandoff = async (
-    params: {
+      const targets = resolveTargetsForPreview(
+        params.targetMode,
+        params.targetAiId,
+        params.chatMode
+      );
+      const modeLabel = getChatModeMeta(params.chatMode).label;
+      setPendingApproval({
+        title: `${modeLabel} 실행 승인 (${params.targetMode})`,
+        description:
+          params.chatMode === 'work_order'
+            ? '선택한 대상 AI 서비스에 확정된 업무 지시를 전달하고 우측 업무 목록에 등록합니다.'
+            : `선택한 대상 AI 서비스에 [${modeLabel}] 메시지를 전달합니다. (업무 목록에 등록되지 않음)`,
+        targetAgents: targets,
+        promptPreview: params.commandText,
+        onConfirm: (rememberForSession) => {
+          if (rememberForSession) {
+            setSessionApproved(true);
+          }
+          setPendingApproval(null);
+          void executeDispatch(params, true);
+        },
+      });
+    },
+    [executeDispatch, resolveTargetsForPreview, sessionApproved]
+  );
+
+  const executeHandoff = useCallback(
+    async (
+      params: {
+        fromAiId: AIServiceId;
+        toAiId: AIServiceId;
+        messageText: string;
+      },
+      approved: boolean
+    ) => {
+      if (!engineRef.current) return;
+      setUiNotice(null);
+      setIsRunning(true);
+      try {
+        await engineRef.current.verifyInterAiHandoff({
+          ...params,
+          userApprovedExecution: approved,
+        });
+      } catch (err: unknown) {
+        setUiNotice(err instanceof Error ? err.message : '메시지 전달 오류');
+      } finally {
+        setIsRunning(false);
+      }
+    },
+    []
+  );
+
+  const handleVerifyHandoffRequest = useCallback(
+    (params: {
       fromAiId: AIServiceId;
       toAiId: AIServiceId;
       messageText: string;
-    },
-    approved: boolean
-  ) => {
-    if (!engineRef.current) return;
-    setUiNotice(null);
-    setIsRunning(true);
-    try {
-      await engineRef.current.verifyInterAiHandoff({
-        ...params,
-        userApprovedExecution: approved,
-      });
-    } catch (err: unknown) {
-      setUiNotice(err instanceof Error ? err.message : '메시지 전달 오류');
-    } finally {
-      setIsRunning(false);
-    }
-  };
-
-  const handleVerifyHandoffRequest = (params: {
-    fromAiId: AIServiceId;
-    toAiId: AIServiceId;
-    messageText: string;
-  }) => {
-    if (sessionApproved) {
-      void executeHandoff(params, true);
-      return;
-    }
-
-    const targets = store.agents.filter(
-      (a) => a.id === params.fromAiId || a.id === params.toAiId
-    );
-    setPendingApproval({
-      title: 'AI 간 메시지 전달 검증 승인',
-      description:
-        '송신 AI에서 수신 AI로 공통 메시지(CommonAIMessage) 규격을 통해 전달 검증을 실행합니다.',
-      targetAgents: targets,
-      promptPreview: params.messageText,
-      onConfirm: (rememberForSession) => {
-        if (rememberForSession) {
-          setSessionApproved(true);
-        }
-        setPendingApproval(null);
+    }) => {
+      if (sessionApproved) {
         void executeHandoff(params, true);
-      },
-    });
-  };
+        return;
+      }
 
-  const handleOpenOsSettings = () => {
+      const targets = storeRef.current.agents.filter(
+        (a) => a.id === params.fromAiId || a.id === params.toAiId
+      );
+      setPendingApproval({
+        title: 'AI 간 메시지 전달 검증 승인',
+        description:
+          '송신 AI에서 수신 AI로 공통 메시지(CommonAIMessage) 규격을 통해 전달 검증을 실행합니다.',
+        targetAgents: targets,
+        promptPreview: params.messageText,
+        onConfirm: (rememberForSession) => {
+          if (rememberForSession) {
+            setSessionApproved(true);
+          }
+          setPendingApproval(null);
+          void executeHandoff(params, true);
+        },
+      });
+    },
+    [executeHandoff, sessionApproved]
+  );
+
+  const handleOpenOsSettings = useCallback(() => {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('cyber-open-settings-section', { detail: 'api' })
       );
     }
-  };
+  }, []);
+
+  const handleToggleManualWorkStatus = useCallback(
+    (id: AIServiceId, next: '근무 중' | '퇴근') => {
+      void engineRef.current?.setManualWorkStatus(id, next);
+    },
+    []
+  );
+
+  const handleSelectAgentModel = useCallback(
+    (agentId: AIServiceId, modelId: string) => {
+      void engineRef.current?.setSelectedModelForAgent(agentId, modelId);
+    },
+    []
+  );
+
+  const handleOpenDiagnostics = useCallback(() => {
+    setActiveModal('diagnostics');
+  }, []);
+
+  const handleOpenOrganizationModal = useCallback(() => {
+    setActiveModal('organization');
+  }, []);
+
+  const handleOpenHandoffModal = useCallback(() => {
+    setActiveModal('handoff');
+  }, []);
+
+  const handleResetRecords = useCallback(() => {
+    void engineRef.current?.resetAllRecords();
+  }, []);
+
+  const handleAbort = useCallback(() => {
+    engineRef.current?.abortCurrentExecution();
+  }, []);
+
+  const handleApprovePending = useCallback(() => {
+    pendingApproval?.onConfirm(false);
+  }, [pendingApproval]);
+
+  const handleRejectPending = useCallback(() => {
+    setPendingApproval(null);
+  }, []);
 
   // Real system metrics derived strictly from store
-  const totalAgents = store.agents.length;
-  const connectedCount = store.agents.filter(
-    (a) => a.connectionStatus === '연결됨'
-  ).length;
-  const hasConnError = store.agents.some(
-    (a) => a.connectionStatus === '오류'
-  );
-  const workingCount = store.agents.filter(
-    (a) => a.workStatus === '근무 중' || a.workStatus === '업무 진행 중'
-  ).length;
-  const activeTaskCount = store.tasks.filter((t) =>
-    ['QUEUED', 'ANALYZING', 'DELEGATED', 'IN_PROGRESS'].includes(t.status)
-  ).length;
-  const displayActiveTasks = isRunning
-    ? Math.max(activeTaskCount, 1)
-    : activeTaskCount;
+  const {
+    totalAgents,
+    workingCount,
+    displayActiveTasks,
+    systemConnectionMeta,
+  } = useMemo(() => {
+    const total = store.agents.length;
+    const connected = store.agents.filter(
+      (a) => a.connectionStatus === '연결됨'
+    ).length;
+    const hasError = store.agents.some((a) => a.connectionStatus === '오류');
+    const working = store.agents.filter(
+      (a) => a.workStatus === '근무 중' || a.workStatus === '업무 진행 중'
+    ).length;
+    const activeTasks = store.tasks.filter((t) =>
+      ['QUEUED', 'ANALYZING', 'DELEGATED', 'IN_PROGRESS'].includes(t.status)
+    ).length;
 
-  const systemConnectionMeta = (() => {
+    let meta;
     if (probing) {
-      return {
+      meta = {
         label: '연결 진단 중',
         dot: 'bg-amber-400',
         text: 'text-amber-200',
         border: 'border-amber-400/35 bg-amber-500/10',
       };
-    }
-    if (totalAgents > 0 && connectedCount === totalAgents) {
-      return {
-        label: `연결 정상 (${connectedCount}/${totalAgents})`,
+    } else if (total > 0 && connected === total) {
+      meta = {
+        label: `연결 정상 (${connected}/${total})`,
         dot: 'bg-emerald-400',
         text: 'text-emerald-200',
         border: 'border-emerald-400/40 bg-emerald-500/10',
       };
-    }
-    if (connectedCount > 0) {
-      return {
-        label: `부분 연결 (${connectedCount}/${totalAgents})`,
+    } else if (connected > 0) {
+      meta = {
+        label: `부분 연결 (${connected}/${total})`,
         dot: 'bg-amber-400',
         text: 'text-amber-200',
         border: 'border-amber-400/40 bg-amber-500/10',
       };
-    }
-    if (hasConnError) {
-      return {
-        label: `연결 오류 (0/${totalAgents})`,
+    } else if (hasError) {
+      meta = {
+        label: `연결 오류 (0/${total})`,
         dot: 'bg-rose-400',
         text: 'text-rose-200',
         border: 'border-rose-400/40 bg-rose-500/10',
       };
+    } else {
+      meta = {
+        label: `연결 끊김 (0/${total})`,
+        dot: 'bg-slate-400',
+        text: 'text-slate-300',
+        border: 'border-slate-500/35 bg-slate-800/60',
+      };
     }
+
     return {
-      label: `연결 끊김 (0/${totalAgents})`,
-      dot: 'bg-slate-400',
-      text: 'text-slate-300',
-      border: 'border-slate-500/35 bg-slate-800/60',
+      totalAgents: total,
+      workingCount: working,
+      displayActiveTasks: activeTasks,
+      systemConnectionMeta: meta,
     };
-  })();
+  }, [probing, store.agents, store.tasks]);
+
+  const savedDeliverables = store.savedDeliverables ?? EMPTY_DELIVERABLES;
 
   return (
     <div className="cc-root">
@@ -393,7 +481,7 @@ export function CyberRabbitControlModule({
 
           <button
             type="button"
-            onClick={() => setActiveModal('diagnostics')}
+            onClick={handleOpenDiagnostics}
             className="inline-flex items-center gap-1.5 rounded-md border border-purple-400/35 bg-[#1d1638] px-2.5 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 hover:bg-[#271e49] whitespace-nowrap cursor-pointer"
           >
             <Activity className="h-3.5 w-3.5 text-purple-300" />
@@ -414,12 +502,12 @@ export function CyberRabbitControlModule({
 
       {/* Notice / Error Banner */}
       {uiNotice && (
-        <div className="mx-2.5 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-rose-400/45 bg-rose-500/15 px-3 py-1.5 text-xs text-rose-100">
+        <div className="mx-2.5 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-100">
           <span className="min-w-0 break-words">{uiNotice}</span>
           <button
             type="button"
             onClick={() => setUiNotice(null)}
-            className="shrink-0 rounded border border-rose-400/45 bg-rose-950/60 px-2 py-0.5 text-[11px] text-rose-100 hover:bg-rose-900/70 cursor-pointer"
+            className="shrink-0 rounded border border-amber-400/45 bg-amber-950/60 px-2 py-0.5 text-[11px] text-amber-100 hover:bg-amber-900/70 cursor-pointer"
           >
             닫기
           </button>
@@ -432,22 +520,19 @@ export function CyberRabbitControlModule({
           agents={store.agents}
           selection={selection}
           onSelect={setSelection}
-          onToggleManualWorkStatus={(id, next) => {
-            void engineRef.current?.setManualWorkStatus(id, next);
-          }}
-          onOpenDiagnostics={() => setActiveModal('diagnostics')}
-          onOpenOrganizationModal={() => setActiveModal('organization')}
-          onOpenHandoffModal={() => setActiveModal('handoff')}
+          onToggleManualWorkStatus={handleToggleManualWorkStatus}
+          onOpenDiagnostics={handleOpenDiagnostics}
+          onOpenOrganizationModal={handleOpenOrganizationModal}
+          onOpenHandoffModal={handleOpenHandoffModal}
         />
 
         <div className="cc-center-column">
           <MessageFlowLogPanel
-            store={store}
+            agents={store.agents}
+            messages={store.messages}
             selection={selection}
             onSelect={setSelection}
-            onResetRecords={() => {
-              void engineRef.current?.resetAllRecords();
-            }}
+            onResetRecords={handleResetRecords}
           />
 
           <CentralCommandPanel
@@ -455,19 +540,27 @@ export function CyberRabbitControlModule({
             selection={selection}
             isRunning={isRunning}
             sessionApproved={sessionApproved}
+            selectedModelsByAgent={store.selectedModelsByAgent}
+            onSelectAgentModel={handleSelectAgentModel}
             onToggleSessionApproved={setSessionApproved}
             onDispatch={handleDispatchRequest}
-            onAbort={() => engineRef.current?.abortCurrentExecution()}
+            onAbort={handleAbort}
           />
         </div>
 
         <RightOperationsPanel
-          store={store}
+          tasks={store.tasks}
+          savedDeliverables={savedDeliverables}
+          errors={store.errors}
+          commandsCount={store.commands.length}
+          assignmentsCount={store.assignments.length}
+          messagesCount={store.messages.length}
+          lastSavedAt={store.lastSavedAt}
           pendingApproval={pendingApproval}
           sessionApproved={sessionApproved}
           onToggleSessionApproved={setSessionApproved}
-          onApprovePending={() => pendingApproval?.onConfirm(false)}
-          onRejectPending={() => setPendingApproval(null)}
+          onApprovePending={handleApprovePending}
+          onRejectPending={handleRejectPending}
         />
       </main>
 

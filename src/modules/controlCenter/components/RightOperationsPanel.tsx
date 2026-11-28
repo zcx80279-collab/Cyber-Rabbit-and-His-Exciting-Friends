@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,12 +8,22 @@ import {
   FolderArchive,
   ShieldCheck,
 } from 'lucide-react';
-import type { SharedControlStore } from '../types/controlCenter.ts';
+import type {
+  ErrorRecord,
+  SavedDeliverable,
+  TaskRecord,
+} from '../types/controlCenter.ts';
 import type { PendingApprovalAction } from './ApprovalModal.tsx';
 import { getTaskStatusMeta } from './controlCenterAssets.ts';
 
 interface RightOperationsPanelProps {
-  store: SharedControlStore;
+  tasks: TaskRecord[];
+  savedDeliverables: SavedDeliverable[];
+  errors: ErrorRecord[];
+  commandsCount: number;
+  assignmentsCount: number;
+  messagesCount: number;
+  lastSavedAt: string;
   pendingApproval: PendingApprovalAction | null;
   sessionApproved: boolean;
   onToggleSessionApproved: (next: boolean) => void;
@@ -23,8 +33,14 @@ interface RightOperationsPanelProps {
 
 type TaskFilter = 'all' | 'pending' | 'active' | 'completed' | 'error';
 
-export function RightOperationsPanel({
-  store,
+export const RightOperationsPanel = memo(function RightOperationsPanel({
+  tasks,
+  savedDeliverables,
+  errors,
+  commandsCount,
+  assignmentsCount,
+  messagesCount,
+  lastSavedAt,
   pendingApproval,
   sessionApproved,
   onToggleSessionApproved,
@@ -33,24 +49,31 @@ export function RightOperationsPanel({
 }: RightOperationsPanelProps) {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
 
-  const taskCounts = store.tasks.reduce(
-    (acc, task) => {
-      const cat = getTaskStatusMeta(task.status).category;
-      acc[cat] += 1;
-      return acc;
-    },
-    { pending: 0, active: 0, completed: 0, error: 0 }
+  const taskCounts = useMemo(
+    () =>
+      tasks.reduce(
+        (acc, task) => {
+          const cat = getTaskStatusMeta(task.status).category;
+          acc[cat] += 1;
+          return acc;
+        },
+        { pending: 0, active: 0, completed: 0, error: 0 }
+      ),
+    [tasks]
   );
 
-  const filteredTasks = store.tasks.filter((task) => {
-    if (taskFilter === 'all') return true;
-    return getTaskStatusMeta(task.status).category === taskFilter;
-  });
+  const filteredTasks = useMemo(
+    () =>
+      tasks.filter((task) => {
+        if (taskFilter === 'all') return true;
+        return getTaskStatusMeta(task.status).category === taskFilter;
+      }),
+    [tasks, taskFilter]
+  );
 
-  const completedReports = store.tasks.filter(
-    (task) =>
-      (task.status === 'COMPLETED' || task.status === 'PARTIAL') &&
-      Boolean(task.finalSummary)
+  const formattedLastSavedAt = useMemo(
+    () => new Date(lastSavedAt).toLocaleTimeString('ko-KR'),
+    [lastSavedAt]
   );
 
   return (
@@ -68,12 +91,12 @@ export function RightOperationsPanel({
       </div>
 
       <div className="cc-scroll flex-1 min-h-0 divide-y divide-purple-400/20">
-        {/* 1. 업무 현황 */}
+        {/* 1. 업무 현황 (업무 지시 모드에서 등록된 업무만 추가) */}
         <section className="space-y-2.5 p-3">
           <div className="flex items-center justify-between">
             <h3 className="text-[11.5px] font-bold text-purple-100">업무 현황</h3>
             <span className="font-mono text-[10px] tabular-nums text-slate-400">
-              총 {store.tasks.length}건
+              총 {tasks.length}건
             </span>
           </div>
 
@@ -110,8 +133,8 @@ export function RightOperationsPanel({
 
           {filteredTasks.length === 0 ? (
             <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#130f25]/60 px-2.5 py-3 text-center text-[11px] text-slate-400">
-              {store.tasks.length === 0
-                ? '등록된 업무가 없습니다.'
+              {tasks.length === 0
+                ? '업무 지시 모드에서 등록된 업무가 없습니다.'
                 : '해당 상태의 업무가 없습니다.'}
             </div>
           ) : (
@@ -147,14 +170,14 @@ export function RightOperationsPanel({
             </div>
           )}
 
-          {store.errors.length > 0 && (
+          {errors.length > 0 && (
             <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-2 text-[10.5px] text-rose-200">
               <div className="flex items-center gap-1.5 font-semibold">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span>최근 오류 기록 ({store.errors.length}건)</span>
+                <span>최근 오류 기록 ({errors.length}건)</span>
               </div>
               <div className="mt-1 line-clamp-2 text-rose-200/85">
-                [{store.errors[0].code}] {store.errors[0].message}
+                [{errors[0].code}] {errors[0].message}
               </div>
             </div>
           )}
@@ -212,7 +235,7 @@ export function RightOperationsPanel({
           )}
         </section>
 
-        {/* 3. 공동 저장소 */}
+        {/* 3. 공동 저장소 (완료된 업무 결과물 및 최종 보고서만 저장) */}
         <section className="space-y-2 p-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 text-[11.5px] font-bold text-purple-100">
@@ -220,7 +243,7 @@ export function RightOperationsPanel({
               <span>공동 저장소</span>
             </h3>
             <span className="font-mono text-[10px] tabular-nums text-slate-400">
-              기록 {store.commands.length + store.tasks.length + store.messages.length}
+              저장 {savedDeliverables.length}건
             </span>
           </div>
 
@@ -228,41 +251,48 @@ export function RightOperationsPanel({
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-400">마지막 동기화</span>
               <span className="font-mono tabular-nums text-purple-100">
-                {new Date(store.lastSavedAt).toLocaleTimeString('ko-KR')}
+                {formattedLastSavedAt}
               </span>
             </div>
             <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-400">
-              <span>명령 {store.commands.length}</span>
-              <span>작업 {store.tasks.length}</span>
-              <span>배정 {store.assignments.length}</span>
-              <span>메시지 {store.messages.length}</span>
+              <span>업무지시 {commandsCount}</span>
+              <span>작업 {tasks.length}</span>
+              <span>배정 {assignmentsCount}</span>
+              <span>대화 {messagesCount}</span>
             </div>
           </div>
 
-          {/* Completed Task Results / Reports (real data only) */}
+          {/* Completed Work Deliverables / Final Reports Only */}
           <div className="space-y-1.5">
-            <div className="flex items-center gap-1 text-[10.5px] font-semibold text-slate-300">
-              <FileText className="h-3 w-3 text-purple-300" />
-              <span>결과물 및 보고서</span>
+            <div className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-slate-300">
+              <span className="inline-flex items-center gap-1">
+                <FileText className="h-3 w-3 text-purple-300" />
+                <span>완료 결과물 및 최종 보고서</span>
+              </span>
             </div>
-            {completedReports.length === 0 ? (
+            {savedDeliverables.length === 0 ? (
               <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#130f25]/60 px-2.5 py-2 text-[10.5px] text-slate-400">
-                저장된 완료 보고서가 아직 없습니다.
+                저장된 완료 업무 결과물·최종 보고서가 아직 없습니다.
               </div>
             ) : (
-              completedReports.slice(0, 4).map((report) => (
+              savedDeliverables.slice(0, 6).map((item) => (
                 <div
-                  key={report.id}
+                  key={item.id}
                   className="rounded-lg border border-purple-400/20 bg-[#141028] p-2 text-[10.5px]"
                 >
-                  <div className="flex items-center gap-1.5 text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3 shrink-0" />
-                    <span className="truncate font-semibold text-slate-100">
-                      {report.commandText}
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0 text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate font-semibold text-slate-100">
+                        {item.title}
+                      </span>
+                    </div>
+                    <span className="shrink-0 rounded border border-emerald-500/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200 whitespace-nowrap">
+                      {item.kind === 'final_report' ? '최종 보고서' : '완료 결과물'}
                     </span>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-slate-400">
-                    {report.finalSummary}
+                  <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-slate-300/90">
+                    {item.content}
                   </p>
                 </div>
               ))
@@ -282,11 +312,11 @@ export function RightOperationsPanel({
             </div>
             <p className="mt-1 leading-relaxed text-[10px] text-slate-400">
               외부 파일 첨부 및 결과물 파일 내보내기 기능은 기존 백엔드에 미구현되어
-              있어 현재 공용 저장소 작업·보고 기록만 표시합니다.
+              있어 현재 완료된 업무 결과물·최종 보고서 기록만 표시합니다.
             </p>
           </div>
         </section>
       </div>
     </aside>
   );
-}
+});

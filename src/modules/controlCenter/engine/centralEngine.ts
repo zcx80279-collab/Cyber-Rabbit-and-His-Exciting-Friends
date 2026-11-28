@@ -8,16 +8,27 @@ import { DEPARTMENTS, type SharedStorageProvider } from '../storage/sharedReposi
 import type {
   AIAgentConfig,
   AIServiceId,
+  ChatMode,
   CommandRecord,
   CommandTargetMode,
   CommonAIMessage,
   DepartmentId,
   ErrorRecord,
   Rank,
+  SavedDeliverable,
   SharedControlStore,
   TaskAssignment,
   TaskRecord,
 } from '../types/controlCenter.ts';
+import {
+  buildTaskDedupeKey,
+  DEFAULT_CHAT_MODE,
+  findDuplicateWorkOrderTask,
+  mergeSavedDeliverables,
+  resolveAgentSelectedModel,
+  shouldArchiveDeliverable,
+  shouldRegisterTaskForMode,
+} from './chatModePolicy.ts';
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -110,13 +121,25 @@ export class CentralControlEngine {
   }
 
   private async commit(mutator: (draft: SharedControlStore) => SharedControlStore) {
-    const next = mutator(this.store);
+    const mutated = mutator(this.store);
+    if (mutated === this.store) {
+      return;
+    }
+    const next: SharedControlStore = {
+      ...mutated,
+      lastSavedAt: new Date().toISOString(),
+    };
     this.store = next;
     this.onStoreChange(next);
     try {
       const saved = await this.storage.save(next);
-      this.store = saved;
-      this.onStoreChange(saved);
+      // Avoid redundant full-tree UI re-render when only server timestamp updated
+      if (this.store === next) {
+        this.store = {
+          ...next,
+          lastSavedAt: saved.lastSavedAt || next.lastSavedAt,
+        };
+      }
     } catch (err: unknown) {
       const errorRecord: ErrorRecord = {
         id: uid('err'),
@@ -177,6 +200,29 @@ export class CentralControlEngine {
         isCentralLead: agent.id === agentId,
       })),
     }));
+  }
+
+  public async setSelectedModelForAgent(
+    agentId: AIServiceId,
+    modelId: string | undefined
+  ): Promise<void> {
+    await this.commit((prev) => {
+      const currentMap = prev.selectedModelsByAgent ?? {};
+      const nextValue = modelId?.trim() || undefined;
+      if (currentMap[agentId] === nextValue) {
+        return prev;
+      }
+      const nextMap: Partial<Record<AIServiceId, string>> = { ...currentMap };
+      if (nextValue) {
+        nextMap[agentId] = nextValue;
+      } else {
+        delete nextMap[agentId];
+      }
+      return {
+        ...prev,
+        selectedModelsByAgent: nextMap,
+      };
+    });
   }
 
   public async setManualWorkStatus(
@@ -258,6 +304,7 @@ export class CentralControlEngine {
     ok: boolean;
     text: string;
     channelUsed: string | null;
+    modelUsed?: string | null;
     blockedReason?: string;
     errorCode?: string;
   }> {
@@ -296,12 +343,17 @@ export class CentralControlEngine {
     await this.setAgentBusy(agent.id, true);
     try {
       const connector = AI_CONNECTORS[agent.id];
+      const preferredModel = resolveAgentSelectedModel(
+        agent,
+        this.store.selectedModelsByAgent
+      );
       const res = await connector.execute(
         this.bridge,
         {
           serviceId: agent.id,
           prompt: params.prompt,
           systemInstruction: params.systemInstruction,
+          model: preferredModel,
           userApprovedExecution: params.userApprovedExecution,
           contextMessages: params.contextMessages,
         },
@@ -365,6 +417,7 @@ export class CentralControlEngine {
         ok: true,
         text: res.text,
         channelUsed: res.channelUsed,
+        modelUsed: res.modelUsed ?? preferredModel ?? null,
       };
     } catch (err: unknown) {
       await this.setAgentBusy(agent.id, false);
@@ -384,15 +437,54 @@ export class CentralControlEngine {
     }
   }
 
+  private collectRecentConversationContext(
+    chatMode: ChatMode
+  ): Array<{ from: string; content: string }> {
+    return this.store.messages
+      .filter(
+        (m) =>
+          (m.messageType === 'USER_COMMAND' || m.messageType === 'AI_RESPONSE') &&
+          (m.chatMode === chatMode || (!m.chatMode && chatMode === 'chat'))
+      )
+      .slice(-6)
+      .map((m) => ({
+        from: m.fromId === 'USER' ? '관리자' : m.fromId,
+        content: m.content.slice(0, 1200),
+      }));
+  }
+
   public async dispatchCommand(params: {
     commandText: string;
     targetMode: CommandTargetMode;
     targetAiId?: AIServiceId;
+    chatMode?: ChatMode;
     maxHops: number;
     userApprovedExecution: boolean;
-  }): Promise<void> {
+  }): Promise<{ skippedDuplicate?: boolean; duplicateTaskId?: string }> {
     if (this.abortController) {
-      throw new Error('이미 진행 중인 명령이 있습니다. 중지 후 다시 시도하세요.');
+      throw new Error('이미 진행 중인 요청이 있습니다. 중지 후 다시 시도하세요.');
+    }
+
+    const chatMode: ChatMode = params.chatMode ?? DEFAULT_CHAT_MODE;
+    const isWorkOrder = shouldRegisterTaskForMode(chatMode);
+    const boundedMaxHops = Math.max(1, Math.min(10, params.maxHops));
+    const centralLead =
+      this.store.agents.find((a) => a.isCentralLead) ?? this.store.agents[0];
+
+    // Prevent duplicate task registration in work_order mode
+    if (isWorkOrder) {
+      const duplicate = findDuplicateWorkOrderTask(
+        this.store.tasks,
+        params.commandText,
+        params.targetMode,
+        params.targetAiId
+      );
+      if (duplicate) {
+        return {
+          skippedDuplicate: true,
+          duplicateTaskId: duplicate.id,
+        };
+      }
     }
 
     const controller = new AbortController();
@@ -400,66 +492,163 @@ export class CentralControlEngine {
     const signal = controller.signal;
 
     const now = new Date().toISOString();
-    const taskId = uid('task');
-    const centralLead =
-      this.store.agents.find((a) => a.isCentralLead) ?? this.store.agents[0];
-    const boundedMaxHops = Math.max(1, Math.min(10, params.maxHops));
+    const taskId = isWorkOrder
+      ? uid('task')
+      : chatMode === 'meeting'
+        ? 'MEETING_SESSION'
+        : 'CHAT_SESSION';
 
-    const commandRecord: CommandRecord = {
-      id: uid('cmd'),
-      taskId,
-      rawCommand: params.commandText,
-      targetMode: params.targetMode,
-      targetAiId: params.targetAiId,
-      maxHops: boundedMaxHops,
-      approvedPaidExecution: params.userApprovedExecution,
-      createdAt: now,
-    };
-
-    const initialTask: TaskRecord = {
-      id: taskId,
-      commandText: params.commandText,
-      targetMode: params.targetMode,
-      targetAiId: params.targetAiId,
-      centralLeadAtCreation: centralLead.id,
-      status: 'ANALYZING',
-      finalSummary: '처리 중...',
-      totalAiCalls: 0,
-      maxHops: boundedMaxHops,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const recipientId: CommonAIMessage['toId'] =
+      params.targetMode === 'broadcast_all'
+        ? 'ALL'
+        : params.targetMode === 'department_general'
+          ? 'GENERAL_CHAT'
+          : params.targetMode === 'department_dev'
+            ? 'DEVELOPMENT'
+            : params.targetMode === 'individual' && params.targetAiId
+              ? params.targetAiId
+              : centralLead.id;
 
     const userMsg: CommonAIMessage = {
       id: uid('msg'),
       taskId,
       fromId: 'USER',
-      toId:
-        params.targetMode === 'broadcast_all'
-          ? 'ALL'
-          : params.targetMode === 'department_general'
-            ? 'GENERAL_CHAT'
-            : params.targetMode === 'department_dev'
-              ? 'DEVELOPMENT'
-              : params.targetMode === 'individual' && params.targetAiId
-                ? params.targetAiId
-                : centralLead.id,
+      toId: recipientId,
       messageType: 'USER_COMMAND',
+      chatMode,
       content: params.commandText,
       hopCount: 0,
       timestamp: now,
     };
 
-    await this.commit((prev) => ({
-      ...prev,
-      commands: [commandRecord, ...prev.commands].slice(0, 100),
-      tasks: [initialTask, ...prev.tasks].slice(0, 100),
-      messages: [...prev.messages, userMsg],
-    }));
+    if (isWorkOrder) {
+      const dedupeKey = buildTaskDedupeKey(
+        params.commandText,
+        params.targetMode,
+        params.targetAiId
+      );
+      const commandRecord: CommandRecord = {
+        id: uid('cmd'),
+        taskId,
+        rawCommand: params.commandText,
+        targetMode: params.targetMode,
+        targetAiId: params.targetAiId,
+        chatMode,
+        maxHops: boundedMaxHops,
+        approvedPaidExecution: params.userApprovedExecution,
+        createdAt: now,
+      };
+      const initialTask: TaskRecord = {
+        id: taskId,
+        commandText: params.commandText,
+        targetMode: params.targetMode,
+        targetAiId: params.targetAiId,
+        chatMode,
+        dedupeKey,
+        centralLeadAtCreation: centralLead.id,
+        status: 'ANALYZING',
+        finalSummary: '처리 중...',
+        totalAiCalls: 0,
+        maxHops: boundedMaxHops,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.commit((prev) => ({
+        ...prev,
+        commands: [commandRecord, ...prev.commands].slice(0, 100),
+        tasks: [initialTask, ...prev.tasks].slice(0, 100),
+        messages: [...prev.messages, userMsg],
+      }));
+    } else {
+      // 일반 대화 / 회의 모드: 우측 업무 목록(tasks) 및 명령 기록에 등록하지 않고 대화 흐름만 기록
+      await this.commit((prev) => ({
+        ...prev,
+        messages: [...prev.messages, userMsg],
+      }));
+    }
 
     let callCount = 0;
 
     try {
+      // Non-work-order modes (일반 대화 / 회의): direct conversational or meeting responses, zero task registration & zero deliverable archiving
+      if (!isWorkOrder) {
+        const targets =
+          params.targetMode === 'central_lead_auto'
+            ? [centralLead]
+            : this.resolveDirectTargets(params.targetMode, params.targetAiId);
+        const recentContext = this.collectRecentConversationContext(chatMode);
+
+        for (const target of targets) {
+          if (signal.aborted || callCount >= boundedMaxHops) {
+            break;
+          }
+          callCount += 1;
+          const systemInstruction =
+            chatMode === 'meeting'
+              ? `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [회의] 모드입니다. 관리자와 의견을 교환하고 업무 방향·아이디어·검토 사항을 간결하고 명확하게 제안하세요. 아직 확정된 업무 지시가 아니므로 실행 착수나 작업 등록을 선언하지 마세요.`
+              : `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [일반 대화] 모드입니다. 관리자와 자연스럽고 정확하게 대화하세요.`;
+
+          const res = await this.executeSingleAgent({
+            taskId,
+            agent: this.store.agents.find((a) => a.id === target.id) ?? target,
+            prompt: params.commandText,
+            systemInstruction,
+            userApprovedExecution: params.userApprovedExecution,
+            contextMessages: recentContext,
+            signal,
+          });
+
+          if (res.ok) {
+            const msg: CommonAIMessage = {
+              id: uid('msg'),
+              taskId,
+              fromId: target.id,
+              toId: 'CENTRAL_ENGINE',
+              fromRank: target.rank,
+              department: target.department,
+              messageType: 'AI_RESPONSE',
+              chatMode,
+              modelUsed: res.modelUsed ?? undefined,
+              content: res.text,
+              structuredPayload: res.channelUsed
+                ? { channelUsed: res.channelUsed }
+                : undefined,
+              hopCount: callCount,
+              timestamp: new Date().toISOString(),
+            };
+            await this.commit((prev) => ({
+              ...prev,
+              messages: [...prev.messages, msg],
+            }));
+          } else {
+            const isError =
+              res.errorCode !== 'ABORTED' &&
+              res.errorCode !== 'QUOTA_EXHAUSTED' &&
+              res.errorCode !== 'NOT_CONNECTED' &&
+              res.errorCode !== 'CLI_NOT_AVAILABLE';
+            const msg: CommonAIMessage = {
+              id: uid('msg'),
+              taskId,
+              fromId: target.id,
+              toId: 'CENTRAL_ENGINE',
+              fromRank: target.rank,
+              department: target.department,
+              messageType: isError ? 'ERROR' : 'BLOCKED',
+              chatMode,
+              content: res.blockedReason ?? '실행 불가',
+              hopCount: callCount,
+              timestamp: new Date().toISOString(),
+            };
+            await this.commit((prev) => ({
+              ...prev,
+              messages: [...prev.messages, msg],
+            }));
+          }
+        }
+        return {};
+      }
+
+      // Work Order Mode (업무 지시)
       if (params.targetMode === 'central_lead_auto') {
         await this.runCentralLeadDelegation({
           taskId,
@@ -480,6 +669,11 @@ export class CentralControlEngine {
         );
         let successCount = 0;
         let blockedCount = 0;
+        const completedOutputs: Array<{
+          agentId: AIServiceId;
+          agentName: string;
+          text: string;
+        }> = [];
 
         for (const target of targets) {
           if (signal.aborted || callCount >= boundedMaxHops) {
@@ -506,13 +700,18 @@ export class CentralControlEngine {
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
-            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 정확히 응답하세요.`,
+            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 최종 결과물과 보고서를 정확히 작성하세요.`,
             userApprovedExecution: params.userApprovedExecution,
             signal,
           });
 
           if (res.ok) {
             successCount += 1;
+            completedOutputs.push({
+              agentId: target.id,
+              agentName: target.name,
+              text: res.text,
+            });
             const msg: CommonAIMessage = {
               id: uid('msg'),
               taskId,
@@ -521,11 +720,14 @@ export class CentralControlEngine {
               fromRank: target.rank,
               department: target.department,
               messageType: 'AI_RESPONSE',
+              chatMode: 'work_order',
+              modelUsed: res.modelUsed ?? undefined,
               content: res.text,
               structuredPayload: { channelUsed: res.channelUsed },
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
+            // Intermediate loop step: never auto-archive to savedDeliverables until entire work order completes
             await this.commit((prev) => ({
               ...prev,
               assignments: prev.assignments.map((a) =>
@@ -559,6 +761,7 @@ export class CentralControlEngine {
               fromRank: target.rank,
               department: target.department,
               messageType: status === 'ERROR' ? 'ERROR' : 'BLOCKED',
+              chatMode: 'work_order',
               content: res.blockedReason ?? '실행 불가',
               hopCount: callCount,
               timestamp: new Date().toISOString(),
@@ -588,6 +791,34 @@ export class CentralControlEngine {
               ? 'PARTIAL'
               : 'BLOCKED';
 
+        const consolidatedFinalReport =
+          completedOutputs.length === 1
+            ? completedOutputs[0].text
+            : completedOutputs
+                .map((item) => `[${item.agentName} 최종 보고]\n${item.text}`)
+                .join('\n\n');
+
+        const canArchive = shouldArchiveDeliverable({
+          chatMode: 'work_order',
+          taskStatus: finalStatus,
+          isIntermediate: false,
+          finalOutputText: consolidatedFinalReport,
+        });
+
+        const completedAt = new Date().toISOString();
+        const deliverable: SavedDeliverable | null = canArchive
+          ? {
+              id: uid('deliverable'),
+              taskId,
+              title: params.commandText,
+              content: consolidatedFinalReport,
+              kind:
+                completedOutputs.length > 1 ? 'final_report' : 'deliverable',
+              agentIds: completedOutputs.map((o) => o.agentId),
+              savedAt: completedAt,
+            }
+          : null;
+
         await this.commit((prev) => ({
           ...prev,
           tasks: prev.tasks.map((t) =>
@@ -597,12 +828,17 @@ export class CentralControlEngine {
                   status: finalStatus,
                   totalAiCalls: callCount,
                   finalSummary: `대상 ${targets.length}개 중 성공 ${successCount}건 / 미실행·차단 ${blockedCount}건`,
-                  updatedAt: new Date().toISOString(),
+                  finalReport: canArchive ? consolidatedFinalReport : undefined,
+                  updatedAt: completedAt,
                 }
               : t
           ),
+          savedDeliverables: deliverable
+            ? mergeSavedDeliverables(prev.savedDeliverables, deliverable)
+            : prev.savedDeliverables,
         }));
       }
+      return {};
     } finally {
       if (this.abortController === controller) {
         this.abortController = null;
@@ -700,7 +936,7 @@ export class CentralControlEngine {
       return;
     }
 
-    const plan = tryParseDelegationPlan(leadRes.text, this.store.agents, centralLead.id);
+      const plan = tryParseDelegationPlan(leadRes.text, this.store.agents, centralLead.id);
     const planMsg: CommonAIMessage = {
       id: uid('msg'),
       taskId,
@@ -709,6 +945,8 @@ export class CentralControlEngine {
       fromRank: centralLead.rank,
       department: centralLead.department,
       messageType: 'DELEGATION_PLAN',
+      chatMode: 'work_order',
+      modelUsed: leadRes.modelUsed ?? undefined,
       content: plan ? plan.analysis : leadRes.text,
       structuredPayload: plan
         ? { assignments: plan.assignments, directSummary: plan.directSummary }
@@ -727,6 +965,25 @@ export class CentralControlEngine {
 
     const plannedAssignments = plan?.assignments ?? [];
     if (plannedAssignments.length === 0) {
+      const directReport = (plan?.directSummary || plan?.analysis || leadRes.text).trim();
+      const completedAt = new Date().toISOString();
+      const canArchive = shouldArchiveDeliverable({
+        chatMode: 'work_order',
+        taskStatus: 'COMPLETED',
+        isIntermediate: false,
+        finalOutputText: directReport,
+      });
+      const deliverable: SavedDeliverable | null = canArchive
+        ? {
+            id: uid('deliverable'),
+            taskId,
+            title: commandText,
+            content: directReport,
+            kind: 'final_report',
+            agentIds: [centralLead.id],
+            savedAt: completedAt,
+          }
+        : null;
       await this.commit((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
@@ -735,16 +992,20 @@ export class CentralControlEngine {
                 ...t,
                 status: 'COMPLETED',
                 totalAiCalls: leadCallIndex,
-                finalSummary: plan?.directSummary || plan?.analysis || leadRes.text,
-                updatedAt: new Date().toISOString(),
+                finalSummary: directReport,
+                finalReport: canArchive ? directReport : undefined,
+                updatedAt: completedAt,
               }
             : t
         ),
+        savedDeliverables: deliverable
+          ? mergeSavedDeliverables(prev.savedDeliverables, deliverable)
+          : prev.savedDeliverables,
       }));
       return;
     }
 
-    const collectedResults: Array<{ from: string; content: string }> = [];
+    const collectedResults: Array<{ agentId: AIServiceId; from: string; content: string }> = [];
     let okCount = 0;
     let failCount = 0;
 
@@ -761,6 +1022,7 @@ export class CentralControlEngine {
           fromId: 'CENTRAL_ENGINE',
           toId: target.id,
           messageType: 'SYSTEM',
+          chatMode: 'work_order',
           content: `최대 호출 제한(${maxHops}회)에 도달하여 추가 AI 전달을 중단했습니다.`,
           hopCount: currentCall,
           timestamp: new Date().toISOString(),
@@ -777,6 +1039,7 @@ export class CentralControlEngine {
         fromRank: centralLead.rank,
         department: centralLead.department,
         messageType: 'INTER_AI_HANDOFF',
+        chatMode: 'work_order',
         content: item.instruction,
         hopCount: currentCall,
         timestamp: new Date().toISOString(),
@@ -812,7 +1075,11 @@ export class CentralControlEngine {
 
       if (staffRes.ok) {
         okCount += 1;
-        collectedResults.push({ from: target.name, content: staffRes.text });
+        collectedResults.push({
+          agentId: target.id,
+          from: target.name,
+          content: staffRes.text,
+        });
         const respMsg: CommonAIMessage = {
           id: uid('msg'),
           taskId,
@@ -821,6 +1088,8 @@ export class CentralControlEngine {
           fromRank: target.rank,
           department: target.department,
           messageType: 'AI_RESPONSE',
+          chatMode: 'work_order',
+          modelUsed: staffRes.modelUsed ?? undefined,
           content: staffRes.text,
           hopCount: currentCall,
           timestamp: new Date().toISOString(),
@@ -858,6 +1127,7 @@ export class CentralControlEngine {
           fromRank: target.rank,
           department: target.department,
           messageType: status === 'ERROR' ? 'ERROR' : 'BLOCKED',
+          chatMode: 'work_order',
           content: staffRes.blockedReason ?? '실행 불가',
           hopCount: currentCall,
           timestamp: new Date().toISOString(),
@@ -888,6 +1158,30 @@ export class CentralControlEngine {
           ? 'PARTIAL'
           : 'BLOCKED';
 
+    const finalReportText = collectedResults
+      .map((item) => `[${item.from} 결과 보고]\n${item.content}`)
+      .join('\n\n');
+
+    const canArchive = shouldArchiveDeliverable({
+      chatMode: 'work_order',
+      taskStatus: finalStatus,
+      isIntermediate: false,
+      finalOutputText: finalReportText,
+    });
+
+    const completedAt = new Date().toISOString();
+    const deliverable: SavedDeliverable | null = canArchive
+      ? {
+          id: uid('deliverable'),
+          taskId,
+          title: commandText,
+          content: finalReportText,
+          kind: 'final_report',
+          agentIds: collectedResults.map((item) => item.agentId),
+          savedAt: completedAt,
+        }
+      : null;
+
     await this.commit((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
@@ -900,10 +1194,14 @@ export class CentralControlEngine {
                 collectedResults.length > 0
                   ? `중앙 통제(${centralLead.name}) 배분 완료 — 수행 ${okCount}건, 미연결/차단 ${failCount}건`
                   : `중앙 통제(${centralLead.name}) 분석 완료 — 실무 대상 ${failCount}건 미연결/차단`,
-              updatedAt: new Date().toISOString(),
+              finalReport: canArchive ? finalReportText : undefined,
+              updatedAt: completedAt,
             }
           : t
       ),
+      savedDeliverables: deliverable
+        ? mergeSavedDeliverables(prev.savedDeliverables, deliverable)
+        : prev.savedDeliverables,
     }));
   }
 

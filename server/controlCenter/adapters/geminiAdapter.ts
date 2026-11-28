@@ -138,10 +138,38 @@ export async function probeGeminiConnector(resolvedApiKey?: string): Promise<Con
       ? '@google/genai SDK (GEMINI_API_KEY)'
       : null;
 
+  const isPaidApiChannel = !cli && hasApiKey;
+
   return {
     serviceId: 'gemini',
     connectionStatus: lastExhausted ? '오류' : connected ? '연결됨' : '미연결',
     activeChannel,
+    accountTier: isPaidApiChannel ? 'paid' : 'unknown',
+    accountTierLabel: isPaidApiChannel
+      ? 'Gemini API 유료/종량제 경로'
+      : undefined,
+    modelCatalog: isPaidApiChannel
+      ? {
+          source: 'configured',
+          models: [
+            {
+              id: 'gemini-4-hydrogen',
+              label: 'gemini-4-hydrogen (현재 연결 모델)',
+            },
+          ],
+          defaultModelId: 'gemini-4-hydrogen',
+          supportsRuntimeSelection: false,
+          note: '현재 어댑터에 확인된 단일 모델만 표시됩니다. 실시간 전체 모델 목록 조회는 추후 연동 예정입니다.',
+        }
+      : {
+          source: 'unavailable',
+          models: [],
+          defaultModelId: null,
+          supportsRuntimeSelection: false,
+          note: cli
+            ? '로컬 공식 CLI(agy/gemini)의 실시간 모델 목록 조회는 추후 연동 예정입니다.'
+            : 'Gemini 연결 후 지원 모델 정보를 확인합니다.',
+        },
     officialMethods: [
       {
         method: '공식 CLI 구독 세션 (agy / gemini)',
@@ -312,6 +340,7 @@ export async function executeGeminiConnector(
       ok: true,
       serviceId: 'gemini',
       channelUsed: '@google/genai SDK (gemini-4-hydrogen)',
+      modelUsed: 'gemini-4-hydrogen',
       text,
       quotaUpdate: buildGeminiQuota(),
       executedAt: now,
