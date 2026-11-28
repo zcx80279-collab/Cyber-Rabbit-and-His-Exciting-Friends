@@ -1,63 +1,158 @@
 import { memo, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   ClipboardList,
-  Database,
-  FileText,
-  FolderArchive,
+  Link2,
   ShieldCheck,
 } from 'lucide-react';
+import {
+  deriveTaskTitle,
+  isOpenWorkOrderStatus,
+} from '../engine/chatModePolicy.ts';
 import type {
+  AIAgentConfig,
+  AIServiceId,
   ErrorRecord,
+  HandoffRecord,
   SavedDeliverable,
   TaskRecord,
+  TaskStatus,
+  WorkLogEntry,
 } from '../types/controlCenter.ts';
 import type { PendingApprovalAction } from './ApprovalModal.tsx';
-import { getTaskStatusMeta } from './controlCenterAssets.ts';
+import {
+  getTaskStatusMeta,
+  type TaskStatusCategory,
+} from './controlCenterAssets.ts';
+import {
+  formatAgentNames,
+  formatDateTimeCompact,
+  SavedDeliverableDetailModal,
+  WorkOrderDetailModal,
+} from './WorkDetailModals.tsx';
 
 interface RightOperationsPanelProps {
+  agents: AIAgentConfig[];
   tasks: TaskRecord[];
   savedDeliverables: SavedDeliverable[];
+  workLogs: WorkLogEntry[];
+  handoffRecords: HandoffRecord[];
   errors: ErrorRecord[];
-  commandsCount: number;
-  assignmentsCount: number;
-  messagesCount: number;
   lastSavedAt: string;
+  linkedTaskId: string | null;
   pendingApproval: PendingApprovalAction | null;
   sessionApproved: boolean;
   onToggleSessionApproved: (next: boolean) => void;
   onApprovePending: () => void;
   onRejectPending: () => void;
+  onLinkTaskForFollowUp: (taskId: string) => void;
+  onUpdateTaskStatus: (taskId: string, nextStatus: TaskStatus) => void;
+  onAddWorkLog: (params: {
+    taskId: string;
+    agentIds?: AIServiceId[];
+    workSummary: string;
+    modifiedFiles: string[];
+    testVerificationResult: string;
+    unresolvedErrors: string;
+    handoffNoteForNextAgent: string;
+    artifactPath: string;
+  }) => void;
+  onAddHandoffRecord: (params: {
+    taskId: string;
+    fromAgentId: AIServiceId | 'USER';
+    toAgentId?: AIServiceId;
+    summary: string;
+    nextAction: string;
+    artifactPath?: string;
+    markHandoffWaiting?: boolean;
+  }) => void;
+  onCompleteAndArchiveTask: (params: {
+    taskId: string;
+    finalReport?: string;
+    artifactReferences?: string[];
+  }) => void;
 }
 
-type TaskFilter = 'all' | 'pending' | 'active' | 'completed' | 'error';
+type TaskFilter = 'all' | TaskStatusCategory;
+
+const STATUS_FILTER_META: ReadonlyArray<{
+  id: TaskStatusCategory;
+  label: string;
+  valueColor: string;
+}> = [
+  { id: 'pending', label: '대기', valueColor: 'text-slate-200' },
+  { id: 'working', label: '작업 중', valueColor: 'text-cyan-300' },
+  { id: 'needs_confirmation', label: '확인 필요', valueColor: 'text-amber-300' },
+  { id: 'handoff_waiting', label: '인수인계', valueColor: 'text-fuchsia-300' },
+  { id: 'completed', label: '완료', valueColor: 'text-emerald-300' },
+  { id: 'stopped_error', label: '중단/오류', valueColor: 'text-rose-300' },
+];
+
+function getTaskStatusBarMeta(category: TaskStatusCategory): {
+  barColor: string;
+  widthPercent: string;
+} {
+  switch (category) {
+    case 'pending':
+      return { barColor: 'bg-slate-400', widthPercent: '15%' };
+    case 'working':
+      return { barColor: 'bg-cyan-400 animate-pulse', widthPercent: '50%' };
+    case 'needs_confirmation':
+      return { barColor: 'bg-amber-400', widthPercent: '75%' };
+    case 'handoff_waiting':
+      return { barColor: 'bg-fuchsia-400', widthPercent: '85%' };
+    case 'completed':
+      return { barColor: 'bg-emerald-400', widthPercent: '100%' };
+    case 'stopped_error':
+    default:
+      return { barColor: 'bg-rose-400', widthPercent: '100%' };
+  }
+}
 
 export const RightOperationsPanel = memo(function RightOperationsPanel({
+  agents,
   tasks,
   savedDeliverables,
+  workLogs,
+  handoffRecords,
   errors,
-  commandsCount,
-  assignmentsCount,
-  messagesCount,
   lastSavedAt,
+  linkedTaskId,
   pendingApproval,
   sessionApproved,
   onToggleSessionApproved,
   onApprovePending,
   onRejectPending,
+  onLinkTaskForFollowUp,
+  onUpdateTaskStatus,
+  onAddWorkLog,
+  onAddHandoffRecord,
+  onCompleteAndArchiveTask,
 }: RightOperationsPanelProps) {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedDeliverableId, setSelectedDeliverableId] = useState<
+    string | null
+  >(null);
 
   const taskCounts = useMemo(
     () =>
-      tasks.reduce(
+      tasks.reduce<Record<TaskStatusCategory, number>>(
         (acc, task) => {
           const cat = getTaskStatusMeta(task.status).category;
           acc[cat] += 1;
           return acc;
         },
-        { pending: 0, active: 0, completed: 0, error: 0 }
+        {
+          pending: 0,
+          working: 0,
+          needs_confirmation: 0,
+          handoff_waiting: 0,
+          completed: 0,
+          stopped_error: 0,
+        }
       ),
     [tasks]
   );
@@ -71,252 +166,408 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
     [tasks, taskFilter]
   );
 
+  const selectedTask = useMemo(
+    () =>
+      selectedTaskId
+        ? tasks.find((t) => t.id === selectedTaskId) ?? null
+        : null,
+    [selectedTaskId, tasks]
+  );
+
+  const selectedDeliverable = useMemo(
+    () =>
+      selectedDeliverableId
+        ? savedDeliverables.find((d) => d.id === selectedDeliverableId) ?? null
+        : null,
+    [selectedDeliverableId, savedDeliverables]
+  );
+
+  const workLogCountByTask = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of workLogs) {
+      map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + 1);
+    }
+    return map;
+  }, [workLogs]);
+
+  const handoffCountByTask = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const rec of handoffRecords) {
+      map.set(rec.taskId, (map.get(rec.taskId) ?? 0) + 1);
+    }
+    return map;
+  }, [handoffRecords]);
+
+  const selectedDeliverableWorkLogs = useMemo(
+    () =>
+      selectedDeliverable
+        ? workLogs.filter((w) => w.taskId === selectedDeliverable.taskId)
+        : [],
+    [selectedDeliverable, workLogs]
+  );
+
+  const selectedDeliverableHandoffs = useMemo(
+    () =>
+      selectedDeliverable
+        ? handoffRecords.filter((h) => h.taskId === selectedDeliverable.taskId)
+        : [],
+    [selectedDeliverable, handoffRecords]
+  );
+
   const formattedLastSavedAt = useMemo(
     () => new Date(lastSavedAt).toLocaleTimeString('ko-KR'),
     [lastSavedAt]
   );
 
   return (
-    <aside
-      className="cc-panel cc-right-col"
-      aria-label="업무 관리 및 공동 저장소"
-    >
-      <div className="flex items-center justify-between border-b border-purple-400/20 px-3 py-2.5 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <ClipboardList className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-          <h2 className="truncate text-xs font-bold tracking-wide text-purple-100">
-            업무 관리 및 공동 저장소
-          </h2>
-        </div>
-      </div>
-
-      <div className="cc-scroll flex-1 min-h-0 divide-y divide-purple-400/20">
-        {/* 1. 업무 현황 (업무 지시 모드에서 등록된 업무만 추가) */}
-        <section className="space-y-2.5 p-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[11.5px] font-bold text-purple-100">업무 현황</h3>
-            <span className="font-mono text-[10px] tabular-nums text-slate-400">
-              총 {tasks.length}건
-            </span>
-          </div>
-
-          <div className="grid grid-cols-4 gap-1 text-center">
-            {(
-              [
-                ['pending', '대기', taskCounts.pending, 'text-slate-200'],
-                ['active', '진행', taskCounts.active, 'text-cyan-300'],
-                ['completed', '완료', taskCounts.completed, 'text-emerald-300'],
-                ['error', '오류', taskCounts.error, 'text-rose-300'],
-              ] as Array<[TaskFilter, string, number, string]>
-            ).map(([id, label, count, valueColor]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() =>
-                  setTaskFilter((prev) => (prev === id ? 'all' : id))
-                }
-                className={`rounded-lg border px-1 py-1.5 transition-colors cursor-pointer ${
-                  taskFilter === id
-                    ? 'border-purple-400 bg-purple-500/20'
-                    : 'border-purple-400/15 bg-[#141028] hover:border-purple-400/40'
-                }`}
-              >
-                <div className="text-[10px] text-slate-400">{label}</div>
-                <div
-                  className={`font-mono text-xs font-bold tabular-nums ${valueColor}`}
-                >
-                  {count}
-                </div>
-              </button>
-            ))}
-          </div>
-
-          {filteredTasks.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#130f25]/60 px-2.5 py-3 text-center text-[11px] text-slate-400">
-              {tasks.length === 0
-                ? '업무 지시 모드에서 등록된 업무가 없습니다.'
-                : '해당 상태의 업무가 없습니다.'}
+    <>
+      <aside
+        className="cc-right-column cc-right-col"
+        aria-label="업무 지시 및 업무 저장 패널"
+      >
+        {/* TOP PANEL: 업무 지시 (Work Orders) */}
+        <section
+          className="cc-panel cc-right-panel-orders"
+          aria-label="업무 지시 목록"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-purple-400/25 bg-[#1b1433]/85 px-3 py-2 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ClipboardList className="h-3.5 w-3.5 shrink-0 text-purple-300" />
+              <h2 className="truncate text-xs font-bold tracking-wide text-purple-100">
+                업무 지시
+              </h2>
+              <span className="font-mono text-[10px] tabular-nums text-purple-300/80">
+                {tasks.length}
+              </span>
             </div>
-          ) : (
-            <div className="space-y-1.5">
-              {filteredTasks.slice(0, 8).map((task) => {
-                const meta = getTaskStatusMeta(task.status);
-                return (
-                  <div
-                    key={task.id}
-                    className="rounded-lg border border-purple-400/20 bg-[#141028] p-2 text-[11px]"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold whitespace-nowrap ${meta.badge}`}
-                      >
-                        {meta.label}
-                      </span>
-                      <span className="font-mono text-[10px] tabular-nums text-slate-400">
-                        호출 {task.totalAiCalls}/{task.maxHops}
-                      </span>
-                    </div>
-                    <div className="mt-1 line-clamp-2 font-medium text-slate-100">
-                      {task.commandText}
-                    </div>
-                    {task.finalSummary && (
-                      <div className="mt-1 line-clamp-2 text-[10.5px] text-slate-400">
-                        {task.finalSummary}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
 
-          {errors.length > 0 && (
-            <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-2 text-[10.5px] text-rose-200">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span>최근 오류 기록 ({errors.length}건)</span>
-              </div>
-              <div className="mt-1 line-clamp-2 text-rose-200/85">
-                [{errors[0].code}] {errors[0].message}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* 2. 승인 관리 */}
-        <section className="space-y-2 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-[11.5px] font-bold text-purple-100">
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
-              <span>승인 관리</span>
-            </h3>
             <button
               type="button"
               onClick={() => onToggleSessionApproved(!sessionApproved)}
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap cursor-pointer ${
+              title="실행 승인 방식 전환"
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-medium whitespace-nowrap cursor-pointer ${
                 sessionApproved
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                   : 'border-amber-400/40 bg-amber-500/12 text-amber-200'
               }`}
             >
-              {sessionApproved ? '세션 자동 승인' : '매 실행 확인'}
+              <ShieldCheck className="h-2.5 w-2.5" />
+              <span>{sessionApproved ? '세션 승인' : '매번 확인'}</span>
             </button>
           </div>
 
-          {pendingApproval ? (
-            <div className="space-y-2 rounded-lg border border-amber-400/50 bg-amber-500/10 p-2.5 text-[11px]">
-              <div className="font-semibold text-amber-200">
+          {/* Inline Approval Box (only rendered when an approval is actually pending) */}
+          {pendingApproval && (
+            <div className="mx-2.5 mt-2 shrink-0 space-y-1.5 rounded-lg border border-amber-400/50 bg-amber-500/12 p-2 text-[10.5px]">
+              <div className="truncate font-semibold text-amber-200">
                 승인 대기: {pendingApproval.title}
               </div>
-              <div className="line-clamp-2 font-mono text-[10.5px] text-slate-200">
+              <div className="line-clamp-1 font-mono text-[10px] text-slate-200">
                 {pendingApproval.promptPreview}
               </div>
-              <div className="flex items-center gap-1.5 pt-0.5">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={onApprovePending}
-                  className="flex-1 rounded-md border border-purple-400 bg-purple-600/85 py-1 text-[10.5px] font-semibold text-white hover:bg-purple-500 cursor-pointer"
+                  className="flex-1 rounded border border-purple-400 bg-purple-600/85 py-0.5 text-[10px] font-semibold text-white hover:bg-purple-500 cursor-pointer"
                 >
                   승인
                 </button>
                 <button
                   type="button"
                   onClick={onRejectPending}
-                  className="flex-1 rounded-md border border-purple-400/30 bg-[#1b1533] py-1 text-[10.5px] font-medium text-slate-200 hover:bg-[#251d44] cursor-pointer"
+                  className="flex-1 rounded border border-purple-400/30 bg-[#1b1533] py-0.5 text-[10px] font-medium text-slate-200 hover:bg-[#251d44] cursor-pointer"
                 >
                   거절
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="rounded-lg border border-purple-400/20 bg-[#141028] px-2.5 py-2 text-[11px] text-slate-400">
-              현재 승인 대기 중인 요청이 없습니다.
-            </div>
           )}
+
+          {/* 6-State Status Filter Grid */}
+          <div className="grid grid-cols-3 gap-1 border-b border-purple-400/15 px-2.5 py-2 text-center shrink-0">
+            {STATUS_FILTER_META.map((item) => {
+              const active = taskFilter === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() =>
+                    setTaskFilter((prev) => (prev === item.id ? 'all' : item.id))
+                  }
+                  className={`flex items-center justify-between rounded-md border px-2 py-1 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-purple-400 bg-purple-500/25'
+                      : 'border-purple-400/15 bg-[#141028] hover:border-purple-400/40'
+                  }`}
+                >
+                  <span className="truncate text-[9.5px] text-slate-300">
+                    {item.label}
+                  </span>
+                  <span
+                    className={`font-mono text-[10.5px] font-bold tabular-nums ${item.valueColor}`}
+                  >
+                    {taskCounts[item.id]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Independent Scroll Task List */}
+          <div className="cc-scroll flex-1 min-h-0 space-y-1.5 p-2.5">
+            {filteredTasks.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#130f25]/60 px-2.5 py-4 text-center text-[11px] text-slate-400">
+                {tasks.length === 0
+                  ? '업무 지시 모드에서 등록된 업무가 없습니다.'
+                  : '선택한 진행 상태의 업무가 없습니다.'}
+              </div>
+            ) : (
+              filteredTasks.map((task) => {
+                const meta = getTaskStatusMeta(task.status);
+                const title = task.title ?? deriveTaskTitle(task.commandText);
+                const assignedLabel = formatAgentNames(
+                  task.assignedAgentIds,
+                  agents,
+                  task.targetAiId ?? task.centralLeadAtCreation
+                );
+                const followUpCount = task.followUpNotes?.length ?? 0;
+                const isLinked = linkedTaskId === task.id;
+                const canLink = isOpenWorkOrderStatus(task.status);
+
+                return (
+                  <div
+                    key={task.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedTaskId(task.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedTaskId(task.id);
+                      }
+                    }}
+                    className={`rounded-lg border p-2 text-[11px] transition-colors cursor-pointer ${
+                      isLinked
+                        ? 'border-cyan-400/65 bg-[#161a34]'
+                        : 'border-purple-400/20 bg-[#141028] hover:border-purple-400/50 hover:bg-[#191433]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="min-w-0 truncate font-semibold text-slate-100">
+                        {title}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap ${meta.badge}`}
+                      >
+                        {meta.shortLabel}
+                      </span>
+                    </div>
+
+                    <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-slate-400">
+                      <span className="truncate">{assignedLabel}</span>
+                      <span className="shrink-0 font-mono tabular-nums text-[9.5px]">
+                        {formatDateTimeCompact(task.createdAt)}
+                      </span>
+                    </div>
+
+                    <div className="mt-1 flex items-center justify-between gap-1.5">
+                      <p className="min-w-0 flex-1 truncate text-[10.5px] text-slate-300/90">
+                        {task.commandText}
+                      </p>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {followUpCount > 0 && (
+                          <span className="rounded border border-cyan-400/35 bg-cyan-500/12 px-1 py-0.2 font-mono text-[9px] text-cyan-200 whitespace-nowrap">
+                            추가 {followUpCount}
+                          </span>
+                        )}
+                        {canLink && (
+                          <button
+                            type="button"
+                            title="이 업무에 추가 설명/수정 요청 연결"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onLinkTaskForFollowUp(task.id);
+                            }}
+                            className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.2 text-[9px] font-medium whitespace-nowrap cursor-pointer ${
+                              isLinked
+                                ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                                : 'border-purple-400/30 bg-purple-500/10 text-purple-200 hover:border-purple-400/60'
+                            }`}
+                          >
+                            <Link2 className="h-2.5 w-2.5" />
+                            <span>{isLinked ? '연결됨' : '연결'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Visual Status Bar / Progress Indicator */}
+                    {(() => {
+                      const barMeta = getTaskStatusBarMeta(meta.category);
+                      return (
+                        <div className="mt-1.5">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0d091a]">
+                            <div
+                              className={`h-full transition-all duration-300 ${barMeta.barColor}`}
+                              style={{ width: barMeta.widthPercent }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                );
+              })
+            )}
+
+            {errors.length > 0 && (
+              <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-2 text-[10px] text-rose-200">
+                <div className="flex items-center gap-1 font-semibold">
+                  <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
+                  <span>최근 오류 ({errors.length}건)</span>
+                </div>
+                <div className="mt-0.5 truncate text-rose-200/85">
+                  [{errors[0].code}] {errors[0].message}
+                </div>
+              </div>
+            )}
+          </div>
         </section>
 
-        {/* 3. 공동 저장소 (완료된 업무 결과물 및 최종 보고서만 저장) */}
-        <section className="space-y-2 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-[11.5px] font-bold text-purple-100">
-              <Database className="h-3.5 w-3.5 text-purple-300" />
-              <span>공동 저장소</span>
-            </h3>
-            <span className="font-mono text-[10px] tabular-nums text-slate-400">
-              저장 {savedDeliverables.length}건
+        {/* BOTTOM PANEL: 업무 저장 (Work Archive — Completed Tasks Only, 1 Card Per Task) */}
+        <section
+          className="cc-panel cc-right-panel-archive"
+          aria-label="업무 저장 목록"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-emerald-400/25 bg-[#112030]/90 px-3 py-2 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Archive className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <h2 className="truncate text-xs font-bold tracking-wide text-emerald-100">
+                업무 저장
+              </h2>
+              <span className="font-mono text-[10px] tabular-nums text-emerald-300/80">
+                {savedDeliverables.length}
+              </span>
+            </div>
+            <span
+              className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400"
+              title="마지막 저장 동기화 시각"
+            >
+              {formattedLastSavedAt}
             </span>
           </div>
 
-          <div className="rounded-lg border border-purple-400/20 bg-[#141028] p-2.5 text-[10.5px] text-slate-300">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">마지막 동기화</span>
-              <span className="font-mono tabular-nums text-purple-100">
-                {formattedLastSavedAt}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-400">
-              <span>업무지시 {commandsCount}</span>
-              <span>작업 {tasks.length}</span>
-              <span>배정 {assignmentsCount}</span>
-              <span>대화 {messagesCount}</span>
-            </div>
-          </div>
-
-          {/* Completed Work Deliverables / Final Reports Only */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-slate-300">
-              <span className="inline-flex items-center gap-1">
-                <FileText className="h-3 w-3 text-purple-300" />
-                <span>완료 결과물 및 최종 보고서</span>
-              </span>
-            </div>
+          {/* Independent Scroll Archive List */}
+          <div className="cc-scroll flex-1 min-h-0 space-y-1.5 p-2.5">
             {savedDeliverables.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#130f25]/60 px-2.5 py-2 text-[10.5px] text-slate-400">
-                저장된 완료 업무 결과물·최종 보고서가 아직 없습니다.
+              <div className="rounded-lg border border-dashed border-emerald-400/20 bg-[#0d1624]/70 px-2.5 py-4 text-center text-[11px] leading-relaxed text-slate-400">
+                완료 확정된 업무 결과물과 작업일지가 이곳에 업무별로 1건씩
+                보관됩니다.
               </div>
             ) : (
-              savedDeliverables.slice(0, 6).map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded-lg border border-purple-400/20 bg-[#141028] p-2 text-[10.5px]"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0 text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" />
-                      <span className="truncate font-semibold text-slate-100">
-                        {item.title}
+              savedDeliverables.map((item) => {
+                const assignedLabel = formatAgentNames(item.agentIds, agents);
+                const wlCount = Math.max(
+                  item.workLogs?.length ?? 0,
+                  workLogCountByTask.get(item.taskId) ?? 0
+                );
+                const hoCount = Math.max(
+                  item.handoffRecords?.length ?? 0,
+                  handoffCountByTask.get(item.taskId) ?? 0
+                );
+                const refCount = item.artifactReferences?.length ?? 0;
+
+                return (
+                  <div
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedDeliverableId(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedDeliverableId(item.id);
+                      }
+                    }}
+                    className="rounded-lg border border-emerald-400/20 bg-[#0e1928] p-2 text-[11px] transition-colors hover:border-emerald-400/50 hover:bg-[#132236] cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-300" />
+                        <span className="truncate font-semibold text-emerald-50">
+                          {item.title}
+                        </span>
+                      </div>
+                      <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200 whitespace-nowrap">
+                        {item.kind === 'final_report'
+                          ? '최종 보고서'
+                          : '완료 결과물'}
                       </span>
                     </div>
-                    <span className="shrink-0 rounded border border-emerald-500/35 bg-emerald-500/12 px-1 py-0.2 text-[9px] text-emerald-200 whitespace-nowrap">
-                      {item.kind === 'final_report' ? '최종 보고서' : '완료 결과물'}
-                    </span>
+
+                    <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-slate-400">
+                      <span className="truncate">{assignedLabel}</span>
+                      <span className="shrink-0 font-mono tabular-nums text-[9.5px]">
+                        {formatDateTimeCompact(item.updatedAt ?? item.savedAt)}
+                      </span>
+                    </div>
+
+                    <p className="mt-1 truncate text-[10.5px] text-slate-300/90">
+                      {item.finalReport || item.content}
+                    </p>
+
+                    {(wlCount > 0 || hoCount > 0 || refCount > 0) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[9px] text-slate-300">
+                        {wlCount > 0 && (
+                          <span className="rounded border border-purple-400/30 bg-purple-500/12 px-1 py-0.2 text-purple-200">
+                            작업일지 {wlCount}
+                          </span>
+                        )}
+                        {hoCount > 0 && (
+                          <span className="rounded border border-fuchsia-400/30 bg-fuchsia-500/12 px-1 py-0.2 text-fuchsia-200">
+                            인수인계 {hoCount}
+                          </span>
+                        )}
+                        {refCount > 0 && (
+                          <span className="rounded border border-emerald-400/30 bg-emerald-500/12 px-1 py-0.2 text-emerald-200">
+                            참조 {refCount}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-slate-300/90">
-                    {item.content}
-                  </p>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
-
-          {/* Honest Unimplemented State Notice per Section 5-4 */}
-          <div className="rounded-lg border border-purple-400/20 bg-[#110d21] p-2 text-[10.5px] text-slate-400">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 font-medium text-slate-300">
-                <FolderArchive className="h-3 w-3 text-purple-300" />
-                <span>공유 파일 첨부 · 탐색</span>
-              </span>
-              <span className="rounded border border-slate-500/40 bg-slate-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-300">
-                미구현
-              </span>
-            </div>
-            <p className="mt-1 leading-relaxed text-[10px] text-slate-400">
-              외부 파일 첨부 및 결과물 파일 내보내기 기능은 기존 백엔드에 미구현되어
-              있어 현재 완료된 업무 결과물·최종 보고서 기록만 표시합니다.
-            </p>
-          </div>
         </section>
-      </div>
-    </aside>
+      </aside>
+
+      {/* Work Order Detail Modal */}
+      <WorkOrderDetailModal
+        task={selectedTask}
+        agents={agents}
+        workLogs={workLogs}
+        handoffRecords={handoffRecords}
+        isLinked={Boolean(selectedTask && linkedTaskId === selectedTask.id)}
+        onClose={() => setSelectedTaskId(null)}
+        onLinkTaskForFollowUp={onLinkTaskForFollowUp}
+        onUpdateTaskStatus={onUpdateTaskStatus}
+        onAddWorkLog={onAddWorkLog}
+        onAddHandoffRecord={onAddHandoffRecord}
+        onCompleteAndArchiveTask={onCompleteAndArchiveTask}
+      />
+
+      {/* Saved Deliverable Detail Modal */}
+      <SavedDeliverableDetailModal
+        deliverable={selectedDeliverable}
+        agents={agents}
+        relatedWorkLogs={selectedDeliverableWorkLogs}
+        relatedHandoffs={selectedDeliverableHandoffs}
+        onClose={() => setSelectedDeliverableId(null)}
+      />
+    </>
   );
 });

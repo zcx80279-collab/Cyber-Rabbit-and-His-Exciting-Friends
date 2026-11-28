@@ -106,65 +106,67 @@ export function getWorkStatusTone(status: WorkStatus): {
   }
 }
 
+export type TaskStatusCategory =
+  | 'pending'
+  | 'working'
+  | 'needs_confirmation'
+  | 'handoff_waiting'
+  | 'completed'
+  | 'stopped_error';
+
 export function getTaskStatusMeta(status: TaskStatus): {
   label: string;
-  category: 'pending' | 'active' | 'completed' | 'error';
+  shortLabel: string;
+  category: TaskStatusCategory;
   badge: string;
 } {
   switch (status) {
     case 'QUEUED':
       return {
         label: '대기',
+        shortLabel: '대기',
         category: 'pending',
         badge: 'border-slate-500/40 bg-slate-500/15 text-slate-200',
       };
     case 'ANALYZING':
-      return {
-        label: '분석 중',
-        category: 'active',
-        badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
-      };
     case 'DELEGATED':
-      return {
-        label: '배정됨',
-        category: 'active',
-        badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
-      };
     case 'IN_PROGRESS':
       return {
-        label: '진행 중',
-        category: 'active',
+        label: '작업 중',
+        shortLabel: '작업 중',
+        category: 'working',
         badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
+      };
+    case 'NEEDS_USER_CONFIRMATION':
+    case 'PARTIAL':
+      return {
+        label: '사용자 확인 필요',
+        shortLabel: '확인 필요',
+        category: 'needs_confirmation',
+        badge: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+      };
+    case 'HANDOFF_WAITING':
+      return {
+        label: '인수인계 대기',
+        shortLabel: '인수인계',
+        category: 'handoff_waiting',
+        badge: 'border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200',
       };
     case 'COMPLETED':
       return {
         label: '완료',
+        shortLabel: '완료',
         category: 'completed',
         badge: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
       };
-    case 'PARTIAL':
-      return {
-        label: '부분 완료',
-        category: 'completed',
-        badge: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
-      };
     case 'BLOCKED':
-      return {
-        label: '차단됨',
-        category: 'error',
-        badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
-      };
     case 'STOPPED':
-      return {
-        label: '중단됨',
-        category: 'error',
-        badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
-      };
     case 'ERROR':
     default:
       return {
-        label: '오류',
-        category: 'error',
+        label: '중단 및 오류',
+        shortLabel: '중단/오류',
+        category: 'stopped_error',
         badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
       };
   }

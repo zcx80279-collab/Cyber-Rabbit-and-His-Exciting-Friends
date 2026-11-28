@@ -3,9 +3,11 @@ import type {
   AIServiceId,
   ChatMode,
   CommandTargetMode,
+  HandoffRecord,
   SavedDeliverable,
   TaskRecord,
   TaskStatus,
+  WorkLogEntry,
 } from '../types/controlCenter.ts';
 
 export const DEFAULT_CHAT_MODE: ChatMode = 'chat';
@@ -34,7 +36,7 @@ export const CHAT_MODE_OPTIONS: ReadonlyArray<{
   {
     mode: 'work_order',
     label: '업무 지시',
-    shortHint: '확정 업무 전달 · 우측 업무 목록 등록',
+    shortHint: '확정 업무 전달 · 우측 업무 지시 패널 등록',
     placeholder: '확정된 업무 지시 내용을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)',
     submitLabel: '업무 지시',
   },
@@ -48,6 +50,18 @@ export function getChatModeMeta(mode: ChatMode) {
 
 export function shouldRegisterTaskForMode(chatMode: ChatMode): boolean {
   return chatMode === 'work_order';
+}
+
+export function deriveTaskTitle(commandText: string, maxLength = 42): string {
+  const firstLine = commandText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  const base = (firstLine ?? commandText.trim()).replace(/\s+/g, ' ');
+  if (base.length <= maxLength) {
+    return base || '제목 없는 업무';
+  }
+  return `${base.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
 export function normalizeTaskCommandText(text: string): string {
@@ -65,14 +79,29 @@ export function buildTaskDedupeKey(
   return `${targetPart}::${normalizedText}`;
 }
 
+const ACTIVE_OR_OPEN_WORK_ORDER_STATUSES = new Set<TaskStatus>([
+  'QUEUED',
+  'ANALYZING',
+  'DELEGATED',
+  'IN_PROGRESS',
+  'NEEDS_USER_CONFIRMATION',
+  'HANDOFF_WAITING',
+]);
+
 const REUSABLE_DUPLICATE_BLOCK_STATUSES = new Set<TaskStatus>([
   'QUEUED',
   'ANALYZING',
   'DELEGATED',
   'IN_PROGRESS',
+  'NEEDS_USER_CONFIRMATION',
+  'HANDOFF_WAITING',
   'COMPLETED',
   'PARTIAL',
 ]);
+
+export function isOpenWorkOrderStatus(status: TaskStatus): boolean {
+  return ACTIVE_OR_OPEN_WORK_ORDER_STATUSES.has(status);
+}
 
 export function findDuplicateWorkOrderTask(
   tasks: ReadonlyArray<TaskRecord>,
@@ -95,11 +124,88 @@ export function findDuplicateWorkOrderTask(
   return null;
 }
 
+const FOLLOW_UP_PHRASE_PATTERN =
+  /^(추가|수정|보완|변경|다시|이어서|방금|그거|그것|이거|이것|위\s*내용|앞선|이전|참고로|그리고|추가로|수정해|보완해|고쳐|반영해|확인해|설명\s*추가)/i;
+
+const FOLLOW_UP_INLINE_PATTERN =
+  /(추가\s*설명|수정\s*요청|다시\s*(작성|정리|수정|검토|확인)|보완해|반영해\s*줘|반영해\s*주세요|수정해\s*줘|수정해\s*주세요|이어서\s*진행)/i;
+
+export function looksLikeFollowUpInstruction(commandText: string): boolean {
+  const trimmed = commandText.trim();
+  if (!trimmed) return false;
+  return (
+    FOLLOW_UP_PHRASE_PATTERN.test(trimmed) ||
+    FOLLOW_UP_INLINE_PATTERN.test(trimmed)
+  );
+}
+
+/**
+ * Resolves an existing open work order to attach a follow-up / revision request to,
+ * preventing duplicate task creation for ongoing work.
+ */
+export function findFollowUpTargetTask(params: {
+  tasks: ReadonlyArray<TaskRecord>;
+  commandText: string;
+  targetMode: CommandTargetMode;
+  targetAiId?: AIServiceId;
+  explicitLinkedTaskId?: string | null;
+}): TaskRecord | null {
+  const { tasks, commandText, targetMode, targetAiId, explicitLinkedTaskId } =
+    params;
+
+  // 1. Explicit link selected by operator (must still be an existing non-completed task)
+  if (explicitLinkedTaskId) {
+    const explicit = tasks.find((t) => t.id === explicitLinkedTaskId);
+    if (explicit && isOpenWorkOrderStatus(explicit.status)) {
+      return explicit;
+    }
+  }
+
+  // 2. Implicit follow-up/revision detection against the most recent open task for the same target
+  if (looksLikeFollowUpInstruction(commandText)) {
+    const matchingOpen = tasks.find(
+      (t) =>
+        isOpenWorkOrderStatus(t.status) &&
+        t.targetMode === targetMode &&
+        (targetMode !== 'individual' || t.targetAiId === targetAiId)
+    );
+    if (matchingOpen) {
+      return matchingOpen;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Phase 2 rule: AI simply finishing a reply does NOT mark a task COMPLETED.
+ * Successful AI execution transitions the task to NEEDS_USER_CONFIRMATION
+ * (or HANDOFF_WAITING when handoff is pending), awaiting explicit completion.
+ */
+export function derivePostExecutionTaskStatus(params: {
+  aborted: boolean;
+  successCount: number;
+  blockedCount: number;
+  hasError?: boolean;
+}): TaskStatus {
+  if (params.aborted) {
+    return 'STOPPED';
+  }
+  if (params.successCount > 0 && params.blockedCount === 0) {
+    return 'NEEDS_USER_CONFIRMATION';
+  }
+  if (params.successCount > 0 && params.blockedCount > 0) {
+    return 'NEEDS_USER_CONFIRMATION';
+  }
+  return params.hasError ? 'ERROR' : 'BLOCKED';
+}
+
 export function shouldArchiveDeliverable(params: {
   chatMode: ChatMode;
   taskStatus: TaskStatus;
   isIntermediate: boolean;
   finalOutputText: string;
+  explicitCompletionConfirmed?: boolean;
 }): boolean {
   if (params.chatMode !== 'work_order') {
     return false;
@@ -110,16 +216,68 @@ export function shouldArchiveDeliverable(params: {
   if (params.taskStatus !== 'COMPLETED') {
     return false;
   }
+  if (!params.explicitCompletionConfirmed) {
+    return false;
+  }
   return params.finalOutputText.trim().length > 0;
 }
 
+/**
+ * Groups and merges saved deliverables strictly by taskId (1 archive card per task)
+ * while preserving all previously saved entries and attached work logs/handoff records.
+ */
 export function mergeSavedDeliverables(
   existing: ReadonlyArray<SavedDeliverable> | undefined,
   next: SavedDeliverable
 ): SavedDeliverable[] {
   const list = Array.isArray(existing) ? existing : [];
-  const filtered = list.filter((item) => item.taskId !== next.taskId);
-  return [next, ...filtered].slice(0, 200);
+  const prevForTask = list.find((item) => item.taskId === next.taskId);
+  const mergedWorkLogs = mergeById<WorkLogEntry>(
+    prevForTask?.workLogs,
+    next.workLogs
+  );
+  const mergedHandoffs = mergeById<HandoffRecord>(
+    prevForTask?.handoffRecords,
+    next.handoffRecords
+  );
+  const mergedRefs = Array.from(
+    new Set([
+      ...(prevForTask?.artifactReferences ?? []),
+      ...(next.artifactReferences ?? []),
+    ])
+  ).filter((ref) => ref.trim().length > 0);
+  const mergedAgents = Array.from(
+    new Set([...(prevForTask?.agentIds ?? []), ...next.agentIds])
+  );
+
+  const grouped: SavedDeliverable = {
+    ...prevForTask,
+    ...next,
+    id: prevForTask?.id ?? next.id,
+    savedAt: prevForTask?.savedAt ?? next.savedAt,
+    updatedAt: next.updatedAt ?? next.savedAt,
+    agentIds: mergedAgents,
+    workLogs: mergedWorkLogs,
+    handoffRecords: mergedHandoffs,
+    artifactReferences: mergedRefs,
+  };
+
+  const others = list.filter((item) => item.taskId !== next.taskId);
+  return [grouped, ...others].slice(0, 200);
+}
+
+function mergeById<T extends { id: string }>(
+  prev: ReadonlyArray<T> | undefined,
+  next: ReadonlyArray<T> | undefined
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of prev ?? []) {
+    map.set(item.id, item);
+  }
+  for (const item of next ?? []) {
+    map.set(item.id, item);
+  }
+  return Array.from(map.values());
 }
 
 export function isAgentPaidConnected(agent: AIAgentConfig | undefined): boolean {

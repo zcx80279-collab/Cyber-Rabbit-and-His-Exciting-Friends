@@ -133,11 +133,44 @@ export type TaskStatus =
   | 'ANALYZING'
   | 'DELEGATED'
   | 'IN_PROGRESS'
+  | 'NEEDS_USER_CONFIRMATION'
+  | 'HANDOFF_WAITING'
   | 'COMPLETED'
   | 'PARTIAL'
   | 'BLOCKED'
   | 'STOPPED'
   | 'ERROR';
+
+export interface TaskFollowUpNote {
+  id: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface WorkLogEntry {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  agentIds: AIServiceId[];
+  workedAt: string;
+  workSummary: string;
+  modifiedFiles: string[];
+  testVerificationResult: string;
+  unresolvedErrors: string;
+  handoffNoteForNextAgent: string;
+  artifactPath: string;
+}
+
+export interface HandoffRecord {
+  id: string;
+  taskId: string;
+  fromAgentId: AIServiceId | 'USER';
+  toAgentId?: AIServiceId;
+  summary: string;
+  nextAction: string;
+  artifactPath?: string;
+  createdAt: string;
+}
 
 export interface TaskAssignment {
   id: string;
@@ -173,19 +206,25 @@ export interface CommandRecord {
 
 export interface TaskRecord {
   id: string;
+  title?: string;
   commandText: string;
   targetMode: CommandTargetMode;
   targetAiId?: AIServiceId;
+  assignedAgentIds?: AIServiceId[];
   chatMode?: ChatMode;
   dedupeKey?: string;
   centralLeadAtCreation: AIServiceId;
   status: TaskStatus;
   finalSummary: string;
+  latestOutput?: string;
   finalReport?: string;
+  followUpNotes?: TaskFollowUpNote[];
+  artifactReferences?: string[];
   totalAiCalls: number;
   maxHops: number;
   createdAt: string;
   updatedAt: string;
+  completedAt?: string;
 }
 
 export interface SavedDeliverable {
@@ -193,9 +232,14 @@ export interface SavedDeliverable {
   taskId: string;
   title: string;
   content: string;
+  finalReport?: string;
   kind: 'final_report' | 'deliverable';
   agentIds: AIServiceId[];
+  workLogs?: WorkLogEntry[];
+  handoffRecords?: HandoffRecord[];
+  artifactReferences?: string[];
   savedAt: string;
+  updatedAt?: string;
 }
 
 export interface ErrorRecord {
@@ -216,6 +260,8 @@ export interface SharedControlStore {
   messages: CommonAIMessage[];
   errors: ErrorRecord[];
   savedDeliverables?: SavedDeliverable[];
+  workLogs?: WorkLogEntry[];
+  handoffRecords?: HandoffRecord[];
   selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
   lastSavedAt: string;
 }

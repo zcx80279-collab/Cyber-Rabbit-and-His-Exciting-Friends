@@ -263,9 +263,19 @@ test('업무 지시 mode registers task once, blocks duplicates, and archives on
 
   const afterFirst = engine.getStore();
   assert.equal(afterFirst.tasks.length, 1);
-  assert.equal(afterFirst.tasks[0].status, 'COMPLETED');
-  assert.equal((afterFirst.savedDeliverables ?? []).length, 1);
-  assert.match(afterFirst.savedDeliverables![0].content, /최종 결과 보고서/);
+  // Phase 2 rule: AI reply alone does NOT mark COMPLETED or auto-archive
+  assert.equal(afterFirst.tasks[0].status, 'NEEDS_USER_CONFIRMATION');
+  assert.equal((afterFirst.savedDeliverables ?? []).length, 0);
+
+  // Explicit completion confirmation marks COMPLETED and archives final deliverable
+  await engine.completeAndArchiveTask({
+    taskId: afterFirst.tasks[0].id,
+    finalReport: afterFirst.tasks[0].latestOutput,
+  });
+  const afterComplete = engine.getStore();
+  assert.equal(afterComplete.tasks[0].status, 'COMPLETED');
+  assert.equal((afterComplete.savedDeliverables ?? []).length, 1);
+  assert.match(afterComplete.savedDeliverables![0].content, /최종 결과 보고서/);
 
   // Duplicate work order with extra spacing should be prevented
   const dup = await engine.dispatchCommand({
@@ -290,20 +300,22 @@ test('partial/incomplete work orders and intermediate replies are NOT auto-archi
       taskStatus: 'IN_PROGRESS',
       isIntermediate: true,
       finalOutputText: '중간 답변',
+      explicitCompletionConfirmed: false,
     }),
     false
   );
   assert.equal(
     shouldArchiveDeliverable({
       chatMode: 'work_order',
-      taskStatus: 'PARTIAL',
+      taskStatus: 'NEEDS_USER_CONFIRMATION',
       isIntermediate: false,
-      finalOutputText: '부분 완료 답변',
+      finalOutputText: '확인 대기 답변',
+      explicitCompletionConfirmed: false,
     }),
     false
   );
 
-  // broadcast_all includes disconnected codex/antigravity -> PARTIAL status -> must NOT archive
+  // broadcast_all includes disconnected codex/antigravity -> NEEDS_USER_CONFIRMATION -> must NOT archive
   const { engine } = createHarness();
   await engine.refreshConnectorProbes();
 
@@ -317,7 +329,7 @@ test('partial/incomplete work orders and intermediate replies are NOT auto-archi
 
   const store = engine.getStore();
   assert.equal(store.tasks.length, 1);
-  assert.equal(store.tasks[0].status, 'PARTIAL');
+  assert.equal(store.tasks[0].status, 'NEEDS_USER_CONFIRMATION');
   assert.equal((store.savedDeliverables ?? []).length, 0);
 });
 

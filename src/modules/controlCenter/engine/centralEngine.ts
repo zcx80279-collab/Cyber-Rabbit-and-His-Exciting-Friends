@@ -14,16 +14,22 @@ import type {
   CommonAIMessage,
   DepartmentId,
   ErrorRecord,
+  HandoffRecord,
   Rank,
   SavedDeliverable,
   SharedControlStore,
   TaskAssignment,
   TaskRecord,
+  TaskStatus,
+  WorkLogEntry,
 } from '../types/controlCenter.ts';
 import {
   buildTaskDedupeKey,
   DEFAULT_CHAT_MODE,
+  derivePostExecutionTaskStatus,
+  deriveTaskTitle,
   findDuplicateWorkOrderTask,
+  findFollowUpTargetTask,
   mergeSavedDeliverables,
   resolveAgentSelectedModel,
   shouldArchiveDeliverable,
@@ -458,9 +464,15 @@ export class CentralControlEngine {
     targetMode: CommandTargetMode;
     targetAiId?: AIServiceId;
     chatMode?: ChatMode;
+    linkedTaskId?: string | null;
     maxHops: number;
     userApprovedExecution: boolean;
-  }): Promise<{ skippedDuplicate?: boolean; duplicateTaskId?: string }> {
+  }): Promise<{
+    skippedDuplicate?: boolean;
+    duplicateTaskId?: string;
+    taskId?: string;
+    attachedToExistingTask?: boolean;
+  }> {
     if (this.abortController) {
       throw new Error('이미 진행 중인 요청이 있습니다. 중지 후 다시 시도하세요.');
     }
@@ -471,19 +483,30 @@ export class CentralControlEngine {
     const centralLead =
       this.store.agents.find((a) => a.isCentralLead) ?? this.store.agents[0];
 
-    // Prevent duplicate task registration in work_order mode
+    let linkedExistingTask: TaskRecord | null = null;
     if (isWorkOrder) {
-      const duplicate = findDuplicateWorkOrderTask(
-        this.store.tasks,
-        params.commandText,
-        params.targetMode,
-        params.targetAiId
-      );
-      if (duplicate) {
-        return {
-          skippedDuplicate: true,
-          duplicateTaskId: duplicate.id,
-        };
+      linkedExistingTask = findFollowUpTargetTask({
+        tasks: this.store.tasks,
+        commandText: params.commandText,
+        targetMode: params.targetMode,
+        targetAiId: params.targetAiId,
+        explicitLinkedTaskId: params.linkedTaskId,
+      });
+
+      // Prevent duplicate work-order registration when not attaching as follow-up
+      if (!linkedExistingTask) {
+        const duplicate = findDuplicateWorkOrderTask(
+          this.store.tasks,
+          params.commandText,
+          params.targetMode,
+          params.targetAiId
+        );
+        if (duplicate) {
+          return {
+            skippedDuplicate: true,
+            duplicateTaskId: duplicate.id,
+          };
+        }
       }
     }
 
@@ -493,7 +516,7 @@ export class CentralControlEngine {
 
     const now = new Date().toISOString();
     const taskId = isWorkOrder
-      ? uid('task')
+      ? linkedExistingTask?.id ?? uid('task')
       : chatMode === 'meeting'
         ? 'MEETING_SESSION'
         : 'CHAT_SESSION';
@@ -521,12 +544,14 @@ export class CentralControlEngine {
       timestamp: now,
     };
 
+    const resolvedInitialAgentIds: AIServiceId[] =
+      params.targetMode === 'central_lead_auto'
+        ? [centralLead.id]
+        : this.resolveDirectTargets(params.targetMode, params.targetAiId).map(
+            (a) => a.id
+          );
+
     if (isWorkOrder) {
-      const dedupeKey = buildTaskDedupeKey(
-        params.commandText,
-        params.targetMode,
-        params.targetAiId
-      );
       const commandRecord: CommandRecord = {
         id: uid('cmd'),
         taskId,
@@ -538,27 +563,66 @@ export class CentralControlEngine {
         approvedPaidExecution: params.userApprovedExecution,
         createdAt: now,
       };
-      const initialTask: TaskRecord = {
-        id: taskId,
-        commandText: params.commandText,
-        targetMode: params.targetMode,
-        targetAiId: params.targetAiId,
-        chatMode,
-        dedupeKey,
-        centralLeadAtCreation: centralLead.id,
-        status: 'ANALYZING',
-        finalSummary: '처리 중...',
-        totalAiCalls: 0,
-        maxHops: boundedMaxHops,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await this.commit((prev) => ({
-        ...prev,
-        commands: [commandRecord, ...prev.commands].slice(0, 100),
-        tasks: [initialTask, ...prev.tasks].slice(0, 100),
-        messages: [...prev.messages, userMsg],
-      }));
+
+      if (linkedExistingTask) {
+        const followUpNote = {
+          id: uid('note'),
+          content: params.commandText,
+          createdAt: now,
+        };
+        await this.commit((prev) => ({
+          ...prev,
+          commands: [commandRecord, ...prev.commands].slice(0, 100),
+          tasks: prev.tasks.map((t) =>
+            t.id === linkedExistingTask!.id
+              ? {
+                  ...t,
+                  status: 'IN_PROGRESS',
+                  assignedAgentIds: Array.from(
+                    new Set([
+                      ...(t.assignedAgentIds ?? []),
+                      ...resolvedInitialAgentIds,
+                    ])
+                  ),
+                  followUpNotes: [...(t.followUpNotes ?? []), followUpNote],
+                  updatedAt: now,
+                }
+              : t
+          ),
+          messages: [...prev.messages, userMsg],
+        }));
+      } else {
+        const dedupeKey = buildTaskDedupeKey(
+          params.commandText,
+          params.targetMode,
+          params.targetAiId
+        );
+        const initialTask: TaskRecord = {
+          id: taskId,
+          title: deriveTaskTitle(params.commandText),
+          commandText: params.commandText,
+          targetMode: params.targetMode,
+          targetAiId: params.targetAiId,
+          assignedAgentIds: resolvedInitialAgentIds,
+          chatMode,
+          dedupeKey,
+          centralLeadAtCreation: centralLead.id,
+          status: 'IN_PROGRESS',
+          finalSummary: '작업 진행 중...',
+          followUpNotes: [],
+          artifactReferences: [],
+          totalAiCalls: 0,
+          maxHops: boundedMaxHops,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await this.commit((prev) => ({
+          ...prev,
+          commands: [commandRecord, ...prev.commands].slice(0, 100),
+          tasks: [initialTask, ...prev.tasks].slice(0, 100),
+          messages: [...prev.messages, userMsg],
+        }));
+      }
     } else {
       // 일반 대화 / 회의 모드: 우측 업무 목록(tasks) 및 명령 기록에 등록하지 않고 대화 흐름만 기록
       await this.commit((prev) => ({
@@ -648,6 +712,29 @@ export class CentralControlEngine {
         return {};
       }
 
+      // Build existing task context when attaching follow-up / revision instructions
+      const taskContextMessages: Array<{ from: string; content: string }> =
+        linkedExistingTask
+          ? [
+              {
+                from: '기존 업무 지시',
+                content: linkedExistingTask.commandText,
+              },
+              ...(linkedExistingTask.followUpNotes ?? []).slice(-4).map((n) => ({
+                from: '이전 추가 요청',
+                content: n.content,
+              })),
+              ...(linkedExistingTask.latestOutput
+                ? [
+                    {
+                      from: '이전 작업 응답',
+                      content: linkedExistingTask.latestOutput.slice(0, 2000),
+                    },
+                  ]
+                : []),
+            ]
+          : [];
+
       // Work Order Mode (업무 지시)
       if (params.targetMode === 'central_lead_auto') {
         await this.runCentralLeadDelegation({
@@ -656,6 +743,7 @@ export class CentralControlEngine {
           centralLead,
           maxHops: boundedMaxHops,
           userApprovedExecution: params.userApprovedExecution,
+          contextMessages: taskContextMessages,
           signal,
           incrementCallCount: () => {
             callCount += 1;
@@ -669,7 +757,8 @@ export class CentralControlEngine {
         );
         let successCount = 0;
         let blockedCount = 0;
-        const completedOutputs: Array<{
+        let hasError = false;
+        const collectedOutputs: Array<{
           agentId: AIServiceId;
           agentName: string;
           text: string;
@@ -700,14 +789,16 @@ export class CentralControlEngine {
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
-            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 최종 결과물과 보고서를 정확히 작성하세요.`,
+            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 실무 작업 결과와 확인이 필요한 사항을 정확히 보고하세요.`,
             userApprovedExecution: params.userApprovedExecution,
+            contextMessages:
+              taskContextMessages.length > 0 ? taskContextMessages : undefined,
             signal,
           });
 
           if (res.ok) {
             successCount += 1;
-            completedOutputs.push({
+            collectedOutputs.push({
               agentId: target.id,
               agentName: target.name,
               text: res.text,
@@ -727,7 +818,6 @@ export class CentralControlEngine {
               hopCount: callCount,
               timestamp: new Date().toISOString(),
             };
-            // Intermediate loop step: never auto-archive to savedDeliverables until entire work order completes
             await this.commit((prev) => ({
               ...prev,
               assignments: prev.assignments.map((a) =>
@@ -753,6 +843,9 @@ export class CentralControlEngine {
                       res.errorCode === 'CLI_NOT_AVAILABLE'
                     ? 'BLOCKED_DISCONNECTED'
                     : 'ERROR';
+            if (status === 'ERROR') {
+              hasError = true;
+            }
             const msg: CommonAIMessage = {
               id: uid('msg'),
               taskId,
@@ -783,41 +876,23 @@ export class CentralControlEngine {
           }
         }
 
-        const finalStatus = signal.aborted
-          ? 'STOPPED'
-          : successCount > 0 && blockedCount === 0
-            ? 'COMPLETED'
-            : successCount > 0 && blockedCount > 0
-              ? 'PARTIAL'
-              : 'BLOCKED';
-
-        const consolidatedFinalReport =
-          completedOutputs.length === 1
-            ? completedOutputs[0].text
-            : completedOutputs
-                .map((item) => `[${item.agentName} 최종 보고]\n${item.text}`)
-                .join('\n\n');
-
-        const canArchive = shouldArchiveDeliverable({
-          chatMode: 'work_order',
-          taskStatus: finalStatus,
-          isIntermediate: false,
-          finalOutputText: consolidatedFinalReport,
+        // Phase 2 rule: AI replying does NOT mark the task COMPLETED or auto-archive it.
+        const postStatus = derivePostExecutionTaskStatus({
+          aborted: signal.aborted,
+          successCount,
+          blockedCount,
+          hasError,
         });
 
-        const completedAt = new Date().toISOString();
-        const deliverable: SavedDeliverable | null = canArchive
-          ? {
-              id: uid('deliverable'),
-              taskId,
-              title: params.commandText,
-              content: consolidatedFinalReport,
-              kind:
-                completedOutputs.length > 1 ? 'final_report' : 'deliverable',
-              agentIds: completedOutputs.map((o) => o.agentId),
-              savedAt: completedAt,
-            }
-          : null;
+        const latestOutputText =
+          collectedOutputs.length === 1
+            ? collectedOutputs[0].text
+            : collectedOutputs
+                .map((item) => `[${item.agentName} 응답]\n${item.text}`)
+                .join('\n\n');
+
+        const updatedAt = new Date().toISOString();
+        const respondingAgentIds = collectedOutputs.map((o) => o.agentId);
 
         await this.commit((prev) => ({
           ...prev,
@@ -825,20 +900,29 @@ export class CentralControlEngine {
             t.id === taskId
               ? {
                   ...t,
-                  status: finalStatus,
-                  totalAiCalls: callCount,
-                  finalSummary: `대상 ${targets.length}개 중 성공 ${successCount}건 / 미실행·차단 ${blockedCount}건`,
-                  finalReport: canArchive ? consolidatedFinalReport : undefined,
-                  updatedAt: completedAt,
+                  status: postStatus,
+                  assignedAgentIds: Array.from(
+                    new Set([
+                      ...(t.assignedAgentIds ?? []),
+                      ...respondingAgentIds,
+                    ])
+                  ),
+                  totalAiCalls: (linkedExistingTask ? t.totalAiCalls : 0) + callCount,
+                  finalSummary:
+                    postStatus === 'NEEDS_USER_CONFIRMATION'
+                      ? `응답 수신 완료 (성공 ${successCount}건 / 미실행·차단 ${blockedCount}건) — 사용자 확인 후 완료 확정 필요`
+                      : `대상 ${targets.length}개 중 성공 ${successCount}건 / 미실행·차단 ${blockedCount}건`,
+                  latestOutput: latestOutputText || t.latestOutput,
+                  updatedAt,
                 }
               : t
           ),
-          savedDeliverables: deliverable
-            ? mergeSavedDeliverables(prev.savedDeliverables, deliverable)
-            : prev.savedDeliverables,
         }));
       }
-      return {};
+      return {
+        taskId,
+        attachedToExistingTask: Boolean(linkedExistingTask),
+      };
     } finally {
       if (this.abortController === controller) {
         this.abortController = null;
@@ -872,6 +956,7 @@ export class CentralControlEngine {
     centralLead: AIAgentConfig;
     maxHops: number;
     userApprovedExecution: boolean;
+    contextMessages?: Array<{ from: string; content: string }>;
     signal: AbortSignal;
     incrementCallCount: () => number;
   }) {
@@ -902,6 +987,10 @@ export class CentralControlEngine {
       prompt: `[현재 조직원 현황]\n${rosterDescription}\n\n[사용자 명령]\n${commandText}`,
       systemInstruction: leadSystem,
       userApprovedExecution: params.userApprovedExecution,
+      contextMessages:
+        params.contextMessages && params.contextMessages.length > 0
+          ? params.contextMessages
+          : undefined,
       signal,
     });
 
@@ -965,42 +1054,26 @@ export class CentralControlEngine {
 
     const plannedAssignments = plan?.assignments ?? [];
     if (plannedAssignments.length === 0) {
-      const directReport = (plan?.directSummary || plan?.analysis || leadRes.text).trim();
-      const completedAt = new Date().toISOString();
-      const canArchive = shouldArchiveDeliverable({
-        chatMode: 'work_order',
-        taskStatus: 'COMPLETED',
-        isIntermediate: false,
-        finalOutputText: directReport,
-      });
-      const deliverable: SavedDeliverable | null = canArchive
-        ? {
-            id: uid('deliverable'),
-            taskId,
-            title: commandText,
-            content: directReport,
-            kind: 'final_report',
-            agentIds: [centralLead.id],
-            savedAt: completedAt,
-          }
-        : null;
+      const directOutput = (plan?.directSummary || plan?.analysis || leadRes.text).trim();
+      const updatedAt = new Date().toISOString();
+      // Phase 2 rule: AI response awaits explicit user confirmation before COMPLETED / archive
       await this.commit((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
           t.id === taskId
             ? {
                 ...t,
-                status: 'COMPLETED',
+                status: 'NEEDS_USER_CONFIRMATION',
+                assignedAgentIds: Array.from(
+                  new Set([...(t.assignedAgentIds ?? []), centralLead.id])
+                ),
                 totalAiCalls: leadCallIndex,
-                finalSummary: directReport,
-                finalReport: canArchive ? directReport : undefined,
-                updatedAt: completedAt,
+                finalSummary: '중앙 통제 응답 수신 완료 — 사용자 확인 후 완료 확정 필요',
+                latestOutput: directOutput,
+                updatedAt,
               }
             : t
         ),
-        savedDeliverables: deliverable
-          ? mergeSavedDeliverables(prev.savedDeliverables, deliverable)
-          : prev.savedDeliverables,
       }));
       return;
     }
@@ -1150,59 +1223,362 @@ export class CentralControlEngine {
     }
 
     const totalCalls = Math.min(maxHops, 1 + plannedAssignments.length);
-    const finalStatus = signal.aborted
-      ? 'STOPPED'
-      : okCount > 0 && failCount === 0
-        ? 'COMPLETED'
-        : okCount > 0 || Boolean(plan?.directSummary)
-          ? 'PARTIAL'
-          : 'BLOCKED';
+    const postStatus = derivePostExecutionTaskStatus({
+      aborted: signal.aborted,
+      successCount: okCount + (plan?.directSummary ? 1 : 0),
+      blockedCount: failCount,
+      hasError: false,
+    });
 
-    const finalReportText = collectedResults
+    const latestOutputText = collectedResults
       .map((item) => `[${item.from} 결과 보고]\n${item.content}`)
       .join('\n\n');
 
-    const canArchive = shouldArchiveDeliverable({
-      chatMode: 'work_order',
-      taskStatus: finalStatus,
-      isIntermediate: false,
-      finalOutputText: finalReportText,
-    });
+    const updatedAt = new Date().toISOString();
+    const involvedAgents = Array.from(
+      new Set([
+        centralLead.id,
+        ...plannedAssignments.map((p) => p.targetAiId),
+        ...collectedResults.map((r) => r.agentId),
+      ])
+    );
 
-    const completedAt = new Date().toISOString();
-    const deliverable: SavedDeliverable | null = canArchive
-      ? {
-          id: uid('deliverable'),
-          taskId,
-          title: commandText,
-          content: finalReportText,
-          kind: 'final_report',
-          agentIds: collectedResults.map((item) => item.agentId),
-          savedAt: completedAt,
-        }
-      : null;
-
+    // Phase 2 rule: Never auto-complete or auto-archive solely because AI replied
     await this.commit((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
         t.id === taskId
           ? {
               ...t,
-              status: finalStatus,
+              status: postStatus,
+              assignedAgentIds: Array.from(
+                new Set([...(t.assignedAgentIds ?? []), ...involvedAgents])
+              ),
               totalAiCalls: totalCalls,
               finalSummary:
                 collectedResults.length > 0
-                  ? `중앙 통제(${centralLead.name}) 배분 완료 — 수행 ${okCount}건, 미연결/차단 ${failCount}건`
+                  ? `중앙 통제(${centralLead.name}) 응답 수신 (수행 ${okCount}건 / 차단 ${failCount}건) — 사용자 확인 필요`
                   : `중앙 통제(${centralLead.name}) 분석 완료 — 실무 대상 ${failCount}건 미연결/차단`,
-              finalReport: canArchive ? finalReportText : undefined,
-              updatedAt: completedAt,
+              latestOutput: latestOutputText || plan?.directSummary || t.latestOutput,
+              updatedAt,
             }
           : t
       ),
+    }));
+  }
+
+  public async updateTaskStatus(
+    taskId: string,
+    nextStatus: TaskStatus
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: nextStatus,
+              completedAt:
+                nextStatus === 'COMPLETED' ? t.completedAt ?? now : t.completedAt,
+              updatedAt: now,
+            }
+          : t
+      ),
+    }));
+  }
+
+  public async addWorkLog(params: {
+    taskId: string;
+    agentIds?: AIServiceId[];
+    workSummary: string;
+    modifiedFiles: string[];
+    testVerificationResult: string;
+    unresolvedErrors: string;
+    handoffNoteForNextAgent: string;
+    artifactPath: string;
+    workedAt?: string;
+  }): Promise<WorkLogEntry | null> {
+    const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!targetTask) return null;
+
+    const now = params.workedAt ?? new Date().toISOString();
+    const cleanedFiles = params.modifiedFiles
+      .map((f) => f.trim())
+      .filter((f) => f.length > 0);
+    const cleanedPath = params.artifactPath.trim();
+
+    const entry: WorkLogEntry = {
+      id: uid('wlog'),
+      taskId: targetTask.id,
+      taskTitle: targetTask.title ?? deriveTaskTitle(targetTask.commandText),
+      agentIds:
+        params.agentIds && params.agentIds.length > 0
+          ? params.agentIds
+          : targetTask.assignedAgentIds && targetTask.assignedAgentIds.length > 0
+            ? targetTask.assignedAgentIds
+            : targetTask.targetAiId
+              ? [targetTask.targetAiId]
+              : [targetTask.centralLeadAtCreation],
+      workedAt: now,
+      workSummary: params.workSummary.trim(),
+      modifiedFiles: cleanedFiles,
+      testVerificationResult: params.testVerificationResult.trim(),
+      unresolvedErrors: params.unresolvedErrors.trim(),
+      handoffNoteForNextAgent: params.handoffNoteForNextAgent.trim(),
+      artifactPath: cleanedPath,
+    };
+
+    await this.commit((prev) => {
+      const nextWorkLogs = [entry, ...(prev.workLogs ?? [])].slice(0, 400);
+      const nextTasks = prev.tasks.map((t) =>
+        t.id === targetTask.id
+          ? {
+              ...t,
+              artifactReferences: cleanedPath
+                ? Array.from(
+                    new Set([...(t.artifactReferences ?? []), cleanedPath])
+                  )
+                : t.artifactReferences,
+              updatedAt: now,
+            }
+          : t
+      );
+
+      // If this task is already archived as COMPLETED, update its single grouped archive entry
+      const existingArchive = (prev.savedDeliverables ?? []).find(
+        (d) => d.taskId === targetTask.id
+      );
+      const nextSavedDeliverables = existingArchive
+        ? mergeSavedDeliverables(prev.savedDeliverables, {
+            ...existingArchive,
+            workLogs: [entry],
+            artifactReferences: cleanedPath ? [cleanedPath] : [],
+            updatedAt: now,
+          })
+        : prev.savedDeliverables;
+
+      return {
+        ...prev,
+        tasks: nextTasks,
+        workLogs: nextWorkLogs,
+        savedDeliverables: nextSavedDeliverables,
+      };
+    });
+
+    return entry;
+  }
+
+  public async addHandoffRecord(params: {
+    taskId: string;
+    fromAgentId: AIServiceId | 'USER';
+    toAgentId?: AIServiceId;
+    summary: string;
+    nextAction: string;
+    artifactPath?: string;
+    markHandoffWaiting?: boolean;
+  }): Promise<HandoffRecord | null> {
+    const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!targetTask) return null;
+
+    const now = new Date().toISOString();
+    const cleanedPath = params.artifactPath?.trim() || undefined;
+    const record: HandoffRecord = {
+      id: uid('ho'),
+      taskId: targetTask.id,
+      fromAgentId: params.fromAgentId,
+      toAgentId: params.toAgentId,
+      summary: params.summary.trim(),
+      nextAction: params.nextAction.trim(),
+      artifactPath: cleanedPath,
+      createdAt: now,
+    };
+
+    await this.commit((prev) => {
+      const nextHandoffs = [record, ...(prev.handoffRecords ?? [])].slice(0, 400);
+      const nextTasks = prev.tasks.map((t) =>
+        t.id === targetTask.id
+          ? {
+              ...t,
+              status: params.markHandoffWaiting ? 'HANDOFF_WAITING' : t.status,
+              assignedAgentIds: params.toAgentId
+                ? Array.from(
+                    new Set([...(t.assignedAgentIds ?? []), params.toAgentId])
+                  )
+                : t.assignedAgentIds,
+              artifactReferences: cleanedPath
+                ? Array.from(
+                    new Set([...(t.artifactReferences ?? []), cleanedPath])
+                  )
+                : t.artifactReferences,
+              updatedAt: now,
+            }
+          : t
+      );
+
+      const existingArchive = (prev.savedDeliverables ?? []).find(
+        (d) => d.taskId === targetTask.id
+      );
+      const nextSavedDeliverables = existingArchive
+        ? mergeSavedDeliverables(prev.savedDeliverables, {
+            ...existingArchive,
+            handoffRecords: [record],
+            artifactReferences: cleanedPath ? [cleanedPath] : [],
+            updatedAt: now,
+          })
+        : prev.savedDeliverables;
+
+      return {
+        ...prev,
+        tasks: nextTasks,
+        handoffRecords: nextHandoffs,
+        savedDeliverables: nextSavedDeliverables,
+      };
+    });
+
+    return record;
+  }
+
+  /**
+   * Explicitly confirms task completion and saves/updates ONE grouped deliverable
+   * record per taskId containing final output, report, work logs, handoff records,
+   * and artifact reference paths.
+   */
+  public async completeAndArchiveTask(params: {
+    taskId: string;
+    finalReport?: string;
+    artifactReferences?: string[];
+    workLog?: {
+      workSummary: string;
+      modifiedFiles: string[];
+      testVerificationResult: string;
+      unresolvedErrors: string;
+      handoffNoteForNextAgent: string;
+      artifactPath: string;
+    };
+  }): Promise<SavedDeliverable | null> {
+    const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!targetTask) return null;
+
+    const now = new Date().toISOString();
+    const taskTitle = targetTask.title ?? deriveTaskTitle(targetTask.commandText);
+    const taskAgentIds: AIServiceId[] =
+      targetTask.assignedAgentIds && targetTask.assignedAgentIds.length > 0
+        ? targetTask.assignedAgentIds
+        : targetTask.targetAiId
+          ? [targetTask.targetAiId]
+          : [targetTask.centralLeadAtCreation];
+
+    const reportText = (
+      params.finalReport ??
+      targetTask.finalReport ??
+      targetTask.latestOutput ??
+      targetTask.finalSummary
+    ).trim();
+
+    let createdWorkLog: WorkLogEntry | null = null;
+    if (params.workLog) {
+      const wl = params.workLog;
+      const hasAnyContent =
+        wl.workSummary.trim().length > 0 ||
+        wl.modifiedFiles.some((f) => f.trim().length > 0) ||
+        wl.testVerificationResult.trim().length > 0 ||
+        wl.unresolvedErrors.trim().length > 0 ||
+        wl.handoffNoteForNextAgent.trim().length > 0 ||
+        wl.artifactPath.trim().length > 0;
+      if (hasAnyContent) {
+        createdWorkLog = {
+          id: uid('wlog'),
+          taskId: targetTask.id,
+          taskTitle,
+          agentIds: taskAgentIds,
+          workedAt: now,
+          workSummary: wl.workSummary.trim(),
+          modifiedFiles: wl.modifiedFiles
+            .map((f) => f.trim())
+            .filter((f) => f.length > 0),
+          testVerificationResult: wl.testVerificationResult.trim(),
+          unresolvedErrors: wl.unresolvedErrors.trim(),
+          handoffNoteForNextAgent: wl.handoffNoteForNextAgent.trim(),
+          artifactPath: wl.artifactPath.trim(),
+        };
+      }
+    }
+
+    const canArchive = shouldArchiveDeliverable({
+      chatMode: targetTask.chatMode ?? 'work_order',
+      taskStatus: 'COMPLETED',
+      isIntermediate: false,
+      finalOutputText: reportText || createdWorkLog?.workSummary || '',
+      explicitCompletionConfirmed: true,
+    });
+
+    const combinedRefs = Array.from(
+      new Set([
+        ...(targetTask.artifactReferences ?? []),
+        ...(params.artifactReferences ?? []),
+        ...(createdWorkLog?.artifactPath ? [createdWorkLog.artifactPath] : []),
+      ])
+    )
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+
+    const existingWorkLogsForTask = (this.store.workLogs ?? []).filter(
+      (w) => w.taskId === targetTask.id
+    );
+    const allWorkLogsForTask = createdWorkLog
+      ? [createdWorkLog, ...existingWorkLogsForTask]
+      : existingWorkLogsForTask;
+    const allHandoffsForTask = (this.store.handoffRecords ?? []).filter(
+      (h) => h.taskId === targetTask.id
+    );
+
+    const deliverable: SavedDeliverable | null = canArchive
+      ? {
+          id: uid('deliverable'),
+          taskId: targetTask.id,
+          title: taskTitle,
+          content: reportText || createdWorkLog?.workSummary || '',
+          finalReport: reportText || undefined,
+          kind: 'final_report',
+          agentIds: taskAgentIds,
+          workLogs: allWorkLogsForTask,
+          handoffRecords: allHandoffsForTask,
+          artifactReferences: combinedRefs,
+          savedAt: now,
+          updatedAt: now,
+        }
+      : null;
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === targetTask.id
+          ? {
+              ...t,
+              status: 'COMPLETED',
+              finalReport: reportText || t.finalReport,
+              finalSummary: reportText
+                ? `완료 확정 — ${reportText.slice(0, 120)}`
+                : '업무 완료 확정',
+              artifactReferences: combinedRefs,
+              completedAt: t.completedAt ?? now,
+              updatedAt: now,
+            }
+          : t
+      ),
+      workLogs: createdWorkLog
+        ? [createdWorkLog, ...(prev.workLogs ?? [])].slice(0, 400)
+        : prev.workLogs,
       savedDeliverables: deliverable
         ? mergeSavedDeliverables(prev.savedDeliverables, deliverable)
         : prev.savedDeliverables,
     }));
+
+    return (
+      this.store.savedDeliverables?.find((d) => d.taskId === targetTask.id) ??
+      deliverable
+    );
   }
 
   public async verifyInterAiHandoff(params: {

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, Cpu, Send, Square, X } from 'lucide-react';
+import { ArrowRightLeft, Cpu, Link2, Send, Square, X } from 'lucide-react';
 import {
   CHAT_MODE_OPTIONS,
   DEFAULT_CHAT_MODE,
@@ -22,6 +22,8 @@ interface CentralCommandPanelProps {
   isRunning: boolean;
   sessionApproved: boolean;
   selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
+  linkedTask?: { id: string; title: string } | null;
+  onClearLinkedTask?: () => void;
   onSelectAgentModel: (agentId: AIServiceId, modelId: string) => void;
   onToggleSessionApproved: (next: boolean) => void;
   onDispatch: (params: {
@@ -29,6 +31,7 @@ interface CentralCommandPanelProps {
     targetMode: CommandTargetMode;
     targetAiId?: AIServiceId;
     chatMode: ChatMode;
+    linkedTaskId?: string | null;
     maxHops: number;
   }) => void;
   onAbort: () => void;
@@ -42,6 +45,8 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
   isRunning,
   sessionApproved,
   selectedModelsByAgent,
+  linkedTask,
+  onClearLinkedTask,
   onSelectAgentModel,
   onToggleSessionApproved,
   onDispatch,
@@ -111,6 +116,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
       targetMode,
       targetAiId: targetMode === 'individual' ? individualAi : undefined,
       chatMode,
+      linkedTaskId: chatMode === 'work_order' ? linkedTask?.id ?? null : null,
       maxHops,
     });
     setCommandText('');
@@ -190,6 +196,29 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             {activeModeMeta.shortHint}
           </span>
         </div>
+
+        {/* Linked Work Order Indicator (for attaching follow-ups / revisions without duplicating tasks) */}
+        {chatMode === 'work_order' && linkedTask && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-2.5 py-1 text-[10.5px] text-cyan-100">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Link2 className="h-3 w-3 shrink-0 text-cyan-300" />
+              <span className="truncate">
+                연결 업무: <strong>{linkedTask.title}</strong> (추가 설명·수정
+                요청 연결)
+              </span>
+            </div>
+            {onClearLinkedTask && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onClearLinkedTask}
+                className="shrink-0 rounded border border-cyan-400/40 bg-[#0f172a] px-1.5 py-0.5 text-[9.5px] text-cyan-200 hover:bg-cyan-500/20 whitespace-nowrap cursor-pointer"
+              >
+                새 업무로 전환
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Call Target Selector Strip */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">

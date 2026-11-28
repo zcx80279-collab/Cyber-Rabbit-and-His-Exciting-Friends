@@ -18,7 +18,9 @@ import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
 import type { ControlCenterSelection } from './components/controlCenterAssets.ts';
 import { CentralControlEngine } from './engine/centralEngine.ts';
 import {
+  deriveTaskTitle,
   getChatModeMeta,
+  isOpenWorkOrderStatus,
 } from './engine/chatModePolicy.ts';
 import {
   defaultRuntimeBridge,
@@ -34,10 +36,13 @@ import type {
   ChatMode,
   CommandTargetMode,
   DepartmentId,
+  HandoffRecord,
   Rank,
   RuntimeInfo,
   SavedDeliverable,
   SharedControlStore,
+  TaskStatus,
+  WorkLogEntry,
 } from './types/controlCenter.ts';
 import './controlCenter.css';
 
@@ -50,6 +55,8 @@ export interface CyberRabbitControlModuleProps {
 type ActiveModal = 'none' | 'diagnostics' | 'organization' | 'handoff';
 
 const EMPTY_DELIVERABLES: SavedDeliverable[] = [];
+const EMPTY_WORK_LOGS: WorkLogEntry[] = [];
+const EMPTY_HANDOFFS: HandoffRecord[] = [];
 
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
@@ -70,6 +77,7 @@ export function CyberRabbitControlModule({
     scope: 'all',
   });
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
+  const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
 
   const engineRef = useRef<CentralControlEngine | null>(null);
   const storeRef = useRef<SharedControlStore>(store);
@@ -180,6 +188,7 @@ export function CyberRabbitControlModule({
         targetMode: CommandTargetMode;
         targetAiId?: AIServiceId;
         chatMode: ChatMode;
+        linkedTaskId?: string | null;
         maxHops: number;
       },
       approved: boolean
@@ -195,6 +204,10 @@ export function CyberRabbitControlModule({
         if (result?.skippedDuplicate) {
           setUiNotice(
             '동일한 업무 지시가 이미 등록되어 있어 중복 등록을 방지했습니다.'
+          );
+        } else if (result?.attachedToExistingTask) {
+          setUiNotice(
+            '기존 업무에 추가 설명·수정 요청을 연결해 진행했습니다. (중복 업무 생성 안 함)'
           );
         }
       } catch (err: unknown) {
@@ -212,6 +225,7 @@ export function CyberRabbitControlModule({
       targetMode: CommandTargetMode;
       targetAiId?: AIServiceId;
       chatMode: ChatMode;
+      linkedTaskId?: string | null;
       maxHops: number;
     }) => {
       if (sessionApproved) {
@@ -229,7 +243,9 @@ export function CyberRabbitControlModule({
         title: `${modeLabel} 실행 승인 (${params.targetMode})`,
         description:
           params.chatMode === 'work_order'
-            ? '선택한 대상 AI 서비스에 확정된 업무 지시를 전달하고 우측 업무 목록에 등록합니다.'
+            ? params.linkedTaskId
+              ? '연결된 기존 업무에 추가 설명/수정 요청을 전달합니다. (새 업무 중복 생성 안 함)'
+              : '선택한 대상 AI 서비스에 확정된 업무 지시를 전달하고 우측 업무 지시 패널에 등록합니다.'
             : `선택한 대상 AI 서비스에 [${modeLabel}] 메시지를 전달합니다. (업무 목록에 등록되지 않음)`,
         targetAgents: targets,
         promptPreview: params.commandText,
@@ -353,6 +369,67 @@ export function CyberRabbitControlModule({
     setPendingApproval(null);
   }, []);
 
+  const handleLinkTaskForFollowUp = useCallback((taskId: string) => {
+    setLinkedTaskId((prev) => (prev === taskId ? null : taskId));
+  }, []);
+
+  const handleClearLinkedTask = useCallback(() => {
+    setLinkedTaskId(null);
+  }, []);
+
+  const handleUpdateTaskStatus = useCallback(
+    (taskId: string, nextStatus: TaskStatus) => {
+      void engineRef.current?.updateTaskStatus(taskId, nextStatus);
+      if (!isOpenWorkOrderStatus(nextStatus)) {
+        setLinkedTaskId((prev) => (prev === taskId ? null : prev));
+      }
+    },
+    []
+  );
+
+  const handleAddWorkLog = useCallback(
+    (params: {
+      taskId: string;
+      agentIds?: AIServiceId[];
+      workSummary: string;
+      modifiedFiles: string[];
+      testVerificationResult: string;
+      unresolvedErrors: string;
+      handoffNoteForNextAgent: string;
+      artifactPath: string;
+    }) => {
+      void engineRef.current?.addWorkLog(params);
+    },
+    []
+  );
+
+  const handleAddHandoffRecord = useCallback(
+    (params: {
+      taskId: string;
+      fromAgentId: AIServiceId | 'USER';
+      toAgentId?: AIServiceId;
+      summary: string;
+      nextAction: string;
+      artifactPath?: string;
+      markHandoffWaiting?: boolean;
+    }) => {
+      void engineRef.current?.addHandoffRecord(params);
+    },
+    []
+  );
+
+  const handleCompleteAndArchiveTask = useCallback(
+    (params: {
+      taskId: string;
+      finalReport?: string;
+      artifactReferences?: string[];
+    }) => {
+      void engineRef.current?.completeAndArchiveTask(params);
+      setLinkedTaskId((prev) => (prev === params.taskId ? null : prev));
+    },
+    []
+  );
+
   // Real system metrics derived strictly from store
   const {
     totalAgents,
@@ -369,7 +446,7 @@ export function CyberRabbitControlModule({
       (a) => a.workStatus === '근무 중' || a.workStatus === '업무 진행 중'
     ).length;
     const activeTasks = store.tasks.filter((t) =>
-      ['QUEUED', 'ANALYZING', 'DELEGATED', 'IN_PROGRESS'].includes(t.status)
+      isOpenWorkOrderStatus(t.status)
     ).length;
 
     let meta;
@@ -419,6 +496,20 @@ export function CyberRabbitControlModule({
   }, [probing, store.agents, store.tasks]);
 
   const savedDeliverables = store.savedDeliverables ?? EMPTY_DELIVERABLES;
+  const workLogs = store.workLogs ?? EMPTY_WORK_LOGS;
+  const handoffRecords = store.handoffRecords ?? EMPTY_HANDOFFS;
+
+  const linkedTask = useMemo(() => {
+    if (!linkedTaskId) return null;
+    const found = store.tasks.find(
+      (t) => t.id === linkedTaskId && isOpenWorkOrderStatus(t.status)
+    );
+    if (!found) return null;
+    return {
+      id: found.id,
+      title: found.title ?? deriveTaskTitle(found.commandText),
+    };
+  }, [linkedTaskId, store.tasks]);
 
   return (
     <div className="cc-root">
@@ -541,6 +632,8 @@ export function CyberRabbitControlModule({
             isRunning={isRunning}
             sessionApproved={sessionApproved}
             selectedModelsByAgent={store.selectedModelsByAgent}
+            linkedTask={linkedTask}
+            onClearLinkedTask={handleClearLinkedTask}
             onSelectAgentModel={handleSelectAgentModel}
             onToggleSessionApproved={setSessionApproved}
             onDispatch={handleDispatchRequest}
@@ -549,18 +642,24 @@ export function CyberRabbitControlModule({
         </div>
 
         <RightOperationsPanel
+          agents={store.agents}
           tasks={store.tasks}
           savedDeliverables={savedDeliverables}
+          workLogs={workLogs}
+          handoffRecords={handoffRecords}
           errors={store.errors}
-          commandsCount={store.commands.length}
-          assignmentsCount={store.assignments.length}
-          messagesCount={store.messages.length}
           lastSavedAt={store.lastSavedAt}
+          linkedTaskId={linkedTask?.id ?? null}
           pendingApproval={pendingApproval}
           sessionApproved={sessionApproved}
           onToggleSessionApproved={setSessionApproved}
           onApprovePending={handleApprovePending}
           onRejectPending={handleRejectPending}
+          onLinkTaskForFollowUp={handleLinkTaskForFollowUp}
+          onUpdateTaskStatus={handleUpdateTaskStatus}
+          onAddWorkLog={handleAddWorkLog}
+          onAddHandoffRecord={handleAddHandoffRecord}
+          onCompleteAndArchiveTask={handleCompleteAndArchiveTask}
         />
       </main>
 

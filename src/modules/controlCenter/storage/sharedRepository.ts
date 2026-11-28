@@ -90,6 +90,8 @@ export function createInitialStore(): SharedControlStore {
     messages: [],
     errors: [],
     savedDeliverables: [],
+    workLogs: [],
+    handoffRecords: [],
     selectedModelsByAgent: {},
     lastSavedAt: new Date().toISOString(),
   };
@@ -112,6 +114,10 @@ export function createSharedRepository(
           ...existing,
           savedDeliverables: Array.isArray(existing.savedDeliverables)
             ? existing.savedDeliverables
+            : [],
+          workLogs: Array.isArray(existing.workLogs) ? existing.workLogs : [],
+          handoffRecords: Array.isArray(existing.handoffRecords)
+            ? existing.handoffRecords
             : [],
           selectedModelsByAgent:
             existing.selectedModelsByAgent &&
