@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -e
+
+if git diff --cached --name-only | grep -qE '^(package\.json|package-lock\.json)$'; then
+  echo "Checking package.json and package-lock.json sync..."
+  if ! npm ci --dry-run --ignore-scripts --no-audit --no-fund >/dev/null 2>&1; then
+    echo "ERROR: package.json and package-lock.json are out of sync."
+    echo "Run 'npm install --package-lock-only' (or 'npm install') and stage package-lock.json before committing."
+    exit 1
+  fi
+fi
