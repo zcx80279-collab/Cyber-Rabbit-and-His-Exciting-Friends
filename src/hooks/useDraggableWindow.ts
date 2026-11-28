@@ -135,6 +135,7 @@ export function useDraggableWindow(
         el.style.willChange = 'transform';
       }
       setIsDragging(true);
+      document.documentElement.classList.add('cyber-window-interacting');
 
       const clampDelta = (targetLeft: number, targetTop: number) => {
         let nextX = targetLeft;
@@ -247,6 +248,7 @@ export function useDraggableWindow(
         if (hasMoved) {
           updateWindowPosition(windowId, latestPos);
         }
+        document.documentElement.classList.remove('cyber-window-interacting');
         setIsDragging(false);
       };
 

@@ -268,19 +268,29 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
-    const keepControlsVisible = () => setWindows(previous => {
-      let next = previous;
-      for (const [id, item] of Object.entries(previous)) {
-        if (id === 'main_os' || item.isMaximized) continue;
-        const position = fitWindowPosition(item.position, item.size);
-        if (position.x === item.position.x && position.y === item.position.y) continue;
-        if (next === previous) next = {...previous};
-        next[id] = {...item, position};
-      }
-      return next;
-    });
-    window.addEventListener('resize', keepControlsVisible);
-    return () => window.removeEventListener('resize', keepControlsVisible);
+    let rafId = 0;
+    const keepControlsVisible = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        setWindows(previous => {
+          let next = previous;
+          for (const [id, item] of Object.entries(previous)) {
+            if (id === 'main_os' || item.isMaximized) continue;
+            const position = fitWindowPosition(item.position, item.size);
+            if (position.x === item.position.x && position.y === item.position.y) continue;
+            if (next === previous) next = {...previous};
+            next[id] = {...item, position};
+          }
+          return next;
+        });
+      });
+    };
+    window.addEventListener('resize', keepControlsVisible, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', keepControlsVisible);
+    };
   }, []);
 
   // 창 상태나 z-index 순서 변경 시 IndexedDB에 실시간 자동 동기화

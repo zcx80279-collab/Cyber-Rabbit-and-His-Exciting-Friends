@@ -204,12 +204,14 @@ export function useResizableWindow(
         updateWindowSize(windowId, { width: pending.width, height: pending.height });
         updateWindowPosition(windowId, { x: pending.x, y: pending.y });
       }
+      document.documentElement.classList.remove('cyber-window-interacting');
       setIsResizing(false);
       setDirection(null);
     };
 
     cleanupRef.current = () => finish();
     setIsResizing(true);
+    document.documentElement.classList.add('cyber-window-interacting');
     setDirection(dir);
     window.addEventListener(family + 'move', move, { passive: family !== 'touch' });
     window.addEventListener(

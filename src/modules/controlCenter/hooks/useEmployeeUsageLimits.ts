@@ -132,11 +132,17 @@ export function useEmployeeUsageLimits() {
     mountedRef.current = true;
     void fetchUsageLimits(true);
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       void fetchUsageLimits(true);
     }, POLL_INTERVAL_MS);
+    const onVisible = () => {
+      if (!document.hidden) void fetchUsageLimits(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       mountedRef.current = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
     };

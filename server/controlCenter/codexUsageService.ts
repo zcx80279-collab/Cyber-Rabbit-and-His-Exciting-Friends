@@ -58,10 +58,25 @@ function parseIsoDurationMinutes(iso: string | null | undefined): number {
   return total > 0 ? total : 5;
 }
 
-async function querySchedulerState(): Promise<{
+type SchedulerState = {
   schedulerStatus: 'running' | 'stopped' | 'error';
   intervalMinutes: number;
-}> {
+};
+
+const SCHEDULER_CACHE_TTL_MS = 60_000;
+let schedulerCache: { at: number; value: SchedulerState } | null = null;
+
+async function querySchedulerState(): Promise<SchedulerState> {
+  if (schedulerCache && Date.now() - schedulerCache.at < SCHEDULER_CACHE_TTL_MS) {
+    return schedulerCache.value;
+  }
+  const value = await querySchedulerStateUncached();
+  // Do not cache transient errors.
+  if (value.schedulerStatus !== 'error') schedulerCache = { at: Date.now(), value };
+  return value;
+}
+
+async function querySchedulerStateUncached(): Promise<SchedulerState> {
   if (process.platform !== 'win32') {
     return { schedulerStatus: 'stopped', intervalMinutes: 5 };
   }
@@ -184,6 +199,7 @@ export async function startCodexAutoUpdater(
     ],
     { timeout: 30000, windowsHide: true }
   );
+  schedulerCache = null;
   return getCodexUsageLimitStatus();
 }
 
@@ -202,5 +218,6 @@ export async function stopCodexAutoUpdater(): Promise<EmployeeUsageLimitStatus> 
     ],
     { timeout: 15000, windowsHide: true }
   );
+  schedulerCache = null;
   return getCodexUsageLimitStatus();
 }

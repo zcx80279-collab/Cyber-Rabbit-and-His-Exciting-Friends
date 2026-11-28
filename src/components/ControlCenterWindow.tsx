@@ -119,9 +119,11 @@ export const ControlCenterWindow: React.FC<ControlCenterWindowProps> = ({
     containerRef
   );
 
-  if (!win.isOpen || win.isMinimized) {
+  if (!win.isOpen) {
     return null;
   }
+  // Minimized: stay mounted (hidden) so restore is instant and connector probes are not re-run.
+  const hiddenStyle = win.isMinimized ? { display: 'none' } : undefined;
 
   const focused = isWindowFocused(CONTROL_CENTER_WINDOW_ID);
 
@@ -139,6 +141,7 @@ export const ControlCenterWindow: React.FC<ControlCenterWindowProps> = ({
         maxWidth: win.isMaximized ? 'calc(100vw - 8px)' : 'calc(100vw - 16px)',
         maxHeight: win.isMaximized ? 'calc(100dvh - 60px)' : 'calc(100dvh - 68px)',
         zIndex: getZIndex(CONTROL_CENTER_WINDOW_ID),
+        ...hiddenStyle,
       }}
       onMouseDown={() => bringToFront(CONTROL_CENTER_WINDOW_ID)}
       className={`cyber-window flex flex-col overflow-hidden rounded-xl border ${

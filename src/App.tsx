@@ -6,7 +6,9 @@ import {sanitizeLegacyStorage} from './utils/storageSanitizer';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
 import {hydrateDiaryStorage} from './utils/diaryStorage';
-import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
+const CyberRabbitSettingsModal = React.lazy(() =>
+  import('./components/SettingsWindowV4').then((m) => ({ default: m.CyberRabbitSettingsModal }))
+);
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
 import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
@@ -47,7 +49,9 @@ import {
   NeonEcgWaveform,
   NeonSakuraFlower,
 } from './components/CyberDashboardHud';
-import { FolderWindowModal } from './components/FolderWindowModal';
+const FolderWindowModal = React.lazy(() =>
+  import('./components/FolderWindowModal').then((m) => ({ default: m.FolderWindowModal }))
+);
 import { CyberTargetingCursor } from './components/CyberTargetingCursor';
 import {
   MUSIC_TRACKS,
@@ -59,13 +63,13 @@ import { useImageGallery } from './context/ImageGalleryContext';
 import { useWindowManager } from './context/WindowManagerContext';
 import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
-import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
-import { ConvenienceWindow } from './components/ConvenienceWindowV4';
-import { CreativeAiWindow } from './components/CreativeAiWindow';
+const MechanicalImageViewerModal = React.lazy(() => import('./components/MechanicalImageViewerModal').then((m) => ({ default: m.MechanicalImageViewerModal })));
+const ConvenienceWindow = React.lazy(() => import('./components/ConvenienceWindowV4').then((m) => ({ default: m.ConvenienceWindow })));
+const CreativeAiWindow = React.lazy(() => import('./components/CreativeAiWindow').then((m) => ({ default: m.CreativeAiWindow })));
 const ControlCenterWindow = React.lazy(() => import('./components/ControlCenterWindow'));
-import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
+const CyberRabbitDeckWindow = React.lazy(() => import('./components/CyberRabbitDeckWindow').then((m) => ({ default: m.CyberRabbitDeckWindow })));
 import { StoredImage } from './components/StoredImage';
-import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
+const StorageSummaryOverlay = React.lazy(() => import('./components/StorageSummaryOverlay').then((m) => ({ default: m.StorageSummaryOverlay })));
 import { deleteImage, persistImageToIdb } from './utils/imageStorage';
 import {
   isAutoMemoryOptimizationEnabled,
@@ -2120,12 +2124,6 @@ export default function App() {
                     type="button"
                     aria-label="AI 중앙통제실"
                     title="AI 중앙통제실 (클릭하여 열기)"
-                    onMouseEnter={() => setActiveFolderTooltip('slot-control-center')}
-                    onMouseLeave={() => {
-                      if (activeFolderTooltip === 'slot-control-center') {
-                        setActiveFolderTooltip(null);
-                      }
-                    }}
                     onTouchStart={() => {
                       isFolderLongPressedRef.current = false;
                       if (folderLongPressTimerRef.current) {
@@ -2195,12 +2193,6 @@ export default function App() {
                         type="button"
                         aria-label={isCreativeAi ? '창작 AI' : slot.displayLabel}
                         title={`${isCreativeAi ? '창작 AI' : slot.displayLabel} (클릭하여 열기 / 우클릭 속성 변경)`}
-                        onMouseEnter={() => setActiveFolderTooltip(slot.slotKey)}
-                        onMouseLeave={() => {
-                          if (activeFolderTooltip === slot.slotKey) {
-                            setActiveFolderTooltip(null);
-                          }
-                        }}
                         onTouchStart={() => {
                           isFolderLongPressedRef.current = false;
                           if (folderLongPressTimerRef.current) {
@@ -2314,12 +2306,6 @@ export default function App() {
                     type="button"
                     aria-label="매크로 스트림덱"
                     title="매크로 스트림덱 (클릭하여 열기)"
-                    onMouseEnter={() => setActiveFolderTooltip('slot-stream-deck')}
-                    onMouseLeave={() => {
-                      if (activeFolderTooltip === 'slot-stream-deck') {
-                        setActiveFolderTooltip(null);
-                      }
-                    }}
                     onTouchStart={() => {
                       isFolderLongPressedRef.current = false;
                       if (folderLongPressTimerRef.current) {
@@ -2387,38 +2373,43 @@ export default function App() {
         </div>
 
         {/* Cyber Rabbit OS Settings Modal (멀티 윈도우 지원) */}
-        <CyberRabbitSettingsModal
-          isOpen={windows.settings.isOpen}
-          isFocused={isWindowFocused('settings')}
-          onClose={() => {
-            closeWindow('settings');
-            setSettingsNotice(null);
-          }}
-          windowRef={settingsWindowRef}
-          titleBarProps={settingsTitleBarProps}
-          windowStyle={settingsWindowStyle}
-          resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
-          mainDisplayImage={mainDisplayImage}
-          zoneImages={zoneImages}
-          triggerZoneUpload={triggerZoneUpload}
-          clearZoneImage={clearZoneImage}
-          settingsNotice={settingsNotice}
-          isMaximized={windows.settings.isMaximized}
-          bringToFront={() => bringToFront('settings')}
-          appVersion={appVersion}
-          updatePlatform={updatePlatform}
-          updateChecking={updateChecking}
-          updateStatusText={updateStatusText}
-          availableUpdate={availableUpdate}
-          onCheckUpdate={() => runUpdateCheck(true)}
-          onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
-          animationsEnabled={animationsEnabled}
-          onToggleAnimations={(nextEnabled) => {
-            setAnimationsEnabled(nextEnabled);
-            playCyberBlip(nextEnabled ? 740 : 420, 0.06);
-          }}
-        />
+        {windows.settings.isOpen && (
+          <React.Suspense fallback={null}>
+            <CyberRabbitSettingsModal
+              isOpen={windows.settings.isOpen}
+              isFocused={isWindowFocused('settings')}
+              onClose={() => {
+                closeWindow('settings');
+                setSettingsNotice(null);
+              }}
+              windowRef={settingsWindowRef}
+              titleBarProps={settingsTitleBarProps}
+              windowStyle={settingsWindowStyle}
+              resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
+              mainDisplayImage={mainDisplayImage}
+              zoneImages={zoneImages}
+              triggerZoneUpload={triggerZoneUpload}
+              clearZoneImage={clearZoneImage}
+              settingsNotice={settingsNotice}
+              isMaximized={windows.settings.isMaximized}
+              bringToFront={() => bringToFront('settings')}
+              appVersion={appVersion}
+              updatePlatform={updatePlatform}
+              updateChecking={updateChecking}
+              updateStatusText={updateStatusText}
+              availableUpdate={availableUpdate}
+              onCheckUpdate={() => runUpdateCheck(true)}
+              onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+              animationsEnabled={animationsEnabled}
+              onToggleAnimations={(nextEnabled) => {
+                setAnimationsEnabled(nextEnabled);
+                playCyberBlip(nextEnabled ? 740 : 420, 0.06);
+              }}
+            />
+          </React.Suspense>
+        )}
         {windows.convenience?.isOpen && (
+          <React.Suspense fallback={null}>
           <ConvenienceWindow
             onOpenShortcut={openConvenienceShortcut}
             folders={folders}
@@ -2430,14 +2421,15 @@ export default function App() {
               openWindow(matched.id);
             }}
           />
+          </React.Suspense>
         )}
-        {windows.creative_ai?.isOpen && <CreativeAiWindow />}
+        {windows.creative_ai?.isOpen && <React.Suspense fallback={null}><CreativeAiWindow /></React.Suspense>}
         {windows.control_center?.isOpen && (
           <React.Suspense fallback={null}>
             <ControlCenterWindow />
           </React.Suspense>
         )}
-        {windows.stream_deck?.isOpen && <CyberRabbitDeckWindow />}
+        {windows.stream_deck?.isOpen && <React.Suspense fallback={null}><CyberRabbitDeckWindow /></React.Suspense>}
         {/* 다중 창(Multi-Window) 동시 렌더링: openWindows 배열을 순회하며 각 폴더/아카이브 창을 독립적으로 표시 */}
         {openWindows
           .filter(
@@ -2459,9 +2451,9 @@ export default function App() {
             if (!matchedFolder) return null;
 
             return (
-              <FolderWindowModal
-                key={winId}
-                windowId={winId}
+              <React.Suspense key={winId} fallback={null}>
+                <FolderWindowModal
+                  windowId={winId}
                 folder={matchedFolder}
                 editingFolderId={editingFolderSource === 'window' ? editingFolderId : null}
                 editingFolderName={editingFolderName}
@@ -2527,7 +2519,8 @@ export default function App() {
                 slideInterval={slideInterval}
                 onSelectSlideInterval={(sec: number) => setSlideInterval(sec)}
                 mediaSlides={mediaSlides}
-              />
+                />
+              </React.Suspense>
             );
           })}
 
@@ -2547,20 +2540,28 @@ export default function App() {
       </main>
 
       {/* 사진첩 전용 사이버 메카닉 이미지 뷰어 모달 */}
-      <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
+      {windows.image_viewer?.isOpen && (
+        <React.Suspense fallback={null}>
+          <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
+        </React.Suspense>
+      )}
 
       {/* 로컬 스토리지 & 메모리 정리 실시간 알림 토스트 */}
       <MemoryCleanupToast />
 
       {/* 바탕화면 '데이터 저장소 관리' 요약 오버레이 */}
-      <StorageSummaryOverlay
-        isOpen={isStorageSummaryOpen}
-        onClose={() => setIsStorageSummaryOpen(false)}
-        onOpenSettingsSection={(section) => {
-          openWindow('settings');
-          window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: section }));
-        }}
-      />
+      {isStorageSummaryOpen && (
+        <React.Suspense fallback={null}>
+          <StorageSummaryOverlay
+            isOpen={isStorageSummaryOpen}
+            onClose={() => setIsStorageSummaryOpen(false)}
+            onOpenSettingsSection={(section) => {
+              openWindow('settings');
+              window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: section }));
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* 바탕화면 우클릭 컨텍스트 메뉴 */}
       {desktopContextMenu.isOpen && (

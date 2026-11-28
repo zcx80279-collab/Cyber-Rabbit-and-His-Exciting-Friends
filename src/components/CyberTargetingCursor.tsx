@@ -102,9 +102,7 @@ export const CyberTargetingCursor: React.FC = () => {
       {/* Active Cursor Reticle Follower */}
       <div
         ref={reticleRef}
-        className={`fixed top-0 left-0 -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 ease-out ${
-          isDown ? 'scale-75' : isPointer ? 'scale-110' : 'scale-100'
-        }`}
+        className="fixed top-0 left-0 -translate-x-1/2 -translate-y-1/2"
         style={{
           transform: `translate3d(${posRef.current.x}px, ${posRef.current.y}px, 0)`,
           visibility: posRef.current.visible ? 'visible' : 'hidden',
@@ -115,7 +113,9 @@ export const CyberTargetingCursor: React.FC = () => {
           height="32"
           viewBox="0 0 32 32"
           fill="none"
-          className="overflow-visible"
+          className={`overflow-visible transition-transform duration-75 ease-out ${
+            isDown ? 'scale-75' : isPointer ? 'scale-110' : 'scale-100'
+          }`}
         >
           {/* Outer Rotating Crosshair Ring */}
           <circle

@@ -202,57 +202,47 @@
 }
 
 @keyframes cyberBunnyBreathGlow {
-  0%, 100% {
-    opacity: 0.85;
-    filter: drop-shadow(0 0 3px #f472b6);
-  }
-  50% {
-    opacity: 1;
-    filter: drop-shadow(0 0 12px #ff7af6) drop-shadow(0 0 20px #d946ef);
-  }
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 1; }
 }
 
 .cyber-bunny-glow {
   animation: cyberBunnyBreathGlow 3.8s ease-in-out infinite;
-  will-change: opacity, filter;
+  filter: drop-shadow(0 0 9px #ff7af6) drop-shadow(0 0 14px #d946ef);
+  will-change: opacity;
 }
 
 @keyframes cyberMiniBunnyGlow {
-  0%, 100% {
-    opacity: 0.8;
-    filter: drop-shadow(0 0 2px #e879f9);
-  }
-  50% {
-    opacity: 1;
-    filter: drop-shadow(0 0 9px #ff7af6) drop-shadow(0 0 16px #d946ef);
-  }
+  0%, 100% { opacity: 0.8; }
+  50% { opacity: 1; }
 }
 
 .cyber-mini-bunny-glow {
   animation: cyberMiniBunnyGlow 3.4s ease-in-out infinite;
-  will-change: opacity, filter;
+  filter: drop-shadow(0 0 7px #ff7af6) drop-shadow(0 0 12px #d946ef);
+  will-change: opacity;
 }
 
 /* 9개 순차 게이지 애니메이션 (2.4초 주기: 순차 점등 -> 채워진 상태 유지 -> 초기화) */
-@keyframes gaugeSeq0 { 0%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq1 { 0%, 6% { opacity: 0.22; filter: brightness(0.6); } 7%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq2 { 0%, 12% { opacity: 0.22; filter: brightness(0.6); } 13%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq3 { 0%, 18% { opacity: 0.22; filter: brightness(0.6); } 19%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq4 { 0%, 24% { opacity: 0.22; filter: brightness(0.6); } 25%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq5 { 0%, 30% { opacity: 0.22; filter: brightness(0.6); } 31%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq6 { 0%, 36% { opacity: 0.22; filter: brightness(0.6); } 37%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq7 { 0%, 42% { opacity: 0.22; filter: brightness(0.6); } 43%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
-@keyframes gaugeSeq8 { 0%, 48% { opacity: 0.22; filter: brightness(0.6); } 49%, 75% { opacity: 1; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); } 83%, 100% { opacity: 0.22; filter: brightness(0.6); } }
+@keyframes gaugeSeq0 { 0%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq1 { 0%, 6% { opacity: 0.22; } 7%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq2 { 0%, 12% { opacity: 0.22; } 13%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq3 { 0%, 18% { opacity: 0.22; } 19%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq4 { 0%, 24% { opacity: 0.22; } 25%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq5 { 0%, 30% { opacity: 0.22; } 31%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq6 { 0%, 36% { opacity: 0.22; } 37%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq7 { 0%, 42% { opacity: 0.22; } 43%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
+@keyframes gaugeSeq8 { 0%, 48% { opacity: 0.22; } 49%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
 
-.cyber-gauge-0 { animation: gaugeSeq0 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-1 { animation: gaugeSeq1 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-2 { animation: gaugeSeq2 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-3 { animation: gaugeSeq3 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-4 { animation: gaugeSeq4 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-5 { animation: gaugeSeq5 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-6 { animation: gaugeSeq6 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-7 { animation: gaugeSeq7 2.4s ease-in-out infinite; will-change: opacity, filter; }
-.cyber-gauge-8 { animation: gaugeSeq8 2.4s ease-in-out infinite; will-change: opacity, filter; }
+.cyber-gauge-0 { animation: gaugeSeq0 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-1 { animation: gaugeSeq1 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-2 { animation: gaugeSeq2 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-3 { animation: gaugeSeq3 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-4 { animation: gaugeSeq4 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-5 { animation: gaugeSeq5 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-6 { animation: gaugeSeq6 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-7 { animation: gaugeSeq7 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+.cyber-gauge-8 { animation: gaugeSeq8 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
 
 /* 탭 비활성화 및 사용자 애니메이션 OFF 토글 제어 */
 .page-hidden .cyber-zigzag-pulse,
@@ -1882,3 +1872,17 @@ button, a, select, input, textarea, label, [role="button"], .cursor-pointer {
   height: 40px;
 }
 
+
+/* Perf: pause purely decorative infinite animations while a window is being dragged/resized */
+.cyber-window-interacting .cyber-zigzag-pulse,
+.cyber-window-interacting .cyber-ecg-scan-pulse,
+.cyber-window-interacting .cyber-ring-outer,
+.cyber-window-interacting .cyber-ring-inner,
+.cyber-window-interacting .cyber-bunny-glow,
+.cyber-window-interacting .cyber-mini-bunny-glow,
+.cyber-window-interacting [class*="cyber-gauge-"],
+.cyber-window-interacting .subboard-perimeter-aura,
+.cyber-window-interacting .subboard-perimeter-core,
+.cyber-window-interacting .cyber-frame-signal i {
+  animation-play-state: paused !important;
+}

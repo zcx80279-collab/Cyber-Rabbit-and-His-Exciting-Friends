@@ -132,7 +132,22 @@ export async function startServer(options: { port?: number; host?: string; distP
     });
   }
 
-  app.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  app.use((req, res, next) => {
+    // Hashed Vite bundles are immutable; other static media revalidate via ETag instead of a full re-download.
+    // API responses, index.html and version.json stay no-store so updates are always detected.
+    if (process.env.NODE_ENV === 'production' && req.method === 'GET') {
+      if (/^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css)$/.test(req.path)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return next();
+      }
+      if (/^\/(assets|os-icons|icons|creative-ai)\/.+\.(png|jpe?g|webp|svg|mp4|wav|mp3|ico)$/i.test(req.path)) {
+        res.setHeader('Cache-Control', 'no-cache');
+        return next();
+      }
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
