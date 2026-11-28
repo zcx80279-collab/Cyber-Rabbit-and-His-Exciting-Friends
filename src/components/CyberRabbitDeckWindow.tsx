@@ -11,6 +11,7 @@ import {
 } from '../utils/streamDeckState';
 import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
 import { RabbitDeckLogoSvg, StreamDeckButtonIcon } from './StreamDeckIcons';
+import { detectAppPlatform } from '../utils/crossPlatformStorage';
 import './streamDeck.css';
 
 function KeyOctagonFrameSvg({ gradId }: { gradId: string }) {
@@ -74,6 +75,7 @@ export function CyberRabbitDeckWindow() {
   } = useWindowManager();
 
   const winState = windows.stream_deck;
+  const isAndroid = detectAppPlatform() === 'android';
   const windowRef = useRef<HTMLDivElement>(null);
   const baseGradId = useId().replace(/:/g, '');
 
@@ -93,6 +95,38 @@ export function CyberRabbitDeckWindow() {
 
   if (!winState?.isOpen || winState.isMinimized) {
     return null;
+  }
+
+  if (isAndroid) {
+    return (
+      <div
+        ref={windowRef}
+        data-window-id="stream_deck"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: getZIndex('stream_deck'),
+        }}
+        onMouseDown={() => bringToFront('stream_deck')}
+        className="flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      >
+        <div className="w-full max-w-xs rounded-xl border border-cyan-400/40 bg-[#0d1122]/95 p-6 text-center shadow-2xl">
+          <p className="text-base font-semibold text-cyan-100">
+            PC전용 컨텐츠 입니다
+          </p>
+          <p className="mt-2 text-xs text-slate-300">
+            스트림덱은 안드로이드에서 임시로 제한되어 있습니다.
+          </p>
+          <button
+            type="button"
+            onClick={() => closeWindow('stream_deck')}
+            className="mt-4 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-4 py-1.5 text-xs font-medium text-cyan-100 hover:bg-cyan-500/30"
+          >
+            확인
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const currentPage =
