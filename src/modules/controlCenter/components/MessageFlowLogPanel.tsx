@@ -144,7 +144,7 @@ const MessageRow = memo(function MessageRow({
             </span>
             <span className="font-semibold text-purple-100">관리자</span>
           </div>
-          <div className="rounded-xl rounded-tr-sm border border-purple-400/45 bg-purple-600/25 px-3.5 py-2.5 text-xs leading-relaxed text-white whitespace-pre-wrap break-words">
+          <div className="rounded-xl rounded-tr-sm border border-purple-400/45 bg-purple-600/25 px-3.5 py-2.5 text-xs leading-relaxed text-white whitespace-pre-wrap break-words select-text">
             {msg.content}
           </div>
         </div>
@@ -239,13 +239,20 @@ const MessageRow = memo(function MessageRow({
         </div>
 
         <div
-          className={`rounded-xl rounded-tl-sm border px-3.5 py-2.5 text-xs leading-relaxed text-slate-100 whitespace-pre-wrap break-words ${bubbleBorder}`}
+          className={`rounded-xl rounded-tl-sm border px-3.5 py-2.5 text-xs leading-relaxed text-slate-100 whitespace-pre-wrap break-words select-text ${bubbleBorder}`}
         >
           {msg.content}
           {structuredPayloadText && (
-            <pre className="mt-2 overflow-x-auto rounded-lg border border-purple-400/20 bg-[#0f0b1e] p-2 font-mono text-[10.5px] text-purple-100">
-              {structuredPayloadText}
-            </pre>
+            <details className="mt-2 rounded-lg border border-purple-400/20 bg-[#0f0b1e] px-2 py-1 font-mono text-[10.5px] text-purple-100">
+              <summary className="cursor-pointer truncate whitespace-nowrap">
+                연결 정보{typeof msg.structuredPayload?.channelUsed === 'string'
+                  ? ` · ${msg.structuredPayload.channelUsed}`
+                  : ''}
+              </summary>
+              <pre className="mt-2 overflow-x-auto border-t border-purple-400/20 pt-2 select-text">
+                {structuredPayloadText}
+              </pre>
+            </details>
           )}
 
           {canAdminReview && onSignTask && onDiscardTask && (
