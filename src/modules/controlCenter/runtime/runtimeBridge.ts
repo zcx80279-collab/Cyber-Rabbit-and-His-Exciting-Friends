@@ -24,6 +24,8 @@ export interface RuntimeBridge {
   signInGpt: () => Promise<void>;
   signOutGpt: () => Promise<void>;
   resumeGptAfterLimit: () => Promise<void>;
+  checkGeminiQuota: () => Promise<{ ok: boolean; exhausted: boolean; message: string }>;
+  resumeGeminiAfterLimit: () => Promise<void>;
 }
 
 export const defaultRuntimeBridge: RuntimeBridge = {
@@ -135,6 +137,37 @@ export const defaultRuntimeBridge: RuntimeBridge = {
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       throw new Error(data.error || `한도 상태 초기화 실패 (${res.status})`);
+    }
+  },
+
+  async checkGeminiQuota() {
+    const res = await fetch('/api/control-center/connectors/gemini/check-quota', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      exhausted?: boolean;
+      message?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.message || `Gemini 한도 확인 실패 (${res.status})`);
+    }
+    return {
+      ok: Boolean(data.ok),
+      exhausted: Boolean(data.exhausted),
+      message: data.message || (data.ok ? '한도 정상' : '한도 초과'),
+    };
+  },
+
+  async resumeGeminiAfterLimit() {
+    const res = await fetch('/api/control-center/connectors/gemini/resume-after-limit', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Gemini 한도 상태 초기화 실패 (${res.status})`);
     }
   },
 };

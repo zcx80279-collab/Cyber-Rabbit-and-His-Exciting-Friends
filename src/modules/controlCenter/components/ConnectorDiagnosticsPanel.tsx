@@ -208,6 +208,46 @@ export function ConnectorDiagnosticsPanel({
                   )}
                 </div>
               )}
+
+              {agent.id === 'gemini' && (
+                <div className="mt-2.5 border-t border-purple-400/15 pt-2 space-y-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={gptBusy || probing}
+                      onClick={() =>
+                        void runGptAction(async () => {
+                          const r = await defaultRuntimeBridge.checkGeminiQuota();
+                          if (!r.ok) throw new Error(r.message);
+                        }, 'Gemini 한도 정상 (응답 확인됨)')
+                      }
+                      className="inline-flex items-center gap-1 rounded border border-purple-400/45 bg-purple-600/25 px-2.5 py-1 text-[11px] font-semibold text-purple-100 hover:bg-purple-600/40 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${gptBusy ? 'animate-spin' : ''}`} />
+                      <span>{gptBusy ? '확인 중...' : '한도 확인'}</span>
+                    </button>
+                    {probe?.quota.isExhausted && (
+                      <button
+                        type="button"
+                        disabled={gptBusy || probing}
+                        onClick={() =>
+                          void runGptAction(
+                            () => defaultRuntimeBridge.resumeGeminiAfterLimit(),
+                            'Gemini 한도 차단 상태를 초기화했습니다.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>사용량 확인 후 재시도</span>
+                      </button>
+                    )}
+                  </div>
+                  {gptNotice && (
+                    <div className="text-[11px] text-purple-200">{gptNotice}</div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

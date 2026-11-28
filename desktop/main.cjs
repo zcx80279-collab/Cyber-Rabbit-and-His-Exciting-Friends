@@ -145,6 +145,9 @@ async function start() {
     storageDir: path.join(app.getPath('userData'), 'chatgpt'),
     quotaStatePath: path.join(app.getPath('userData'), 'gpt-quota-state.json'),
   };
+  globalThis.__cyberRabbitGeminiBridge = {
+    quotaStatePath: path.join(app.getPath('userData'), 'gemini-quota-state.json'),
+  };
   const token = randomBytes(32).toString('hex');
   const ses = session.defaultSession;
   if (smokeDir) ses.on('will-download', event => { smokeDownloads++; event.preventDefault(); });

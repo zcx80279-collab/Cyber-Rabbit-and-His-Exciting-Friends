@@ -13,8 +13,10 @@ import {
   probeCodexConnector,
 } from './adapters/codexAdapter.ts';
 import {
+  checkGeminiQuota,
   executeGeminiConnector,
   probeGeminiConnector,
+  resumeGeminiAfterLimit,
 } from './adapters/geminiAdapter.ts';
 import {
   executeGptConnector,
@@ -157,6 +159,33 @@ export function installControlCenterRoutes(app: Express): void {
       res.status(500).json({
         ok: false,
         error: sanitizeUserError(err instanceof Error ? err.message : '한도 상태 초기화에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/connectors/gemini/check-quota', async (req, res) => {
+    try {
+      const result = await checkGeminiQuota(getGeminiKey(req));
+      res.json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/connectors/gemini/check-quota', err);
+      res.status(500).json({
+        ok: false,
+        exhausted: false,
+        message: sanitizeUserError(err instanceof Error ? err.message : 'Gemini 한도 확인에 실패했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/connectors/gemini/resume-after-limit', (_req, res) => {
+    try {
+      resumeGeminiAfterLimit();
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      safeServerLog('control-center/connectors/gemini/resume-after-limit', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError(err instanceof Error ? err.message : 'Gemini 한도 상태 초기화에 실패했습니다.'),
       });
     }
   });
