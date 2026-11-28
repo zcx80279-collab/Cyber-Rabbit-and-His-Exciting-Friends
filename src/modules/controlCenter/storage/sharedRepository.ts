@@ -1,6 +1,19 @@
+import {
+  clampLayoutPreferences,
+  createDefaultAgentDetailedSettings,
+  createDefaultCodingTeamLock,
+  createDefaultGeneralTeamPolicy,
+  createDefaultPersonalGuideline,
+  createDefaultUnifiedGuidelines,
+  normalizeRank,
+  resolveCommandAuthority,
+} from '../engine/governancePolicy.ts';
 import { defaultRuntimeBridge, type RuntimeBridge } from '../runtime/runtimeBridge.ts';
 import type {
   AIAgentConfig,
+  AIServiceId,
+  AgentDetailedSettings,
+  AgentPersonalGuideline,
   DepartmentDefinition,
   SharedControlStore,
 } from '../types/controlCenter.ts';
@@ -8,25 +21,24 @@ import type {
 export const DEPARTMENTS: Record<'general_chat' | 'development', DepartmentDefinition> = {
   general_chat: {
     id: 'general_chat',
-    name: '일반 채팅 부서',
+    name: '일반팀',
     responsibilities: [
-      '사용자 명령 파악',
-      '업무 기획 및 분배',
-      '일반 대화',
-      '정보 수집 및 정리',
-      'AI 간 회의 및 토론',
+      '일반 대화 및 회의',
+      '인터넷 검색 및 자료 조사',
+      '기획 및 업무 분배',
+      '공동 조사 및 교차 검증',
       '작업 결과 검토 및 보고',
     ],
   },
   development: {
     id: 'development',
-    name: '개발 부서',
+    name: '코딩팀',
     responsibilities: [
       '코드 분석',
       '코드 작성 및 수정',
-      '기능 구현',
-      '오류 수정',
-      '테스트 및 검증',
+      '기능 구현 및 오류 수정',
+      '테스트 및 빌드 검증',
+      '순차 작업 및 작업일지 인수인계',
     ],
   },
 };
@@ -38,6 +50,7 @@ export function createInitialAgents(): AIAgentConfig[] {
       name: 'GPT',
       department: 'general_chat',
       rank: '부장',
+      hasCommandAuthority: true,
       isCentralLead: true,
       workStatus: '미연결',
       connectionStatus: '미연결',
@@ -49,6 +62,7 @@ export function createInitialAgents(): AIAgentConfig[] {
       name: 'Gemini',
       department: 'general_chat',
       rank: '팀장',
+      hasCommandAuthority: false,
       isCentralLead: false,
       workStatus: '미연결',
       connectionStatus: '미연결',
@@ -60,6 +74,7 @@ export function createInitialAgents(): AIAgentConfig[] {
       name: 'Codex',
       department: 'development',
       rank: '팀장',
+      hasCommandAuthority: false,
       isCentralLead: false,
       workStatus: '미연결',
       connectionStatus: '미연결',
@@ -70,7 +85,8 @@ export function createInitialAgents(): AIAgentConfig[] {
       id: 'antigravity',
       name: 'Antigravity',
       department: 'development',
-      rank: '신입',
+      rank: '신입사원',
+      hasCommandAuthority: false,
       isCentralLead: false,
       workStatus: '미연결',
       connectionStatus: '미연결',
@@ -80,10 +96,56 @@ export function createInitialAgents(): AIAgentConfig[] {
   ];
 }
 
+function hydrateAgentSettingsMap(
+  agents: AIAgentConfig[],
+  existing?: Partial<Record<AIServiceId, AgentDetailedSettings>>
+): Partial<Record<AIServiceId, AgentDetailedSettings>> {
+  const result: Partial<Record<AIServiceId, AgentDetailedSettings>> = {};
+  for (const agent of agents) {
+    const defaults = createDefaultAgentDetailedSettings(agent);
+    const saved = existing?.[agent.id];
+    result[agent.id] = saved
+      ? {
+          workPermissions: {
+            ...defaults.workPermissions,
+            ...(saved.workPermissions ?? {}),
+          },
+          externalAccess: {
+            ...defaults.externalAccess,
+            ...(saved.externalAccess ?? {}),
+          },
+          updatedAt: saved.updatedAt ?? defaults.updatedAt,
+        }
+      : defaults;
+  }
+  return result;
+}
+
+function hydratePersonalGuidelinesMap(
+  agents: AIAgentConfig[],
+  existing?: Partial<Record<AIServiceId, AgentPersonalGuideline>>
+): Partial<Record<AIServiceId, AgentPersonalGuideline>> {
+  const result: Partial<Record<AIServiceId, AgentPersonalGuideline>> = {};
+  for (const agent of agents) {
+    const defaults = createDefaultPersonalGuideline(agent);
+    const saved = existing?.[agent.id];
+    result[agent.id] = saved
+      ? {
+          assignedWork: saved.assignedWork ?? defaults.assignedWork,
+          personalRole: saved.personalRole ?? defaults.personalRole,
+          workRules: saved.workRules ?? defaults.workRules,
+          updatedAt: saved.updatedAt ?? defaults.updatedAt,
+        }
+      : defaults;
+  }
+  return result;
+}
+
 export function createInitialStore(): SharedControlStore {
+  const agents = createInitialAgents();
   return {
-    version: '0.1.0',
-    agents: createInitialAgents(),
+    version: '0.2.0',
+    agents,
     commands: [],
     tasks: [],
     assignments: [],
@@ -93,6 +155,13 @@ export function createInitialStore(): SharedControlStore {
     workLogs: [],
     handoffRecords: [],
     selectedModelsByAgent: {},
+    layoutPreferences: clampLayoutPreferences(undefined),
+    unifiedGuidelines: createDefaultUnifiedGuidelines(),
+    referenceLibrary: [],
+    agentSettingsById: hydrateAgentSettingsMap(agents),
+    personalGuidelinesById: hydratePersonalGuidelinesMap(agents),
+    generalTeamPolicy: createDefaultGeneralTeamPolicy(),
+    codingTeamLock: createDefaultCodingTeamLock(),
     lastSavedAt: new Date().toISOString(),
   };
 }
@@ -110,8 +179,24 @@ export function createSharedRepository(
     async load() {
       const existing = await bridge.loadStore();
       if (existing) {
+        const normalizedAgents = existing.agents.map((agent) => {
+          const normalizedRank = normalizeRank(agent.rank);
+          return {
+            ...agent,
+            rank: normalizedRank,
+            hasCommandAuthority: resolveCommandAuthority({
+              rank: normalizedRank,
+              hasCommandAuthority: agent.hasCommandAuthority,
+            }),
+          };
+        });
+        const defaultGuidelines = createDefaultUnifiedGuidelines();
+        const defaultGeneralPolicy = createDefaultGeneralTeamPolicy();
+        const defaultCodingLock = createDefaultCodingTeamLock();
+
         return {
           ...existing,
+          agents: normalizedAgents,
           savedDeliverables: Array.isArray(existing.savedDeliverables)
             ? existing.savedDeliverables
             : [],
@@ -124,6 +209,48 @@ export function createSharedRepository(
             typeof existing.selectedModelsByAgent === 'object'
               ? existing.selectedModelsByAgent
               : {},
+          layoutPreferences: clampLayoutPreferences(existing.layoutPreferences),
+          unifiedGuidelines:
+            existing.unifiedGuidelines &&
+            typeof existing.unifiedGuidelines === 'object'
+              ? {
+                  ...defaultGuidelines,
+                  ...existing.unifiedGuidelines,
+                  updatedBy: '관리자',
+                }
+              : defaultGuidelines,
+          referenceLibrary: Array.isArray(existing.referenceLibrary)
+            ? existing.referenceLibrary
+            : [],
+          agentSettingsById: hydrateAgentSettingsMap(
+            normalizedAgents,
+            existing.agentSettingsById
+          ),
+          personalGuidelinesById: hydratePersonalGuidelinesMap(
+            normalizedAgents,
+            existing.personalGuidelinesById
+          ),
+          generalTeamPolicy:
+            existing.generalTeamPolicy &&
+            typeof existing.generalTeamPolicy === 'object'
+              ? {
+                  ...defaultGeneralPolicy,
+                  ...existing.generalTeamPolicy,
+                }
+              : defaultGeneralPolicy,
+          codingTeamLock:
+            existing.codingTeamLock &&
+            typeof existing.codingTeamLock === 'object'
+              ? {
+                  ...defaultCodingLock,
+                  ...existing.codingTeamLock,
+                  waitingAgentIds: Array.isArray(
+                    existing.codingTeamLock.waitingAgentIds
+                  )
+                    ? existing.codingTeamLock.waitingAgentIds
+                    : [],
+                }
+              : defaultCodingLock,
         };
       }
       const initial = createInitialStore();

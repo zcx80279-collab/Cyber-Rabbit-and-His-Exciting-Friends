@@ -14,6 +14,10 @@ import {
   deriveTaskTitle,
   isOpenWorkOrderStatus,
 } from '../engine/chatModePolicy.ts';
+import {
+  normalizeRank,
+  resolveCommandAuthority,
+} from '../engine/governancePolicy.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
@@ -23,28 +27,10 @@ import type {
   TaskStatus,
   WorkLogEntry,
 } from '../types/controlCenter.ts';
-import { getTaskStatusMeta } from './controlCenterAssets.ts';
-
-export function getTaskStatusBarMeta(category: TaskStatusCategory): {
-  barColor: string;
-  widthPercent: string;
-} {
-  switch (category) {
-    case 'pending':
-      return { barColor: 'bg-slate-400', widthPercent: '15%' };
-    case 'working':
-      return { barColor: 'bg-cyan-400 animate-pulse', widthPercent: '50%' };
-    case 'needs_confirmation':
-      return { barColor: 'bg-amber-400', widthPercent: '75%' };
-    case 'handoff_waiting':
-      return { barColor: 'bg-fuchsia-400', widthPercent: '85%' };
-    case 'completed':
-      return { barColor: 'bg-emerald-400', widthPercent: '100%' };
-    case 'stopped_error':
-    default:
-      return { barColor: 'bg-rose-400', widthPercent: '100%' };
-  }
-}
+import {
+  getTaskStatusBarMeta,
+  getTaskStatusMeta,
+} from './controlCenterAssets.ts';
 
 export function formatDateTimeCompact(iso: string): string {
   const date = new Date(iso);
@@ -103,17 +89,23 @@ export interface WorkOrderDetailModalProps {
   onAddWorkLog: (params: {
     taskId: string;
     agentIds?: AIServiceId[];
+    receivedInstruction?: string;
     workSummary: string;
     modifiedFiles: string[];
     testVerificationResult: string;
     unresolvedErrors: string;
     handoffNoteForNextAgent: string;
     artifactPath: string;
+    sourceVersion?: string;
   }) => void;
   onAddHandoffRecord: (params: {
     taskId: string;
     fromAgentId: AIServiceId | 'USER';
     toAgentId?: AIServiceId;
+    orderedBy?: AIServiceId | 'USER';
+    reason?: string;
+    workLogId?: string;
+    acknowledgedByNextAgent?: boolean;
     summary: string;
     nextAction: string;
     artifactPath?: string;
@@ -143,18 +135,26 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
 }: WorkOrderDetailModalProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
-  // Work log form state (9 required fields; honest empty defaults)
+  // Work log form state (10 required fields per Section 7; honest empty defaults)
   const [logAgentIds, setLogAgentIds] = useState<AIServiceId[]>([]);
+  const [receivedInstruction, setReceivedInstruction] = useState('');
   const [workSummary, setWorkSummary] = useState('');
   const [modifiedFilesText, setModifiedFilesText] = useState('');
   const [testVerificationResult, setTestVerificationResult] = useState('');
   const [unresolvedErrors, setUnresolvedErrors] = useState('');
   const [handoffNoteForNextAgent, setHandoffNoteForNextAgent] = useState('');
   const [logArtifactPath, setLogArtifactPath] = useState('');
+  const [logSourceVersion, setLogSourceVersion] = useState('');
 
-  // Handoff record form state
+  // Handoff record form state (7-step procedure)
   const [handoffFrom, setHandoffFrom] = useState<AIServiceId | 'USER'>('USER');
   const [handoffTo, setHandoffTo] = useState<AIServiceId | ''>('');
+  const [handoffOrderedBy, setHandoffOrderedBy] = useState<
+    AIServiceId | 'USER'
+  >('USER');
+  const [handoffReason, setHandoffReason] = useState('');
+  const [handoffWorkLogId, setHandoffWorkLogId] = useState('');
+  const [handoffAcknowledged, setHandoffAcknowledged] = useState(false);
   const [handoffSummary, setHandoffSummary] = useState('');
   const [handoffNextAction, setHandoffNextAction] = useState('');
   const [handoffArtifactPath, setHandoffArtifactPath] = useState('');
@@ -176,14 +176,20 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
           ? [task.targetAiId]
           : [task.centralLeadAtCreation];
     setLogAgentIds(defaultAgents);
+    setReceivedInstruction(task.commandText);
     setHandoffFrom(defaultAgents[0] ?? 'USER');
     setHandoffTo('');
+    setHandoffOrderedBy('USER');
+    setHandoffReason('');
+    setHandoffWorkLogId('');
+    setHandoffAcknowledged(false);
     setWorkSummary('');
     setModifiedFilesText('');
     setTestVerificationResult('');
     setUnresolvedErrors('');
     setHandoffNoteForNextAgent('');
     setLogArtifactPath('');
+    setLogSourceVersion('');
     setHandoffSummary('');
     setHandoffNextAction('');
     setHandoffArtifactPath('');
@@ -213,6 +219,11 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
     [task, handoffRecords]
   );
 
+  const commandAuthorityAgents = useMemo(
+    () => agents.filter((a) => resolveCommandAuthority(a)),
+    [agents]
+  );
+
   if (!task) return null;
 
   const taskTitle = task.title ?? deriveTaskTitle(task.commandText);
@@ -238,12 +249,14 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
     onAddWorkLog({
       taskId: task.id,
       agentIds: logAgentIds.length > 0 ? logAgentIds : undefined,
+      receivedInstruction: receivedInstruction.trim() || task.commandText,
       workSummary: workSummary.trim(),
       modifiedFiles: parseListInput(modifiedFilesText),
       testVerificationResult: testVerificationResult.trim(),
       unresolvedErrors: unresolvedErrors.trim(),
       handoffNoteForNextAgent: handoffNoteForNextAgent.trim(),
       artifactPath: logArtifactPath.trim(),
+      sourceVersion: logSourceVersion.trim() || undefined,
     });
     setWorkSummary('');
     setModifiedFilesText('');
@@ -251,7 +264,8 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
     setUnresolvedErrors('');
     setHandoffNoteForNextAgent('');
     setLogArtifactPath('');
-    setActionFeedback('작업일지가 이 업무에 저장되었습니다.');
+    setLogSourceVersion('');
+    setActionFeedback('작업일지(10개 필수 항목)가 이 업무에 저장되었습니다.');
   };
 
   const handleSaveHandoff = (e: React.FormEvent) => {
@@ -261,11 +275,18 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
       taskId: task.id,
       fromAgentId: handoffFrom,
       toAgentId: handoffTo || undefined,
+      orderedBy: handoffOrderedBy,
+      reason: handoffReason.trim() || undefined,
+      workLogId: handoffWorkLogId || undefined,
+      acknowledgedByNextAgent: handoffAcknowledged,
       summary: handoffSummary.trim(),
       nextAction: handoffNextAction.trim(),
       artifactPath: handoffArtifactPath.trim() || undefined,
       markHandoffWaiting,
     });
+    setHandoffReason('');
+    setHandoffWorkLogId('');
+    setHandoffAcknowledged(false);
     setHandoffSummary('');
     setHandoffNextAction('');
     setHandoffArtifactPath('');
@@ -538,7 +559,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
               >
                 <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-purple-100">
                   <Plus className="h-3.5 w-3.5 text-purple-300" />
-                  <span>작업일지 추가 (9개 구조화 항목)</span>
+                  <span>작업일지 추가 (10개 필수 항목)</span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -576,6 +597,19 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
 
                 <label className="block space-y-1">
                   <span className="text-[10.5px] text-slate-300">
+                    지시받은 내용
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={receivedInstruction}
+                    onChange={(e) => setReceivedInstruction(e.target.value)}
+                    placeholder="담당 직원이 지시받은 업무 내용을 기록하세요."
+                    className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] p-2 text-[11.5px] text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[10.5px] text-slate-300">
                     실제 작업 내용 *
                   </span>
                   <textarea
@@ -603,22 +637,22 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                   </label>
                   <label className="block space-y-1">
                     <span className="text-[10.5px] text-slate-300">
-                      테스트 및 검증 결과
+                      테스트 및 빌드 결과
                     </span>
                     <textarea
                       rows={2}
                       value={testVerificationResult}
                       onChange={(e) => setTestVerificationResult(e.target.value)}
-                      placeholder="실제 실행한 테스트/검증 결과만 기록하세요."
+                      placeholder="실제 실행한 테스트/빌드 결과만 기록하세요."
                       className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] p-2 text-[11.5px] text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
                     />
                   </label>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <label className="block space-y-1">
                     <span className="text-[10.5px] text-slate-300">
-                      해결되지 않은 오류
+                      미해결 오류
                     </span>
                     <input
                       type="text"
@@ -630,13 +664,25 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                   </label>
                   <label className="block space-y-1">
                     <span className="text-[10.5px] text-slate-300">
-                      결과물 저장 경로
+                      최종 저장 위치
                     </span>
                     <input
                       type="text"
                       value={logArtifactPath}
                       onChange={(e) => setLogArtifactPath(e.target.value)}
-                      placeholder="예: docs/report.md 또는 저장 위치"
+                      placeholder="예: docs/report.md"
+                      className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10.5px] text-slate-300">
+                      소스 버전 (커밋·태그)
+                    </span>
+                    <input
+                      type="text"
+                      value={logSourceVersion}
+                      onChange={(e) => setLogSourceVersion(e.target.value)}
+                      placeholder="예: v1.0 / commit hash"
                       className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
                     />
                   </label>
@@ -644,7 +690,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
 
                 <label className="block space-y-1">
                   <span className="text-[10.5px] text-slate-300">
-                    다음 직원에게 전달할 사항
+                    다음 담당자에게 전달할 사항
                   </span>
                   <textarea
                     rows={2}
@@ -679,14 +725,35 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-fuchsia-200">
                     <ArrowRightLeft className="h-3.5 w-3.5" />
-                    <span>인수인계 기록 추가</span>
+                    <span>인수인계 기록 추가 (7단계 순차 절차)</span>
                   </span>
                   <span className="text-[10px] text-slate-400">
-                    순차 작업·인수인계 기록 구조 (자동 실행 안 함)
+                    관리자·부장 명령권 전용 · 자동 실행 안 함
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label className="block space-y-1">
+                    <span className="text-[10.5px] text-slate-300">
+                      인수인계 지시권자 (관리자·부장)
+                    </span>
+                    <select
+                      value={handoffOrderedBy}
+                      onChange={(e) =>
+                        setHandoffOrderedBy(
+                          e.target.value as AIServiceId | 'USER'
+                        )
+                      }
+                      className="w-full rounded-md border border-amber-400/35 bg-[#0d0a1a] px-2 py-1.5 text-[11px] text-white"
+                    >
+                      <option value="USER">관리자 (최상위 명령권)</option>
+                      {commandAuthorityAgents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.rank} · 명령권)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <label className="block space-y-1">
                     <span className="text-[10.5px] text-slate-300">인계자</span>
                     <select
@@ -719,6 +786,43 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                       {agents.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name} ({a.rank})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="block space-y-1">
+                    <span className="text-[10.5px] text-slate-300">
+                      완료 · 수행 불가 사유 (인수인계 사유)
+                    </span>
+                    <input
+                      type="text"
+                      value={handoffReason}
+                      onChange={(e) => setHandoffReason(e.target.value)}
+                      placeholder="예: 1차 구현 완료 / 코딩 검증 이관 / 사용 한도 도달"
+                      className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10.5px] text-slate-300">
+                      연결 작업일지 (이전 담당자 기록)
+                    </span>
+                    <select
+                      value={handoffWorkLogId}
+                      onChange={(e) => setHandoffWorkLogId(e.target.value)}
+                      className="w-full rounded-md border border-purple-400/30 bg-[#0d0a1a] px-2 py-1.5 text-[11px] text-white"
+                    >
+                      <option value="">
+                        {taskWorkLogs.length > 0
+                          ? `선택 안 함 (총 ${taskWorkLogs.length}건 보유)`
+                          : '연결할 작업일지 없음'}
+                      </option>
+                      {taskWorkLogs.map((wl) => (
+                        <option key={wl.id} value={wl.id}>
+                          [{formatDateTimeCompact(wl.workedAt)}]{' '}
+                          {wl.workSummary.slice(0, 32)}
                         </option>
                       ))}
                     </select>
@@ -766,15 +870,28 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 </label>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={markHandoffWaiting}
-                      onChange={(e) => setMarkHandoffWaiting(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-fuchsia-500"
-                    />
-                    <span>업무 상태를 [인수인계 대기]로 전환</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={markHandoffWaiting}
+                        onChange={(e) => setMarkHandoffWaiting(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-fuchsia-500"
+                      />
+                      <span>업무 상태를 [인수인계 대기]로 전환</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-cyan-200">
+                      <input
+                        type="checkbox"
+                        checked={handoffAcknowledged}
+                        onChange={(e) =>
+                          setHandoffAcknowledged(e.target.checked)
+                        }
+                        className="h-3.5 w-3.5 accent-cyan-500"
+                      />
+                      <span>다음 담당자 확인 완료 (6단계)</span>
+                    </label>
+                  </div>
                   <button
                     type="submit"
                     disabled={
@@ -1052,11 +1169,22 @@ function WorkLogList({
               </dd>
             </div>
             <div>
-              <dt className="text-[10px] text-slate-400">결과물 저장 경로</dt>
+              <dt className="text-[10px] text-slate-400">
+                최종 저장 위치 및 소스 버전
+              </dt>
               <dd className="break-all font-mono text-emerald-200">
                 {entry.artifactPath || '없음'}
+                {entry.sourceVersion ? ` (${entry.sourceVersion})` : ''}
               </dd>
             </div>
+            {entry.receivedInstruction && (
+              <div className="sm:col-span-2">
+                <dt className="text-[10px] text-slate-400">지시받은 내용</dt>
+                <dd className="whitespace-pre-wrap text-purple-100/90">
+                  {entry.receivedInstruction}
+                </dd>
+              </div>
+            )}
             <div className="sm:col-span-2">
               <dt className="text-[10px] text-slate-400">실제 작업 내용</dt>
               <dd className="whitespace-pre-wrap text-slate-100">
@@ -1072,20 +1200,20 @@ function WorkLogList({
               </dd>
             </div>
             <div>
-              <dt className="text-[10px] text-slate-400">테스트 및 검증 결과</dt>
+              <dt className="text-[10px] text-slate-400">테스트 및 빌드 결과</dt>
               <dd className="whitespace-pre-wrap text-slate-200">
                 {entry.testVerificationResult || '기록 없음'}
               </dd>
             </div>
             <div>
-              <dt className="text-[10px] text-slate-400">해결되지 않은 오류</dt>
+              <dt className="text-[10px] text-slate-400">미해결 오류</dt>
               <dd className="whitespace-pre-wrap text-rose-200/90">
                 {entry.unresolvedErrors || '없음'}
               </dd>
             </div>
             <div>
               <dt className="text-[10px] text-slate-400">
-                다음 직원에게 전달할 사항
+                다음 담당자에게 전달할 사항
               </dt>
               <dd className="whitespace-pre-wrap text-cyan-200/90">
                 {entry.handoffNoteForNextAgent || '없음'}
@@ -1123,19 +1251,42 @@ function HandoffRecordList({
         const toName = rec.toAgentId
           ? formatAgentNames([rec.toAgentId], agents)
           : '다음 담당자 미지정';
+        const orderedByName = rec.orderedBy
+          ? rec.orderedBy === 'USER'
+            ? '관리자'
+            : formatAgentNames([rec.orderedBy], agents)
+          : null;
         return (
           <article
             key={rec.id}
             className="rounded-lg border border-fuchsia-400/25 bg-[#150f27] p-2.5 space-y-1.5 text-[11px]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-semibold text-fuchsia-200">
-                {fromName} → {toName}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-fuchsia-200">
+                  {fromName} → {toName}
+                </span>
+                {orderedByName && (
+                  <span className="rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] text-amber-200">
+                    지시: {orderedByName}
+                  </span>
+                )}
+                {rec.acknowledgedByNextAgent && (
+                  <span className="rounded border border-cyan-400/35 bg-cyan-500/10 px-1.5 py-0.5 text-[9.5px] text-cyan-200">
+                    다음 담당자 확인 완료
+                  </span>
+                )}
+              </div>
               <span className="font-mono text-[10px] text-slate-400">
                 {formatDateTimeCompact(rec.createdAt)}
               </span>
             </div>
+            {rec.reason && (
+              <p className="text-[10.5px] text-amber-100/90">
+                <span className="text-slate-400">사유: </span>
+                {rec.reason}
+              </p>
+            )}
             {rec.summary && (
               <p className="whitespace-pre-wrap text-slate-100">
                 <span className="text-slate-400">진행 요약: </span>
@@ -1148,11 +1299,18 @@ function HandoffRecordList({
                 {rec.nextAction}
               </p>
             )}
-            {rec.artifactPath && (
-              <div className="break-all font-mono text-[10.5px] text-emerald-200">
-                경로: {rec.artifactPath}
-              </div>
-            )}
+            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
+              {rec.workLogId && (
+                <span className="font-mono text-purple-300">
+                  연결 작업일지: {rec.workLogId}
+                </span>
+              )}
+              {rec.artifactPath && (
+                <span className="break-all font-mono text-emerald-200">
+                  경로: {rec.artifactPath}
+                </span>
+              )}
+            </div>
           </article>
         );
       })}

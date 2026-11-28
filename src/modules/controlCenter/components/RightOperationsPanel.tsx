@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Link2,
+  PanelRightClose,
   ShieldCheck,
 } from 'lucide-react';
 import {
@@ -23,6 +24,7 @@ import type {
 } from '../types/controlCenter.ts';
 import type { PendingApprovalAction } from './ApprovalModal.tsx';
 import {
+  getTaskStatusBarMeta,
   getTaskStatusMeta,
   type TaskStatusCategory,
 } from './controlCenterAssets.ts';
@@ -52,17 +54,23 @@ interface RightOperationsPanelProps {
   onAddWorkLog: (params: {
     taskId: string;
     agentIds?: AIServiceId[];
+    receivedInstruction?: string;
     workSummary: string;
     modifiedFiles: string[];
     testVerificationResult: string;
     unresolvedErrors: string;
     handoffNoteForNextAgent: string;
     artifactPath: string;
+    sourceVersion?: string;
   }) => void;
   onAddHandoffRecord: (params: {
     taskId: string;
     fromAgentId: AIServiceId | 'USER';
     toAgentId?: AIServiceId;
+    orderedBy?: AIServiceId | 'USER';
+    reason?: string;
+    workLogId?: string;
+    acknowledgedByNextAgent?: boolean;
     summary: string;
     nextAction: string;
     artifactPath?: string;
@@ -73,6 +81,7 @@ interface RightOperationsPanelProps {
     finalReport?: string;
     artifactReferences?: string[];
   }) => void;
+  onCollapseRight?: () => void;
 }
 
 type TaskFilter = 'all' | TaskStatusCategory;
@@ -89,27 +98,6 @@ const STATUS_FILTER_META: ReadonlyArray<{
   { id: 'completed', label: '완료', valueColor: 'text-emerald-300' },
   { id: 'stopped_error', label: '중단/오류', valueColor: 'text-rose-300' },
 ];
-
-function getTaskStatusBarMeta(category: TaskStatusCategory): {
-  barColor: string;
-  widthPercent: string;
-} {
-  switch (category) {
-    case 'pending':
-      return { barColor: 'bg-slate-400', widthPercent: '15%' };
-    case 'working':
-      return { barColor: 'bg-cyan-400 animate-pulse', widthPercent: '50%' };
-    case 'needs_confirmation':
-      return { barColor: 'bg-amber-400', widthPercent: '75%' };
-    case 'handoff_waiting':
-      return { barColor: 'bg-fuchsia-400', widthPercent: '85%' };
-    case 'completed':
-      return { barColor: 'bg-emerald-400', widthPercent: '100%' };
-    case 'stopped_error':
-    default:
-      return { barColor: 'bg-rose-400', widthPercent: '100%' };
-  }
-}
 
 export const RightOperationsPanel = memo(function RightOperationsPanel({
   agents,
@@ -130,6 +118,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onAddWorkLog,
   onAddHandoffRecord,
   onCompleteAndArchiveTask,
+  onCollapseRight,
 }: RightOperationsPanelProps) {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -241,19 +230,32 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onToggleSessionApproved(!sessionApproved)}
-              title="실행 승인 방식 전환"
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-medium whitespace-nowrap cursor-pointer ${
-                sessionApproved
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-amber-400/40 bg-amber-500/12 text-amber-200'
-              }`}
-            >
-              <ShieldCheck className="h-2.5 w-2.5" />
-              <span>{sessionApproved ? '세션 승인' : '매번 확인'}</span>
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onToggleSessionApproved(!sessionApproved)}
+                title="실행 승인 방식 전환"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-medium whitespace-nowrap cursor-pointer ${
+                  sessionApproved
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-400/40 bg-amber-500/12 text-amber-200'
+                }`}
+              >
+                <ShieldCheck className="h-2.5 w-2.5" />
+                <span>{sessionApproved ? '세션 승인' : '매번 확인'}</span>
+              </button>
+              {onCollapseRight && (
+                <button
+                  type="button"
+                  onClick={onCollapseRight}
+                  title="우측 패널 접기"
+                  aria-label="우측 패널 접기"
+                  className="rounded-md border border-purple-400/25 bg-[#17122b] p-1 text-slate-300 hover:border-purple-400/55 hover:text-white cursor-pointer"
+                >
+                  <PanelRightClose className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Inline Approval Box (only rendered when an approval is actually pending) */}
@@ -358,7 +360,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                         {title}
                       </span>
                       <span
-                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap ${meta.badge}`}
+                        key={task.status}
+                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold whitespace-nowrap cc-status-transition ${meta.badge}`}
                       >
                         {meta.shortLabel}
                       </span>
@@ -403,14 +406,15 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                       </div>
                     </div>
 
-                    {/* Visual Status Bar / Progress Indicator */}
+                    {/* Visual Status Bar / Progress Indicator with smooth color & fade transition */}
                     {(() => {
                       const barMeta = getTaskStatusBarMeta(meta.category);
                       return (
                         <div className="mt-1.5">
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0d091a]">
                             <div
-                              className={`h-full transition-all duration-300 ${barMeta.barColor}`}
+                              key={meta.category}
+                              className={`h-full cc-status-transition ${barMeta.barColor}`}
                               style={{ width: barMeta.widthPercent }}
                             />
                           </div>

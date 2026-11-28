@@ -8,14 +8,22 @@ import { DEPARTMENTS, type SharedStorageProvider } from '../storage/sharedReposi
 import type {
   AIAgentConfig,
   AIServiceId,
+  AgentDetailedSettings,
+  AgentPersonalGuideline,
   ChatMode,
   CommandRecord,
   CommandTargetMode,
   CommonAIMessage,
+  ControlCenterLayoutPreferences,
   DepartmentId,
   ErrorRecord,
+  GeneralTeamPolicy,
   HandoffRecord,
+  HandoffStage,
   Rank,
+  ReferenceDocument,
+  ReferenceDocumentFormat,
+  ReferenceProject,
   SavedDeliverable,
   SharedControlStore,
   TaskAssignment,
@@ -35,6 +43,18 @@ import {
   shouldArchiveDeliverable,
   shouldRegisterTaskForMode,
 } from './chatModePolicy.ts';
+import {
+  canCodingAgentStartWork,
+  checkCommandAuthorityForAssignment,
+  clampLayoutPreferences,
+  createDefaultAgentDetailedSettings,
+  createDefaultCodingTeamLock,
+  createDefaultGeneralTeamPolicy,
+  createDefaultPersonalGuideline,
+  createDefaultUnifiedGuidelines,
+  normalizeRank,
+  resolveCommandAuthority,
+} from './governancePolicy.ts';
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -182,15 +202,25 @@ export class CentralControlEngine {
     agentId: AIServiceId;
     rank?: Rank;
     department?: DepartmentId;
+    hasCommandAuthority?: boolean;
   }): Promise<void> {
     await this.commit((prev) => ({
       ...prev,
       agents: prev.agents.map((agent) => {
         if (agent.id !== params.agentId) return agent;
         const nextDept = params.department ?? agent.department;
+        const nextRank = params.rank ? normalizeRank(params.rank) : normalizeRank(agent.rank);
+        const nextAuthority = resolveCommandAuthority({
+          rank: nextRank,
+          hasCommandAuthority:
+            params.hasCommandAuthority !== undefined
+              ? params.hasCommandAuthority
+              : agent.hasCommandAuthority,
+        });
         return {
           ...agent,
-          rank: params.rank ?? agent.rank,
+          rank: nextRank,
+          hasCommandAuthority: nextAuthority,
           department: nextDept,
           responsibilities: DEPARTMENTS[nextDept].responsibilities,
         };
@@ -206,6 +236,345 @@ export class CentralControlEngine {
         isCentralLead: agent.id === agentId,
       })),
     }));
+  }
+
+  public async updateLayoutPreferences(
+    partial: Partial<ControlCenterLayoutPreferences>
+  ): Promise<void> {
+    await this.commit((prev) => {
+      const current = clampLayoutPreferences(prev.layoutPreferences);
+      const next = clampLayoutPreferences({ ...current, ...partial });
+      if (
+        current.leftWidth === next.leftWidth &&
+        current.rightWidth === next.rightWidth &&
+        current.leftCollapsed === next.leftCollapsed &&
+        current.rightCollapsed === next.rightCollapsed
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        layoutPreferences: next,
+      };
+    });
+  }
+
+  public async saveUnifiedGuidelines(content: string): Promise<void> {
+    await this.commit((prev) => {
+      const current = prev.unifiedGuidelines ?? createDefaultUnifiedGuidelines();
+      if (current.content === content) {
+        return prev;
+      }
+      return {
+        ...prev,
+        unifiedGuidelines: {
+          content,
+          version: (current.version || 0) + 1,
+          updatedAt: new Date().toISOString(),
+          updatedBy: '관리자',
+        },
+      };
+    });
+  }
+
+  public async upsertReferenceProject(params: {
+    id?: string;
+    name: string;
+    summary: string;
+  }): Promise<ReferenceProject | null> {
+    const trimmedName = params.name.trim();
+    if (!trimmedName) return null;
+    const now = new Date().toISOString();
+    let result: ReferenceProject | null = null;
+
+    await this.commit((prev) => {
+      const list = prev.referenceLibrary ?? [];
+      if (params.id) {
+        const exists = list.find((p) => p.id === params.id);
+        if (exists) {
+          result = {
+            ...exists,
+            name: trimmedName,
+            summary: params.summary.trim(),
+            updatedAt: now,
+          };
+          return {
+            ...prev,
+            referenceLibrary: list.map((p) => (p.id === params.id ? result! : p)),
+          };
+        }
+      }
+      result = {
+        id: params.id ?? uid('refproj'),
+        name: trimmedName,
+        summary: params.summary.trim(),
+        documents: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      return {
+        ...prev,
+        referenceLibrary: [result, ...list],
+      };
+    });
+
+    return result;
+  }
+
+  public async deleteReferenceProject(projectId: string): Promise<void> {
+    await this.commit((prev) => {
+      const list = prev.referenceLibrary ?? [];
+      if (!list.some((p) => p.id === projectId)) return prev;
+      return {
+        ...prev,
+        referenceLibrary: list.filter((p) => p.id !== projectId),
+      };
+    });
+  }
+
+  public async upsertReferenceDocument(params: {
+    projectId: string;
+    docId?: string;
+    title: string;
+    format: ReferenceDocumentFormat;
+    content: string;
+  }): Promise<ReferenceDocument | null> {
+    const trimmedTitle = params.title.trim();
+    if (!trimmedTitle) return null;
+    const now = new Date().toISOString();
+    let savedDoc: ReferenceDocument | null = null;
+
+    await this.commit((prev) => {
+      const list = prev.referenceLibrary ?? [];
+      if (!list.some((p) => p.id === params.projectId)) return prev;
+      return {
+        ...prev,
+        referenceLibrary: list.map((proj) => {
+          if (proj.id !== params.projectId) return proj;
+          const existingDoc = params.docId
+            ? proj.documents.find((d) => d.id === params.docId)
+            : undefined;
+          savedDoc = existingDoc
+            ? {
+                ...existingDoc,
+                title: trimmedTitle,
+                format: params.format,
+                content: params.content,
+                updatedAt: now,
+              }
+            : {
+                id: params.docId ?? uid('refdoc'),
+                title: trimmedTitle,
+                format: params.format,
+                content: params.content,
+                createdAt: now,
+                updatedAt: now,
+              };
+          const nextDocs = existingDoc
+            ? proj.documents.map((d) => (d.id === existingDoc.id ? savedDoc! : d))
+            : [savedDoc, ...proj.documents];
+          return {
+            ...proj,
+            documents: nextDocs,
+            updatedAt: now,
+          };
+        }),
+      };
+    });
+
+    return savedDoc;
+  }
+
+  public async deleteReferenceDocument(
+    projectId: string,
+    docId: string
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    await this.commit((prev) => ({
+      ...prev,
+      referenceLibrary: (prev.referenceLibrary ?? []).map((proj) =>
+        proj.id === projectId
+          ? {
+              ...proj,
+              documents: proj.documents.filter((d) => d.id !== docId),
+              updatedAt: now,
+            }
+          : proj
+      ),
+    }));
+  }
+
+  public async updateAgentDetailedConfig(params: {
+    agentId: AIServiceId;
+    name?: string;
+    department?: DepartmentId;
+    rank?: Rank;
+    responsibilities?: string[];
+    hasCommandAuthority?: boolean;
+    settings?: Partial<AgentDetailedSettings>;
+    personalGuideline?: Partial<AgentPersonalGuideline>;
+  }): Promise<void> {
+    const now = new Date().toISOString();
+    await this.commit((prev) => {
+      const target = prev.agents.find((a) => a.id === params.agentId);
+      if (!target) return prev;
+
+      const nextDept = params.department ?? target.department;
+      const nextRank = params.rank
+        ? normalizeRank(params.rank)
+        : normalizeRank(target.rank);
+      const nextAuthority = resolveCommandAuthority({
+        rank: nextRank,
+        hasCommandAuthority:
+          params.hasCommandAuthority !== undefined
+            ? params.hasCommandAuthority
+            : target.hasCommandAuthority,
+      });
+      const nextName =
+        params.name && params.name.trim().length > 0
+          ? params.name.trim()
+          : target.name;
+      const nextResp =
+        params.responsibilities !== undefined
+          ? params.responsibilities.map((r) => r.trim()).filter(Boolean)
+          : target.responsibilities;
+
+      const prevSettings =
+        prev.agentSettingsById?.[params.agentId] ??
+        createDefaultAgentDetailedSettings(target);
+      const nextSettings: AgentDetailedSettings = params.settings
+        ? {
+            workPermissions: {
+              ...prevSettings.workPermissions,
+              ...(params.settings.workPermissions ?? {}),
+            },
+            externalAccess: {
+              ...prevSettings.externalAccess,
+              ...(params.settings.externalAccess ?? {}),
+            },
+            updatedAt: now,
+          }
+        : prevSettings;
+
+      const prevGuideline =
+        prev.personalGuidelinesById?.[params.agentId] ??
+        createDefaultPersonalGuideline(target);
+      const nextGuideline: AgentPersonalGuideline = params.personalGuideline
+        ? {
+            assignedWork:
+              params.personalGuideline.assignedWork ?? prevGuideline.assignedWork,
+            personalRole:
+              params.personalGuideline.personalRole ?? prevGuideline.personalRole,
+            workRules:
+              params.personalGuideline.workRules ?? prevGuideline.workRules,
+            updatedAt: now,
+          }
+        : prevGuideline;
+
+      return {
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === params.agentId
+            ? {
+                ...a,
+                name: nextName,
+                department: nextDept,
+                rank: nextRank,
+                hasCommandAuthority: nextAuthority,
+                responsibilities:
+                  nextResp.length > 0
+                    ? nextResp
+                    : DEPARTMENTS[nextDept].responsibilities,
+              }
+            : a
+        ),
+        agentSettingsById: {
+          ...(prev.agentSettingsById ?? {}),
+          [params.agentId]: nextSettings,
+        },
+        personalGuidelinesById: {
+          ...(prev.personalGuidelinesById ?? {}),
+          [params.agentId]: nextGuideline,
+        },
+      };
+    });
+  }
+
+  public async updateGeneralTeamPolicy(
+    partial: Partial<GeneralTeamPolicy>
+  ): Promise<void> {
+    await this.commit((prev) => {
+      const current = prev.generalTeamPolicy ?? createDefaultGeneralTeamPolicy();
+      const next = { ...current, ...partial };
+      if (
+        current.allowConcurrentCollaboration === next.allowConcurrentCollaboration &&
+        current.crossCheckEnabled === next.crossCheckEnabled
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        generalTeamPolicy: next,
+      };
+    });
+  }
+
+  public async acquireCodingTeamLock(params: {
+    agentId: AIServiceId;
+    taskId?: string | null;
+  }): Promise<{ ok: boolean; reason?: string }> {
+    const check = canCodingAgentStartWork({
+      agents: this.store.agents,
+      codingTeamLock: this.store.codingTeamLock ?? createDefaultCodingTeamLock(),
+      agentId: params.agentId,
+      taskId: params.taskId,
+      workLogs: this.store.workLogs ?? [],
+    });
+    if (!check.allowed) {
+      return { ok: false, reason: check.reason };
+    }
+    const now = new Date().toISOString();
+    const otherCodingAgents = this.store.agents
+      .filter((a) => a.department === 'development' && a.id !== params.agentId)
+      .map((a) => a.id);
+
+    await this.commit((prev) => ({
+      ...prev,
+      codingTeamLock: {
+        ...(prev.codingTeamLock ?? createDefaultCodingTeamLock()),
+        activeAgentId: params.agentId,
+        activeTaskId: params.taskId ?? prev.codingTeamLock?.activeTaskId ?? null,
+        lockedAt: now,
+        waitingAgentIds: otherCodingAgents,
+      },
+    }));
+    return { ok: true };
+  }
+
+  public async releaseCodingTeamLock(params?: {
+    workLogId?: string | null;
+    handedOffBy?: AIServiceId | null;
+  }): Promise<void> {
+    await this.commit((prev) => {
+      const current = prev.codingTeamLock ?? createDefaultCodingTeamLock();
+      return {
+        ...prev,
+        codingTeamLock: {
+          ...current,
+          activeAgentId: null,
+          lockedAt: null,
+          waitingAgentIds: [],
+          lastCompletedWorkLogId:
+            params?.workLogId !== undefined
+              ? params.workLogId
+              : current.lastCompletedWorkLogId,
+          lastHandedOffBy:
+            params?.handedOffBy !== undefined
+              ? params.handedOffBy
+              : current.activeAgentId,
+        },
+      };
+    });
   }
 
   public async setSelectedModelForAgent(
@@ -273,9 +642,30 @@ export class CentralControlEngine {
   }
 
   public async resetAllRecords(): Promise<void> {
-    const fresh = await this.storage.reset();
-    this.store = fresh;
-    this.onStoreChange(fresh);
+    // Preserve administrator settings, unified guidelines, reference library, and layout preferences
+    const preserved = {
+      agents: this.store.agents,
+      selectedModelsByAgent: this.store.selectedModelsByAgent,
+      layoutPreferences: this.store.layoutPreferences,
+      unifiedGuidelines: this.store.unifiedGuidelines,
+      referenceLibrary: this.store.referenceLibrary,
+      agentSettingsById: this.store.agentSettingsById,
+      personalGuidelinesById: this.store.personalGuidelinesById,
+      generalTeamPolicy: this.store.generalTeamPolicy,
+    };
+    await this.commit((prev) => ({
+      ...prev,
+      ...preserved,
+      commands: [],
+      tasks: [],
+      assignments: [],
+      messages: [],
+      errors: [],
+      savedDeliverables: [],
+      workLogs: [],
+      handoffRecords: [],
+      codingTeamLock: createDefaultCodingTeamLock(),
+    }));
     await this.refreshConnectorProbes();
   }
 
@@ -646,6 +1036,28 @@ export class CentralControlEngine {
           if (signal.aborted || callCount >= boundedMaxHops) {
             break;
           }
+          // Section 6-2: Respect 잡담 금지 policy in 일반 대화 mode
+          const agentSettings = this.store.agentSettingsById?.[target.id];
+          if (chatMode === 'chat' && agentSettings?.workPermissions.noSmallTalk) {
+            const blockedMsg: CommonAIMessage = {
+              id: uid('msg'),
+              taskId,
+              fromId: target.id,
+              toId: 'CENTRAL_ENGINE',
+              fromRank: target.rank,
+              department: target.department,
+              messageType: 'BLOCKED',
+              chatMode,
+              content: `${target.name} 직원은 [잡담 금지] 설정이 활성화되어 일반 대화 응답을 생략했습니다. 회의 또는 업무 지시 모드를 사용하세요.`,
+              hopCount: callCount,
+              timestamp: new Date().toISOString(),
+            };
+            await this.commit((prev) => ({
+              ...prev,
+              messages: [...prev.messages, blockedMsg],
+            }));
+            continue;
+          }
           callCount += 1;
           const systemInstruction =
             chatMode === 'meeting'
@@ -768,6 +1180,42 @@ export class CentralControlEngine {
           if (signal.aborted || callCount >= boundedMaxHops) {
             break;
           }
+          // Section 6-2: Coding Team sequential execution lock (never run two coding agents concurrently)
+          if (target.department === 'development') {
+            const lockCheck = canCodingAgentStartWork({
+              agents: this.store.agents,
+              codingTeamLock:
+                this.store.codingTeamLock ?? createDefaultCodingTeamLock(),
+              agentId: target.id,
+              taskId,
+              workLogs: this.store.workLogs ?? [],
+            });
+            if (!lockCheck.allowed) {
+              blockedCount += 1;
+              const blockedMsg: CommonAIMessage = {
+                id: uid('msg'),
+                taskId,
+                fromId: target.id,
+                toId: 'CENTRAL_ENGINE',
+                fromRank: target.rank,
+                department: target.department,
+                messageType: 'BLOCKED',
+                chatMode: 'work_order',
+                content:
+                  lockCheck.reason ??
+                  '코딩팀 순차 작업 규칙에 따라 현재 작업을 대기합니다.',
+                hopCount: callCount,
+                timestamp: new Date().toISOString(),
+              };
+              await this.commit((prev) => ({
+                ...prev,
+                messages: [...prev.messages, blockedMsg],
+              }));
+              continue;
+            }
+            await this.acquireCodingTeamLock({ agentId: target.id, taskId });
+          }
+
           callCount += 1;
           const assignmentId = uid('assign');
           const assign: TaskAssignment = {
@@ -1291,12 +1739,14 @@ export class CentralControlEngine {
   public async addWorkLog(params: {
     taskId: string;
     agentIds?: AIServiceId[];
+    receivedInstruction?: string;
     workSummary: string;
     modifiedFiles: string[];
     testVerificationResult: string;
     unresolvedErrors: string;
     handoffNoteForNextAgent: string;
     artifactPath: string;
+    sourceVersion?: string;
     workedAt?: string;
   }): Promise<WorkLogEntry | null> {
     const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
@@ -1307,6 +1757,7 @@ export class CentralControlEngine {
       .map((f) => f.trim())
       .filter((f) => f.length > 0);
     const cleanedPath = params.artifactPath.trim();
+    const cleanedVersion = params.sourceVersion?.trim() || undefined;
 
     const entry: WorkLogEntry = {
       id: uid('wlog'),
@@ -1321,12 +1772,15 @@ export class CentralControlEngine {
               ? [targetTask.targetAiId]
               : [targetTask.centralLeadAtCreation],
       workedAt: now,
+      receivedInstruction:
+        params.receivedInstruction?.trim() || targetTask.commandText,
       workSummary: params.workSummary.trim(),
       modifiedFiles: cleanedFiles,
       testVerificationResult: params.testVerificationResult.trim(),
       unresolvedErrors: params.unresolvedErrors.trim(),
       handoffNoteForNextAgent: params.handoffNoteForNextAgent.trim(),
       artifactPath: cleanedPath,
+      sourceVersion: cleanedVersion,
     };
 
     await this.commit((prev) => {
@@ -1345,6 +1799,18 @@ export class CentralControlEngine {
           : t
       );
 
+      // Update codingTeamLock.lastCompletedWorkLogId if this log belongs to the active coding task/agent
+      const currentLock = prev.codingTeamLock ?? createDefaultCodingTeamLock();
+      const nextCodingLock =
+        currentLock.activeTaskId === targetTask.id ||
+        (currentLock.activeAgentId &&
+          entry.agentIds.includes(currentLock.activeAgentId))
+          ? {
+              ...currentLock,
+              lastCompletedWorkLogId: entry.id,
+            }
+          : currentLock;
+
       // If this task is already archived as COMPLETED, update its single grouped archive entry
       const existingArchive = (prev.savedDeliverables ?? []).find(
         (d) => d.taskId === targetTask.id
@@ -1362,6 +1828,7 @@ export class CentralControlEngine {
         ...prev,
         tasks: nextTasks,
         workLogs: nextWorkLogs,
+        codingTeamLock: nextCodingLock,
         savedDeliverables: nextSavedDeliverables,
       };
     });
@@ -1373,6 +1840,11 @@ export class CentralControlEngine {
     taskId: string;
     fromAgentId: AIServiceId | 'USER';
     toAgentId?: AIServiceId;
+    orderedBy?: AIServiceId | 'USER';
+    reason?: string;
+    workLogId?: string;
+    acknowledgedByNextAgent?: boolean;
+    stage?: HandoffStage;
     summary: string;
     nextAction: string;
     artifactPath?: string;
@@ -1381,6 +1853,16 @@ export class CentralControlEngine {
     const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
     if (!targetTask) return null;
 
+    // Section 5 & 7: Only 관리자(USER) or 부장(with command authority) can order a handoff
+    const orderActor = params.orderedBy ?? 'USER';
+    const authorityCheck = checkCommandAuthorityForAssignment({
+      actorId: orderActor,
+      agents: this.store.agents,
+    });
+    if (!authorityCheck.allowed) {
+      throw new Error(authorityCheck.reason);
+    }
+
     const now = new Date().toISOString();
     const cleanedPath = params.artifactPath?.trim() || undefined;
     const record: HandoffRecord = {
@@ -1388,6 +1870,17 @@ export class CentralControlEngine {
       taskId: targetTask.id,
       fromAgentId: params.fromAgentId,
       toAgentId: params.toAgentId,
+      orderedBy: orderActor,
+      reason: params.reason?.trim() || undefined,
+      workLogId: params.workLogId || undefined,
+      acknowledgedByNextAgent: Boolean(params.acknowledgedByNextAgent),
+      stage:
+        params.stage ??
+        (params.acknowledgedByNextAgent
+          ? 'acknowledged'
+          : params.workLogId
+            ? 'transferred'
+            : 'ordered'),
       summary: params.summary.trim(),
       nextAction: params.nextAction.trim(),
       artifactPath: cleanedPath,
@@ -1416,6 +1909,38 @@ export class CentralControlEngine {
           : t
       );
 
+      // Update coding team sequential lock when handing off from a coding team member
+      const currentLock = prev.codingTeamLock ?? createDefaultCodingTeamLock();
+      const fromIsCoding =
+        params.fromAgentId !== 'USER' &&
+        prev.agents.find((a) => a.id === params.fromAgentId)?.department ===
+          'development';
+      const nextCodingLock = fromIsCoding
+        ? {
+            ...currentLock,
+            activeAgentId:
+              params.acknowledgedByNextAgent && params.toAgentId
+                ? params.toAgentId
+                : null,
+            activeTaskId: targetTask.id,
+            lockedAt:
+              params.acknowledgedByNextAgent && params.toAgentId ? now : null,
+            lastHandedOffBy: params.fromAgentId as AIServiceId,
+            lastCompletedWorkLogId:
+              params.workLogId ?? currentLock.lastCompletedWorkLogId,
+            waitingAgentIds:
+              params.acknowledgedByNextAgent && params.toAgentId
+                ? prev.agents
+                    .filter(
+                      (a) =>
+                        a.department === 'development' &&
+                        a.id !== params.toAgentId
+                    )
+                    .map((a) => a.id)
+                : [],
+          }
+        : currentLock;
+
       const existingArchive = (prev.savedDeliverables ?? []).find(
         (d) => d.taskId === targetTask.id
       );
@@ -1432,6 +1957,7 @@ export class CentralControlEngine {
         ...prev,
         tasks: nextTasks,
         handoffRecords: nextHandoffs,
+        codingTeamLock: nextCodingLock,
         savedDeliverables: nextSavedDeliverables,
       };
     });

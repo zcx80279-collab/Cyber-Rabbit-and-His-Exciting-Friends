@@ -141,8 +141,8 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           label: `중앙 자동 (${centralLead?.name ?? 'GPT'})`,
         },
         { mode: 'broadcast_all', label: '전체 호출' },
-        { mode: 'department_general', label: '일반 업무팀' },
-        { mode: 'department_dev', label: '개발팀' },
+        { mode: 'department_general', label: '일반팀' },
+        { mode: 'department_dev', label: '코딩팀' },
         { mode: 'individual', label: '개별 직원' },
       ],
       [centralLead?.name]

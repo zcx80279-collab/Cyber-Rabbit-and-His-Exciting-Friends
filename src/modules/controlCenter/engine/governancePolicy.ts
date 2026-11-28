@@ -1,0 +1,453 @@
+import type {
+  AIAgentConfig,
+  AIServiceId,
+  AgentDetailedSettings,
+  AgentExternalAccessPermissions,
+  AgentPersonalGuideline,
+  AgentWorkPermissions,
+  CodingTeamLockState,
+  ControlCenterLayoutPreferences,
+  GeneralTeamPolicy,
+  Rank,
+  ReferenceDocument,
+  ReferenceProject,
+  UnifiedGuidelinesDoc,
+  WorkLogEntry,
+} from '../types/controlCenter.ts';
+
+/**
+ * Organization rank hierarchy (Section 5):
+ * 관리자(사용자, 최우선 명령권) > 부장 > 팀장 > 일반사원 > 신입사원
+ */
+export const USER_ADMIN_RANK = '관리자' as const;
+
+export const AI_ASSIGNABLE_RANKS: ReadonlyArray<Exclude<Rank, '신입'>> = [
+  '부장',
+  '팀장',
+  '일반사원',
+  '신입사원',
+];
+
+export const FULL_RANK_HIERARCHY = [
+  USER_ADMIN_RANK,
+  ...AI_ASSIGNABLE_RANKS,
+] as const;
+
+export function normalizeRank(rank: Rank): Exclude<Rank, '신입'> {
+  return rank === '신입' ? '신입사원' : rank;
+}
+
+/**
+ * Command authority is explicitly decoupled from rank order.
+ * Only 관리자 (user) and 부장 may hold command authority.
+ * 팀장 / 일반사원 / 신입사원 NEVER hold command authority regardless of rank order.
+ */
+export function canRankHoldCommandAuthority(
+  rank: Rank | typeof USER_ADMIN_RANK
+): boolean {
+  return rank === USER_ADMIN_RANK || rank === '부장';
+}
+
+export function resolveCommandAuthority(agent: {
+  rank: Rank;
+  hasCommandAuthority?: boolean;
+}): boolean {
+  if (!canRankHoldCommandAuthority(agent.rank)) {
+    return false;
+  }
+  return agent.hasCommandAuthority ?? agent.rank === '부장';
+}
+
+export function checkCommandAuthorityForAssignment(params: {
+  actorId: AIServiceId | 'USER';
+  agents: ReadonlyArray<AIAgentConfig>;
+}): { allowed: boolean; reason?: string } {
+  if (params.actorId === 'USER') {
+    return { allowed: true };
+  }
+  const actor = params.agents.find((a) => a.id === params.actorId);
+  if (!actor) {
+    return {
+      allowed: false,
+      reason: '명령권자 정보를 찾을 수 없습니다.',
+    };
+  }
+  if (!resolveCommandAuthority(actor)) {
+    return {
+      allowed: false,
+      reason: `${actor.name}(${normalizeRank(actor.rank)})은(는) 명령권이 없습니다. 업무 배정 및 인수인계 명령은 관리자와 부장만 수행할 수 있습니다.`,
+    };
+  }
+  return { allowed: true };
+}
+
+export const DEFAULT_LAYOUT_PREFERENCES: ControlCenterLayoutPreferences = {
+  leftWidth: 256,
+  rightWidth: 300,
+  leftCollapsed: false,
+  rightCollapsed: false,
+};
+
+export const LAYOUT_BOUNDS = {
+  minLeftWidth: 196,
+  maxLeftWidth: 380,
+  minRightWidth: 240,
+  maxRightWidth: 460,
+} as const;
+
+export function clampLayoutPreferences(
+  raw?: Partial<ControlCenterLayoutPreferences> | null
+): ControlCenterLayoutPreferences {
+  const leftWidth =
+    typeof raw?.leftWidth === 'number' && Number.isFinite(raw.leftWidth)
+      ? Math.max(
+          LAYOUT_BOUNDS.minLeftWidth,
+          Math.min(LAYOUT_BOUNDS.maxLeftWidth, Math.round(raw.leftWidth))
+        )
+      : DEFAULT_LAYOUT_PREFERENCES.leftWidth;
+
+  const rightWidth =
+    typeof raw?.rightWidth === 'number' && Number.isFinite(raw.rightWidth)
+      ? Math.max(
+          LAYOUT_BOUNDS.minRightWidth,
+          Math.min(LAYOUT_BOUNDS.maxRightWidth, Math.round(raw.rightWidth))
+        )
+      : DEFAULT_LAYOUT_PREFERENCES.rightWidth;
+
+  return {
+    leftWidth,
+    rightWidth,
+    leftCollapsed: Boolean(raw?.leftCollapsed),
+    rightCollapsed: Boolean(raw?.rightCollapsed),
+  };
+}
+
+export function createDefaultUnifiedGuidelines(): UnifiedGuidelinesDoc {
+  return {
+    content: '',
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    updatedBy: '관리자',
+  };
+}
+
+export function createDefaultGeneralTeamPolicy(): GeneralTeamPolicy {
+  return {
+    allowConcurrentCollaboration: true,
+    crossCheckEnabled: true,
+  };
+}
+
+export function createDefaultCodingTeamLock(): CodingTeamLockState {
+  return {
+    activeAgentId: null,
+    activeTaskId: null,
+    lockedAt: null,
+    waitingAgentIds: [],
+    lastCompletedWorkLogId: null,
+    lastHandedOffBy: null,
+  };
+}
+
+export type CapabilitySupportStatus = 'not_integrated' | 'policy_only';
+
+export interface CapabilityDescriptor<K extends string> {
+  key: K;
+  label: string;
+  description: string;
+  actualSupport: CapabilitySupportStatus;
+  actualSupportLabel: string;
+}
+
+/**
+ * Section 4-5: Separates actual runtime support from administrator permission toggles.
+ * Enabling an admin toggle NEVER falsely marks an unintegrated capability as executable.
+ */
+export const WORK_PERMISSION_DESCRIPTORS: ReadonlyArray<
+  CapabilityDescriptor<keyof AgentWorkPermissions>
+> = [
+  {
+    key: 'webSearch',
+    label: '인터넷 검색',
+    description: '외부 웹 검색 도구 호출 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'imageGeneration',
+    label: '사진 및 이미지 생성',
+    description: '이미지 생성 도구 호출 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'coding',
+    label: '코딩',
+    description: '소스 코드 작성 및 수정 업무 수행 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'programExecution',
+    label: '프로그램 실행',
+    description: '로컬 터미널·스크립트·외부 프로그램 실행 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'fileRead',
+    label: '파일 읽기',
+    description: '로컬·저장소 파일 열람 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'fileWrite',
+    label: '파일 생성 및 수정',
+    description: '로컬·저장소 파일 생성·수정 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'agentCollaboration',
+    label: '직원 간 협업',
+    description: '의견 교환 및 교차 검증 참여 권한 (명령권과 별도)',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'noSmallTalk',
+    label: '잡담 금지',
+    description: '일반 대화 차단 및 실무 응답 집중 규칙',
+    actualSupport: 'policy_only',
+    actualSupportLabel: '정책 설정 저장됨',
+  },
+];
+
+export const EXTERNAL_ACCESS_DESCRIPTORS: ReadonlyArray<
+  CapabilityDescriptor<keyof AgentExternalAccessPermissions>
+> = [
+  {
+    key: 'github',
+    label: 'GitHub',
+    description: 'GitHub 저장소 조회 및 작업 접근 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'googleDrive',
+    label: 'Google Drive',
+    description: 'Google Drive 자료 접근 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'driveC',
+    label: 'C드라이브',
+    description: '로컬 C드라이브 경로 접근 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+  {
+    key: 'driveD',
+    label: 'D드라이브',
+    description: '로컬 D드라이브 경로 접근 권한',
+    actualSupport: 'not_integrated',
+    actualSupportLabel: '미연동 (후속 연동)',
+  },
+];
+
+export function createDefaultAgentDetailedSettings(
+  agent: Pick<AIAgentConfig, 'id' | 'department'>
+): AgentDetailedSettings {
+  const isDev = agent.department === 'development';
+  return {
+    workPermissions: {
+      webSearch: !isDev,
+      imageGeneration: false,
+      coding: isDev,
+      programExecution: false,
+      fileRead: isDev,
+      fileWrite: isDev,
+      agentCollaboration: true,
+      noSmallTalk: isDev,
+    },
+    externalAccess: {
+      github: false,
+      googleDrive: false,
+      driveC: false,
+      driveD: false,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createDefaultPersonalGuideline(
+  agent: Pick<AIAgentConfig, 'id' | 'department' | 'responsibilities'>
+): AgentPersonalGuideline {
+  return {
+    assignedWork: agent.responsibilities.join(', '),
+    personalRole: '',
+    workRules: '',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Section 4-4: Selective Reference Library Contract.
+ * Exposes ONLY project names, brief descriptions, and document metadata (NOT full bodies)
+ * so future AI integration never injects all reference contents on every request.
+ */
+export interface ReferenceIndexEntry {
+  projectId: string;
+  projectName: string;
+  summary: string;
+  documents: Array<{
+    docId: string;
+    title: string;
+    format: ReferenceDocument['format'];
+    updatedAt: string;
+  }>;
+}
+
+export function buildReferenceIndexCatalog(
+  projects: ReadonlyArray<ReferenceProject> | undefined
+): ReferenceIndexEntry[] {
+  if (!projects || projects.length === 0) return [];
+  return projects.map((project: ReferenceProject) => ({
+    projectId: project.id,
+    projectName: project.name,
+    summary: project.summary,
+    documents: project.documents.map((doc: ReferenceDocument) => ({
+      docId: doc.id,
+      title: doc.title,
+      format: doc.format,
+      updatedAt: doc.updatedAt,
+    })),
+  }));
+}
+
+export function getReferenceDocumentBody(
+  projects: ReadonlyArray<ReferenceProject> | undefined,
+  projectId: string,
+  docId: string
+): ReferenceDocument | null {
+  const project = (projects ?? []).find((p) => p.id === projectId);
+  if (!project) return null;
+  return project.documents.find((d) => d.id === docId) ?? null;
+}
+
+/**
+ * Section 4-3 & 4-6: Future integration hook for attaching unified + personal guidelines
+ * to outgoing AI requests (not auto-injected in this phase per Section 9).
+ */
+export function buildGuidelineInjectionContract(params: {
+  unifiedGuidelines?: UnifiedGuidelinesDoc;
+  personalGuideline?: AgentPersonalGuideline;
+  referenceIndex?: ReferenceIndexEntry[];
+}) {
+  return {
+    integrationStatus: 'ready_for_downstream_binding' as const,
+    unifiedGuidelinesVersion: params.unifiedGuidelines?.version ?? 0,
+    hasUnifiedGuidelines: Boolean(params.unifiedGuidelines?.content.trim()),
+    hasPersonalGuideline: Boolean(
+      params.personalGuideline?.assignedWork.trim() ||
+        params.personalGuideline?.personalRole.trim() ||
+        params.personalGuideline?.workRules.trim()
+    ),
+    referenceProjectCount: params.referenceIndex?.length ?? 0,
+  };
+}
+
+/**
+ * Section 6-2: Coding Team Sequential Execution & Lock Validation.
+ * - Coding team agents NEVER work concurrently.
+ * - Next coding agent cannot start until the previous coding agent has completed and written a work log.
+ */
+export function canCodingAgentStartWork(params: {
+  agents: ReadonlyArray<AIAgentConfig>;
+  codingTeamLock: CodingTeamLockState;
+  agentId: AIServiceId;
+  taskId?: string | null;
+  workLogs: ReadonlyArray<WorkLogEntry>;
+}): { allowed: boolean; reason?: string } {
+  const target = params.agents.find((a) => a.id === params.agentId);
+  if (!target || target.department !== 'development') {
+    return { allowed: true };
+  }
+
+  const { activeAgentId, activeTaskId, lastHandedOffBy, lastCompletedWorkLogId } =
+    params.codingTeamLock;
+
+  if (activeAgentId && activeAgentId !== params.agentId) {
+    const holder = params.agents.find((a) => a.id === activeAgentId);
+    return {
+      allowed: false,
+      reason: `코딩팀은 동시 작업이 금지되어 있습니다. 현재 담당자(${holder?.name ?? activeAgentId})의 작업 완료 및 인수인계까지 대기하세요.`,
+    };
+  }
+
+  if (
+    lastHandedOffBy &&
+    lastHandedOffBy !== params.agentId &&
+    activeTaskId &&
+    params.taskId &&
+    activeTaskId === params.taskId
+  ) {
+    const hasPriorLog =
+      Boolean(lastCompletedWorkLogId) &&
+      params.workLogs.some(
+        (w) =>
+          w.id === lastCompletedWorkLogId &&
+          w.taskId === params.taskId &&
+          w.agentIds.includes(lastHandedOffBy)
+      );
+    if (!hasPriorLog) {
+      const prevAgent = params.agents.find((a) => a.id === lastHandedOffBy);
+      return {
+        allowed: false,
+        reason: `다음 코딩팀 담당자가 시작하기 전에 이전 담당자(${prevAgent?.name ?? lastHandedOffBy})의 작업일지가 작성되어야 합니다.`,
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+export const HANDOFF_PROCEDURE_STEPS: ReadonlyArray<{
+  step: number;
+  title: string;
+  detail: string;
+}> = [
+  { step: 1, title: '업무 수행', detail: '배정된 담당 직원이 업무를 직접 수행합니다.' },
+  {
+    step: 2,
+    title: '완료·불가 사유 보고',
+    detail: '완료 결과 또는 기능·권한 부족, 한도 소진 등 수행 불가 사유를 부장에게 보고합니다.',
+  },
+  {
+    step: 3,
+    title: '다음 담당자 결정',
+    detail: '부장(또는 관리자)이 후속 담당자를 결정합니다.',
+  },
+  {
+    step: 4,
+    title: '인수인계 명령',
+    detail: '명령권자(관리자·부장)가 인수인계를 공식 명령합니다.',
+  },
+  {
+    step: 5,
+    title: '작업일지 작성',
+    detail: '기존 담당자가 필수 10개 항목을 포함한 작업일지를 기록합니다.',
+  },
+  {
+    step: 6,
+    title: '자료 및 작업일지 전달',
+    detail: '작업일지와 필요한 참조 자료를 다음 담당자에게 전달합니다.',
+  },
+  {
+    step: 7,
+    title: '확인 후 작업 착수',
+    detail: '다음 담당자가 인계 내용을 확인한 뒤 작업을 시작합니다.',
+  },
+];

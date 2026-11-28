@@ -1,5 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Settings, X } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  Activity,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Settings,
+} from 'lucide-react';
 import {
   ApprovalModal,
   type PendingApprovalAction,
@@ -8,11 +23,11 @@ import {
   CentralCommandPanel,
   HandoffVerifyModal,
 } from './components/CentralCommandPanel.tsx';
-import { ConnectorDiagnosticsPanel } from './components/ConnectorDiagnosticsPanel.tsx';
 import {
-  DepartmentRosterPanel,
-  OrganizationSettingsModal,
-} from './components/DepartmentRosterPanel.tsx';
+  ControlCenterSettingsModal,
+  type ControlCenterSettingsTab,
+} from './components/ControlCenterSettingsModal.tsx';
+import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
 import type { ControlCenterSelection } from './components/controlCenterAssets.ts';
@@ -22,6 +37,11 @@ import {
   getChatModeMeta,
   isOpenWorkOrderStatus,
 } from './engine/chatModePolicy.ts';
+import {
+  DEFAULT_LAYOUT_PREFERENCES,
+  LAYOUT_BOUNDS,
+  clampLayoutPreferences,
+} from './engine/governancePolicy.ts';
 import {
   defaultRuntimeBridge,
   type RuntimeBridge,
@@ -33,11 +53,17 @@ import {
 } from './storage/sharedRepository.ts';
 import type {
   AIServiceId,
+  AgentDetailedSettings,
+  AgentPersonalGuideline,
   ChatMode,
   CommandTargetMode,
+  ControlCenterLayoutPreferences,
   DepartmentId,
+  GeneralTeamPolicy,
   HandoffRecord,
   Rank,
+  ReferenceDocumentFormat,
+  ReferenceProject,
   RuntimeInfo,
   SavedDeliverable,
   SharedControlStore,
@@ -52,11 +78,12 @@ export interface CyberRabbitControlModuleProps {
   windowTitle?: string;
 }
 
-type ActiveModal = 'none' | 'diagnostics' | 'organization' | 'handoff';
+type ActiveModal = 'none' | 'settings' | 'handoff';
 
 const EMPTY_DELIVERABLES: SavedDeliverable[] = [];
 const EMPTY_WORK_LOGS: WorkLogEntry[] = [];
 const EMPTY_HANDOFFS: HandoffRecord[] = [];
+const EMPTY_REFERENCE_LIBRARY: ReferenceProject[] = [];
 
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
@@ -77,7 +104,17 @@ export function CyberRabbitControlModule({
     scope: 'all',
   });
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
+  const [settingsTab, setSettingsTab] =
+    useState<ControlCenterSettingsTab>('connections');
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
+
+  // Live drag-resize preview state (only persists to SharedControlStore once on pointerup)
+  const [dragWidths, setDragWidths] = useState<{
+    left?: number;
+    right?: number;
+  } | null>(null);
+  const dragWidthsRef = useRef<{ left?: number; right?: number } | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const engineRef = useRef<CentralControlEngine | null>(null);
   const storeRef = useRef<SharedControlStore>(store);
@@ -126,6 +163,7 @@ export function CyberRabbitControlModule({
     void bootstrap();
     return () => {
       mounted = false;
+      resizeCleanupRef.current?.();
       engineRef.current?.abortCurrentExecution();
     };
   }, [runtimeBridge, storageProvider]);
@@ -140,6 +178,93 @@ export function CyberRabbitControlModule({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeModal]);
+
+  const layoutPrefs: ControlCenterLayoutPreferences = useMemo(
+    () =>
+      clampLayoutPreferences(
+        store.layoutPreferences ?? DEFAULT_LAYOUT_PREFERENCES
+      ),
+    [store.layoutPreferences]
+  );
+
+  const effectiveLeftWidth = dragWidths?.left ?? layoutPrefs.leftWidth;
+  const effectiveRightWidth = dragWidths?.right ?? layoutPrefs.rightWidth;
+
+  const startResize = useCallback(
+    (side: 'left' | 'right', event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      resizeCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startWidth =
+        side === 'left' ? layoutPrefs.leftWidth : layoutPrefs.rightWidth;
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const delta = moveEvent.clientX - startX;
+        const raw = side === 'left' ? startWidth + delta : startWidth - delta;
+        const clamped =
+          side === 'left'
+            ? Math.max(
+                LAYOUT_BOUNDS.minLeftWidth,
+                Math.min(LAYOUT_BOUNDS.maxLeftWidth, Math.round(raw))
+              )
+            : Math.max(
+                LAYOUT_BOUNDS.minRightWidth,
+                Math.min(LAYOUT_BOUNDS.maxRightWidth, Math.round(raw))
+              );
+        const nextPreview =
+          side === 'left' ? { left: clamped } : { right: clamped };
+        dragWidthsRef.current = nextPreview;
+        setDragWidths(nextPreview);
+      };
+
+      const finishResize = () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', finishResize);
+        window.removeEventListener('pointercancel', finishResize);
+        resizeCleanupRef.current = null;
+
+        const finalPreview = dragWidthsRef.current;
+        dragWidthsRef.current = null;
+        setDragWidths(null);
+
+        if (finalPreview) {
+          const patch: Partial<ControlCenterLayoutPreferences> = {};
+          if (typeof finalPreview.left === 'number') {
+            patch.leftWidth = finalPreview.left;
+          }
+          if (typeof finalPreview.right === 'number') {
+            patch.rightWidth = finalPreview.right;
+          }
+          void engineRef.current?.updateLayoutPreferences(patch);
+        }
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', finishResize);
+      window.addEventListener('pointercancel', finishResize);
+      resizeCleanupRef.current = () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', finishResize);
+        window.removeEventListener('pointercancel', finishResize);
+      };
+    },
+    [layoutPrefs.leftWidth, layoutPrefs.rightWidth]
+  );
+
+  const handleToggleLeftPanel = useCallback(() => {
+    const next = !layoutPrefs.leftCollapsed;
+    void engineRef.current?.updateLayoutPreferences({
+      leftCollapsed: next,
+    });
+  }, [layoutPrefs.leftCollapsed]);
+
+  const handleToggleRightPanel = useCallback(() => {
+    const next = !layoutPrefs.rightCollapsed;
+    void engineRef.current?.updateLayoutPreferences({
+      rightCollapsed: next,
+    });
+  }, [layoutPrefs.rightCollapsed]);
 
   const handleRefreshProbe = useCallback(async () => {
     if (!engineRef.current) return;
@@ -319,12 +444,24 @@ export function CyberRabbitControlModule({
     [executeHandoff, sessionApproved]
   );
 
-  const handleOpenOsSettings = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('cyber-open-settings-section', { detail: 'api' })
-      );
-    }
+  // Control Center independent Settings Modal (NEVER triggers main OS settings)
+  const handleOpenControlCenterSettings = useCallback(
+    (tab?: ControlCenterSettingsTab) => {
+      if (tab) {
+        setSettingsTab(tab);
+      }
+      setActiveModal('settings');
+    },
+    []
+  );
+
+  const handleOpenDiagnosticsTab = useCallback(() => {
+    setSettingsTab('connections');
+    setActiveModal('settings');
+  }, []);
+
+  const handleOpenHandoffModal = useCallback(() => {
+    setActiveModal('handoff');
   }, []);
 
   const handleToggleManualWorkStatus = useCallback(
@@ -340,18 +477,6 @@ export function CyberRabbitControlModule({
     },
     []
   );
-
-  const handleOpenDiagnostics = useCallback(() => {
-    setActiveModal('diagnostics');
-  }, []);
-
-  const handleOpenOrganizationModal = useCallback(() => {
-    setActiveModal('organization');
-  }, []);
-
-  const handleOpenHandoffModal = useCallback(() => {
-    setActiveModal('handoff');
-  }, []);
 
   const handleResetRecords = useCallback(() => {
     void engineRef.current?.resetAllRecords();
@@ -391,12 +516,14 @@ export function CyberRabbitControlModule({
     (params: {
       taskId: string;
       agentIds?: AIServiceId[];
+      receivedInstruction?: string;
       workSummary: string;
       modifiedFiles: string[];
       testVerificationResult: string;
       unresolvedErrors: string;
       handoffNoteForNextAgent: string;
       artifactPath: string;
+      sourceVersion?: string;
     }) => {
       void engineRef.current?.addWorkLog(params);
     },
@@ -408,12 +535,22 @@ export function CyberRabbitControlModule({
       taskId: string;
       fromAgentId: AIServiceId | 'USER';
       toAgentId?: AIServiceId;
+      orderedBy?: AIServiceId | 'USER';
+      reason?: string;
+      workLogId?: string;
+      acknowledgedByNextAgent?: boolean;
       summary: string;
       nextAction: string;
       artifactPath?: string;
       markHandoffWaiting?: boolean;
     }) => {
-      void engineRef.current?.addHandoffRecord(params);
+      void engineRef.current?.addHandoffRecord(params).catch((err: unknown) => {
+        setUiNotice(
+          err instanceof Error
+            ? err.message
+            : '인수인계 기록 저장 중 오류가 발생했습니다.'
+        );
+      });
     },
     []
   );
@@ -429,6 +566,81 @@ export function CyberRabbitControlModule({
     },
     []
   );
+
+  // Settings modal governance handlers
+  const handleSaveUnifiedGuidelines = useCallback((content: string) => {
+    void engineRef.current?.saveUnifiedGuidelines(content);
+  }, []);
+
+  const handleUpsertReferenceProject = useCallback(
+    async (params: { id?: string; name: string; summary: string }) => {
+      if (!engineRef.current) return null;
+      return engineRef.current.upsertReferenceProject(params);
+    },
+    []
+  );
+
+  const handleDeleteReferenceProject = useCallback((projectId: string) => {
+    void engineRef.current?.deleteReferenceProject(projectId);
+  }, []);
+
+  const handleUpsertReferenceDocument = useCallback(
+    (params: {
+      projectId: string;
+      docId?: string;
+      title: string;
+      format: ReferenceDocumentFormat;
+      content: string;
+    }) => {
+      void engineRef.current?.upsertReferenceDocument(params);
+    },
+    []
+  );
+
+  const handleDeleteReferenceDocument = useCallback(
+    (projectId: string, docId: string) => {
+      void engineRef.current?.deleteReferenceDocument(projectId, docId);
+    },
+    []
+  );
+
+  const handleUpdateAgentDetailedConfig = useCallback(
+    (params: {
+      agentId: AIServiceId;
+      name?: string;
+      department?: DepartmentId;
+      rank?: Rank;
+      responsibilities?: string[];
+      hasCommandAuthority?: boolean;
+      settings?: Partial<AgentDetailedSettings>;
+      personalGuideline?: Partial<AgentPersonalGuideline>;
+    }) => {
+      void engineRef.current?.updateAgentDetailedConfig(params);
+    },
+    []
+  );
+
+  const handleSetCentralLead = useCallback((agentId: AIServiceId) => {
+    void engineRef.current?.setCentralLead(agentId);
+  }, []);
+
+  const handleUpdateGeneralTeamPolicy = useCallback(
+    (partial: Partial<GeneralTeamPolicy>) => {
+      void engineRef.current?.updateGeneralTeamPolicy(partial);
+    },
+    []
+  );
+
+  const handleAcquireCodingLock = useCallback(async (agentId: AIServiceId) => {
+    if (!engineRef.current) {
+      return { ok: false, reason: '엔진이 초기화되지 않았습니다.' };
+    }
+    return engineRef.current.acquireCodingTeamLock({ agentId });
+  }, []);
+
+  const handleReleaseCodingLock = useCallback(() => {
+    void engineRef.current?.releaseCodingTeamLock();
+  }, []);
 
   // Real system metrics derived strictly from store
   const {
@@ -498,6 +710,7 @@ export function CyberRabbitControlModule({
   const savedDeliverables = store.savedDeliverables ?? EMPTY_DELIVERABLES;
   const workLogs = store.workLogs ?? EMPTY_WORK_LOGS;
   const handoffRecords = store.handoffRecords ?? EMPTY_HANDOFFS;
+  const referenceLibrary = store.referenceLibrary ?? EMPTY_REFERENCE_LIBRARY;
 
   const linkedTask = useMemo(() => {
     if (!linkedTaskId) return null;
@@ -511,22 +724,53 @@ export function CyberRabbitControlModule({
     };
   }, [linkedTaskId, store.tasks]);
 
+  const workspaceStyle = useMemo(
+    () =>
+      ({
+        '--cc-left-width': `${effectiveLeftWidth}px`,
+        '--cc-right-width': `${effectiveRightWidth}px`,
+      }) as CSSProperties,
+    [effectiveLeftWidth, effectiveRightWidth]
+  );
+
   return (
-    <div className="cc-root">
-      {/* Top Header (Section 5-1) */}
+    <div className={`cc-root${dragWidths ? ' cc-resizing' : ''}`}>
+      {/* Compact Multi-Monitor Header */}
       <header className="cc-header">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={handleToggleLeftPanel}
+            title={
+              layoutPrefs.leftCollapsed
+                ? '좌측 직원 패널 펼치기'
+                : '좌측 직원 패널 접기'
+            }
+            aria-label={
+              layoutPrefs.leftCollapsed
+                ? '좌측 직원 패널 펼치기'
+                : '좌측 직원 패널 접기'
+            }
+            className="inline-flex items-center justify-center rounded-md border border-purple-400/30 bg-[#18132e] p-1 text-purple-200 hover:border-purple-400/60 hover:text-white cursor-pointer"
+          >
+            {layoutPrefs.leftCollapsed ? (
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+            ) : (
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            )}
+          </button>
+
           <div className="cc-slashes" aria-hidden="true">
             <span />
             <span />
             <span />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <h1 className="truncate text-sm font-bold tracking-wide text-purple-50">
                 {windowTitle}
               </h1>
-              <span className="hidden sm:inline-block rounded border border-purple-400/30 bg-purple-500/15 px-1.5 py-0.5 font-mono text-[10px] text-purple-200">
+              <span className="hidden md:inline-block rounded border border-purple-400/30 bg-purple-500/15 px-1.5 py-0.5 font-mono text-[10px] text-purple-200 whitespace-nowrap">
                 {runtimeInfo?.runtimeKind === 'electron-desktop'
                   ? 'DESKTOP'
                   : 'WEB PREVIEW'}
@@ -535,10 +779,10 @@ export function CyberRabbitControlModule({
           </div>
         </div>
 
-        {/* Real System Metrics + Controls */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        {/* Real System Metrics + Control Center Controls */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <div
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium whitespace-nowrap ${systemConnectionMeta.border} ${systemConnectionMeta.text}`}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium whitespace-nowrap ${systemConnectionMeta.border} ${systemConnectionMeta.text}`}
           >
             <span
               className={`h-2 w-2 rounded-full ${systemConnectionMeta.dot}`}
@@ -546,15 +790,15 @@ export function CyberRabbitControlModule({
             <span>{systemConnectionMeta.label}</span>
           </div>
 
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-purple-400/25 bg-[#18132e] px-2.5 py-1 text-purple-100 whitespace-nowrap">
-            <span className="text-slate-400">근무 중</span>
+          <div className="inline-flex items-center gap-1 rounded-md border border-purple-400/25 bg-[#18132e] px-2 py-1 text-purple-100 whitespace-nowrap">
+            <span className="text-slate-400">근무</span>
             <span className="font-mono font-semibold text-white">
               {workingCount}/{totalAgents}
             </span>
           </div>
 
           <div
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 whitespace-nowrap ${
               displayActiveTasks > 0
                 ? 'border-cyan-400/45 bg-cyan-500/12 text-cyan-200'
                 : 'border-purple-400/25 bg-[#18132e] text-purple-100'
@@ -567,13 +811,16 @@ export function CyberRabbitControlModule({
             >
               진행 업무
             </span>
-            <span className="font-mono font-semibold">{displayActiveTasks}건</span>
+            <span className="font-mono font-semibold">
+              {displayActiveTasks}건
+            </span>
           </div>
 
           <button
             type="button"
-            onClick={handleOpenDiagnostics}
-            className="inline-flex items-center gap-1.5 rounded-md border border-purple-400/35 bg-[#1d1638] px-2.5 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 hover:bg-[#271e49] whitespace-nowrap cursor-pointer"
+            onClick={handleOpenDiagnosticsTab}
+            title="AI 연동 상태 및 진단 열기"
+            className="inline-flex items-center gap-1 rounded-md border border-purple-400/35 bg-[#1d1638] px-2 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 hover:bg-[#271e49] whitespace-nowrap cursor-pointer"
           >
             <Activity className="h-3.5 w-3.5 text-purple-300" />
             <span>{probing ? '진단 중...' : '연결 진단'}</span>
@@ -581,19 +828,41 @@ export function CyberRabbitControlModule({
 
           <button
             type="button"
-            onClick={handleOpenOsSettings}
-            title="사이버토끼 OS 환경설정 열기"
-            className="inline-flex items-center gap-1.5 rounded-md border border-purple-400/35 bg-[#1d1638] px-2.5 py-1 text-[11px] font-medium text-purple-100 hover:border-purple-400/65 hover:bg-[#271e49] whitespace-nowrap cursor-pointer"
+            onClick={() => handleOpenControlCenterSettings()}
+            title="중앙통제실 전용 환경설정 열기"
+            className="inline-flex items-center gap-1 rounded-md border border-purple-400/45 bg-purple-600/25 px-2 py-1 text-[11px] font-semibold text-purple-50 hover:border-purple-300/75 hover:bg-purple-600/40 whitespace-nowrap cursor-pointer"
           >
-            <Settings className="h-3.5 w-3.5 text-purple-300" />
+            <Settings className="h-3.5 w-3.5 text-purple-200" />
             <span>환경설정</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleRightPanel}
+            title={
+              layoutPrefs.rightCollapsed
+                ? '우측 업무 패널 펼치기'
+                : '우측 업무 패널 접기'
+            }
+            aria-label={
+              layoutPrefs.rightCollapsed
+                ? '우측 업무 패널 펼치기'
+                : '우측 업무 패널 접기'
+            }
+            className="inline-flex items-center justify-center rounded-md border border-purple-400/30 bg-[#18132e] p-1 text-purple-200 hover:border-purple-400/60 hover:text-white cursor-pointer"
+          >
+            {layoutPrefs.rightCollapsed ? (
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            ) : (
+              <PanelRightClose className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
       </header>
 
       {/* Notice / Error Banner */}
       {uiNotice && (
-        <div className="mx-2.5 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-100">
+        <div className="mx-2 mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-100">
           <span className="min-w-0 break-words">{uiNotice}</span>
           <button
             type="button"
@@ -605,18 +874,48 @@ export function CyberRabbitControlModule({
         </div>
       )}
 
-      {/* 3-Column Workspace: Left 23% | Center 50% | Right 27% */}
-      <main className="cc-workspace">
-        <DepartmentRosterPanel
-          agents={store.agents}
-          selection={selection}
-          onSelect={setSelection}
-          onToggleManualWorkStatus={handleToggleManualWorkStatus}
-          onOpenDiagnostics={handleOpenDiagnostics}
-          onOpenOrganizationModal={handleOpenOrganizationModal}
-          onOpenHandoffModal={handleOpenHandoffModal}
-        />
+      {/* Resizable, Collapsible 3-Column Workspace */}
+      <main
+        className={`cc-workspace${
+          layoutPrefs.leftCollapsed ? ' cc-left-is-collapsed' : ''
+        }`}
+        style={workspaceStyle}
+      >
+        {/* Left Staff Roster Pane */}
+        <div
+          className={`cc-left-pane${
+            layoutPrefs.leftCollapsed ? ' cc-pane-collapsed' : ''
+          }`}
+        >
+          <DepartmentRosterPanel
+            agents={store.agents}
+            selection={selection}
+            codingTeamLock={store.codingTeamLock}
+            onSelect={setSelection}
+            onToggleManualWorkStatus={handleToggleManualWorkStatus}
+            onCollapseLeft={handleToggleLeftPanel}
+          />
+        </div>
 
+        {/* Left-Center Resize Handle */}
+        {!layoutPrefs.leftCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="좌측 직원 패널 너비 조절"
+            tabIndex={0}
+            onPointerDown={(e) => startResize('left', e)}
+            onDoubleClick={() => {
+              void engineRef.current?.updateLayoutPreferences({
+                leftWidth: DEFAULT_LAYOUT_PREFERENCES.leftWidth,
+              });
+            }}
+            className="cc-resizer"
+            title="드래그하여 좌측 패널 크기 조절 (더블클릭 시 기본값)"
+          />
+        )}
+
+        {/* Center Chat + Composer Column (always mounted & centered for stability) */}
         <div className="cc-center-column">
           <MessageFlowLogPanel
             agents={store.agents}
@@ -641,85 +940,82 @@ export function CyberRabbitControlModule({
           />
         </div>
 
-        <RightOperationsPanel
-          agents={store.agents}
-          tasks={store.tasks}
-          savedDeliverables={savedDeliverables}
-          workLogs={workLogs}
-          handoffRecords={handoffRecords}
-          errors={store.errors}
-          lastSavedAt={store.lastSavedAt}
-          linkedTaskId={linkedTask?.id ?? null}
-          pendingApproval={pendingApproval}
-          sessionApproved={sessionApproved}
-          onToggleSessionApproved={setSessionApproved}
-          onApprovePending={handleApprovePending}
-          onRejectPending={handleRejectPending}
-          onLinkTaskForFollowUp={handleLinkTaskForFollowUp}
-          onUpdateTaskStatus={handleUpdateTaskStatus}
-          onAddWorkLog={handleAddWorkLog}
-          onAddHandoffRecord={handleAddHandoffRecord}
-          onCompleteAndArchiveTask={handleCompleteAndArchiveTask}
-        />
+        {/* Center-Right Resize Handle */}
+        {!layoutPrefs.rightCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="우측 업무 패널 너비 조절"
+            tabIndex={0}
+            onPointerDown={(e) => startResize('right', e)}
+            onDoubleClick={() => {
+              void engineRef.current?.updateLayoutPreferences({
+                rightWidth: DEFAULT_LAYOUT_PREFERENCES.rightWidth,
+              });
+            }}
+            className="cc-resizer"
+            title="드래그하여 우측 패널 크기 조절 (더블클릭 시 기본값)"
+          />
+        )}
+
+        {/* Right Operations Pane (Work Orders + Work Archive) */}
+        <div
+          className={`cc-right-pane${
+            layoutPrefs.rightCollapsed ? ' cc-pane-collapsed' : ''
+          }`}
+        >
+          <RightOperationsPanel
+            agents={store.agents}
+            tasks={store.tasks}
+            savedDeliverables={savedDeliverables}
+            workLogs={workLogs}
+            handoffRecords={handoffRecords}
+            errors={store.errors}
+            lastSavedAt={store.lastSavedAt}
+            linkedTaskId={linkedTask?.id ?? null}
+            pendingApproval={pendingApproval}
+            sessionApproved={sessionApproved}
+            onToggleSessionApproved={setSessionApproved}
+            onApprovePending={handleApprovePending}
+            onRejectPending={handleRejectPending}
+            onLinkTaskForFollowUp={handleLinkTaskForFollowUp}
+            onUpdateTaskStatus={handleUpdateTaskStatus}
+            onAddWorkLog={handleAddWorkLog}
+            onAddHandoffRecord={handleAddHandoffRecord}
+            onCompleteAndArchiveTask={handleCompleteAndArchiveTask}
+            onCollapseRight={handleToggleRightPanel}
+          />
+        </div>
       </main>
 
-      {/* Diagnostics Modal */}
-      {activeModal === 'diagnostics' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/75 p-4 backdrop-blur-sm"
-          role="presentation"
-          onClick={() => setActiveModal('none')}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="AI 연결 상태 및 진단"
-            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-purple-400/25 bg-[#1c1535] px-4 py-2.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-purple-100">
-                <Activity className="h-4 w-4 text-purple-300" />
-                <span>연결 상태 및 진단</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveModal('none')}
-                className="rounded-md border border-purple-400/25 p-1 text-slate-300 hover:border-purple-400/55 hover:text-white cursor-pointer"
-                aria-label="진단 창 닫기"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="cc-scroll flex-1 p-3">
-              <ConnectorDiagnosticsPanel
-                agents={store.agents}
-                runtimeInfo={runtimeInfo}
-                probing={probing}
-                onRefreshProbe={() => {
-                  void handleRefreshProbe();
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Organization / Rank / Lead Settings Modal */}
-      <OrganizationSettingsModal
-        isOpen={activeModal === 'organization'}
+      {/* Independent Control Center Settings Modal (6 Tabs) */}
+      <ControlCenterSettingsModal
+        isOpen={activeModal === 'settings'}
+        initialTab={settingsTab}
         agents={store.agents}
+        runtimeInfo={runtimeInfo}
+        probing={probing}
+        unifiedGuidelines={store.unifiedGuidelines}
+        referenceLibrary={referenceLibrary}
+        agentSettingsById={store.agentSettingsById}
+        personalGuidelinesById={store.personalGuidelinesById}
+        generalTeamPolicy={store.generalTeamPolicy}
+        codingTeamLock={store.codingTeamLock}
         onClose={() => setActiveModal('none')}
-        onChangeOrganization={(p: {
-          agentId: AIServiceId;
-          rank?: Rank;
-          department?: DepartmentId;
-        }) => {
-          void engineRef.current?.updateAgentOrganization(p);
+        onRefreshProbe={() => {
+          void handleRefreshProbe();
         }}
-        onSetCentralLead={(id) => {
-          void engineRef.current?.setCentralLead(id);
-        }}
+        onOpenHandoffVerifyModal={handleOpenHandoffModal}
+        onSaveUnifiedGuidelines={handleSaveUnifiedGuidelines}
+        onUpsertReferenceProject={handleUpsertReferenceProject}
+        onDeleteReferenceProject={handleDeleteReferenceProject}
+        onUpsertReferenceDocument={handleUpsertReferenceDocument}
+        onDeleteReferenceDocument={handleDeleteReferenceDocument}
+        onUpdateAgentDetailedConfig={handleUpdateAgentDetailedConfig}
+        onSetCentralLead={handleSetCentralLead}
+        onUpdateGeneralTeamPolicy={handleUpdateGeneralTeamPolicy}
+        onAcquireCodingLock={handleAcquireCodingLock}
+        onReleaseCodingLock={handleReleaseCodingLock}
       />
 
       {/* Inter-AI Handoff Verification Modal */}

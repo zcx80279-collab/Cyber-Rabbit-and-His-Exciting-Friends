@@ -349,7 +349,7 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              일반 업무팀
+              일반팀
             </button>
             <button
               type="button"
@@ -363,7 +363,7 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              개발팀
+              코딩팀
             </button>
           </div>
 

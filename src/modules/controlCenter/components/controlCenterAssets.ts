@@ -14,8 +14,8 @@ export const DEPARTMENT_ICONS: Record<DepartmentId, string> = {
 };
 
 export const DEPARTMENT_DISPLAY_NAMES: Record<DepartmentId, string> = {
-  general_chat: '일반 업무팀',
-  development: '개발팀',
+  general_chat: '일반팀',
+  development: '코딩팀',
 };
 
 export const AGENT_ICONS: Record<AIServiceId, string> = {
@@ -32,7 +32,7 @@ export type ControlCenterSelection =
 
 /** Section 7 status color rules:
  * - 연결 정상: 녹색 (emerald)
- * - 연결 끊김: 회색 (slate)
+ * - 연결 끊김: 검은색/어두운 회색 (black/slate)
  * - 업무 진행: 청록색 (cyan)
  * - 승인 대기 / 한도 임박: 황색 (amber)
  * - 오류: 적색 (rose)
@@ -40,6 +40,7 @@ export type ControlCenterSelection =
  */
 export function getConnectionTone(status: ConnectionStatus): {
   dot: string;
+  profileDot: string;
   text: string;
   badge: string;
 } {
@@ -47,18 +48,21 @@ export function getConnectionTone(status: ConnectionStatus): {
     case '연결됨':
       return {
         dot: 'bg-emerald-400',
+        profileDot: 'bg-emerald-400 ring-2 ring-[#141028]',
         text: 'text-emerald-300',
         badge: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300',
       };
     case '오류':
       return {
         dot: 'bg-rose-400',
+        profileDot: 'bg-rose-500 ring-2 ring-[#141028]',
         text: 'text-rose-300',
         badge: 'border-rose-500/40 bg-rose-500/12 text-rose-300',
       };
     default:
       return {
-        dot: 'bg-slate-400',
+        dot: 'bg-[#111116] border border-slate-500/70',
+        profileDot: 'bg-[#09090d] border border-slate-500/80 ring-2 ring-[#141028]',
         text: 'text-slate-400',
         badge: 'border-slate-500/35 bg-slate-500/10 text-slate-300',
       };
@@ -172,6 +176,27 @@ export function getTaskStatusMeta(status: TaskStatus): {
   }
 }
 
+export function getTaskStatusBarMeta(category: TaskStatusCategory): {
+  barColor: string;
+  widthPercent: string;
+} {
+  switch (category) {
+    case 'pending':
+      return { barColor: 'bg-slate-400', widthPercent: '15%' };
+    case 'working':
+      return { barColor: 'bg-cyan-400 animate-pulse', widthPercent: '50%' };
+    case 'needs_confirmation':
+      return { barColor: 'bg-amber-400', widthPercent: '75%' };
+    case 'handoff_waiting':
+      return { barColor: 'bg-fuchsia-400', widthPercent: '85%' };
+    case 'completed':
+      return { barColor: 'bg-emerald-400', widthPercent: '100%' };
+    case 'stopped_error':
+    default:
+      return { barColor: 'bg-rose-400', widthPercent: '100%' };
+  }
+}
+
 export function getMessageTypeLabel(type: CommonMessageType): {
   label: string;
   tone: string;
@@ -227,9 +252,9 @@ export function formatRecipientLabel(toId: string): string {
     case 'ALL':
       return '전체 직원';
     case 'GENERAL_CHAT':
-      return '일반 업무팀';
+      return '일반팀';
     case 'DEVELOPMENT':
-      return '개발팀';
+      return '코딩팀';
     case 'CENTRAL_ENGINE':
       return '중앙통제실';
     case 'gpt':
@@ -239,7 +264,7 @@ export function formatRecipientLabel(toId: string): string {
     case 'codex':
       return 'Codex 팀장';
     case 'antigravity':
-      return 'Antigravity 신입';
+      return 'Antigravity 신입사원';
     default:
       return toId;
   }

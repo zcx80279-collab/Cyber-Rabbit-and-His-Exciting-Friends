@@ -2,7 +2,12 @@ export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity';
 
 export type DepartmentId = 'general_chat' | 'development';
 
-export type Rank = '부장' | '팀장' | '신입';
+/**
+ * Organization rank hierarchy:
+ * 관리자 (human user, highest priority) > 부장 > 팀장 > 일반사원 > 신입사원
+ * Note: '신입' is retained strictly for backwards compatibility with previously stored JSON.
+ */
+export type Rank = '부장' | '팀장' | '일반사원' | '신입사원' | '신입';
 
 export type ConnectionStatus = '연결됨' | '미연결' | '오류';
 
@@ -41,6 +46,8 @@ export interface QuotaInfo {
   source: 'not_exposed' | 'http_headers' | 'error_429' | 'cli_status';
   sessionCallCount: number;
   lastUpdatedAt: string | null;
+  /** Optional official usage/quota page URL populated ONLY when verified by integration layer. */
+  officialQuotaPageUrl?: string | null;
 }
 
 export type ChatMode = 'chat' | 'meeting' | 'work_order';
@@ -77,11 +84,92 @@ export interface ConnectorProbeResult {
   modelCatalog?: AgentModelCatalog;
 }
 
+export interface AgentWorkPermissions {
+  webSearch: boolean;
+  imageGeneration: boolean;
+  coding: boolean;
+  programExecution: boolean;
+  fileRead: boolean;
+  fileWrite: boolean;
+  agentCollaboration: boolean;
+  noSmallTalk: boolean;
+}
+
+export interface AgentExternalAccessPermissions {
+  github: boolean;
+  googleDrive: boolean;
+  driveC: boolean;
+  driveD: boolean;
+}
+
+export interface AgentDetailedSettings {
+  workPermissions: AgentWorkPermissions;
+  externalAccess: AgentExternalAccessPermissions;
+  updatedAt: string;
+}
+
+export interface AgentPersonalGuideline {
+  assignedWork: string;
+  personalRole: string;
+  workRules: string;
+  updatedAt: string;
+}
+
+export interface UnifiedGuidelinesDoc {
+  content: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: '관리자';
+}
+
+export type ReferenceDocumentFormat = 'md' | 'txt';
+
+export interface ReferenceDocument {
+  id: string;
+  title: string;
+  format: ReferenceDocumentFormat;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReferenceProject {
+  id: string;
+  name: string;
+  summary: string;
+  documents: ReferenceDocument[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ControlCenterLayoutPreferences {
+  leftWidth: number;
+  rightWidth: number;
+  leftCollapsed: boolean;
+  rightCollapsed: boolean;
+}
+
+export interface GeneralTeamPolicy {
+  allowConcurrentCollaboration: boolean;
+  crossCheckEnabled: boolean;
+}
+
+export interface CodingTeamLockState {
+  activeAgentId: AIServiceId | null;
+  activeTaskId: string | null;
+  lockedAt: string | null;
+  waitingAgentIds: AIServiceId[];
+  lastCompletedWorkLogId: string | null;
+  lastHandedOffBy: AIServiceId | null;
+}
+
 export interface AIAgentConfig {
   id: AIServiceId;
   name: string;
   department: DepartmentId;
   rank: Rank;
+  /** Command authority is strictly separated from rank and collaboration permissions. */
+  hasCommandAuthority?: boolean;
   isCentralLead: boolean;
   workStatus: WorkStatus;
   connectionStatus: ConnectionStatus;
@@ -153,19 +241,41 @@ export interface WorkLogEntry {
   taskTitle: string;
   agentIds: AIServiceId[];
   workedAt: string;
+  /** Section 7 required field: 지시받은 내용 */
+  receivedInstruction?: string;
   workSummary: string;
   modifiedFiles: string[];
+  /** Section 7 required field: 테스트 및 빌드 결과 */
   testVerificationResult: string;
   unresolvedErrors: string;
   handoffNoteForNextAgent: string;
+  /** Section 7 required field: 최종 저장 위치 */
   artifactPath: string;
+  /** Section 7 required field: 소스 버전 */
+  sourceVersion?: string;
 }
+
+export type HandoffStage =
+  | 'reported'
+  | 'ordered'
+  | 'logged'
+  | 'transferred'
+  | 'acknowledged';
 
 export interface HandoffRecord {
   id: string;
   taskId: string;
   fromAgentId: AIServiceId | 'USER';
   toAgentId?: AIServiceId;
+  /** Command authority who ordered the handoff (관리자 or 부장). */
+  orderedBy?: AIServiceId | 'USER';
+  /** Completion or inability reason (기능 부족 / 권한 부족 / 한도 소진 등). */
+  reason?: string;
+  /** Linked work log ID authored by the outgoing agent before handoff. */
+  workLogId?: string;
+  /** Whether the incoming agent has acknowledged the handoff package. */
+  acknowledgedByNextAgent?: boolean;
+  stage?: HandoffStage;
   summary: string;
   nextAction: string;
   artifactPath?: string;
@@ -263,6 +373,14 @@ export interface SharedControlStore {
   workLogs?: WorkLogEntry[];
   handoffRecords?: HandoffRecord[];
   selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
+  /** Independent Control Center settings & governance structures */
+  layoutPreferences?: ControlCenterLayoutPreferences;
+  unifiedGuidelines?: UnifiedGuidelinesDoc;
+  referenceLibrary?: ReferenceProject[];
+  agentSettingsById?: Partial<Record<AIServiceId, AgentDetailedSettings>>;
+  personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
+  generalTeamPolicy?: GeneralTeamPolicy;
+  codingTeamLock?: CodingTeamLockState;
   lastSavedAt: string;
 }
 
