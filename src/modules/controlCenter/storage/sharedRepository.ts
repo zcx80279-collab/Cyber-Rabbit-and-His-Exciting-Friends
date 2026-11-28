@@ -190,6 +190,7 @@ export function createInitialStore(): SharedControlStore {
     personalGuidelinesById: hydratePersonalGuidelinesMap(agents),
     generalTeamPolicy: createDefaultGeneralTeamPolicy(),
     codingTeamLock: createDefaultCodingTeamLock(),
+    lastChatCleanupAt: new Date().toISOString(),
     lastSavedAt: new Date().toISOString(),
   };
 }

@@ -68,19 +68,33 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
     [agents]
   );
 
-  // Sync convenient call target when clicking a department or employee in the left roster
+  // Sync convenient call target when clicking a department or employee in the left roster or top filter
   useEffect(() => {
-    if (selection.scope === 'department') {
-      setTargetMode(
-        selection.department === 'general_chat'
-          ? 'department_general'
-          : 'department_dev'
+    if (selection.scope === 'all') {
+      setTargetMode((prev) =>
+        prev === 'department_general' || prev === 'department_dev'
+          ? 'central_lead_auto'
+          : prev
       );
+    } else if (selection.scope === 'department') {
+      if (selection.department === 'general_chat') {
+        setTargetMode('department_general');
+      } else if (selection.department === 'development') {
+        setTargetMode('department_dev');
+      } else {
+        const supportAgent = agents.find(
+          (a) => a.department === 'shared_support'
+        );
+        setTargetMode('individual');
+        if (supportAgent) {
+          setIndividualAi(supportAgent.id);
+        }
+      }
     } else if (selection.scope === 'agent') {
       setTargetMode('individual');
       setIndividualAi(selection.agentId);
     }
-  }, [selection]);
+  }, [selection, agents]);
 
   // Identify paid-account connected agents in the active target scope for independent model selectors
   const paidTargetAgents = useMemo(() => {
@@ -104,6 +118,15 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
     }
     return scoped.filter((a) => isAgentPaidConnected(a));
   }, [agents, centralLead, individualAi, targetMode]);
+
+  // Hide unimplemented placeholder selects when live model list is not yet connected
+  const selectablePaidTargetAgents = useMemo(
+    () =>
+      paidTargetAgents.filter(
+        (a) => (a.probe?.modelCatalog?.models?.length ?? 0) > 0
+      ),
+    [paidTargetAgents]
+  );
 
   const activeModeMeta = getChatModeMeta(chatMode);
 
@@ -141,8 +164,6 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           label: `중앙 자동 (${centralLead?.name ?? 'GPT'})`,
         },
         { mode: 'broadcast_all', label: '전체 호출' },
-        { mode: 'department_general', label: '일반팀' },
-        { mode: 'department_dev', label: '코딩팀' },
         { mode: 'individual', label: '개별 직원' },
       ],
       [centralLead?.name]
@@ -192,70 +213,6 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             })}
           </div>
 
-          <span className="text-[10px] text-slate-400 truncate">
-            {activeModeMeta.shortHint}
-          </span>
-        </div>
-
-        {/* Linked Work Order Indicator (for attaching follow-ups / revisions without duplicating tasks) */}
-        {chatMode === 'work_order' && linkedTask && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-2.5 py-1 text-[10.5px] text-cyan-100">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Link2 className="h-3 w-3 shrink-0 text-cyan-300" />
-              <span className="truncate">
-                연결 업무: <strong>{linkedTask.title}</strong> (추가 설명·수정
-                요청 연결)
-              </span>
-            </div>
-            {onClearLinkedTask && (
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={onClearLinkedTask}
-                className="shrink-0 rounded border border-cyan-400/40 bg-[#0f172a] px-1.5 py-0.5 text-[9.5px] text-cyan-200 hover:bg-cyan-500/20 whitespace-nowrap cursor-pointer"
-              >
-                새 업무로 전환
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Call Target Selector Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1">
-            {targetOptions.map((opt) => (
-              <button
-                key={opt.mode}
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setTargetMode(opt.mode)}
-                className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  targetMode === opt.mode
-                    ? 'border-purple-400 bg-purple-500/25 text-white'
-                    : 'border-purple-400/20 bg-[#141028] text-slate-300 hover:border-purple-400/45 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-
-            {targetMode === 'individual' && (
-              <select
-                aria-label="개별 호출 직원 선택"
-                value={individualAi}
-                onChange={(e) => setIndividualAi(e.target.value as AIServiceId)}
-                className="rounded-md border border-purple-400/45 bg-[#120d24] px-2 py-1 text-[10.5px] text-purple-100 focus:border-purple-400 focus:outline-none"
-              >
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} {a.rank} ({a.connectionStatus}
-                    {isAgentPaidConnected(a) ? ' · 유료' : ''})
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-
           {/* Existing Limit & Session Approval Controls */}
           <div className="flex items-center gap-2 text-[10.5px] text-slate-300">
             <label className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -283,15 +240,81 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           </div>
         </div>
 
-        {/* Independent Per-Agent Model Selector for Paid-Account Connected AI Agents */}
-        {paidTargetAgents.length > 0 && (
+        {/* Linked Work Order Indicator (for attaching follow-ups / revisions without duplicating tasks) */}
+        {chatMode === 'work_order' && linkedTask && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-2.5 py-1 text-[10.5px] text-cyan-100">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Link2 className="h-3 w-3 shrink-0 text-cyan-300" />
+              <span className="truncate">
+                연결 업무: <strong>{linkedTask.title}</strong>
+              </span>
+            </div>
+            {onClearLinkedTask && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onClearLinkedTask}
+                className="shrink-0 rounded border border-cyan-400/40 bg-[#0f172a] px-1.5 py-0.5 text-[9.5px] text-cyan-200 hover:bg-cyan-500/20 whitespace-nowrap cursor-pointer"
+              >
+                해제
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Call Target Selector Strip (Department filters live in top bar & left roster) */}
+        <div className="flex flex-wrap items-center gap-1">
+          {targetOptions.map((opt) => (
+            <button
+              key={opt.mode}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setTargetMode(opt.mode)}
+              className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                targetMode === opt.mode
+                  ? 'border-purple-400 bg-purple-500/25 text-white'
+                  : 'border-purple-400/20 bg-[#141028] text-slate-300 hover:border-purple-400/45 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+
+          {(targetMode === 'department_general' ||
+            targetMode === 'department_dev') && (
+            <span className="rounded-md border border-purple-400/50 bg-purple-500/20 px-2 py-1 text-[10.5px] font-semibold text-purple-100 whitespace-nowrap">
+              {targetMode === 'department_general'
+                ? '일반팀 대상'
+                : '코딩팀 대상'}
+            </span>
+          )}
+
+          {targetMode === 'individual' && (
+            <select
+              aria-label="개별 호출 직원 선택"
+              value={individualAi}
+              onChange={(e) => setIndividualAi(e.target.value as AIServiceId)}
+              className="rounded-md border border-purple-400/45 bg-[#120d24] px-2 py-1 text-[10.5px] text-purple-100 focus:border-purple-400 focus:outline-none"
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} {a.rank} ({a.connectionStatus}
+                  {isAgentPaidConnected(a) ? ' · 유료' : ''})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* Independent Per-Agent Model Selector for Paid-Account Connected AI Agents with live models */}
+        {selectablePaidTargetAgents.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/25 bg-[#151029]/90 px-2.5 py-1.5 text-[10.5px]">
             <span className="inline-flex items-center gap-1 font-semibold text-amber-200 whitespace-nowrap">
               <Cpu className="h-3 w-3 text-amber-300" />
               <span>유료 모델</span>
             </span>
 
-            {paidTargetAgents.map((agent) => {
+            {selectablePaidTargetAgents.map((agent) => {
               const catalog = agent.probe?.modelCatalog;
               const models = catalog?.models ?? [];
               const resolvedModelId =
@@ -308,32 +331,21 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
                   <span className="text-[10px] font-medium text-purple-200 whitespace-nowrap">
                     {agent.name}
                   </span>
-                  {models.length > 0 ? (
-                    <select
-                      aria-label={`${agent.name} 모델 선택`}
-                      value={resolvedModelId}
-                      disabled={!canSelectModel}
-                      onChange={(e) =>
-                        onSelectAgentModel(agent.id, e.target.value)
-                      }
-                      className="max-w-[220px] rounded border border-amber-400/35 bg-[#100c20] px-2 py-0.5 font-mono text-[10.5px] text-amber-100 focus:border-amber-400 focus:outline-none disabled:cursor-default disabled:opacity-80"
-                    >
-                      {models.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <select
-                      aria-label={`${agent.name} 모델 선택 (추후 연동)`}
-                      value=""
-                      disabled
-                      className="max-w-[220px] rounded border border-purple-400/25 bg-[#100c20] px-2 py-0.5 text-[10.5px] text-slate-400 disabled:cursor-default"
-                    >
-                      <option value="">기본 모델 (실시간 목록 추후 연동)</option>
-                    </select>
-                  )}
+                  <select
+                    aria-label={`${agent.name} 모델 선택`}
+                    value={resolvedModelId}
+                    disabled={!canSelectModel}
+                    onChange={(e) =>
+                      onSelectAgentModel(agent.id, e.target.value)
+                    }
+                    className="max-w-[220px] rounded border border-amber-400/35 bg-[#100c20] px-2 py-0.5 font-mono text-[10.5px] text-amber-100 focus:border-amber-400 focus:outline-none disabled:cursor-default disabled:opacity-80"
+                  >
+                    {models.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               );
             })}
@@ -374,7 +386,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             }}
             placeholder={
               isRunning
-                ? 'AI 응답 수신 중... 다음 메시지를 미리 입력할 수 있습니다.'
+                ? 'AI 응답 중... 다음 메시지를 입력할 수 있습니다.'
                 : activeModeMeta.placeholder
             }
             className="min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border border-purple-400/30 bg-[#110d22] px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"

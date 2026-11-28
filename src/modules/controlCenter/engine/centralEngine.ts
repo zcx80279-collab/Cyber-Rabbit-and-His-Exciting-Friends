@@ -32,10 +32,12 @@ import type {
   WorkLogEntry,
 } from '../types/controlCenter.ts';
 import {
+  assertAdminReviewAuthority,
   buildTaskDedupeKey,
   DEFAULT_CHAT_MODE,
   derivePostExecutionTaskStatus,
   deriveTaskTitle,
+  evaluateCollaborationChatAutoCleanup,
   findDuplicateWorkOrderTask,
   findFollowUpTargetTask,
   mergeSavedDeliverables,
@@ -690,6 +692,177 @@ export class CentralControlEngine {
           : prev.handoffRecords,
       };
     });
+  }
+
+  /**
+   * Automatically clears collaboration chat history every 3 days (including missed
+   * cycles while closed) while preserving signed deliverables, in-progress tasks,
+   * and admin review-pending tasks.
+   */
+  public async runScheduledChatCleanup(
+    nowMs: number = Date.now()
+  ): Promise<{ cleaned: boolean; removedCount: number }> {
+    const result = evaluateCollaborationChatAutoCleanup(this.store, nowMs);
+    if (!result.changed) {
+      return { cleaned: false, removedCount: 0 };
+    }
+    await this.commit((prev) => ({
+      ...prev,
+      messages: result.messages,
+      lastChatCleanupAt: result.lastChatCleanupAt,
+    }));
+    return {
+      cleaned: result.removedCount > 0,
+      removedCount: result.removedCount,
+    };
+  }
+
+  /**
+   * Administrator-only discard: excludes the task from saved deliverables
+   * and removes it from the active work order list.
+   */
+  public async discardTask(params: {
+    taskId: string;
+    actorId?: AIServiceId | 'USER';
+  }): Promise<boolean> {
+    assertAdminReviewAuthority(params.actorId, 'discard');
+    const target = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!target) return false;
+
+    await this.commit((prev) => {
+      const nextTasks = prev.tasks.filter((t) => t.id !== params.taskId);
+      const nextAssignments = prev.assignments.filter(
+        (a) => a.taskId !== params.taskId
+      );
+      const hasExistingArchive = (prev.savedDeliverables ?? []).some(
+        (d) => d.taskId === params.taskId
+      );
+      const shouldReleaseLock =
+        prev.codingTeamLock?.activeTaskId === params.taskId;
+      return {
+        ...prev,
+        tasks: nextTasks,
+        assignments: nextAssignments,
+        workLogs: hasExistingArchive
+          ? prev.workLogs
+          : (prev.workLogs ?? []).filter((w) => w.taskId !== params.taskId),
+        handoffRecords: hasExistingArchive
+          ? prev.handoffRecords
+          : (prev.handoffRecords ?? []).filter(
+              (h) => h.taskId !== params.taskId
+            ),
+        codingTeamLock: shouldReleaseLock
+          ? createDefaultCodingTeamLock()
+          : prev.codingTeamLock,
+      };
+    });
+    return true;
+  }
+
+  /**
+   * Administrator-only signature approval: registers/deduplicates the task result
+   * in savedDeliverables and moves the signed task out of the active work order list.
+   */
+  public async signAndArchiveTask(params: {
+    taskId: string;
+    actorId?: AIServiceId | 'USER';
+    finalReport?: string;
+    artifactReferences?: string[];
+  }): Promise<SavedDeliverable | null> {
+    assertAdminReviewAuthority(params.actorId, 'sign');
+    const targetTask = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!targetTask) {
+      return (
+        (this.store.savedDeliverables ?? []).find(
+          (d) => d.taskId === params.taskId
+        ) ?? null
+      );
+    }
+
+    const effectiveMode = targetTask.chatMode ?? 'work_order';
+    if (effectiveMode !== 'work_order') {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const taskTitle = targetTask.title ?? deriveTaskTitle(targetTask.commandText);
+    const taskAgentIds: AIServiceId[] =
+      targetTask.assignedAgentIds && targetTask.assignedAgentIds.length > 0
+        ? targetTask.assignedAgentIds
+        : targetTask.targetAiId
+          ? [targetTask.targetAiId]
+          : [targetTask.centralLeadAtCreation];
+
+    const reportText = (
+      params.finalReport ??
+      targetTask.finalReport ??
+      targetTask.latestOutput ??
+      targetTask.finalSummary ??
+      targetTask.commandText
+    ).trim();
+
+    const canArchive = shouldArchiveDeliverable({
+      chatMode: effectiveMode,
+      taskStatus: 'COMPLETED',
+      isIntermediate: false,
+      finalOutputText: reportText,
+      explicitCompletionConfirmed: true,
+    });
+    if (!canArchive) return null;
+
+    const combinedRefs = Array.from(
+      new Set([
+        ...(targetTask.artifactReferences ?? []),
+        ...(params.artifactReferences ?? []),
+      ])
+    )
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+
+    const allWorkLogsForTask = (this.store.workLogs ?? []).filter(
+      (w) => w.taskId === targetTask.id
+    );
+    const allHandoffsForTask = (this.store.handoffRecords ?? []).filter(
+      (h) => h.taskId === targetTask.id
+    );
+
+    const deliverable: SavedDeliverable = {
+      id: uid('deliverable'),
+      taskId: targetTask.id,
+      title: taskTitle,
+      content: reportText,
+      finalReport: reportText || undefined,
+      kind: 'final_report',
+      agentIds: taskAgentIds,
+      workLogs: allWorkLogsForTask,
+      handoffRecords: allHandoffsForTask,
+      artifactReferences: combinedRefs,
+      savedAt: now,
+      updatedAt: now,
+      signedBy: '관리자',
+      signedAt: now,
+    };
+
+    await this.commit((prev) => {
+      const shouldReleaseLock =
+        prev.codingTeamLock?.activeTaskId === targetTask.id;
+      return {
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== targetTask.id),
+        savedDeliverables: mergeSavedDeliverables(
+          prev.savedDeliverables,
+          deliverable
+        ),
+        codingTeamLock: shouldReleaseLock
+          ? createDefaultCodingTeamLock()
+          : prev.codingTeamLock,
+      };
+    });
+
+    return (
+      this.store.savedDeliverables?.find((d) => d.taskId === targetTask.id) ??
+      deliverable
+    );
   }
 
   public async resetAllRecords(): Promise<void> {
@@ -2124,6 +2297,8 @@ export class CentralControlEngine {
           artifactReferences: combinedRefs,
           savedAt: now,
           updatedAt: now,
+          signedBy: '관리자',
+          signedAt: now,
         }
       : null;
 
@@ -2140,6 +2315,8 @@ export class CentralControlEngine {
                 : '업무 완료 확정',
               artifactReferences: combinedRefs,
               completedAt: t.completedAt ?? now,
+              signedBy: '관리자',
+              signedAt: t.signedAt ?? now,
               updatedAt: now,
             }
           : t

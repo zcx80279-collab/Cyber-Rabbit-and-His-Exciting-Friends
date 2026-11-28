@@ -341,6 +341,8 @@ export interface TaskRecord {
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
+  signedBy?: '관리자';
+  signedAt?: string;
 }
 
 export interface SavedDeliverable {
@@ -356,6 +358,8 @@ export interface SavedDeliverable {
   artifactReferences?: string[];
   savedAt: string;
   updatedAt?: string;
+  signedBy?: '관리자';
+  signedAt?: string;
 }
 
 export interface ErrorRecord {
@@ -387,6 +391,7 @@ export interface SharedControlStore {
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
   codingTeamLock?: CodingTeamLockState;
+  lastChatCleanupAt?: string;
   lastSavedAt: string;
 }
 

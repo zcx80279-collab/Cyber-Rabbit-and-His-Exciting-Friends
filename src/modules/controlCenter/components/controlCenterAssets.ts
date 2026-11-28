@@ -179,6 +179,34 @@ export function getTaskStatusMeta(status: TaskStatus): {
   }
 }
 
+export type TaskDisplayGroup = 'waiting' | 'in_progress' | 'review';
+
+/**
+ * Maps internal TaskStatus values onto the simplified 3-bucket display groups:
+ * - waiting (대기): 업무 배정 및 시작 대기
+ * - in_progress (진행): 작업 중 및 인수인계
+ * - review (검토): 완료 보고, 오류 및 관리자 확인 필요
+ */
+export function getTaskDisplayGroup(status: TaskStatus): TaskDisplayGroup {
+  switch (status) {
+    case 'QUEUED':
+      return 'waiting';
+    case 'ANALYZING':
+    case 'DELEGATED':
+    case 'IN_PROGRESS':
+    case 'HANDOFF_WAITING':
+      return 'in_progress';
+    case 'NEEDS_USER_CONFIRMATION':
+    case 'PARTIAL':
+    case 'COMPLETED':
+    case 'BLOCKED':
+    case 'STOPPED':
+    case 'ERROR':
+    default:
+      return 'review';
+  }
+}
+
 export function getTaskStatusBarMeta(category: TaskStatusCategory): {
   barColor: string;
   widthPercent: string;

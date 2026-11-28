@@ -3,12 +3,16 @@ import type {
   AIServiceId,
   ChatMode,
   CommandTargetMode,
+  CommonAIMessage,
   HandoffRecord,
   SavedDeliverable,
+  SharedControlStore,
   TaskRecord,
   TaskStatus,
   WorkLogEntry,
 } from '../types/controlCenter.ts';
+
+export const CHAT_AUTO_CLEANUP_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
 
 export const DEFAULT_CHAT_MODE: ChatMode = 'chat';
 
@@ -343,4 +347,108 @@ export function shouldSubmitOnEnterKeyDown(input: ImeEnterCheckInput): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Enforces that only the human administrator ('USER') can sign or discard work reports.
+ */
+export function assertAdminReviewAuthority(
+  actorId: AIServiceId | 'USER' | undefined,
+  action: 'sign' | 'discard'
+): void {
+  const actor = actorId ?? 'USER';
+  if (actor !== 'USER') {
+    throw new Error(
+      action === 'sign'
+        ? '업무 서명 및 저장은 관리자만 수행할 수 있습니다.'
+        : '업무 폐기는 관리자만 수행할 수 있습니다.'
+    );
+  }
+}
+
+function parseTimestampMs(iso: string | undefined): number | null {
+  if (!iso || typeof iso !== 'string') return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Checks whether the 3-day collaboration chat cleanup window has elapsed,
+ * including missed windows while the app was closed.
+ */
+export function shouldRunChatAutoCleanup(
+  store: Pick<SharedControlStore, 'messages' | 'lastChatCleanupAt'>,
+  nowMs: number = Date.now()
+): boolean {
+  const lastCleanupMs = parseTimestampMs(store.lastChatCleanupAt);
+  if (lastCleanupMs !== null) {
+    return nowMs - lastCleanupMs >= CHAT_AUTO_CLEANUP_INTERVAL_MS;
+  }
+
+  // First-time upgrade with no recorded cleanup timestamp:
+  // trigger immediately if the oldest existing message is already >= 3 days old.
+  let oldestMessageMs: number | null = null;
+  for (const msg of store.messages ?? []) {
+    const ms = parseTimestampMs(msg.timestamp);
+    if (ms !== null && (oldestMessageMs === null || ms < oldestMessageMs)) {
+      oldestMessageMs = ms;
+    }
+  }
+  if (oldestMessageMs !== null) {
+    return nowMs - oldestMessageMs >= CHAT_AUTO_CLEANUP_INTERVAL_MS;
+  }
+  return false;
+}
+
+/**
+ * Clears collaboration chat history every 3 days while strictly preserving
+ * signed saved deliverables, in-progress tasks, and review-pending tasks.
+ */
+export function evaluateCollaborationChatAutoCleanup(
+  store: SharedControlStore,
+  nowMs: number = Date.now()
+): {
+  messages: CommonAIMessage[];
+  lastChatCleanupAt: string;
+  removedCount: number;
+  changed: boolean;
+} {
+  const nowIso = new Date(nowMs).toISOString();
+  const currentMessages = Array.isArray(store.messages) ? store.messages : [];
+  const lastCleanupMs = parseTimestampMs(store.lastChatCleanupAt);
+
+  if (shouldRunChatAutoCleanup(store, nowMs)) {
+    return {
+      messages: [],
+      lastChatCleanupAt: nowIso,
+      removedCount: currentMessages.length,
+      changed: true,
+    };
+  }
+
+  // Initialize lastChatCleanupAt once on upgraded stores so the 3-day timer persists across restarts
+  if (lastCleanupMs === null) {
+    let anchorIso = nowIso;
+    let oldestMs: number | null = null;
+    for (const msg of currentMessages) {
+      const ms = parseTimestampMs(msg.timestamp);
+      if (ms !== null && (oldestMs === null || ms < oldestMs)) {
+        oldestMs = ms;
+        anchorIso = msg.timestamp;
+      }
+    }
+    return {
+      messages: currentMessages,
+      lastChatCleanupAt: anchorIso,
+      removedCount: 0,
+      changed: true,
+    };
+  }
+
+  return {
+    messages: currentMessages,
+    lastChatCleanupAt: store.lastChatCleanupAt!,
+    removedCount: 0,
+    changed: false,
+  };
 }

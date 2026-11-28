@@ -31,7 +31,10 @@ import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
-import type { ControlCenterSelection } from './components/controlCenterAssets.ts';
+import {
+  getTaskDisplayGroup,
+  type ControlCenterSelection,
+} from './components/controlCenterAssets.ts';
 import { CentralControlEngine } from './engine/centralEngine.ts';
 import {
   deriveTaskTitle,
@@ -86,6 +89,7 @@ const EMPTY_DELIVERABLES: SavedDeliverable[] = [];
 const EMPTY_WORK_LOGS: WorkLogEntry[] = [];
 const EMPTY_HANDOFFS: HandoffRecord[] = [];
 const EMPTY_REFERENCE_LIBRARY: ReferenceProject[] = [];
+const CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
@@ -155,6 +159,7 @@ export function CyberRabbitControlModule({
           },
         });
         engineRef.current = engine;
+        await engine.runScheduledChatCleanup();
         setStore(engine.getStore());
         await engine.refreshConnectorProbes();
       } catch (err: unknown) {
@@ -171,8 +176,13 @@ export function CyberRabbitControlModule({
     }
 
     void bootstrap();
+    const cleanupTimer = window.setInterval(() => {
+      void engineRef.current?.runScheduledChatCleanup();
+    }, CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS);
+
     return () => {
       mounted = false;
+      window.clearInterval(cleanupTimer);
       resizeCleanupRef.current?.();
       engineRef.current?.abortCurrentExecution();
     };
@@ -664,6 +674,56 @@ export function CyberRabbitControlModule({
     []
   );
 
+  const handleSignAndArchiveTask = useCallback(
+    (params: {
+      taskId: string;
+      finalReport?: string;
+      artifactReferences?: string[];
+    }) => {
+      void engineRef.current
+        ?.signAndArchiveTask({ ...params, actorId: 'USER' })
+        .then((saved) => {
+          if (saved) {
+            setLinkedTaskId((prev) => (prev === params.taskId ? null : prev));
+            setUiNotice('관리자 서명을 완료하여 업무 저장에 등록했습니다.');
+          }
+        })
+        .catch((err: unknown) => {
+          setUiNotice(
+            err instanceof Error
+              ? err.message
+              : '업무 서명 처리 중 오류가 발생했습니다.'
+          );
+        });
+    },
+    []
+  );
+
+  const handleSignTaskFromChat = useCallback(
+    (taskId: string) => {
+      handleSignAndArchiveTask({ taskId });
+    },
+    [handleSignAndArchiveTask]
+  );
+
+  const handleDiscardTask = useCallback((taskId: string) => {
+    void engineRef.current
+      ?.discardTask({ taskId, actorId: 'USER' })
+      .then((discarded) => {
+        if (discarded) {
+          setLinkedTaskId((prev) => (prev === taskId ? null : prev));
+          setUiNotice('업무를 폐기하여 목록에서 제외했습니다.');
+        }
+      })
+      .catch((err: unknown) => {
+        setUiNotice(
+          err instanceof Error
+            ? err.message
+            : '업무 폐기 처리 중 오류가 발생했습니다.'
+        );
+      });
+  }, []);
+
   // Settings modal governance handlers
   const handleSaveUnifiedGuidelines = useCallback((content: string) => {
     void engineRef.current?.saveUnifiedGuidelines(content);
@@ -808,6 +868,26 @@ export function CyberRabbitControlModule({
   const workLogs = store.workLogs ?? EMPTY_WORK_LOGS;
   const handoffRecords = store.handoffRecords ?? EMPTY_HANDOFFS;
   const referenceLibrary = store.referenceLibrary ?? EMPTY_REFERENCE_LIBRARY;
+
+  const signedTaskIds = useMemo(
+    () => new Set(savedDeliverables.map((d) => d.taskId)),
+    [savedDeliverables]
+  );
+
+  const reviewPendingTaskIds = useMemo(
+    () =>
+      new Set(
+        store.tasks
+          .filter(
+            (t) =>
+              !t.signedAt &&
+              !signedTaskIds.has(t.id) &&
+              getTaskDisplayGroup(t.status) === 'review'
+          )
+          .map((t) => t.id)
+      ),
+    [store.tasks, signedTaskIds]
+  );
 
   const linkedTask = useMemo(() => {
     if (!linkedTaskId) return null;
@@ -1019,8 +1099,12 @@ export function CyberRabbitControlModule({
             agents={store.agents}
             messages={store.messages}
             selection={selection}
+            reviewPendingTaskIds={reviewPendingTaskIds}
+            signedTaskIds={signedTaskIds}
             onSelect={setSelection}
             onResetRecords={handleResetRecords}
+            onSignTask={handleSignTaskFromChat}
+            onDiscardTask={handleDiscardTask}
           />
 
           <CentralCommandPanel
@@ -1081,6 +1165,8 @@ export function CyberRabbitControlModule({
             onAddWorkLog={handleAddWorkLog}
             onAddHandoffRecord={handleAddHandoffRecord}
             onCompleteAndArchiveTask={handleCompleteAndArchiveTask}
+            onSignAndArchiveTask={handleSignAndArchiveTask}
+            onDiscardTask={handleDiscardTask}
             onDeleteTask={handleDeleteTask}
             onDeleteSavedDeliverable={handleDeleteSavedDeliverable}
             onBackupWorkArchive={handleBackupWorkArchive}

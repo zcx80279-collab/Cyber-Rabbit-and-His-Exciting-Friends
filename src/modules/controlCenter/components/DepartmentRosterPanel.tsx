@@ -1,5 +1,11 @@
-import { memo } from 'react';
-import { Lock, PanelLeftClose, Users } from 'lucide-react';
+import { memo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Lock,
+  PanelLeftClose,
+  Users,
+} from 'lucide-react';
 import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
 import {
   normalizeRank,
@@ -11,7 +17,10 @@ import type {
   CodingTeamLockState,
   DepartmentId,
 } from '../types/controlCenter.ts';
-import type { EmployeeUsageLimitsMap } from '../types/usageLimits.ts';
+import type {
+  EmployeeUsageLimitStatus,
+  EmployeeUsageLimitsMap,
+} from '../types/usageLimits.ts';
 import {
   AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
@@ -40,6 +49,26 @@ function getGaugeBarTone(remainingPercent: number): string {
   return 'bg-cyan-400';
 }
 
+export function formatCompactUsageSummary(
+  limit: EmployeeUsageLimitStatus
+): string {
+  const shortTerm = limit.data?.shortTerm;
+  const weekly = limit.data?.weekly;
+  if (shortTerm && weekly) {
+    return `한도 5시간 ${shortTerm.remainingPercent}% · 주간 ${weekly.remainingPercent}%`;
+  }
+  if (shortTerm) {
+    return `한도 5시간 ${shortTerm.remainingPercent}%`;
+  }
+  if (weekly) {
+    return `한도 주간 ${weekly.remainingPercent}%`;
+  }
+  if (limit.data?.success === false) {
+    return '한도 조회 오류';
+  }
+  return '한도 데이터 대기 중';
+}
+
 export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   agents,
   selection,
@@ -49,6 +78,17 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   onToggleManualWorkStatus,
   onCollapseLeft,
 }: DepartmentRosterPanelProps) {
+  const [expandedLimitByAgent, setExpandedLimitByAgent] = useState<
+    Partial<Record<AIServiceId, boolean>>
+  >({});
+
+  const toggleLimitExpanded = (agentId: AIServiceId) => {
+    setExpandedLimitByAgent((prev) => ({
+      ...prev,
+      [agentId]: !prev[agentId],
+    }));
+  };
+
   const departments: DepartmentId[] = ['general_chat', 'development', 'shared_support'];
 
   const renderDepartmentGroup = (deptId: DepartmentId) => {
@@ -256,91 +296,134 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                         const shortTerm = limit.data?.shortTerm;
                         const weekly = limit.data?.weekly;
                         const hasQueryError = limit.data?.success === false;
+                        const isExpanded = Boolean(expandedLimitByAgent[agent.id]);
+                        const compactSummary = formatCompactUsageSummary(limit);
+                        const summaryDotTone =
+                          hasQueryError || limit.schedulerStatus === 'error'
+                            ? 'bg-rose-400'
+                            : limit.isStale
+                              ? 'bg-amber-400'
+                              : limit.schedulerStatus === 'running'
+                                ? 'bg-emerald-400'
+                                : 'bg-slate-400';
 
                         return (
-                          <div className="mt-1.5 space-y-1 rounded-lg border border-purple-400/20 bg-[#100c20]/90 p-1.5 text-[9.5px]">
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded px-1 py-0.2 font-semibold ${
-                                  limit.schedulerStatus === 'running'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : limit.schedulerStatus === 'error'
-                                      ? 'bg-rose-500/15 text-rose-300'
-                                      : 'bg-slate-600/30 text-slate-300'
-                                }`}
-                              >
+                          <div className="mt-1.5 rounded-lg border border-purple-400/20 bg-[#100c20]/90 text-[9.5px]">
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              aria-label={`${agent.name} 한도 정보 ${isExpanded ? '접기' : '펼치기'}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLimitExpanded(agent.id);
+                              }}
+                              className="flex w-full items-center justify-between gap-1.5 px-1.5 py-1 text-left text-slate-200 hover:text-white cursor-pointer"
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
                                 <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    limit.schedulerStatus === 'running'
-                                      ? 'bg-emerald-400'
-                                      : limit.schedulerStatus === 'error'
-                                        ? 'bg-rose-400'
-                                        : 'bg-slate-400'
-                                  }`}
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${summaryDotTone}`}
                                 />
-                                {limit.schedulerStatus === 'running'
-                                  ? '자동갱신 중'
-                                  : limit.schedulerStatus === 'error'
-                                    ? '스케줄러 오류'
-                                    : '갱신 중지'}
+                                <span className="truncate font-mono tabular-nums text-[9.5px]">
+                                  {compactSummary}
+                                </span>
                               </span>
-                              <div className="flex items-center gap-1">
-                                {limit.isStale && (
+                              {isExpanded ? (
+                                <ChevronUp className="h-3 w-3 shrink-0 text-slate-400" />
+                              ) : (
+                                <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                              )}
+                            </button>
+
+                            {isExpanded && (
+                              <div className="space-y-1 border-t border-purple-400/15 p-1.5">
+                                <div className="flex items-center justify-between gap-1">
                                   <span
-                                    title="마지막 정상 조회 이후 10분이 경과했습니다."
-                                    className="rounded border border-amber-400/45 bg-amber-500/15 px-1 py-0.2 font-semibold text-amber-200"
+                                    className={`inline-flex items-center gap-1 rounded px-1 py-0.2 font-semibold ${
+                                      limit.schedulerStatus === 'running'
+                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                        : limit.schedulerStatus === 'error'
+                                          ? 'bg-rose-500/15 text-rose-300'
+                                          : 'bg-slate-600/30 text-slate-300'
+                                    }`}
                                   >
-                                    갱신 지연
+                                    <span
+                                      className={`h-1.5 w-1.5 rounded-full ${
+                                        limit.schedulerStatus === 'running'
+                                          ? 'bg-emerald-400'
+                                          : limit.schedulerStatus === 'error'
+                                            ? 'bg-rose-400'
+                                            : 'bg-slate-400'
+                                      }`}
+                                    />
+                                    {limit.schedulerStatus === 'running'
+                                      ? '자동갱신 중'
+                                      : limit.schedulerStatus === 'error'
+                                        ? '스케줄러 오류'
+                                        : '갱신 중지'}
                                   </span>
+                                  <div className="flex items-center gap-1">
+                                    {limit.isStale && (
+                                      <span
+                                        title="마지막 정상 조회 이후 10분이 경과했습니다."
+                                        className="rounded border border-amber-400/45 bg-amber-500/15 px-1 py-0.2 font-semibold text-amber-200"
+                                      >
+                                        갱신 지연
+                                      </span>
+                                    )}
+                                    {hasQueryError && (
+                                      <span
+                                        title={limit.data?.lastError ?? '한도 조회 오류'}
+                                        className="rounded border border-rose-400/45 bg-rose-500/15 px-1 py-0.2 font-semibold text-rose-200"
+                                      >
+                                        조회 오류
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {shortTerm && (
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center justify-between text-slate-300">
+                                      <span>5시간 잔여</span>
+                                      <span className="font-mono tabular-nums text-white">
+                                        {shortTerm.remainingPercent}%
+                                      </span>
+                                    </div>
+                                    <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                                      <div
+                                        className={`h-full rounded-full transition-all ${getGaugeBarTone(shortTerm.remainingPercent)}`}
+                                        style={{
+                                          width: `${Math.min(100, Math.max(0, shortTerm.remainingPercent))}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
                                 )}
-                                {hasQueryError && (
-                                  <span
-                                    title={limit.data?.lastError ?? '한도 조회 오류'}
-                                    className="rounded border border-rose-400/45 bg-rose-500/15 px-1 py-0.2 font-semibold text-rose-200"
-                                  >
-                                    조회 오류
-                                  </span>
+
+                                {weekly && (
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center justify-between text-slate-300">
+                                      <span>주간 잔여</span>
+                                      <span className="font-mono tabular-nums text-white">
+                                        {weekly.remainingPercent}%
+                                      </span>
+                                    </div>
+                                    <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                                      <div
+                                        className={`h-full rounded-full transition-all ${getGaugeBarTone(weekly.remainingPercent)}`}
+                                        style={{
+                                          width: `${Math.min(100, Math.max(0, weekly.remainingPercent))}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
                                 )}
-                              </div>
-                            </div>
 
-                            {shortTerm && (
-                              <div className="space-y-0.5">
-                                <div className="flex items-center justify-between text-slate-300">
-                                  <span>5시간 잔여</span>
-                                  <span className="font-mono tabular-nums text-white">
-                                    {shortTerm.remainingPercent}%
-                                  </span>
-                                </div>
-                                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                                  <div
-                                    className={`h-full rounded-full transition-all ${getGaugeBarTone(shortTerm.remainingPercent)}`}
-                                    style={{ width: `${Math.min(100, Math.max(0, shortTerm.remainingPercent))}%` }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-
-                            {weekly && (
-                              <div className="space-y-0.5">
-                                <div className="flex items-center justify-between text-slate-300">
-                                  <span>주간 잔여</span>
-                                  <span className="font-mono tabular-nums text-white">
-                                    {weekly.remainingPercent}%
-                                  </span>
-                                </div>
-                                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                                  <div
-                                    className={`h-full rounded-full transition-all ${getGaugeBarTone(weekly.remainingPercent)}`}
-                                    style={{ width: `${Math.min(100, Math.max(0, weekly.remainingPercent))}%` }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-
-                            {!shortTerm && !weekly && (
-                              <div className="text-[9px] text-slate-400">
-                                한도 데이터 대기 중
+                                {!shortTerm && !weekly && (
+                                  <div className="text-[9px] text-slate-400">
+                                    한도 데이터 대기 중
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>

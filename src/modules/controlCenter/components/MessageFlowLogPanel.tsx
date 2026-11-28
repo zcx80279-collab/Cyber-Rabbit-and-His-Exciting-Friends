@@ -1,5 +1,13 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Cpu, MessageSquare, RotateCcw, User } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Cpu,
+  MessageSquare,
+  RotateCcw,
+  User,
+  XCircle,
+} from 'lucide-react';
 import type {
   AIAgentConfig,
   AIServiceId,
@@ -19,8 +27,12 @@ interface MessageFlowLogPanelProps {
   agents: AIAgentConfig[];
   messages: CommonAIMessage[];
   selection: ControlCenterSelection;
+  reviewPendingTaskIds?: ReadonlySet<string>;
+  signedTaskIds?: ReadonlySet<string>;
   onSelect: (next: ControlCenterSelection) => void;
   onResetRecords: () => void;
+  onSignTask?: (taskId: string) => void;
+  onDiscardTask?: (taskId: string) => void;
 }
 
 const DEFAULT_VISIBLE_MESSAGES = 120;
@@ -62,9 +74,20 @@ function matchesSelection(
 interface MessageRowProps {
   msg: CommonAIMessage;
   senderAgent?: AIAgentConfig;
+  canAdminReview?: boolean;
+  isTaskSigned?: boolean;
+  onSignTask?: (taskId: string) => void;
+  onDiscardTask?: (taskId: string) => void;
 }
 
-const MessageRow = memo(function MessageRow({ msg, senderAgent }: MessageRowProps) {
+const MessageRow = memo(function MessageRow({
+  msg,
+  senderAgent,
+  canAdminReview,
+  isTaskSigned,
+  onSignTask,
+  onDiscardTask,
+}: MessageRowProps) {
   const isUser = msg.fromId === 'USER';
   const isEngine = msg.fromId === 'CENTRAL_ENGINE';
   const modeBadge = getChatModeBadge(msg.chatMode);
@@ -209,6 +232,39 @@ const MessageRow = memo(function MessageRow({ msg, senderAgent }: MessageRowProp
               {structuredPayloadText}
             </pre>
           )}
+
+          {canAdminReview && onSignTask && onDiscardTask && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-purple-400/20 pt-2">
+              <span className="text-[10.5px] font-medium text-amber-200">
+                관리자 검토 대기
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSignTask(msg.taskId)}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-400/60 bg-emerald-600/25 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-100 hover:bg-emerald-500/35 whitespace-nowrap cursor-pointer"
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>서명</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDiscardTask(msg.taskId)}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-400/55 bg-rose-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-rose-100 hover:bg-rose-500/30 whitespace-nowrap cursor-pointer"
+                >
+                  <XCircle className="h-3 w-3" />
+                  <span>폐기</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!canAdminReview && isTaskSigned && (
+            <div className="mt-2 flex items-center gap-1 border-t border-emerald-400/20 pt-1.5 text-[10px] font-medium text-emerald-300">
+              <CheckCircle2 className="h-3 w-3 shrink-0" />
+              <span>관리자 서명 완료 · 업무 저장됨</span>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -219,8 +275,12 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
   agents,
   messages,
   selection,
+  reviewPendingTaskIds,
+  signedTaskIds,
   onSelect,
   onResetRecords,
+  onSignTask,
+  onDiscardTask,
 }: MessageFlowLogPanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -280,15 +340,20 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
     return agent ? `${agent.name} ${agent.rank} 개별 대화` : '개별 직원 대화';
   }, [selection, agentMap]);
 
-  const channelSubtitle = useMemo(() => {
-    if (selection.scope === 'all') {
-      return '일반 대화 · 회의 논의 · 확정 업무 지시 및 AI 보고 흐름';
+  const latestWorkReportMessageIdByTask = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const msg of filteredMessages) {
+      if (
+        msg.chatMode === 'work_order' &&
+        (msg.messageType === 'AI_RESPONSE' ||
+          msg.messageType === 'ERROR' ||
+          msg.messageType === 'BLOCKED')
+      ) {
+        map.set(msg.taskId, msg.id);
+      }
     }
-    if (selection.scope === 'department') {
-      return `${DEPARTMENT_DISPLAY_NAMES[selection.department]} 소속 AI 직원과의 대화 및 보고 흐름`;
-    }
-    return '선택한 AI 직원과의 대화, 회의 및 업무 지시 내역';
-  }, [selection]);
+    return map;
+  }, [filteredMessages]);
 
   return (
     <section
@@ -296,13 +361,13 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
       aria-label="협업 및 업무 대화"
     >
       {/* Channel Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/20 px-3.5 py-2.5 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/20 px-3.5 py-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           {selection.scope === 'department' && (
             <img
               src={DEPARTMENT_ICONS[selection.department]}
               alt={`${DEPARTMENT_DISPLAY_NAMES[selection.department]} 아이콘`}
-              className="h-7 w-7 shrink-0 object-contain"
+              className="h-6 w-6 shrink-0 object-contain"
               draggable={false}
             />
           )}
@@ -310,18 +375,13 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
             <img
               src={AGENT_ICONS[selection.agentId]}
               alt={`${selection.agentId} 아이콘`}
-              className="h-7 w-7 shrink-0 object-contain"
+              className="h-6 w-6 shrink-0 object-contain"
               draggable={false}
             />
           )}
-          <div className="min-w-0">
-            <h2 className="truncate text-xs font-bold text-white">
-              {channelTitle}
-            </h2>
-            <p className="truncate text-[10.5px] text-slate-400">
-              {channelSubtitle}
-            </p>
-          </div>
+          <h2 className="truncate text-xs font-bold text-white">
+            {channelTitle}
+          </h2>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -388,14 +448,10 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
       >
         {filteredMessages.length === 0 ? (
           <div className="flex h-full min-h-[180px] flex-col items-center justify-center rounded-xl border border-dashed border-purple-400/20 bg-[#130f25]/60 p-6 text-center">
-            <MessageSquare className="h-7 w-7 text-purple-400/60" />
-            <div className="mt-2 text-xs font-semibold text-purple-100">
-              표시할 협업 대화 기록이 없습니다.
+            <MessageSquare className="h-6 w-6 text-purple-400/60" />
+            <div className="mt-2 text-xs font-medium text-slate-300">
+              협업 대화 기록이 없습니다.
             </div>
-            <p className="mt-1 max-w-sm text-[11px] leading-relaxed text-slate-400">
-              하단 입력창에서 일반 대화, 회의, 또는 업무 지시 모드를 선택해
-              AI 직원과 소통해 보세요.
-            </p>
           </div>
         ) : (
           <>
@@ -412,15 +468,30 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
                 </button>
               </div>
             )}
-            {visibleMessages.map((msg) => (
-              <MessageRow
-                key={msg.id}
-                msg={msg}
-                senderAgent={
-                  isAgentId(msg.fromId) ? agentMap.get(msg.fromId) : undefined
-                }
-              />
-            ))}
+            {visibleMessages.map((msg) => {
+              const isLatestWorkReport =
+                msg.chatMode === 'work_order' &&
+                latestWorkReportMessageIdByTask.get(msg.taskId) === msg.id;
+              const canAdminReview =
+                isLatestWorkReport &&
+                Boolean(reviewPendingTaskIds?.has(msg.taskId));
+              const isTaskSigned =
+                isLatestWorkReport && Boolean(signedTaskIds?.has(msg.taskId));
+
+              return (
+                <MessageRow
+                  key={msg.id}
+                  msg={msg}
+                  senderAgent={
+                    isAgentId(msg.fromId) ? agentMap.get(msg.fromId) : undefined
+                  }
+                  canAdminReview={canAdminReview}
+                  isTaskSigned={isTaskSigned}
+                  onSignTask={onSignTask}
+                  onDiscardTask={onDiscardTask}
+                />
+              );
+            })}
           </>
         )}
       </div>

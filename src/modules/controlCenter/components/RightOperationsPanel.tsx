@@ -7,8 +7,8 @@ import {
   Download,
   Link2,
   PanelRightClose,
-  ShieldCheck,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import {
   deriveTaskTitle,
@@ -26,9 +26,10 @@ import type {
 } from '../types/controlCenter.ts';
 import type { PendingApprovalAction } from './ApprovalModal.tsx';
 import {
+  getTaskDisplayGroup,
   getTaskStatusBarMeta,
   getTaskStatusMeta,
-  type TaskStatusCategory,
+  type TaskDisplayGroup,
 } from './controlCenterAssets.ts';
 import {
   formatAgentNames,
@@ -83,25 +84,28 @@ interface RightOperationsPanelProps {
     finalReport?: string;
     artifactReferences?: string[];
   }) => void;
+  onSignAndArchiveTask?: (params: {
+    taskId: string;
+    finalReport?: string;
+    artifactReferences?: string[];
+  }) => void;
+  onDiscardTask?: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onDeleteSavedDeliverable: (deliverableId: string) => void;
   onBackupWorkArchive: () => void;
   onCollapseRight?: () => void;
 }
 
-type TaskFilter = 'all' | TaskStatusCategory;
+type TaskFilter = 'all' | TaskDisplayGroup;
 
-const STATUS_FILTER_META: ReadonlyArray<{
-  id: TaskStatusCategory;
+const DISPLAY_GROUP_FILTER_META: ReadonlyArray<{
+  id: TaskDisplayGroup;
   label: string;
   valueColor: string;
 }> = [
-  { id: 'pending', label: '대기', valueColor: 'text-slate-200' },
-  { id: 'working', label: '작업 중', valueColor: 'text-cyan-300' },
-  { id: 'needs_confirmation', label: '확인 필요', valueColor: 'text-amber-300' },
-  { id: 'handoff_waiting', label: '인수인계', valueColor: 'text-fuchsia-300' },
-  { id: 'completed', label: '완료', valueColor: 'text-emerald-300' },
-  { id: 'stopped_error', label: '중단/오류', valueColor: 'text-rose-300' },
+  { id: 'waiting', label: '대기', valueColor: 'text-slate-200' },
+  { id: 'in_progress', label: '진행', valueColor: 'text-cyan-300' },
+  { id: 'review', label: '검토', valueColor: 'text-amber-300' },
 ];
 
 export const RightOperationsPanel = memo(function RightOperationsPanel({
@@ -114,8 +118,6 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   lastSavedAt,
   linkedTaskId,
   pendingApproval,
-  sessionApproved,
-  onToggleSessionApproved,
   onApprovePending,
   onRejectPending,
   onLinkTaskForFollowUp,
@@ -123,6 +125,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onAddWorkLog,
   onAddHandoffRecord,
   onCompleteAndArchiveTask,
+  onSignAndArchiveTask,
+  onDiscardTask,
   onDeleteTask,
   onDeleteSavedDeliverable,
   onBackupWorkArchive,
@@ -139,41 +143,50 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
     | null
   >(null);
 
+  const archivedTaskIds = useMemo(
+    () => new Set(savedDeliverables.map((d) => d.taskId)),
+    [savedDeliverables]
+  );
+
+  // Signed/archived tasks move out of the active Work Orders list into Work Archive
+  const visibleTasks = useMemo(
+    () =>
+      tasks.filter((task) => !task.signedAt && !archivedTaskIds.has(task.id)),
+    [tasks, archivedTaskIds]
+  );
+
   const taskCounts = useMemo(
     () =>
-      tasks.reduce<Record<TaskStatusCategory, number>>(
+      visibleTasks.reduce<Record<TaskDisplayGroup, number>>(
         (acc, task) => {
-          const cat = getTaskStatusMeta(task.status).category;
-          acc[cat] += 1;
+          const group = getTaskDisplayGroup(task.status);
+          acc[group] += 1;
           return acc;
         },
         {
-          pending: 0,
-          working: 0,
-          needs_confirmation: 0,
-          handoff_waiting: 0,
-          completed: 0,
-          stopped_error: 0,
+          waiting: 0,
+          in_progress: 0,
+          review: 0,
         }
       ),
-    [tasks]
+    [visibleTasks]
   );
 
   const filteredTasks = useMemo(
     () =>
-      tasks.filter((task) => {
+      visibleTasks.filter((task) => {
         if (taskFilter === 'all') return true;
-        return getTaskStatusMeta(task.status).category === taskFilter;
+        return getTaskDisplayGroup(task.status) === taskFilter;
       }),
-    [tasks, taskFilter]
+    [visibleTasks, taskFilter]
   );
 
   const selectedTask = useMemo(
     () =>
       selectedTaskId
-        ? tasks.find((t) => t.id === selectedTaskId) ?? null
+        ? visibleTasks.find((t) => t.id === selectedTaskId) ?? null
         : null,
-    [selectedTaskId, tasks]
+    [selectedTaskId, visibleTasks]
   );
 
   const selectedDeliverable = useMemo(
@@ -239,24 +252,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 업무 지시
               </h2>
               <span className="font-mono text-[10px] tabular-nums text-purple-300/80">
-                {tasks.length}
+                {visibleTasks.length}
               </span>
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => onToggleSessionApproved(!sessionApproved)}
-                title="실행 승인 방식 전환"
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-medium whitespace-nowrap cursor-pointer ${
-                  sessionApproved
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-amber-400/40 bg-amber-500/12 text-amber-200'
-                }`}
-              >
-                <ShieldCheck className="h-2.5 w-2.5" />
-                <span>{sessionApproved ? '세션 승인' : '매번 확인'}</span>
-              </button>
               {onCollapseRight && (
                 <button
                   type="button"
@@ -299,9 +299,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
             </div>
           )}
 
-          {/* 6-State Status Filter Grid */}
+          {/* 3-Group Simplified Status Filter Bar (대기 / 진행 / 검토) */}
           <div className="grid grid-cols-3 gap-1 border-b border-purple-400/15 px-2.5 py-2 text-center shrink-0">
-            {STATUS_FILTER_META.map((item) => {
+            {DISPLAY_GROUP_FILTER_META.map((item) => {
               const active = taskFilter === item.id;
               return (
                 <button
@@ -316,7 +316,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                       : 'border-purple-400/15 bg-[#141028] hover:border-purple-400/40'
                   }`}
                 >
-                  <span className="truncate text-[9.5px] text-slate-300">
+                  <span className="truncate text-[10px] font-medium text-slate-200">
                     {item.label}
                   </span>
                   <span
@@ -333,13 +333,14 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
           <div className="cc-scroll flex-1 min-h-0 space-y-1.5 p-2.5">
             {filteredTasks.length === 0 ? (
               <div className="rounded-lg border border-dashed border-purple-400/20 bg-[#130f25]/60 px-2.5 py-4 text-center text-[11px] text-slate-400">
-                {tasks.length === 0
-                  ? '업무 지시 모드에서 등록된 업무가 없습니다.'
-                  : '선택한 진행 상태의 업무가 없습니다.'}
+                {visibleTasks.length === 0
+                  ? '등록된 업무가 없습니다.'
+                  : '해당 상태의 업무가 없습니다.'}
               </div>
             ) : (
               filteredTasks.map((task) => {
                 const meta = getTaskStatusMeta(task.status);
+                const displayGroup = getTaskDisplayGroup(task.status);
                 const title = task.title ?? deriveTaskTitle(task.commandText);
                 const assignedLabel = formatAgentNames(
                   task.assignedAgentIds,
@@ -349,6 +350,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 const followUpCount = task.followUpNotes?.length ?? 0;
                 const isLinked = linkedTaskId === task.id;
                 const canLink = isOpenWorkOrderStatus(task.status);
+                const isReviewPending = displayGroup === 'review';
 
                 return (
                   <div
@@ -431,6 +433,42 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                       </div>
                     </div>
 
+                    {/* Administrator Sign / Discard Controls for Review-Pending Tasks */}
+                    {isReviewPending &&
+                      onSignAndArchiveTask &&
+                      onDiscardTask && (
+                        <div className="mt-1.5 flex items-center justify-end gap-1 border-t border-purple-400/15 pt-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSignAndArchiveTask({ taskId: task.id });
+                              if (selectedTaskId === task.id) {
+                                setSelectedTaskId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded border border-emerald-400/55 bg-emerald-600/25 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-100 hover:bg-emerald-500/35 whitespace-nowrap cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            <span>서명</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDiscardTask(task.id);
+                              if (selectedTaskId === task.id) {
+                                setSelectedTaskId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[9.5px] font-semibold text-rose-100 hover:bg-rose-500/30 whitespace-nowrap cursor-pointer"
+                          >
+                            <XCircle className="h-2.5 w-2.5" />
+                            <span>폐기</span>
+                          </button>
+                        </div>
+                      )}
+
                     {/* Visual Status Bar / Progress Indicator with smooth color & fade transition */}
                     {(() => {
                       const barMeta = getTaskStatusBarMeta(meta.category);
@@ -502,9 +540,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
           {/* Independent Scroll Archive List */}
           <div className="cc-scroll flex-1 min-h-0 space-y-1.5 p-2.5">
             {savedDeliverables.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-emerald-400/20 bg-[#0d1624]/70 px-2.5 py-4 text-center text-[11px] leading-relaxed text-slate-400">
-                완료 확정된 업무 결과물과 작업일지가 이곳에 업무별로 1건씩
-                보관됩니다.
+              <div className="rounded-lg border border-dashed border-emerald-400/20 bg-[#0d1624]/70 px-2.5 py-4 text-center text-[11px] text-slate-400">
+                서명된 업무 기록이 없습니다.
               </div>
             ) : (
               savedDeliverables.map((item) => {
@@ -616,6 +653,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         onAddWorkLog={onAddWorkLog}
         onAddHandoffRecord={onAddHandoffRecord}
         onCompleteAndArchiveTask={onCompleteAndArchiveTask}
+        onSignAndArchiveTask={onSignAndArchiveTask}
+        onDiscardTask={onDiscardTask}
         onRequestDeleteTask={(task) =>
           setPendingDeleteTarget({
             kind: 'task',
