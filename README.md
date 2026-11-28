@@ -1,20 +1,39 @@
-# Cyber Rabbit and His Exciting Friends
+# 🐇 사이버 토끼와 신나는 친구들
+Cyber Rabbit and His Exciting Friends
 
-Public build and release orchestration repository. Only **CyberRabbit OS** is
-connected at this time. Private application source is checked out temporarily
-on a GitHub-hosted runner and is never committed or uploaded as an artifact.
+사이버 토끼와 신나는 친구들은 일상생활, 학습, 창작 활동을 더욱 편리하게 관리하기 위해 시작된 개인 소프트웨어 개발 프로젝트입니다.
 
-## CyberRabbit OS
+각각의 프로그램은 독립적으로 사용할 수 있으며, 서로 연결되어 하나의 개인 작업 환경을 구성하는 것을 목표로 합니다.
 
-- Source and encrypted vault: private repository, read through a short-lived repository-scoped Source Reader App token
-- Android application ID: `com.cyberrabbit.os`
-- Windows application ID: `com.chacha.magicrabbit`
-- Release tags: `cyberrabbit-os/android/vX.Y.Z` and `cyberrabbit-os/windows/vX.Y.Z`
-- Update feeds: isolated under the `update-feeds` branch
-- Release environment: `cyberrabbit-os-release`
+## 🖥️ Cyber Rabbit OS
 
-Builds default to validation-only. Publishing requires an explicit workflow
-input or a trusted scheduled dispatch from the protected default branch.
+사이버 토끼 OS는 Windows 환경에서 작동하는 개인 맞춤형 데스크톱 통합 관리 프로그램입니다.
 
-See [CyberRabbit OS build operations](docs/CYBERRABBIT_OS_BUILD.md).
+여러 프로그램과 도구, 일정, 파일, AI를 하나의 공간에서 편리하게 관리하고 사용할 수 있도록 개발하고 있습니다.
 
+단순히 여러 기능을 모아 놓는 것을 넘어, 사용자가 자신의 생활 방식과 작업 환경에 맞추어 구성할 수 있는 개인 작업 공간을 지향합니다.
+
+## 📔 Cyber Rabbit Diary
+
+사이버 토끼 다이어리는 일상과 추억, 일정 및 개인적인 기록을 관리하기 위한 프로그램입니다.
+
+PC와 모바일 환경에서 사용할 수 있으며, 사진과 글을 함께 기록하고 소중한 추억을 보관할 수 있도록 개발하고 있습니다.
+
+사이버 토끼 OS와의 연동을 통해 기기와 장소에 구애받지 않는 기록 환경을 구축하는 것을 목표로 합니다.
+
+## 🚀 개발 방향
+
+- 사용자 중심의 편리하고 직관적인 인터페이스
+- PC와 모바일 간의 유기적인 연결
+- 개별 프로그램의 독립성과 확장성 보장
+- AI를 활용한 개인 작업 환경 구축
+- 안정적인 성능과 지속적인 최적화
+- 개인정보 보호 및 데이터 관리의 안정성
+
+## 🌱 프로젝트 소개
+
+본 프로젝트는 개인적인 필요와 작은 아이디어에서 출발하여 지속적으로 발전하고 있습니다.
+
+완성된 형태를 정해 놓기보다는 실제 사용 과정에서 발견되는 불편함을 개선하고, 새로운 가능성을 실험하며 성장하는 것을 지향합니다.
+
+사이버 토끼와 신나는 친구들은 오늘도 조금씩 발전하고 있습니다.
