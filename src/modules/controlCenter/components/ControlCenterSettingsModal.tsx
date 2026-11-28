@@ -301,7 +301,13 @@ export const ControlCenterSettingsModal = memo(
     );
 
     const codingAgents = useMemo(
-      () => agents.filter((a) => a.department === 'development'),
+      () =>
+        agents.filter(
+          (a) =>
+            a.department === 'development' ||
+            a.department === 'shared_support' ||
+            a.jobTrack === 'multi'
+        ),
       [agents]
     );
 
@@ -1054,6 +1060,7 @@ export const ControlCenterSettingsModal = memo(
                         >
                           <option value="general_chat">일반팀</option>
                           <option value="development">코딩팀</option>
+                          <option value="shared_support">공용 지원 (멀티)</option>
                         </select>
                       </label>
                       <label className="block space-y-1">
@@ -1368,6 +1375,7 @@ export const ControlCenterSettingsModal = memo(
                                   >
                                     <option value="general_chat">일반팀</option>
                                     <option value="development">코딩팀</option>
+                                    <option value="shared_support">공용 지원 (멀티)</option>
                                   </select>
                                 </td>
                                 <td className="px-2 py-2">

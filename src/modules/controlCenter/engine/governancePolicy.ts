@@ -260,6 +260,27 @@ export const EXTERNAL_ACCESS_DESCRIPTORS: ReadonlyArray<
 export function createDefaultAgentDetailedSettings(
   agent: Pick<AIAgentConfig, 'id' | 'department'>
 ): AgentDetailedSettings {
+  if (agent.department === 'shared_support') {
+    return {
+      workPermissions: {
+        webSearch: false,
+        imageGeneration: false,
+        coding: false,
+        programExecution: false,
+        fileRead: false,
+        fileWrite: false,
+        agentCollaboration: true,
+        noSmallTalk: false,
+      },
+      externalAccess: {
+        github: false,
+        googleDrive: false,
+        driveC: false,
+        driveD: false,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+  }
   const isDev = agent.department === 'development';
   return {
     workPermissions: {
@@ -372,7 +393,12 @@ export function canCodingAgentStartWork(params: {
   workLogs: ReadonlyArray<WorkLogEntry>;
 }): { allowed: boolean; reason?: string } {
   const target = params.agents.find((a) => a.id === params.agentId);
-  if (!target || target.department !== 'development') {
+  if (
+    !target ||
+    (target.department !== 'development' &&
+      target.department !== 'shared_support' &&
+      target.jobTrack !== 'multi')
+  ) {
     return { allowed: true };
   }
 

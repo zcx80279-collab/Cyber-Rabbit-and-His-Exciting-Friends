@@ -41,6 +41,7 @@ export const AI_CONNECTORS: Record<AIServiceId, AIConnectorModule> = {
   gemini: createConnectorModule('gemini', 'Gemini (Google)'),
   codex: createConnectorModule('codex', 'Codex (OpenAI CLI)'),
   antigravity: createConnectorModule('antigravity', 'Antigravity (Google IDE/CLI)'),
+  gemini_work: createConnectorModule('gemini_work', 'Gemini Work (공용 지원 · 멀티)'),
 };
 
 export function deriveWorkStatusFromProbe(

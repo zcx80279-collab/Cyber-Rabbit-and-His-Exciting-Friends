@@ -40,7 +40,7 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   onToggleManualWorkStatus,
   onCollapseLeft,
 }: DepartmentRosterPanelProps) {
-  const departments: DepartmentId[] = ['general_chat', 'development'];
+  const departments: DepartmentId[] = ['general_chat', 'development', 'shared_support'];
 
   const renderDepartmentGroup = (deptId: DepartmentId) => {
     const deptAgents = agents.filter((a) => a.department === deptId);
@@ -79,11 +79,18 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                     순차 작업
                   </span>
                 )}
+                {deptId === 'shared_support' && (
+                  <span className="shrink-0 rounded border border-fuchsia-400/35 bg-fuchsia-500/10 px-1 py-0.2 text-[9px] text-fuchsia-200">
+                    멀티 직군
+                  </span>
+                )}
               </div>
               <div className="text-[10px] text-slate-400">
                 {deptId === 'general_chat'
                   ? `대화·회의·조사 · ${deptAgents.length}명`
-                  : `코드·검증 · ${deptAgents.length}명`}
+                  : deptId === 'development'
+                    ? `코드·검증 · ${deptAgents.length}명`
+                    : `일반·개발 지원 · ${deptAgents.length}명`}
               </div>
             </div>
           </div>
@@ -160,6 +167,14 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                           <span className="shrink-0 text-[10.5px] font-medium text-purple-300">
                             {displayRank}
                           </span>
+                          {(agent.jobTrack === 'multi' || agent.department === 'shared_support') && (
+                            <span
+                              title="일반 업무(일반팀 규칙) 및 개발 업무(코딩팀 순차·인수인계 규칙) 모두 지원"
+                              className="shrink-0 rounded border border-fuchsia-400/45 bg-fuchsia-500/15 px-1 py-0.2 text-[9px] font-semibold text-fuchsia-200 whitespace-nowrap"
+                            >
+                              멀티
+                            </span>
+                          )}
                           {isAgentPaidConnected(agent) && (
                             <span
                               title={

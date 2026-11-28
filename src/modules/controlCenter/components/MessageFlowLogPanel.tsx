@@ -31,7 +31,8 @@ function isAgentId(value: string): value is AIServiceId {
     value === 'gpt' ||
     value === 'gemini' ||
     value === 'codex' ||
-    value === 'antigravity'
+    value === 'antigravity' ||
+    value === 'gemini_work'
   );
 }
 

@@ -19,6 +19,10 @@ import {
   resumeGeminiAfterLimit,
 } from './adapters/geminiAdapter.ts';
 import {
+  executeGeminiWorkConnector,
+  probeGeminiWorkConnector,
+} from './adapters/geminiWorkAdapter.ts';
+import {
   executeGptConnector,
   probeGptConnector,
   resumeGptAfterLimit,
@@ -55,14 +59,15 @@ export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/connectors/status', async (req, res) => {
     try {
       const geminiKey = getGeminiKey(req);
-      const [gpt, gemini, codex, antigravity] = await Promise.all([
+      const [gpt, gemini, codex, antigravity, gemini_work] = await Promise.all([
         probeGptConnector(),
         probeGeminiConnector(geminiKey),
         probeCodexConnector(),
         probeAntigravityConnector(),
+        probeGeminiWorkConnector(),
       ]);
       res.json({
-        connectors: { gpt, gemini, codex, antigravity },
+        connectors: { gpt, gemini, codex, antigravity, gemini_work },
         probedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
@@ -107,6 +112,9 @@ export function installControlCenterRoutes(app: Express): void {
           break;
         case 'antigravity':
           result = await executeAntigravityConnector(validated.payload);
+          break;
+        case 'gemini_work':
+          result = await executeGeminiWorkConnector(validated.payload);
           break;
       }
       res.json(result);

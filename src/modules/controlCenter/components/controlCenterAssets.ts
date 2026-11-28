@@ -11,11 +11,13 @@ import type {
 export const DEPARTMENT_ICONS: Record<DepartmentId, string> = {
   general_chat: '/assets/aistudio/team_general_6c2543e4.png',
   development: '/assets/aistudio/team_dev_906a37b6.png',
+  shared_support: '/assets/aistudio/team_general_6c2543e4.png',
 };
 
 export const DEPARTMENT_DISPLAY_NAMES: Record<DepartmentId, string> = {
   general_chat: '일반팀',
   development: '코딩팀',
+  shared_support: '공용 지원',
 };
 
 export const AGENT_ICONS: Record<AIServiceId, string> = {
@@ -23,6 +25,7 @@ export const AGENT_ICONS: Record<AIServiceId, string> = {
   gemini: '/assets/aistudio/gemini_9a033ba3.png',
   codex: '/assets/aistudio/codex_a157b9a6.png',
   antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
+  gemini_work: '/assets/aistudio/gemini_9a033ba3.png',
 };
 
 export type ControlCenterSelection =
@@ -265,6 +268,10 @@ export function formatRecipientLabel(toId: string): string {
       return 'Codex 팀장';
     case 'antigravity':
       return 'Antigravity 신입사원';
+    case 'gemini_work':
+      return 'Gemini Work 신입사원';
+    case 'SHARED_SUPPORT':
+      return '공용 지원';
     default:
       return toId;
   }

@@ -18,7 +18,10 @@ import type {
   SharedControlStore,
 } from '../types/controlCenter.ts';
 
-export const DEPARTMENTS: Record<'general_chat' | 'development', DepartmentDefinition> = {
+export const DEPARTMENTS: Record<
+  'general_chat' | 'development' | 'shared_support',
+  DepartmentDefinition
+> = {
   general_chat: {
     id: 'general_chat',
     name: '일반팀',
@@ -39,6 +42,16 @@ export const DEPARTMENTS: Record<'general_chat' | 'development', DepartmentDefin
       '기능 구현 및 오류 수정',
       '테스트 및 빌드 검증',
       '순차 작업 및 작업일지 인수인계',
+    ],
+  },
+  shared_support: {
+    id: 'shared_support',
+    name: '공용 지원',
+    responsibilities: [
+      '일반 업무 지원 (일반팀 규칙 적용)',
+      '개발 업무 지원 (코딩팀 순차 작업 및 인수인계 규칙 적용)',
+      '자료 조사 및 교차 검증',
+      '코드 보조 및 테스트 검증 지원',
     ],
   },
 };
@@ -85,12 +98,27 @@ export function createInitialAgents(): AIAgentConfig[] {
       id: 'antigravity',
       name: 'Antigravity',
       department: 'development',
+      jobTrack: 'development',
       rank: '신입사원',
       hasCommandAuthority: false,
       isCentralLead: false,
       workStatus: '미연결',
       connectionStatus: '미연결',
       responsibilities: DEPARTMENTS.development.responsibilities,
+      probe: null,
+    },
+    {
+      id: 'gemini_work',
+      name: 'Gemini Work',
+      department: 'shared_support',
+      jobTrack: 'multi',
+      rank: '신입사원',
+      hasCommandAuthority: false,
+      assignableBy: '관리자 및 GPT 부장',
+      isCentralLead: false,
+      workStatus: '미연결',
+      connectionStatus: '미연결',
+      responsibilities: DEPARTMENTS.shared_support.responsibilities,
       probe: null,
     },
   ];
@@ -179,7 +207,7 @@ export function createSharedRepository(
     async load() {
       const existing = await bridge.loadStore();
       if (existing) {
-        const normalizedAgents = existing.agents.map((agent) => {
+        const normalizedAgents: AIAgentConfig[] = existing.agents.map((agent) => {
           const normalizedRank = normalizeRank(agent.rank);
           return {
             ...agent,
@@ -190,6 +218,12 @@ export function createSharedRepository(
             }),
           };
         });
+        const existingIds = new Set(normalizedAgents.map((a) => a.id));
+        for (const defaultAgent of createInitialAgents()) {
+          if (!existingIds.has(defaultAgent.id)) {
+            normalizedAgents.push(defaultAgent);
+          }
+        }
         const defaultGuidelines = createDefaultUnifiedGuidelines();
         const defaultGeneralPolicy = createDefaultGeneralTeamPolicy();
         const defaultCodingLock = createDefaultCodingTeamLock();

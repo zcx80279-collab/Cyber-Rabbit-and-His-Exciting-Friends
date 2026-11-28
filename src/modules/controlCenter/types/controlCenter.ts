@@ -1,6 +1,8 @@
-export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity';
+export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'gemini_work';
 
-export type DepartmentId = 'general_chat' | 'development';
+export type DepartmentId = 'general_chat' | 'development' | 'shared_support';
+
+export type JobTrack = 'general' | 'development' | 'multi';
 
 /**
  * Organization rank hierarchy:
@@ -167,9 +169,13 @@ export interface AIAgentConfig {
   id: AIServiceId;
   name: string;
   department: DepartmentId;
+  /** Optional explicit job track (general / development / multi). */
+  jobTrack?: JobTrack;
   rank: Rank;
   /** Command authority is strictly separated from rank and collaboration permissions. */
   hasCommandAuthority?: boolean;
+  /** Human-readable label of who may assign tasks to this agent. */
+  assignableBy?: string;
   isCentralLead: boolean;
   workStatus: WorkStatus;
   connectionStatus: ConnectionStatus;
