@@ -607,7 +607,7 @@ export const ControlCenterSettingsModal = memo(
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/80 p-3 backdrop-blur-sm sm:p-4"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/85 p-3 sm:p-4"
         role="presentation"
         onClick={onClose}
       >
