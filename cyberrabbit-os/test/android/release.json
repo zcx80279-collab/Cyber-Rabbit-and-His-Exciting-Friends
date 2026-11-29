@@ -1,15 +1,15 @@
 {
-  "version": "1.0.135",
-  "tag_name": "cyberrabbit-os/test/android/v1.0.135-60",
-  "name": "[TEST] CyberRabbit OS Android v1.0.135",
+  "version": "1.0.136",
+  "tag_name": "cyberrabbit-os/test/android/v1.0.136-61",
+  "name": "[TEST] CyberRabbit OS Android v1.0.136",
   "body": "CyberRabbit OS Android (Test)",
-  "published_at": "2026-11-29T07:19:11Z",
-  "source_sha": "7321006cf5a3f197072c2b7505b98ec8a3af26ea",
+  "published_at": "2026-11-29T11:10:51Z",
+  "source_sha": "b40d7aefac0f0c4cc41bc590fad7a7745f796a6b",
   "assets": [
     {
-      "name": "CyberRabbitOS-Android-1.0.135.apk",
-      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Ftest%2Fandroid%2Fv1.0.135-60/CyberRabbitOS-Android-1.0.135.apk",
-      "sha256": "d6513a7c9a9ea2e270590232b17f2417f35128bfbc0e70ae8598188d42644590"
+      "name": "CyberRabbitOS-Android-1.0.136.apk",
+      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Ftest%2Fandroid%2Fv1.0.136-61/CyberRabbitOS-Android-1.0.136.apk",
+      "sha256": "8c7e633df2247e363185b7f1a7568e148b0d620a03838cddef1439c9eec34549"
     }
   ]
 }
