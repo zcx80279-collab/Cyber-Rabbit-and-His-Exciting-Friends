@@ -65,7 +65,6 @@ import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
 const MechanicalImageViewerModal = React.lazy(() => import('./components/MechanicalImageViewerModal').then((m) => ({ default: m.MechanicalImageViewerModal })));
 const ConvenienceWindow = React.lazy(() => import('./components/ConvenienceWindowV4').then((m) => ({ default: m.ConvenienceWindow })));
-const CreativeAiWindow = React.lazy(() => import('./components/CreativeAiWindow').then((m) => ({ default: m.CreativeAiWindow })));
 const ControlCenterWindow = React.lazy(() => import('./components/ControlCenterWindow'));
 const CyberRabbitDeckWindow = React.lazy(() => import('./components/CyberRabbitDeckWindow').then((m) => ({ default: m.CyberRabbitDeckWindow })));
 import { StoredImage } from './components/StoredImage';
@@ -764,14 +763,6 @@ export default function App() {
     legacyNames: string[];
   }> = [
     {
-      slotKey: 'slot-gallery',
-      label: '갤러리',
-      iconKind: 'gallery',
-      defaultId: 'folder-5',
-      defaultType: 'gallery',
-      legacyNames: ['사진첩', '갤러리'],
-    },
-    {
       slotKey: 'slot-convenience',
       label: '다이어리',
       iconKind: 'convenience',
@@ -786,14 +777,6 @@ export default function App() {
       defaultId: 'folder-3',
       defaultType: 'media_dashboard',
       legacyNames: ['인물 사전', '서브보드', '서브 보드'],
-    },
-    {
-      slotKey: 'slot-archive',
-      label: '아카이브',
-      iconKind: 'archive',
-      defaultId: 'folder-4',
-      defaultType: 'archive',
-      legacyNames: ['아카이브'],
     },
   ];
 
@@ -2425,7 +2408,7 @@ export default function App() {
           />
           </React.Suspense>
         )}
-        {windows.creative_ai?.isOpen && <React.Suspense fallback={null}><CreativeAiWindow /></React.Suspense>}
+        {/* 창작 AI는 서드파티로 분리됨 (백업: D:\ai용 파일\백업\두근두근데이터\토끼 OS) */}
         {windows.control_center?.isOpen && (
           <React.Suspense fallback={null}>
             <ControlCenterWindow />
