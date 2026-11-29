@@ -272,7 +272,26 @@ export function resolveConversationDispatchPlan(params: {
     };
   }
 
-  // Case 2: No `@직원명` -> call ONLY the designated primary target (NOT all invited participants)
+  // Case 2: No `@직원명` in a group chat (2+ participants, chat/meeting) -> all participants respond
+  if (
+    nextParticipantIds.length > 1 &&
+    (params.chatMode === 'chat' || params.chatMode === 'meeting')
+  ) {
+    const groupAgents = nextParticipantIds
+      .map((id) => params.agents.find((a) => a.id === id))
+      .filter((a): a is AIAgentConfig => Boolean(a));
+
+    return {
+      targetMode: 'individual',
+      targetAiId: nextParticipantIds[0],
+      explicitTargetAgentIds: nextParticipantIds,
+      nextParticipantIds,
+      mentionedAgentIds: [],
+      previewTargetAgents: groupAgents,
+    };
+  }
+
+  // Case 3: Single-agent chat or work_order -> call ONLY the designated primary target
   const primaryAgent = resolvedPrimaryId
     ? params.agents.find((a) => a.id === resolvedPrimaryId)
     : chief;
