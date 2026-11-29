@@ -1,17 +1,24 @@
 export type StreamDeckIconId =
-  | 'record'
-  | 'audio'
-  | 'game'
-  | 'stream'
-  | 'app'
-  | 'folder'
-  | 'web'
+  | 'browser'
   | 'draw'
   | '3d'
-  | 'image'
+  | 'video'
   | 'setting'
-  | 'hotkey'
+  | 'audio'
+  | 'game'
+  | 'folder'
+  | 'note'
+  | 'download'
+  | 'web'
+  | 'link'
   | 'macro'
+  | 'apps'
+  | 'power'
+  | 'record'
+  | 'stream'
+  | 'app'
+  | 'image'
+  | 'hotkey'
   | 'volume'
   | 'trash';
 
@@ -42,10 +49,20 @@ export interface StreamDeckButtonConfig {
   macros: MacroActionItem[];
 }
 
+export interface StreamDeckPageCustomConfig {
+  themeOverride?: DeckThemeId;
+  customBgDataUrl?: string;
+  cardOpacity?: number; // 40..100
+  iconScale?: number; // 80..130
+  labelColor?: string;
+  showLabels?: boolean;
+}
+
 export interface StreamDeckPageConfig {
   id: string;
   name: string;
   buttons: StreamDeckButtonConfig[];
+  custom?: StreamDeckPageCustomConfig;
 }
 
 export type DeckLightingMode = 'rgb-wave' | 'static' | 'off';
@@ -68,10 +85,31 @@ export interface StreamDeckState {
 }
 
 export const STREAM_DECK_STORAGE_KEY = 'cyberrabbit_stream_deck_ui_v1';
-export const MAX_STREAM_DECK_PAGES = 5;
+export const MAX_STREAM_DECK_PAGES = 3;
 export const BUTTONS_PER_PAGE = 15;
 
 export const DEFAULT_BUTTON_PRESETS: ReadonlyArray<{
+  iconId: StreamDeckIconId;
+  name: string;
+}> = [
+  { iconId: 'browser', name: 'BROWSER' },
+  { iconId: 'draw', name: 'DRAW' },
+  { iconId: '3d', name: '3D' },
+  { iconId: 'video', name: 'VIDEO' },
+  { iconId: 'setting', name: 'SETTING' },
+  { iconId: 'audio', name: 'AUDIO' },
+  { iconId: 'game', name: 'GAME' },
+  { iconId: 'folder', name: 'FOLDER' },
+  { iconId: 'note', name: 'NOTE' },
+  { iconId: 'download', name: 'DOWNLOAD' },
+  { iconId: 'web', name: 'WEB' },
+  { iconId: 'link', name: 'LINK' },
+  { iconId: 'macro', name: 'MACRO' },
+  { iconId: 'apps', name: 'APPS' },
+  { iconId: 'power', name: 'POWER' },
+];
+
+const LEGACY_DEFAULT_BUTTON_PRESETS: ReadonlyArray<{
   iconId: StreamDeckIconId;
   name: string;
 }> = [
@@ -250,7 +288,38 @@ export function loadStreamDeckState(): StreamDeckState {
     if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) {
       return createDefaultStreamDeckState();
     }
-    const pages = parsed.pages.slice(0, MAX_STREAM_DECK_PAGES);
+    const pages = parsed.pages.slice(0, MAX_STREAM_DECK_PAGES).map((page) => {
+      if (!Array.isArray(page.buttons) || page.buttons.length !== BUTTONS_PER_PAGE) {
+        return page;
+      }
+      const legacyMatchCount = page.buttons.reduce((count, btn, idx) => {
+        const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
+        return legacy &&
+          !btn.customIconDataUrl &&
+          btn.iconId === legacy.iconId &&
+          btn.name === legacy.name
+          ? count + 1
+          : count;
+      }, 0);
+      if (legacyMatchCount < 10) return page;
+      return {
+        ...page,
+        buttons: page.buttons.map((btn, idx) => {
+          const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
+          const nextPreset = DEFAULT_BUTTON_PRESETS[idx];
+          if (
+            legacy &&
+            nextPreset &&
+            !btn.customIconDataUrl &&
+            btn.iconId === legacy.iconId &&
+            btn.name === legacy.name
+          ) {
+            return { ...btn, iconId: nextPreset.iconId, name: nextPreset.name };
+          }
+          return btn;
+        }),
+      };
+    });
     const activePageIndex = Math.max(
       0,
       Math.min(pages.length - 1, Number(parsed.activePageIndex) || 0)

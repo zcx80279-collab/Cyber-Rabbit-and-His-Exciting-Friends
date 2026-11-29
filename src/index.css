@@ -1746,16 +1746,9 @@ button:active {
 }
 
 
-/* Perf: pause purely decorative infinite animations while a window is being dragged/resized */
-.cyber-window-interacting .cyber-zigzag-pulse,
-.cyber-window-interacting .cyber-ecg-scan-pulse,
-.cyber-window-interacting .cyber-ring-outer,
-.cyber-window-interacting .cyber-ring-inner,
-.cyber-window-interacting .cyber-bunny-glow,
-.cyber-window-interacting .cyber-mini-bunny-glow,
-.cyber-window-interacting [class*="cyber-gauge-"],
-.cyber-window-interacting .subboard-perimeter-aura,
-.cyber-window-interacting .subboard-perimeter-core,
-.cyber-window-interacting .cyber-frame-signal i {
+/* Perf: pause all neon animations (ECG, logo rotation, etc.) in main dashboard and windows while interacting */
+.cyber-window-interacting *,
+.cyber-window-interacting *::before,
+.cyber-window-interacting *::after {
   animation-play-state: paused !important;
 }

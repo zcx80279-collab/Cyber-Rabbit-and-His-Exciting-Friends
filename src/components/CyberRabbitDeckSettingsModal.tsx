@@ -7,10 +7,13 @@ import {
   ChevronRight,
   GripVertical,
   ImagePlus,
+  LayoutTemplate,
+  Palette,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
   X,
@@ -23,9 +26,11 @@ import {
   DEFAULT_BUTTON_PRESETS,
   MACRO_ACTION_CATALOG,
   MAX_STREAM_DECK_PAGES,
+  type DeckThemeId,
   type MacroActionItem,
   type MacroActionType,
   type StreamDeckIconId,
+  type StreamDeckPageCustomConfig,
   type StreamDeckState,
 } from '../utils/streamDeckState';
 import {
@@ -52,12 +57,14 @@ export function CyberRabbitDeckSettingsModal({
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [showExtraPrefs, setShowExtraPrefs] = useState(false);
+  const [showPageCustom, setShowPageCustom] = useState(false);
   const [activeActionType, setActiveActionType] = useState<MacroActionType | null>(null);
   const [actionFields, setActionFields] = useState<Record<string, string>>({});
   const [editingMacroId, setEditingMacroId] = useState<string | null>(null);
   const [draggedMacroId, setDraggedMacroId] = useState<string | null>(null);
   const [uiFeedback, setUiFeedback] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -66,6 +73,7 @@ export function CyberRabbitDeckSettingsModal({
       setSelectedSlot(0);
       setShowIconPicker(false);
       setShowExtraPrefs(false);
+      setShowPageCustom(false);
       setActiveActionType(null);
       setEditingMacroId(null);
       setUiFeedback('');
@@ -97,20 +105,62 @@ export function CyberRabbitDeckSettingsModal({
     });
   };
 
+  const updateCurrentPageCustom = (
+    updater: (custom: StreamDeckPageCustomConfig) => StreamDeckPageCustomConfig | undefined
+  ) => {
+    setDraft((prev) => {
+      const pages = prev.pages.map((p, idx) => {
+        if (idx !== pageIndex) return p;
+        const nextCustom = updater(p.custom ?? {});
+        return {
+          ...p,
+          custom: nextCustom,
+        };
+      });
+      return { ...prev, pages };
+    });
+  };
+
+  const updateCurrentPageName = (name: string) => {
+    setDraft((prev) => {
+      const pages = prev.pages.map((p, idx) =>
+        idx === pageIndex ? { ...p, name } : p
+      );
+      return { ...prev, pages };
+    });
+  };
+
+  const handleCustomBgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const dataUrl = reader.result;
+        updateCurrentPageCustom((c) => ({ ...c, customBgDataUrl: dataUrl }));
+        setUiFeedback('페이지 커스텀 배경 이미지를 적용했습니다.');
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const handleAddPage = () => {
     if (draft.pages.length >= MAX_STREAM_DECK_PAGES) {
       setUiFeedback(`최대 ${MAX_STREAM_DECK_PAGES}페이지까지 추가할 수 있습니다.`);
       return;
     }
-    const nextNum = draft.pages.length + 1;
-    const newPage = createDefaultPage(nextNum, false);
+    const nextPages = [...draft.pages];
+    while (nextPages.length < MAX_STREAM_DECK_PAGES) {
+      nextPages.push(createDefaultPage(nextPages.length + 1, false));
+    }
     setDraft((prev) => ({
       ...prev,
-      pages: [...prev.pages, newPage],
+      pages: nextPages,
     }));
-    setPageIndex(draft.pages.length);
+    setPageIndex(nextPages.length - 1);
     setSelectedSlot(0);
-    setUiFeedback(`PAGE ${nextNum}이 추가되었습니다.`);
+    setUiFeedback(`페이지가 ${MAX_STREAM_DECK_PAGES}개로 확장되었습니다.`);
   };
 
   const handleDeletePage = () => {
@@ -269,6 +319,18 @@ export function CyberRabbitDeckSettingsModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowPageCustom((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                showPageCustom
+                  ? 'border-[#e5a2ff] bg-[#2a1742] text-[#f7e8ff]'
+                  : 'border-[#e5a2ff55] bg-[#16132e] text-[#e6ccf5] hover:border-[#e5a2ff]'
+              }`}
+            >
+              <LayoutTemplate className="w-3.5 h-3.5 shrink-0" />
+              페이지 커스텀
+            </button>
             <button
               type="button"
               onClick={() => setShowExtraPrefs((v) => !v)}
@@ -443,7 +505,321 @@ export function CyberRabbitDeckSettingsModal({
           </div>
         )}
 
-        {/* 50:50 Left / Right Body */}
+        {showPageCustom ? (
+          <div className="cyber-deck-settings-body">
+            {/* Left 50%: Page Target & Background / Theme Customization */}
+            <div className="cyber-deck-settings-left">
+              <section className="cyber-deck-panel">
+                <div className="flex items-start justify-between gap-2 shrink-0">
+                  <div>
+                    <div className="cyber-deck-panel-title">
+                      <span className="text-[#e5a2ff] font-mono">//</span> 페이지 커스텀 · 대상 페이지
+                    </div>
+                    <div className="cyber-deck-panel-sub">
+                      페이지별로 이름, 테마 스킨, 배경 이미지를 자유롭게 설정하세요.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPageCustom(false)}
+                    className="inline-flex items-center gap-1 rounded border border-[#80e5ee55] bg-[#142033] px-2 py-1 text-[10.5px] font-semibold text-[#c7f3ff] hover:border-[#00f3ff] whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    <ChevronLeft className="w-3 h-3" /> 버튼 · 매크로 설정
+                  </button>
+                </div>
+
+                {/* Page Tabs */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 shrink-0">
+                  {draft.pages.map((p, idx) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setPageIndex(idx);
+                        setSelectedSlot(0);
+                      }}
+                      className={`px-2.5 py-1 rounded border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                        idx === pageIndex
+                          ? 'border-[#00f3ff] bg-[#143448] text-white shadow-[0_0_10px_rgba(0,243,255,0.28)]'
+                          : 'border-[#80e5ee33] bg-[#110f24] text-[#b4a7d6] hover:border-[#80e5ee88]'
+                      }`}
+                    >
+                      {p.name || `PAGE ${idx + 1}`}
+                    </button>
+                  ))}
+                  {draft.pages.length < MAX_STREAM_DECK_PAGES && (
+                    <button
+                      type="button"
+                      onClick={handleAddPage}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-dashed border-[#80e5ee55] text-[10.5px] text-[#80e5ee] hover:border-[#00f3ff] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> 확장
+                    </button>
+                  )}
+                </div>
+
+                {/* Page Name + Per-Page Theme Override */}
+                <div className="mt-3 space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
+                  <label className="block text-[11px] text-[#bfe7f5]">
+                    페이지 이름
+                    <input
+                      type="text"
+                      maxLength={16}
+                      value={currentPage.name}
+                      onChange={(e) => updateCurrentPageName(e.target.value)}
+                      className="mt-1 w-full rounded border border-[#80e5ee55] bg-[#0b0e1e] px-2.5 py-1.5 text-xs text-white focus:border-[#00f3ff] focus:outline-none"
+                    />
+                  </label>
+
+                  <div>
+                    <div className="text-[11px] text-[#bfe7f5] mb-1.5">페이지 전용 테마</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: undefined, label: '기본 테마 따름' },
+                          { id: 'theme1', label: '테마 1 (디지털 가든)' },
+                          { id: 'theme2', label: '테마 2 (인터페이스)' },
+                          { id: 'theme3', label: '테마 3 (스트림 덱)' },
+                        ] as ReadonlyArray<{ id: DeckThemeId | undefined; label: string }>
+                      ).map((opt) => {
+                        const isSelected = (currentPage.custom?.themeOverride ?? undefined) === opt.id;
+                        return (
+                          <button
+                            key={opt.id ?? 'inherit'}
+                            type="button"
+                            onClick={() =>
+                              updateCurrentPageCustom((c) => ({ ...c, themeOverride: opt.id }))
+                            }
+                            className={`px-2.5 py-1.5 rounded border text-[11px] font-semibold text-left cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'border-[#e5a2ff] bg-[#2c1945] text-white'
+                                : 'border-[#b085cd44] bg-[#141028] text-[#cbb4da] hover:border-[#e5a2ff88]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-[#bfe7f5] mb-1.5">
+                      <span>페이지 전용 배경 이미지</span>
+                      {currentPage.custom?.customBgDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateCurrentPageCustom((c) => ({ ...c, customBgDataUrl: undefined }));
+                            setUiFeedback('기본 배경으로 복원했습니다.');
+                          }}
+                          className="text-[10.5px] text-[#f0b4ff] hover:underline cursor-pointer"
+                        >
+                          배경 초기화
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => bgFileInputRef.current?.click()}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded border border-[#80e5ee66] bg-[#142238] py-2 text-[11px] font-semibold text-[#d9f7ff] hover:border-[#00f3ff] cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        {currentPage.custom?.customBgDataUrl ? '배경 이미지 변경' : '배경 이미지 업로드'}
+                      </button>
+                      <input
+                        ref={bgFileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/*"
+                        className="hidden"
+                        onChange={handleCustomBgUpload}
+                      />
+                    </div>
+                    {currentPage.custom?.customBgDataUrl && (
+                      <div
+                        className="mt-2 h-20 w-full rounded border border-[#80e5ee55] bg-cover bg-center"
+                        style={{ backgroundImage: `url('${currentPage.custom.customBgDataUrl}')` }}
+                      />
+                    )}
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            {/* Right 50%: Button Display Styling & Live Preview */}
+            <section className="cyber-deck-panel">
+              <div className="flex items-start justify-between gap-2 shrink-0">
+                <div>
+                  <div className="cyber-deck-panel-title">
+                    <Palette className="w-3.5 h-3.5 text-[#00f3ff]" />
+                    페이지 스타일 · 미리보기
+                  </div>
+                  <div className="cyber-deck-panel-sub">
+                    버튼 투명도, 아이콘 크기, 라벨 표시 방식을 세부 조정합니다.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateCurrentPageCustom(() => undefined);
+                    setUiFeedback('현재 페이지 커스텀 스타일을 초기화했습니다.');
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-[#e5a2ff55] bg-[#241335] px-2 py-1 text-[10.5px] font-semibold text-[#f0ccff] hover:border-[#e5a2ff] whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" /> 초기화
+                </button>
+              </div>
+
+              <div className="mt-3 space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
+                {/* Mini Preview Card */}
+                <div
+                  className="relative rounded-lg border border-[#80e5ee55] p-3 overflow-hidden"
+                  style={{
+                    backgroundImage: currentPage.custom?.customBgDataUrl
+                      ? `url('${currentPage.custom.customBgDataUrl}')`
+                      : `url('/streamdeck/backgrounds/${
+                          currentPage.custom?.themeOverride ?? draft.settings.theme ?? 'theme1'
+                        }_approx.png?v=3')`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }}
+                >
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {currentPage.buttons.slice(0, 5).map((btn) => (
+                      <div
+                        key={btn.id}
+                        className="rounded-md border border-white/60 bg-[#3a6c8e]/75 px-1 py-1.5 flex flex-col items-center justify-center gap-0.5"
+                        style={{
+                          opacity: (currentPage.custom?.cardOpacity ?? draft.settings.brightness) / 100,
+                        }}
+                      >
+                        <span
+                          className="inline-flex items-center justify-center"
+                          style={{
+                            transform: `scale(${(currentPage.custom?.iconScale ?? 100) / 100})`,
+                          }}
+                        >
+                          <StreamDeckButtonIcon
+                            iconId={btn.iconId}
+                            customIconDataUrl={btn.customIconDataUrl}
+                            className="w-4 h-4"
+                            variant={
+                              (currentPage.custom?.themeOverride ?? draft.settings.theme ?? 'theme1') ===
+                              'theme1'
+                                ? 'crisp-white'
+                                : 'neon'
+                            }
+                          />
+                        </span>
+                        {currentPage.custom?.showLabels !== false && (
+                          <span
+                            className="text-[8.5px] font-bold truncate max-w-full"
+                            style={{ color: currentPage.custom?.labelColor || '#ffffff' }}
+                          >
+                            {btn.name}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="block text-[11px] text-[#bfe7f5] tabular-nums">
+                  버튼 불투명도 ({currentPage.custom?.cardOpacity ?? draft.settings.brightness}%)
+                  <input
+                    type="range"
+                    min={40}
+                    max={100}
+                    value={currentPage.custom?.cardOpacity ?? draft.settings.brightness}
+                    onChange={(e) =>
+                      updateCurrentPageCustom((c) => ({
+                        ...c,
+                        cardOpacity: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-1 w-full accent-[#80e5ee]"
+                  />
+                </label>
+
+                <label className="block text-[11px] text-[#bfe7f5] tabular-nums">
+                  아이콘 크기 배율 ({currentPage.custom?.iconScale ?? 100}%)
+                  <input
+                    type="range"
+                    min={80}
+                    max={130}
+                    value={currentPage.custom?.iconScale ?? 100}
+                    onChange={(e) =>
+                      updateCurrentPageCustom((c) => ({
+                        ...c,
+                        iconScale: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-1 w-full accent-[#e5a2ff]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-2.5 items-center">
+                  <div>
+                    <div className="text-[11px] text-[#bfe7f5] mb-1">버튼 이름(라벨) 표시</div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCurrentPageCustom((c) => ({
+                          ...c,
+                          showLabels: c.showLabels === false ? true : false,
+                        }))
+                      }
+                      className={`w-full px-2.5 py-1.5 rounded border text-[11px] font-semibold cursor-pointer ${
+                        currentPage.custom?.showLabels !== false
+                          ? 'border-[#00f3ff] bg-[#143448] text-white'
+                          : 'border-[#b085cd44] bg-[#141028] text-[#cbb4da]'
+                      }`}
+                    >
+                      {currentPage.custom?.showLabels !== false ? '라벨 표시 ON' : '라벨 숨김 OFF'}
+                    </button>
+                  </div>
+
+                  <label className="block text-[11px] text-[#bfe7f5]">
+                    라벨 색상
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={currentPage.custom?.labelColor || '#ffffff'}
+                        onChange={(e) =>
+                          updateCurrentPageCustom((c) => ({
+                            ...c,
+                            labelColor: e.target.value,
+                          }))
+                        }
+                        className="h-7 w-10 rounded border border-[#80e5ee55] bg-transparent cursor-pointer"
+                      />
+                      <span className="font-mono text-[11px] text-[#d6f5ff]">
+                        {(currentPage.custom?.labelColor || '#ffffff').toUpperCase()}
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div className="mt-3 pt-2.5 border-t border-[#80e5ee22] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const error = onApply({
+                      ...draft,
+                      activePageIndex: pageIndex,
+                    });
+                    if (error) setUiFeedback(`저장 실패: ${error}`);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border-2 border-[#00f3ff] bg-gradient-to-r from-[#0e3245] via-[#154560] to-[#0e3245] py-2.5 text-xs font-extrabold tracking-wide text-[#f2fdff] shadow-[0_0_20px_rgba(0,243,255,0.45),inset_0_0_12px_rgba(0,243,255,0.22)] hover:shadow-[0_0_26px_rgba(0,243,255,0.68)] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <Check className="w-4 h-4 text-[#00f3ff] shrink-0" /> 저장 및 적용
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : (
         <div className="cyber-deck-settings-body">
           {/* Left 50%: Top 50% + Bottom 50% */}
           <div className="cyber-deck-settings-left">
@@ -835,6 +1211,7 @@ export function CyberRabbitDeckSettingsModal({
             </div>
           </section>
         </div>
+        )}
       </div>
     </div>
   );

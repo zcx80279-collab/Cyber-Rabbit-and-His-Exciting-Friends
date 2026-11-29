@@ -106,8 +106,19 @@ export function CyberRabbitDeckWindow() {
     deckState.pages[deckState.activePageIndex] || deckState.pages[0];
   const { lightingMode, staticColor, brightness, pageTransitionMode } =
     deckState.settings;
-  const activeTheme: DeckThemeId = deckState.settings.theme ?? 'theme1';
+  const pageCustom = currentPage.custom;
+  const activeTheme: DeckThemeId =
+    pageCustom?.themeOverride ?? deckState.settings.theme ?? 'theme1';
   const themeLayouts = STREAM_DECK_THEME_LAYOUTS[activeTheme];
+  const effectiveOpacity =
+    typeof pageCustom?.cardOpacity === 'number'
+      ? Math.max(0.4, Math.min(1, pageCustom.cardOpacity / 100))
+      : brightness / 100;
+  const effectiveIconScale =
+    typeof pageCustom?.iconScale === 'number'
+      ? Math.max(0.8, Math.min(1.3, pageCustom.iconScale / 100))
+      : 1;
+  const showButtonLabels = pageCustom?.showLabels !== false;
 
   const persistState = (updater: (prev: StreamDeckState) => StreamDeckState) => {
     setDeckState((prev) => {
@@ -141,7 +152,10 @@ export function CyberRabbitDeckWindow() {
     if (deckState.pages.length >= MAX_STREAM_DECK_PAGES) return;
     persistState((prev) => {
       if (prev.pages.length >= MAX_STREAM_DECK_PAGES) return prev;
-      const nextPages = [...prev.pages, createDefaultPage(prev.pages.length + 1, false)];
+      const nextPages = [...prev.pages];
+      while (nextPages.length < MAX_STREAM_DECK_PAGES) {
+        nextPages.push(createDefaultPage(nextPages.length + 1, false));
+      }
       return {
         ...prev,
         pages: nextPages,
@@ -242,7 +256,9 @@ export function CyberRabbitDeckWindow() {
       };
 
   const canvasStyle = {
-    '--deck-alpha': String(brightness / 100),
+    '--deck-alpha': String(effectiveOpacity),
+    '--deck-icon-scale': String(effectiveIconScale),
+    ...(pageCustom?.labelColor ? { '--deck-label-color': pageCustom.labelColor } : {}),
     ...(lightingMode === 'static'
       ? { '--key-static-tint': `${staticColor}33` }
       : {}),
@@ -250,6 +266,10 @@ export function CyberRabbitDeckWindow() {
       ? { transform: `translateX(${slideOffset}px)` }
       : {}),
   } as React.CSSProperties;
+
+  const shellBackgroundUrl = pageCustom?.customBgDataUrl
+    ? `url('${pageCustom.customBgDataUrl}')`
+    : `url('/streamdeck/backgrounds/${activeTheme}_approx.png?v=3')`;
 
   return (
     <>
@@ -266,7 +286,7 @@ export function CyberRabbitDeckWindow() {
           data-theme={activeTheme}
           data-focused={isWindowFocused('stream_deck')}
           style={{
-            backgroundImage: `url('/streamdeck/backgrounds/${activeTheme}_approx.png')`,
+            backgroundImage: shellBackgroundUrl,
           }}
         >
           {/* Top Title Bar (drag handle + window controls only) */}
@@ -432,18 +452,36 @@ export function CyberRabbitDeckWindow() {
           >
             {currentPage.buttons.slice(0, 15).map((btn, idx) => {
               const layout = themeLayouts[idx] ?? themeLayouts[0];
-              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png`;
+              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=2`;
+              const isTooltipTarget = idx === 2;
+              const isPowerSlot = activeTheme === 'theme1' && layout.slot === 'power';
+              const tooltipDesc = isTooltipTarget
+                ? btn.macros.length > 0
+                  ? btn.macros.map((m) => `${m.label}: ${m.summary}`).join(' → ')
+                  : '매크로 스트림덱 단축 실행 (앱 런처 · 단축키)'
+                : undefined;
+              const tooltipText = isTooltipTarget
+                ? `${btn.name || '3D'} · ${tooltipDesc}`
+                : undefined;
+              const btnClass = [
+                'cyber-deck-folder-btn',
+                isPowerSlot ? 'cyber-deck-folder-btn--circle' : '',
+                isTooltipTarget ? 'cyber-deck-folder-btn--with-tooltip' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
               return (
                 <button
                   key={btn.id}
                   type="button"
-                  className="cyber-deck-folder-btn"
+                  className={btnClass}
                   style={{
                     left: `${layout.x}%`,
                     top: `${layout.y}%`,
                     width: `${layout.w}%`,
                     height: `${layout.h}%`,
                   }}
+                  title={tooltipText}
                   aria-label={btn.name || `버튼 ${idx + 1}`}
                   onClick={() => void runButton(btn.macros)}
                   disabled={isExecuting}
@@ -461,10 +499,21 @@ export function CyberRabbitDeckWindow() {
                         iconId={btn.iconId}
                         customIconDataUrl={btn.customIconDataUrl}
                         className="cyber-deck-key-svg"
+                        variant={activeTheme === 'theme1' ? 'crisp-white' : 'neon'}
                       />
                     </span>
-                    <span className="cyber-deck-key-label">{btn.name}</span>
+                    {showButtonLabels && (
+                      <span className="cyber-deck-key-label">{btn.name}</span>
+                    )}
                   </div>
+                  {isTooltipTarget && (
+                    <span className="cyber-deck-btn-tooltip" role="tooltip">
+                      <span className="cyber-deck-btn-tooltip-title">
+                        매크로 스트림덱 · {btn.name || '버튼 3'}
+                      </span>
+                      <span className="cyber-deck-btn-tooltip-desc">{tooltipDesc}</span>
+                    </span>
+                  )}
                 </button>
               );
             })}

@@ -131,10 +131,12 @@ export function StreamDeckButtonIcon({
   iconId,
   customIconDataUrl,
   className = 'w-9 h-9',
+  variant = 'neon',
 }: {
   iconId: StreamDeckIconId;
   customIconDataUrl?: string;
   className?: string;
+  variant?: 'neon' | 'crisp-white';
 }) {
   const uid = useId().replace(/:/g, '');
   const neonGrad = `sdb-neon-${uid}`;
@@ -150,7 +152,8 @@ export function StreamDeckButtonIcon({
     );
   }
 
-  const gradDefs = (
+  const isWhite = variant === 'crisp-white';
+  const gradDefs = isWhite ? null : (
     <defs>
       <linearGradient id={neonGrad} x1="6" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
         <stop offset="0%" stopColor="#38f3ff" />
@@ -159,9 +162,172 @@ export function StreamDeckButtonIcon({
       </linearGradient>
     </defs>
   );
-  const stroke = `url(#${neonGrad})`;
+  const stroke = isWhite ? '#ffffff' : `url(#${neonGrad})`;
+  const solidFill = isWhite ? '#ffffff' : `url(#${neonGrad})`;
+  const accentCyan = isWhite ? '#ffffff' : '#38f3ff';
+  const accentPink = isWhite ? '#ffffff' : '#d966ff';
 
   switch (iconId) {
+    case 'browser':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <rect x="6" y="8" width="21" height="17" rx="2.4" stroke={stroke} strokeWidth="2.3" />
+          <path d="M6 13H27" stroke={stroke} strokeWidth="2" />
+          <rect
+            x="13"
+            y="14.5"
+            width="21"
+            height="17"
+            rx="2.4"
+            fill={isWhite ? 'rgba(65,125,165,0.85)' : '#0d1428'}
+            stroke={stroke}
+            strokeWidth="2.3"
+          />
+          <path d="M13 19.5H34" stroke={stroke} strokeWidth="2" />
+          <circle cx="16.5" cy="17" r="1" fill={accentCyan} />
+          <circle cx="19.5" cy="17" r="1" fill={accentPink} />
+          <circle cx="30" cy="17" r="1" fill={accentCyan} />
+        </svg>
+      );
+    case 'draw':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M26 8.5L31.5 14L15 30.5L8.5 31.8L9.8 25.2L26 8.5Z" stroke={stroke} strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M22.8 11.8L28.2 17.2" stroke={stroke} strokeWidth="2.2" />
+          <path d="M10.8 24.5L15.5 29.2" stroke={stroke} strokeWidth="1.9" />
+        </svg>
+      );
+    case '3d':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M20 7.5L30.5 13.5V26.5L20 32.5L9.5 26.5V13.5L20 7.5Z" fill={isWhite ? 'rgba(255,255,255,0.2)' : 'rgba(56,243,255,0.12)'} stroke={stroke} strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M9.5 13.5L20 19.5L30.5 13.5M20 19.5V32.5" stroke={stroke} strokeWidth="2.3" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'video':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <rect x="6" y="10" width="28" height="20" rx="2.5" stroke={stroke} strokeWidth="2.3" />
+          <path d="M11 10V30M29 10V30" stroke={stroke} strokeWidth="2" />
+          <path d="M6.5 15H11M6.5 20H11M6.5 25H11M29 15H33.5M29 20H33.5M29 25H33.5" stroke={stroke} strokeWidth="1.9" />
+          <path d="M17.5 15.5L24.5 20L17.5 24.5V15.5Z" fill={solidFill} />
+        </svg>
+      );
+    case 'setting':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path
+            d="M17.4 6.5H22.6L23.5 10.1C24.4 10.4 25.3 10.8 26.1 11.4L29.4 9.5L33.1 13.2L31.2 16.5C31.8 17.3 32.2 18.2 32.5 19.1L36 20V25.2L32.4 26.1C32.1 27 31.7 27.9 31.1 28.7L33 32L29.3 35.7L26 33.8C25.2 34.4 24.3 34.8 23.4 35.1L22.5 38.5H17.3L16.4 35C15.5 34.7 14.6 34.3 13.8 33.7L10.5 35.6L6.8 31.9L8.7 28.6C8.1 27.8 7.7 26.9 7.4 26L4 25.1V19.9L7.5 19C7.8 18.1 8.2 17.2 8.8 16.4L6.9 13.1L10.6 9.4L13.9 11.3C14.7 10.7 15.6 10.3 16.5 10L17.4 6.5Z"
+            transform="scale(0.84) translate(3.8 2.2)"
+            fill={isWhite ? '#ffffff' : 'rgba(56,243,255,0.16)'}
+            stroke={stroke}
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          <circle cx="20" cy="21" r="4.8" fill={isWhite ? 'rgba(65,125,165,0.95)' : '#0d1428'} stroke={stroke} strokeWidth="2.1" />
+        </svg>
+      );
+    case 'audio':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M5.5 23V18.5C5.5 13 9.8 9 14.8 9C19.8 9 23.8 13 23.8 18.5V23" stroke={stroke} strokeWidth="2.3" strokeLinecap="round" />
+          <rect x="4" y="20.5" width="4.2" height="8" rx="2" fill={solidFill} />
+          <rect x="21" y="20.5" width="4.2" height="8" rx="2" fill={solidFill} />
+          <path d="M28 19V22M31 15.5V25.5M34 12.5V28.5M37 17.5V23.5" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'game':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path
+            d="M11.5 13.5H28.5C32.2 13.5 34.8 17.2 34.2 23.2C33.6 27.6 30.4 29.2 27.8 27L25 24.5H15L12.2 27C9.6 29.2 6.4 27.6 5.8 23.2C5.2 17.2 7.8 13.5 11.5 13.5Z"
+            stroke={stroke}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M13 17.2V21.6M10.8 19.4H15.2" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="26.5" cy="17.8" r="1.25" fill={accentCyan} />
+          <circle cx="29" cy="20" r="1.25" fill={accentPink} />
+          <circle cx="24" cy="20" r="1.25" fill={accentCyan} />
+          <circle cx="26.5" cy="22.2" r="1.25" fill={accentPink} />
+        </svg>
+      );
+    case 'folder':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M6 12C6 10.3 7.3 9 9 9H16.2L19 12.2H31C32.7 12.2 34 13.5 34 15.2V28.5C34 30.2 32.7 31.5 31 31.5H9C7.3 31.5 6 30.2 6 28.5V12Z" stroke={stroke} strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M6 16.5H34" stroke={stroke} strokeWidth="2" />
+        </svg>
+      );
+    case 'note':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <rect x="9" y="7" width="22" height="26" rx="3" stroke={stroke} strokeWidth="2.4" />
+          <path d="M14 14.5H26M14 20H26M14 25.5H22" stroke={stroke} strokeWidth="2.3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'download':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M20 8V23M20 23L13.5 16.5M20 23L26.5 16.5" stroke={stroke} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M8.5 24.5V28.5C8.5 30.2 9.8 31.5 11.5 31.5H28.5C30.2 31.5 31.5 30.2 31.5 28.5V24.5" stroke={stroke} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'web':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <circle cx="20" cy="20" r="10.2" stroke={stroke} strokeWidth="2.3" />
+          <ellipse cx="20" cy="20" rx="4.8" ry="10.2" stroke={stroke} strokeWidth="1.9" />
+          <path d="M10 20H30" stroke={stroke} strokeWidth="1.9" />
+          <ellipse cx="20" cy="20" rx="15" ry="5.5" transform="rotate(-18 20 20)" stroke={stroke} strokeWidth="2" />
+        </svg>
+      );
+    case 'link':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M17.5 22.5L22.5 17.5" stroke={stroke} strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M14.5 17.5L11 21C8.8 23.2 8.8 26.8 11 29C13.2 31.2 16.8 31.2 19 29L22.5 25.5" stroke={stroke} strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M25.5 22.5L29 19C31.2 16.8 31.2 13.2 29 11C26.8 8.8 23.2 8.8 21 11L17.5 14.5" stroke={stroke} strokeWidth="2.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'macro':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <rect x="4.5" y="11" width="31" height="18" rx="3" stroke={stroke} strokeWidth="2.4" />
+          <path d="M9 16H11.5M14.5 16H17M20 16H22.5M25.5 16H28M30.5 16H31.5M9 20.5H12.5M15.5 20.5H18M21 20.5H23.5M26.5 20.5H31M9.5 24.8H12.5M15.5 24.8H24.5M27.5 24.8H30.5" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'apps':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <rect x="8" y="8" width="10" height="10" rx="2.2" fill={solidFill} />
+          <rect x="22" y="8" width="10" height="10" rx="2.2" fill={solidFill} />
+          <rect x="8" y="22" width="10" height="10" rx="2.2" fill={solidFill} />
+          <rect x="22" y="22" width="10" height="10" rx="2.2" fill={solidFill} />
+        </svg>
+      );
+    case 'power':
+      return (
+        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+          {gradDefs}
+          <path d="M20 7.5V19.5" stroke={stroke} strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M13 11.5C9.7 13.9 8 18.2 9 22.7C10.2 28.2 15.1 32 20 32C24.9 32 29.8 28.2 31 22.7C32 18.2 30.3 13.9 27 11.5" stroke={stroke} strokeWidth="3.2" strokeLinecap="round" />
+        </svg>
+      );
     case 'record':
       return (
         <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
@@ -173,28 +339,6 @@ export function StreamDeckButtonIcon({
           <path d="M17.5 21.8L25 25.5L17.5 29.2V21.8Z" stroke={stroke} strokeWidth="2" strokeLinejoin="round" fill="rgba(56,243,255,0.2)" />
         </svg>
       );
-    case 'audio':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M13.5 12C13 6.5 15.5 4.8 17.5 8.5M26.5 12C27 6.5 24.5 4.8 22.5 8.5" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" />
-          <path d="M9 24.5V20C9 14 14 10 20 10C26 10 31 14 31 20V24.5" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
-          <rect x="6.5" y="21" width="5" height="9.5" rx="2.2" stroke={stroke} strokeWidth="2.1" />
-          <rect x="28.5" y="21" width="5" height="9.5" rx="2.2" stroke={stroke} strokeWidth="2.1" />
-          <path d="M15 24.5V21M18.3 26.5V19M21.6 25.5V20M25 24.5V22" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" />
-        </svg>
-      );
-    case 'game':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M14 14.5C13.5 8.5 15.8 6.5 17.8 10M26 14.5C26.5 8.5 24.2 6.5 22.2 10" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" />
-          <path d="M12 15.5H28C31.5 15.5 34 19 33.5 24.5C33 28.5 30 30 27.5 28L25 26H15L12.5 28C10 30 7 28.5 6.5 24.5C6 19 8.5 15.5 12 15.5Z" stroke={stroke} strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M13 19V23M11 21H15" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" />
-          <circle cx="25.5" cy="20" r="1.4" fill="#38f3ff" />
-          <circle cx="28" cy="22.5" r="1.4" fill="#d966ff" />
-        </svg>
-      );
     case 'stream':
       return (
         <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
@@ -203,8 +347,8 @@ export function StreamDeckButtonIcon({
           <path d="M14.5 32.5H25.5M20 28.5V32.5" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
           <path d="M16 14.5C16 11.5 17.4 10.5 18.4 12.6M24 14.5C24 11.5 22.6 10.5 21.6 12.6" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
           <rect x="14" y="14.5" width="12" height="9" rx="4.2" stroke={stroke} strokeWidth="2" />
-          <circle cx="17.8" cy="18.8" r="1.2" fill="#38f3ff" />
-          <circle cx="22.2" cy="18.8" r="1.2" fill="#d966ff" />
+          <circle cx="17.8" cy="18.8" r="1.2" fill={accentCyan} />
+          <circle cx="22.2" cy="18.8" r="1.2" fill={accentPink} />
         </svg>
       );
     case 'app':
@@ -217,46 +361,6 @@ export function StreamDeckButtonIcon({
           <rect x="12" y="20.8" width="9" height="6.8" rx="3.2" stroke={stroke} strokeWidth="1.9" />
         </svg>
       );
-    case 'folder':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M6 12C6 10.3 7.3 9 9 9H15.5L18.5 12H31C32.7 12 34 13.3 34 15V29C34 30.7 32.7 32 31 32H9C7.3 32 6 30.7 6 29V12Z" stroke={stroke} strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M16.5 18.5C16.5 15.8 17.8 14.8 18.8 16.8M23.5 18.5C23.5 15.8 22.2 14.8 21.2 16.8" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
-          <rect x="14.5" y="18.5" width="11" height="8" rx="3.8" stroke={stroke} strokeWidth="2" />
-        </svg>
-      );
-    case 'web':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M15 11.5C14.7 7.2 16.5 5.6 18.2 8.5M25 11.5C25.3 7.2 23.5 5.6 21.8 8.5" stroke={stroke} strokeWidth="2" strokeLinecap="round" />
-          <circle cx="20" cy="21" r="10.2" stroke={stroke} strokeWidth="2.2" />
-          <ellipse cx="20" cy="21" rx="4.6" ry="10.2" stroke={stroke} strokeWidth="1.9" />
-          <path d="M10 21H30" stroke={stroke} strokeWidth="1.9" />
-          <path d="M7.5 25.5C14 28.5 26 23.5 32.5 17" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
-        </svg>
-      );
-    case 'draw':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M13 13.5C12.5 8.5 14.5 7 16.2 10M21 12.5C21.3 8 19.5 6.8 17.8 9.6" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M25.5 9.5L30.8 14.8L16 29.5L9.5 30.8L10.8 24.2L25.5 9.5Z" stroke={stroke} strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M22.5 12.5L27.8 17.8" stroke={stroke} strokeWidth="2" />
-          <path d="M8.5 33.2C13 31.5 19 32.5 25 32" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
-        </svg>
-      );
-    case '3d':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M15.5 10.5C15 6.5 16.8 5.2 18.2 7.8M24.5 10.5C25 6.5 23.2 5.2 21.8 7.8" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M20 9.5L29 14.5V25.5L20 30.5L11 25.5V14.5L20 9.5Z" stroke={stroke} strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M11 14.5L20 19.5L29 14.5M20 19.5V30.5" stroke={stroke} strokeWidth="2" strokeLinejoin="round" />
-          <ellipse cx="20" cy="20.5" rx="14" ry="5.5" transform="rotate(-18 20 20.5)" stroke={stroke} strokeWidth="1.8" />
-        </svg>
-      );
     case 'image':
       return (
         <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
@@ -267,17 +371,6 @@ export function StreamDeckButtonIcon({
           <path d="M8 27.5L15.5 20L21 25.5L25.5 21.2L32 27.5" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
-    case 'setting':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M13 11.5C12.5 7 14.2 5.5 15.8 8.2M21 11.5C21.5 7 19.8 5.5 18.2 8.2" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" />
-          <circle cx="17" cy="20" r="8.5" stroke={stroke} strokeWidth="2.2" strokeDasharray="3.2 2.4" />
-          <circle cx="17" cy="20" r="4" stroke={stroke} strokeWidth="1.9" />
-          <circle cx="28.5" cy="27" r="4.5" stroke={stroke} strokeWidth="2.1" strokeDasharray="2.5 2" />
-          <circle cx="28.5" cy="27" r="1.5" fill="#d966ff" />
-        </svg>
-      );
     case 'hotkey':
       return (
         <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
@@ -285,17 +378,6 @@ export function StreamDeckButtonIcon({
           <path d="M14 13.5C13.6 8 15.8 6.4 17.6 9.5M26 13.5C26.4 8 24.2 6.4 22.4 9.5" stroke={stroke} strokeWidth="2" strokeLinecap="round" />
           <rect x="6" y="14" width="28" height="16.5" rx="3" stroke={stroke} strokeWidth="2.2" />
           <path d="M10.5 19.2H13M16 19.2H18.5M21.5 19.2H24M27 19.2H29.5M10.5 24H13M16 24H24M27 24H29.5" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" />
-        </svg>
-      );
-    case 'macro':
-      return (
-        <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
-          {gradDefs}
-          <path d="M11 11.5C10.5 7.5 12.2 6.2 13.5 8.5M17.5 11.5C18 7.5 16.3 6.2 15 8.5" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M10 30.5L23 17.5" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M25 8.5L27 13.5L32 14.5L27.5 18L29 23L24.5 20L20 22.5L21.5 17.5L17.5 14L22.5 13.5L25 8.5Z" stroke={stroke} strokeWidth="2" strokeLinejoin="round" />
-          <circle cx="13" cy="15.5" r="1.3" fill="#38f3ff" />
-          <circle cx="30" cy="26.5" r="1.3" fill="#d966ff" />
         </svg>
       );
     case 'volume':

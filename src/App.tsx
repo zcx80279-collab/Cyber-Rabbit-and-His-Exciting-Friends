@@ -19,6 +19,7 @@ import { NeonParticleEngine } from './components/NeonParticleEngine';
 import {
   initGlobalClickSoundListener,
   playGlobalClickSound,
+  playNotificationSound,
   setGlobalSoundMuted,
 } from './utils/cyberSoundManager';
 /**
@@ -1166,6 +1167,7 @@ export default function App() {
           : '1단계 · 일반 시스템 안내')
     );
     setBackupToastNotice(message);
+    playNotificationSound(level);
     if (backupToastTimerRef.current) {
       clearTimeout(backupToastTimerRef.current);
     }
