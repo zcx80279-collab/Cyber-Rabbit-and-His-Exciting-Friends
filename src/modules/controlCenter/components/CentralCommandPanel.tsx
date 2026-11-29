@@ -445,17 +445,29 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           <textarea
             ref={textareaRef}
             rows={2}
+            lang="ko"
+            autoComplete="off"
             value={commandText}
             onChange={(e) => {
-              setCommandText(e.target.value);
-              setCursorPos(e.target.selectionStart ?? e.target.value.length);
-              setDismissedMentionAt(null);
+              const nextVal = e.target.value;
+              setCommandText(nextVal);
+              // 한글 IME 조합 중에는 커서/멘션 상태 업데이트를 보류하여 입력 지연 및 영문 전환 방지
+              if (!isComposingRef.current && !(e.nativeEvent as InputEvent)?.isComposing) {
+                setCursorPos(e.target.selectionStart ?? nextVal.length);
+                if (dismissedMentionAt !== null) {
+                  setDismissedMentionAt(null);
+                }
+              }
             }}
             onClick={(e) => {
-              setCursorPos(e.currentTarget.selectionStart ?? 0);
+              if (!isComposingRef.current) {
+                setCursorPos(e.currentTarget.selectionStart ?? 0);
+              }
             }}
             onKeyUp={(e) => {
-              setCursorPos(e.currentTarget.selectionStart ?? 0);
+              if (!isComposingRef.current && !e.nativeEvent.isComposing) {
+                setCursorPos(e.currentTarget.selectionStart ?? 0);
+              }
             }}
             onCompositionStart={() => {
               isComposingRef.current = true;
@@ -463,7 +475,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             onCompositionEnd={(e) => {
               isComposingRef.current = false;
               compositionJustEndedAtRef.current = Date.now();
-              setCursorPos(e.currentTarget.selectionStart ?? commandText.length);
+              setCursorPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
             }}
             onKeyDown={(e) => {
               const compositionJustEnded =
