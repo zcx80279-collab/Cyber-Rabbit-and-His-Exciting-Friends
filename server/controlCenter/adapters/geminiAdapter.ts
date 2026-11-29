@@ -94,25 +94,22 @@ async function resolveCliBinary(candidates: string[]): Promise<string | null> {
   return null;
 }
 
-async function findGeminiCli(): Promise<{ kind: 'agy' | 'gemini'; bin: string } | null> {
-  const localAppData = process.env.LOCALAPPDATA || '';
+async function findGeminiCli(): Promise<string | null> {
   const appData = process.env.APPDATA || '';
-  const agyBin = await resolveCliBinary([
-    process.env.AI_MANAGER_AGY_PATH || '',
-    path.join(path.dirname(process.execPath), '..', 'agy', 'bin', 'agy.exe'),
-    localAppData ? path.join(localAppData, 'agy', 'bin', 'agy.exe') : '',
-    'agy',
-  ]);
-  if (agyBin) return { kind: 'agy', bin: agyBin };
-
-  const geminiBin = await resolveCliBinary([
+  return resolveCliBinary([
     appData ? path.join(appData, 'npm', 'gemini.cmd') : '',
     'gemini',
   ]);
-  if (geminiBin) return { kind: 'gemini', bin: geminiBin };
-
-  return null;
 }
+
+const GEMINI_CLI_MODELS = [
+  { id: 'auto', label: '자동 선택 (Gemini CLI)' },
+  { id: 'gemini-3-pro-preview', label: 'Gemini 3 Pro' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
+];
 
 function isQuotaExceededError(message: string): boolean {
   return /429|resource_exhausted|quota|spending cap|rate limit|limit exceeded/i.test(message);
@@ -131,14 +128,19 @@ export async function probeGeminiConnector(resolvedApiKey?: string): Promise<Con
 
   const connected = Boolean(cli) || hasApiKey;
   const activeChannel = cli
-    ? cli.kind === 'agy'
-      ? `Antigravity CLI (${cli.bin})`
-      : `Gemini CLI (${cli.bin})`
+    ? `Gemini CLI (${cli})`
     : hasApiKey
       ? '@google/genai SDK (GEMINI_API_KEY)'
       : null;
 
   const isPaidApiChannel = !cli && hasApiKey;
+  const cliCatalog = cli ? {
+    source: 'configured' as const,
+    models: GEMINI_CLI_MODELS,
+    defaultModelId: 'auto',
+    supportsRuntimeSelection: true,
+    note: 'Gemini CLI 모델 선택입니다. 계정에서 이용할 수 없는 모델은 실행 시 오류가 표시됩니다.',
+  } : null;
 
   return {
     serviceId: 'gemini',
@@ -148,7 +150,7 @@ export async function probeGeminiConnector(resolvedApiKey?: string): Promise<Con
     accountTierLabel: isPaidApiChannel
       ? 'Gemini API 유료/종량제 경로'
       : undefined,
-    modelCatalog: isPaidApiChannel
+    modelCatalog: cliCatalog ?? (isPaidApiChannel
       ? {
           source: 'configured',
           models: [
@@ -167,20 +169,20 @@ export async function probeGeminiConnector(resolvedApiKey?: string): Promise<Con
           defaultModelId: null,
           supportsRuntimeSelection: false,
           note: cli
-            ? '로컬 공식 CLI(agy/gemini)의 실시간 모델 목록 조회는 추후 연동 예정입니다.'
+            ? 'Gemini CLI 모델 목록을 확인하지 못했습니다.'
             : 'Gemini 연결 후 지원 모델 정보를 확인합니다.',
-        },
+        }),
     officialMethods: [
       {
-        method: '공식 CLI 구독 세션 (agy / gemini)',
+        method: 'Gemini CLI 구독 세션',
         type: 'CLI',
-        authMode: 'Google 구독 계정 세션 (API 키 미전달)',
+        authMode: 'Gemini CLI Google 계정 세션 (API 키 미전달)',
         supportedInCurrentRuntime:
           process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux',
         availableNow: Boolean(cli),
         note: cli
-          ? `로컬 공식 CLI 감지됨 (${cli.bin}) — 구독 한도 우선 사용`
-          : '로컬에 agy 또는 gemini CLI가 설치되어 있지 않음',
+          ? `Gemini CLI 감지됨 (${cli}) — 구독 한도 우선 사용`
+          : '로컬에 Gemini CLI가 설치되어 있지 않음',
       },
       {
         method: '@google/genai TypeScript SDK',
@@ -194,13 +196,13 @@ export async function probeGeminiConnector(resolvedApiKey?: string): Promise<Con
       },
     ],
     subscriptionSupportNote:
-      '설치된 공식 CLI(agy / gemini)가 감지되면 API 키를 전달하지 않고 Google 구독 세션을 우선 사용합니다. 한도(429) 도달 시 추가 호출을 자동 차단합니다.',
+      'Gemini CLI가 감지되면 API 키를 전달하지 않고 Google 계정 세션을 우선 사용합니다. 한도(429) 도달 시 추가 호출을 자동 차단합니다.',
     requiresPaidApproval: !cli,
     reason: lastExhausted
       ? 'Gemini 사용량 한도 도달: 추가 호출 자동 차단됨 (사용량 확인 후 재시도 필요)'
       : connected
         ? `공식 경로 확인됨 (${activeChannel})`
-        : '공식 CLI(agy/gemini) 미설치 및 GEMINI_API_KEY 미설정으로 연결 불가',
+        : 'Gemini CLI 미설치 및 GEMINI_API_KEY 미설정으로 연결 불가',
     quota: buildGeminiQuota(),
     probedAt: now,
   };
@@ -276,15 +278,19 @@ export async function executeGeminiConnector(
     ? `[시스템 지시]\n${req.systemInstruction}\n\n${contextHeader}${req.prompt}`
     : `${contextHeader}${req.prompt}`;
 
-  // 1. Prefer existing local CLI (subscription quota first, no GEMINI_API_KEY passed)
+  // 1. Use Gemini CLI for the Gemini agent (subscription quota first, no GEMINI_API_KEY passed)
   const cli = await findGeminiCli();
   if (cli) {
     const cleanEnv = { ...process.env };
     delete cleanEnv.GEMINI_API_KEY;
     delete cleanEnv.GOOGLE_API_KEY;
     try {
-      const args = cli.kind === 'agy' ? ['-p', finalPrompt] : ['-p', finalPrompt];
-      const { stdout } = await execFileAsync(cli.bin, args, {
+      const model = req.model?.trim();
+      if (model && !/^(?:auto|gemini-[a-z0-9][a-z0-9.-]*)$/i.test(model)) {
+        return fail('EXECUTION_FAILED', '선택한 Gemini 모델 ID가 올바르지 않습니다.');
+      }
+      const args = ['-p', finalPrompt, ...(model ? ['--model', model] : [])];
+      const { stdout } = await execFileAsync(cli, args, {
         env: cleanEnv,
         timeout: 45000,
         windowsHide: true,
@@ -296,8 +302,9 @@ export async function executeGeminiConnector(
       return {
         ok: true,
         serviceId: 'gemini',
-        channelUsed: `${cli.kind === 'agy' ? 'Antigravity' : 'Gemini'} CLI (구독 세션)`,
+        channelUsed: 'Gemini CLI (Google 계정 세션)',
         text: text || '(빈 응답)',
+        modelUsed: model || undefined,
         quotaUpdate: buildGeminiQuota(),
         executedAt: now,
       };
@@ -320,7 +327,7 @@ export async function executeGeminiConnector(
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return fail(
       'NOT_CONNECTED',
-      '설치된 공식 CLI(agy/gemini) 및 GEMINI_API_KEY가 없어 실행할 수 없습니다.'
+      'Gemini CLI 및 GEMINI_API_KEY가 없어 실행할 수 없습니다.'
     );
   }
 

@@ -15,7 +15,6 @@ import {
   CHAT_MODE_OPTIONS,
   DEFAULT_CHAT_MODE,
   getChatModeMeta,
-  isAgentPaidConnected,
   resolveAgentSelectedModel,
   shouldSubmitOnEnterKeyDown,
 } from '../engine/chatModePolicy.ts';
@@ -122,7 +121,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
     setHighlightMentionIndex(0);
   }, [activeMentionQuery?.startIndex, activeMentionQuery?.query]);
 
-  // Identify paid-account connected agents in the active outgoing target scope for independent model selectors
+  // Identify connected agents in the active outgoing target scope for independent model selectors
   const paidTargetAgents = useMemo(() => {
     const scoped =
       mentionedAgentsInDraft.length > 0
@@ -130,7 +129,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
         : displayTargetAgent
           ? [displayTargetAgent]
           : [];
-    return scoped.filter((a) => isAgentPaidConnected(a));
+    return scoped.filter((a) => a.connectionStatus === '연결됨');
   }, [displayTargetAgent, mentionedAgentsInDraft]);
 
   // Hide unimplemented placeholder selects when live model list is not yet connected
@@ -351,7 +350,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/25 bg-[#151029]/90 px-2.5 py-1.5 text-[10.5px]">
             <span className="inline-flex items-center gap-1 font-semibold text-amber-200 whitespace-nowrap">
               <Cpu className="h-3 w-3 text-amber-300" />
-              <span>유료 모델</span>
+              <span>모델 선택</span>
             </span>
 
             {selectablePaidTargetAgents.map((agent) => {
