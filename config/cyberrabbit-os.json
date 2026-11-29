@@ -16,6 +16,6 @@
     "windows": "cyberrabbit-os/windows/v"
   },
   "feedBranch": "update-feeds",
-  "feedRoot": "cyberrabbit-os"
+  "feedRoot": "cyberrabbit-os",
+  "testSourceSha": "01490f0d6fe6268743aa7cc6ac137bb5df341fcd"
 }
-
