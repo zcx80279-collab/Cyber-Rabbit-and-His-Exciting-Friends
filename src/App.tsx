@@ -1134,6 +1134,8 @@ export default function App() {
 
   const [backupToastNotice, setBackupToastNotice] = useState<string | null>(null);
   const [backupToastTone, setBackupToastTone] = useState<OsBackupToastTone>('success');
+  const [backupToastLevel, setBackupToastLevel] = useState<1 | 2 | 3>(1);
+  const [backupToastTitle, setBackupToastTitle] = useState<string>('');
   const backupToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1147,22 +1149,44 @@ export default function App() {
     }, durationMs);
   };
 
-  const showBackupToast = (message: string, tone: OsBackupToastTone = 'success') => {
+  const showBackupToast = (
+    message: string,
+    tone: OsBackupToastTone = 'success',
+    level: 1 | 2 | 3 = 1,
+    title?: string
+  ) => {
     setBackupToastTone(tone);
+    setBackupToastLevel(level);
+    setBackupToastTitle(
+      title ||
+        (level === 3
+          ? '3단계 · OS 업데이트 진행 / 중요'
+          : level === 2
+          ? '2단계 · 동기화 대기 / 경고'
+          : '1단계 · 일반 시스템 안내')
+    );
     setBackupToastNotice(message);
     if (backupToastTimerRef.current) {
       clearTimeout(backupToastTimerRef.current);
     }
+    const duration = level === 3 ? 6000 : level === 2 ? 5000 : 3500;
     backupToastTimerRef.current = setTimeout(() => {
       setBackupToastNotice(null);
-    }, tone === 'error' ? 4500 : 3500);
+    }, duration);
   };
 
   useEffect(() => {
     const handleOsBackupToast = (event: Event) => {
       const detail = (event as CustomEvent<OsBackupToastDetail>).detail;
       if (!detail?.message) return;
-      showBackupToast(detail.message, detail.tone ?? 'info');
+      const lvl =
+        detail.level ??
+        (detail.tone === 'critical' || detail.tone === 'error'
+          ? 3
+          : detail.tone === 'warn'
+          ? 2
+          : 1);
+      showBackupToast(detail.message, detail.tone ?? 'info', lvl, detail.title);
     };
     window.addEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
     return () => {
@@ -1654,32 +1678,53 @@ export default function App() {
       <NeonParticleEngine />
       {showStartupVideo && <StartupScreen onComplete={() => setShowStartupVideo(false)}/>}
 
-      {/* 백업/복원 완료 네온 알림 토스트 (Neon Feedback Toast) */}
+      {/* 3단계 중요도 전역 알림 시스템 (OS 업데이트 진행, 동기화 대기 등) */}
       {backupToastNotice && (
         <div
-          className="fixed top-4 right-4 z-[10050] max-w-[min(420px,calc(100vw-24px))] pointer-events-none"
+          className="fixed top-4 right-4 z-[10050] max-w-[min(440px,calc(100vw-24px))] pointer-events-auto shadow-2xl animate-in fade-in slide-in-from-top-3 duration-200"
           role="status"
           aria-live="polite"
         >
           <div
             className={
-              backupToastTone === 'error'
-                ? 'px-4 py-2.5 rounded-lg bg-[#1d0b14]/95 border-2 border-[#fb7185] text-[#fecdd3] font-mono text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_0_25px_rgba(251,113,133,0.48)] flex items-center gap-2'
-                : backupToastTone === 'info'
-                ? 'px-4 py-2.5 rounded-lg bg-[#0a1622]/95 border-2 border-[#7deaff] text-[#cff7ff] font-mono text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_0_25px_rgba(125,234,255,0.45)] flex items-center gap-2'
-                : 'px-4 py-2.5 rounded-lg bg-[#071510]/95 border-2 border-[#00ff9d] text-[#00ff9d] font-mono text-xs sm:text-sm font-extrabold tracking-wider shadow-[0_0_25px_rgba(0,255,157,0.55)] flex items-center gap-2'
+              backupToastLevel === 3 || backupToastTone === 'critical' || backupToastTone === 'error'
+                ? 'p-3.5 rounded-xl bg-[#1d0b1a]/95 border-2 border-[#fb7185] text-[#fecdd3] font-mono shadow-[0_0_30px_rgba(251,113,133,0.55)] space-y-1.5'
+                : backupToastLevel === 2 || backupToastTone === 'warn'
+                ? 'p-3.5 rounded-xl bg-[#1a1407]/95 border-2 border-[#fbbf24] text-[#fef3c7] font-mono shadow-[0_0_30px_rgba(251,191,36,0.48)] space-y-1.5'
+                : 'p-3.5 rounded-xl bg-[#0a1622]/95 border-2 border-[#7deaff] text-[#cff7ff] font-mono shadow-[0_0_30px_rgba(125,234,255,0.45)] space-y-1.5'
             }
           >
-            <span
-              className={
-                backupToastTone === 'error'
-                  ? 'w-2 h-2 rounded-full bg-[#fb7185] shrink-0 animate-ping'
-                  : backupToastTone === 'info'
-                  ? 'w-2 h-2 rounded-full bg-[#7deaff] shrink-0 animate-ping'
-                  : 'w-2 h-2 rounded-full bg-[#00ff9d] shrink-0 animate-ping'
-              }
-            />
-            <span className="leading-snug">{backupToastNotice}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span
+                  className={
+                    backupToastLevel === 3 || backupToastTone === 'critical' || backupToastTone === 'error'
+                      ? 'w-2.5 h-2.5 rounded-full bg-[#fb7185] shrink-0 animate-ping'
+                      : backupToastLevel === 2 || backupToastTone === 'warn'
+                      ? 'w-2.5 h-2.5 rounded-full bg-[#fbbf24] shrink-0 animate-pulse'
+                      : 'w-2.5 h-2.5 rounded-full bg-[#7deaff] shrink-0 animate-pulse'
+                  }
+                />
+                <span className="text-xs font-extrabold tracking-wider opacity-95">
+                  {backupToastTitle ||
+                    (backupToastLevel === 3
+                      ? '3단계 · OS 업데이트 진행 / 중요'
+                      : backupToastLevel === 2
+                      ? '2단계 · 동기화 대기 / 경고'
+                      : '1단계 · 일반 시스템 안내')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBackupToastNotice(null)}
+                className="text-[10px] opacity-70 hover:opacity-100 px-1.5 py-0.5 rounded border border-current/30 transition-colors"
+              >
+                닫기
+              </button>
+            </div>
+            <div className="text-xs sm:text-sm font-semibold leading-snug pl-4">
+              {backupToastNotice}
+            </div>
           </div>
         </div>
       )}

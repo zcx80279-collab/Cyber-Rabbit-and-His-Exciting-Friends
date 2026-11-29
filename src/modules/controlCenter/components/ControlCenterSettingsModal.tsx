@@ -1,23 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import {
-  Activity,
-  ArrowRightLeft,
-  Bell,
-  BookMarked,
-  CheckCircle2,
-  ExternalLink,
-  FolderOpen,
-  Gauge,
-  Layers,
-  Lock,
-  Save,
-  Send,
-  Shield,
-  SlidersHorizontal,
-  Unlock,
-  UserCog,
-  X,
-} from 'lucide-react';
+import { X, UserCog, SlidersHorizontal, Shield, Send, Save, Lock, Unlock, Layers, Gauge, FolderOpen, ExternalLink, CheckCircle2, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
+import { emitSystemStateNotification } from '../../../utils/trayQuickBackup';
 import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
 import {
   AI_ASSIGNABLE_RANKS,
@@ -736,6 +719,39 @@ export const ControlCenterSettingsModal = memo(
                     <div className="py-8 text-center text-xs text-purple-300">알림 설정을 불러오는 중...</div>
                   ) : (
                     <div className="space-y-4">
+                      {/* 3단계 중요도 시스템 상태 알림 테스트 카드 */}
+                      <div className="rounded-xl border border-cyan-400/30 bg-[#0c1624] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-bold text-xs text-cyan-200">전역 시스템 상태 3단계 중요도 알림 UI</div>
+                            <div className="text-[10px] text-slate-300">OS 업데이트 진행, 동기화 대기 등 3단계 상태를 테스트하세요.</div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => emitSystemStateNotification('1단계: 일반 시스템 상태 및 데이터 동기화 완료', 1)}
+                            className="rounded border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-2 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/30 transition-colors"
+                          >
+                            1단계 일반 (안내)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => emitSystemStateNotification('2단계: 네트워크 동기화 대기 중 (재시도 대기)', 2)}
+                            className="rounded border border-amber-400/40 bg-amber-500/20 px-2.5 py-2 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition-colors"
+                          >
+                            2단계 경고 (동기화 대기)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => emitSystemStateNotification('3단계: 사이버토끼 OS 핵심 업데이트 패치 진행 중 (v4.2.0)', 3)}
+                            className="rounded border border-rose-400/40 bg-rose-500/20 px-2.5 py-2 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30 transition-colors animate-pulse"
+                          >
+                            3단계 중요 (OS 업데이트)
+                          </button>
+                        </div>
+                      </div>
+
                       {/* Windows Notification Card */}
                       <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
                         <div className="flex items-center justify-between">
