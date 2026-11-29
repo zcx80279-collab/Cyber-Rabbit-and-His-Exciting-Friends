@@ -50,6 +50,7 @@ export interface StreamDeckPageConfig {
 
 export type DeckLightingMode = 'rgb-wave' | 'static' | 'off';
 export type DeckPageTransitionMode = 'standard' | 'slide';
+export type DeckThemeId = 'theme1' | 'theme2' | 'theme3';
 
 export interface StreamDeckSettingsConfig {
   lightingMode: DeckLightingMode;
@@ -57,6 +58,7 @@ export interface StreamDeckSettingsConfig {
   brightness: number; // 20..100
   speed: number; // 1..10
   pageTransitionMode: DeckPageTransitionMode;
+  theme?: DeckThemeId;
 }
 
 export interface StreamDeckState {
@@ -232,6 +234,7 @@ export function createDefaultStreamDeckState(): StreamDeckState {
       brightness: 90,
       speed: 5,
       pageTransitionMode: 'standard',
+      theme: 'theme1',
     },
   };
 }
@@ -275,6 +278,10 @@ export function loadStreamDeckState(): StreamDeckState {
             : def.speed,
         pageTransitionMode:
           parsed.settings?.pageTransitionMode === 'slide' ? 'slide' : 'standard',
+        theme:
+          parsed.settings?.theme === 'theme2' || parsed.settings?.theme === 'theme3'
+            ? parsed.settings.theme
+            : 'theme1',
       },
     };
   } catch {

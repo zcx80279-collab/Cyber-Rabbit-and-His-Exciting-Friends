@@ -1,27 +1,39 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minus, RotateCcw, Settings, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Minus,
+  Pencil,
+  Plus,
+  Settings,
+  Square,
+  X,
+} from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
 import {
+  createDefaultPage,
   executeMacroActions,
   loadStreamDeckState,
+  MAX_STREAM_DECK_PAGES,
   saveStreamDeckState,
+  type DeckThemeId,
   type StreamDeckState,
 } from '../utils/streamDeckState';
+import { STREAM_DECK_THEME_LAYOUTS } from '../utils/streamDeckLayouts';
 import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
 import { RabbitDeckLogoSvg, StreamDeckButtonIcon } from './StreamDeckIcons';
 import { detectAppPlatform } from '../utils/crossPlatformStorage';
 import './streamDeck.css';
 
-const THEME_STORAGE_KEY = 'cyber-rabbit-stream-deck-theme-v1';
-const THEME_COUNT = 3;
-
-function loadTheme(): number {
-  if (typeof localStorage === 'undefined') return 0;
-  const value = Number(localStorage.getItem(THEME_STORAGE_KEY));
-  return Number.isInteger(value) && value >= 0 && value < THEME_COUNT ? value : 0;
-}
+const THEME_SUBTITLES: Record<DeckThemeId, string> = {
+  theme1: 'DIGITAL GARDEN',
+  theme2: 'DIGITAL GARDEN INTERFACE',
+  theme3: 'STREAM DECK',
+};
 
 export function CyberRabbitDeckWindow() {
   const {
@@ -33,64 +45,157 @@ export function CyberRabbitDeckWindow() {
     getZIndex,
     isWindowFocused,
   } = useWindowManager();
+
   const winState = windows.stream_deck;
   const isAndroid = detectAppPlatform() === 'android';
   const windowRef = useRef<HTMLDivElement>(null);
-  const pointerStartXRef = useRef<number | null>(null);
+
   const [deckState, setDeckState] = useState<StreamDeckState>(() => loadStreamDeckState());
-  const [themeIndex, setThemeIndex] = useState(loadTheme);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [slideOffset, setSlideOffset] = useState(0);
   const [executionStatus, setExecutionStatus] = useState('');
   const [isExecuting, setIsExecuting] = useState(false);
+  const [editingPageIdx, setEditingPageIdx] = useState<number | null>(null);
+  const [editingPageName, setEditingPageName] = useState('');
+  const pointerStartXRef = useRef<number | null>(null);
+
   const { titleBarProps } = useDraggableWindow('stream_deck', windowRef);
-  const { resizeHandles } = useResizableWindow('stream_deck', windowRef, { width: 903, height: 560 });
 
-  useEffect(() => {
-    try { localStorage.setItem(THEME_STORAGE_KEY, String(themeIndex)); } catch { /* visual preference only */ }
-  }, [themeIndex]);
+  const { resizeHandles } = useResizableWindow('stream_deck', windowRef, {
+    width: 824,
+    height: 447,
+  });
 
-  if (!winState?.isOpen || winState.isMinimized) return null;
+  if (!winState?.isOpen || winState.isMinimized) {
+    return null;
+  }
 
   if (isAndroid) {
     return (
-      <div ref={windowRef} data-window-id="stream_deck" style={{position:'fixed',inset:0,zIndex:getZIndex('stream_deck')}} className="flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-        <div className="w-full max-w-xs rounded-xl border border-cyan-400/40 bg-[#0d1122]/95 p-6 text-center shadow-2xl">
-          <p className="text-base font-semibold text-cyan-100">PC전용 컨텐츠 입니다</p>
-          <p className="mt-2 text-xs text-slate-300">스트림덱은 안드로이드에서 임시로 제한되어 있습니다.</p>
-          <button type="button" onClick={() => closeWindow('stream_deck')} className="mt-4 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-4 py-1.5 text-xs font-medium text-cyan-100">확인</button>
+      <div
+        ref={windowRef}
+        data-window-id="stream_deck"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: getZIndex('stream_deck'),
+        }}
+        onMouseDown={() => bringToFront('stream_deck')}
+        className="flex items-center justify-center bg-black/50 p-4"
+      >
+        <div className="w-full max-w-xs rounded-xl border border-cyan-400/40 bg-[#0d1122] p-6 text-center shadow-2xl">
+          <p className="text-base font-semibold text-cyan-100">
+            PC전용 컨텐츠 입니다
+          </p>
+          <p className="mt-2 text-xs text-slate-300">
+            스트림덱은 안드로이드에서 임시로 제한되어 있습니다.
+          </p>
+          <button
+            type="button"
+            onClick={() => closeWindow('stream_deck')}
+            className="mt-4 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-4 py-1.5 text-xs font-medium text-cyan-100 hover:bg-cyan-500/30"
+          >
+            확인
+          </button>
         </div>
       </div>
     );
   }
 
-  const currentPage = deckState.pages[deckState.activePageIndex] || deckState.pages[0];
-  const { brightness, pageTransitionMode } = deckState.settings;
+  const currentPage =
+    deckState.pages[deckState.activePageIndex] || deckState.pages[0];
+  const { lightingMode, staticColor, brightness, pageTransitionMode } =
+    deckState.settings;
+  const activeTheme: DeckThemeId = deckState.settings.theme ?? 'theme1';
+  const themeLayouts = STREAM_DECK_THEME_LAYOUTS[activeTheme];
 
-  const selectPage = (nextIndex: number) => {
-    setDeckState(prev => {
-      const safeIndex = Math.max(0, Math.min(prev.pages.length - 1, nextIndex));
-      if (safeIndex === prev.activePageIndex) return prev;
-      const next = {...prev, activePageIndex: safeIndex};
-      try { saveStreamDeckState(next); } catch (error) {
-        setExecutionStatus(`저장 실패: ${error instanceof Error ? error.message : String(error)}`);
+  const persistState = (updater: (prev: StreamDeckState) => StreamDeckState) => {
+    setDeckState((prev) => {
+      const next = updater(prev);
+      if (next === prev) return prev;
+      try {
+        saveStreamDeckState(next);
+        return next;
+      } catch (error) {
+        setExecutionStatus(
+          `저장 실패: ${error instanceof Error ? error.message : String(error)}`
+        );
         return prev;
       }
-      return next;
     });
   };
 
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (pageTransitionMode === 'slide') pointerStartXRef.current = event.clientX;
+  const selectPage = (index: number) => {
+    persistState((prev) => {
+      const nextIndex = Math.max(0, Math.min(prev.pages.length - 1, index));
+      if (nextIndex === prev.activePageIndex) return prev;
+      return { ...prev, activePageIndex: nextIndex };
+    });
   };
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+
+  const goPage = (delta: -1 | 1) => {
+    selectPage(deckState.activePageIndex + delta);
+  };
+
+  const handleAddPage = () => {
+    if (deckState.pages.length >= MAX_STREAM_DECK_PAGES) return;
+    persistState((prev) => {
+      if (prev.pages.length >= MAX_STREAM_DECK_PAGES) return prev;
+      const nextPages = [...prev.pages, createDefaultPage(prev.pages.length + 1, false)];
+      return {
+        ...prev,
+        pages: nextPages,
+        activePageIndex: nextPages.length - 1,
+      };
+    });
+  };
+
+  const startEditPageName = (idx: number, currentName: string) => {
+    setEditingPageIdx(idx);
+    setEditingPageName(currentName);
+  };
+
+  const commitEditPageName = () => {
+    if (editingPageIdx === null) return;
+    const trimmed = editingPageName.trim();
+    if (trimmed) {
+      const targetIdx = editingPageIdx;
+      persistState((prev) => ({
+        ...prev,
+        pages: prev.pages.map((p, i) =>
+          i === targetIdx ? { ...p, name: trimmed } : p
+        ),
+      }));
+    }
+    setEditingPageIdx(null);
+    setEditingPageName('');
+  };
+
+  const selectTheme = (theme: DeckThemeId) => {
+    persistState((prev) => {
+      if ((prev.settings.theme ?? 'theme1') === theme) return prev;
+      return {
+        ...prev,
+        settings: { ...prev.settings, theme },
+      };
+    });
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pageTransitionMode !== 'slide') return;
+    pointerStartXRef.current = e.clientX;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (pageTransitionMode !== 'slide' || pointerStartXRef.current === null) return;
-    setSlideOffset(Math.max(-90, Math.min(90, event.clientX - pointerStartXRef.current)));
+    const dx = e.clientX - pointerStartXRef.current;
+    setSlideOffset(Math.max(-90, Math.min(90, dx)));
   };
+
   const handlePointerEnd = () => {
     if (pageTransitionMode !== 'slide' || pointerStartXRef.current === null) return;
-    if (slideOffset <= -45) selectPage(deckState.activePageIndex + 1);
-    else if (slideOffset >= 45) selectPage(deckState.activePageIndex - 1);
+    if (slideOffset <= -45) goPage(1);
+    else if (slideOffset >= 45) goPage(-1);
     pointerStartXRef.current = null;
     setSlideOffset(0);
   };
@@ -99,66 +204,320 @@ export function CyberRabbitDeckWindow() {
     if (isExecuting) return;
     setIsExecuting(true);
     setExecutionStatus('매크로 실행 중…');
-    try { await executeMacroActions(macros); setExecutionStatus(`${macros.length}개 동작 실행 완료`); }
-    catch (error) { setExecutionStatus(`실행 실패: ${error instanceof Error ? error.message : String(error)}`); }
-    finally { setIsExecuting(false); }
+    try {
+      await executeMacroActions(macros);
+      setExecutionStatus(`${macros.length}개 동작 실행 완료`);
+    } catch (error) {
+      setExecutionStatus(
+        `실행 실패: ${error instanceof Error ? error.message : String(error)}`
+      );
+    } finally {
+      setIsExecuting(false);
+    }
   };
 
   const windowStyle: React.CSSProperties = winState.isMaximized
-    ? {inset: 0, width: '100vw', height: '100vh', zIndex: getZIndex('stream_deck')}
-    : {left: winState.position.x, top: winState.position.y, width: winState.size.width, height: winState.size.height, zIndex: getZIndex('stream_deck')};
+    ? {
+        left: 0,
+        top: 0,
+        width: '100vw',
+        height: '100vh',
+        zIndex: getZIndex('stream_deck'),
+      }
+    : {
+        left: winState.position.x,
+        top: winState.position.y,
+        width: winState.size.width,
+        height: winState.size.height,
+        zIndex: getZIndex('stream_deck'),
+      };
+
+  const canvasStyle = {
+    '--deck-alpha': String(brightness / 100),
+    ...(lightingMode === 'static'
+      ? { '--key-static-tint': `${staticColor}33` }
+      : {}),
+    ...(pageTransitionMode === 'slide' && slideOffset !== 0
+      ? { transform: `translateX(${slideOffset}px)` }
+      : {}),
+  } as React.CSSProperties;
 
   return (
     <>
-      <div ref={windowRef} data-window-id="stream_deck" className="cyber-deck-window" style={windowStyle} onPointerDownCapture={() => bringToFront('stream_deck')} aria-label="CYBER RABBIT OS STREAM DECK">
-        <div className="cyber-deck-shell" data-focused={isWindowFocused('stream_deck')} data-theme={themeIndex + 1}>
+      <div
+        ref={windowRef}
+        data-window-id="stream_deck"
+        className="cyber-deck-window"
+        style={windowStyle}
+        onPointerDownCapture={() => bringToFront('stream_deck')}
+        aria-label="CYBER RABBIT OS STREAM DECK"
+      >
+        <div
+          className={`cyber-deck-shell cyber-deck-shell--${activeTheme}`}
+          data-theme={activeTheme}
+          data-focused={isWindowFocused('stream_deck')}
+          style={{
+            backgroundImage: `url('/streamdeck/backgrounds/${activeTheme}_approx.png')`,
+          }}
+        >
+          {/* Top Title Bar */}
           <div {...titleBarProps} className="cyber-deck-titlebar">
-            <button type="button" onClick={() => setIsSettingsOpen(true)} className="cyber-deck-title-trigger" title="스트림덱 설정 열기">
-              <RabbitDeckLogoSvg className="cyber-deck-rabbit-logo" />
-              <span><b>CYBER RABBIT OS</b><small>{themeIndex === 0 ? 'DIGITAL GARDEN' : themeIndex === 1 ? 'DIGITAL GARDEN INTERFACE' : 'STREAM DECK'}</small></span>
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen(true)}
+              title="클릭하여 매크로 스트림덱 설정 열기"
+              className="cyber-deck-title-trigger"
+            >
+              <RabbitDeckLogoSvg className="w-7 h-7 shrink-0" />
+              <div className="cyber-deck-title-group">
+                <span className="cyber-deck-title-text">CYBER RABBIT OS</span>
+                <span className="cyber-deck-subtitle-text">
+                  {THEME_SUBTITLES[activeTheme]}
+                </span>
+              </div>
             </button>
-            <div className="cyber-deck-theme-switch" aria-label="디자인 테마 선택">
-              {[0,1,2].map(index => <button key={index} type="button" aria-label={`테마 ${index + 1}`} aria-pressed={themeIndex === index} onClick={() => setThemeIndex(index)}>{index + 1}</button>)}
-            </div>
+
             <div className="cyber-deck-win-controls">
-              <button type="button" aria-label="설정" onClick={() => setIsSettingsOpen(true)}><Settings /></button>
-              <button type="button" aria-label="최소화" onClick={() => minimizeWindow('stream_deck')}><Minus /></button>
-              <button type="button" aria-label={winState.isMaximized ? '복원' : '최대화'} onClick={() => toggleMaximizeWindow('stream_deck')}>{winState.isMaximized ? <RotateCcw /> : <Maximize2 />}</button>
-              <button type="button" aria-label="닫기" onClick={() => closeWindow('stream_deck')}><X /></button>
+              {/* Quick Theme Switcher */}
+              <div className="cyber-deck-theme-switcher" role="group" aria-label="테마 선택">
+                {(['theme1', 'theme2', 'theme3'] as const).map((t, i) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => selectTheme(t)}
+                    className={`cyber-deck-theme-pill ${
+                      activeTheme === t ? 'is-active' : ''
+                    }`}
+                    title={`시안 ${i + 1}`}
+                  >
+                    T{i + 1}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                aria-label="CYBER RABBIT DECK 설정"
+                title="CYBER RABBIT DECK 설정"
+                onClick={() => setIsSettingsOpen(true)}
+                className="cyber-deck-win-btn"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="CYBER RABBIT DECK 최소화"
+                title="최소화"
+                onClick={() => minimizeWindow('stream_deck')}
+                className="cyber-deck-win-btn"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                aria-label={winState.isMaximized ? 'CYBER RABBIT DECK 복원' : 'CYBER RABBIT DECK 최대화'}
+                title={winState.isMaximized ? '복원' : '최대화'}
+                onClick={() => toggleMaximizeWindow('stream_deck')}
+                className="cyber-deck-win-btn"
+              >
+                {winState.isMaximized ? (
+                  <Copy className="w-3 h-3" />
+                ) : (
+                  <Square className="w-3 h-3" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-label="CYBER RABBIT DECK 닫기"
+                title="닫기"
+                onClick={() => closeWindow('stream_deck')}
+                className="cyber-deck-win-btn cyber-deck-win-btn--close"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
 
-          <aside className="cyber-deck-page-menu" aria-label="스트림덱 페이지">
-            {deckState.pages.slice(0,5).map((page,index) => (
-              <button key={page.id} type="button" className={index === deckState.activePageIndex ? 'is-active' : ''} onClick={() => selectPage(index)} title={page.name}>
-                <span>{page.name || `PAGE ${index + 1}`}</span><b>+</b>
+          {/* Left Sidebar: 5 Pages Navigation & Inline Rename */}
+          <aside className="cyber-deck-sidebar" aria-label="페이지 목록">
+            <div className="cyber-deck-sidebar-list">
+              {deckState.pages.map((page, idx) => {
+                const isActive = idx === deckState.activePageIndex;
+                const isEditing = editingPageIdx === idx;
+                return (
+                  <div
+                    key={page.id}
+                    className={`cyber-deck-sidebar-item ${isActive ? 'is-active' : ''}`}
+                  >
+                    {isEditing ? (
+                      <div className="cyber-deck-sidebar-edit">
+                        <input
+                          type="text"
+                          value={editingPageName}
+                          onChange={(e) => setEditingPageName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitEditPageName();
+                            if (e.key === 'Escape') {
+                              setEditingPageIdx(null);
+                              setEditingPageName('');
+                            }
+                          }}
+                          onBlur={commitEditPageName}
+                          autoFocus
+                          maxLength={16}
+                          className="cyber-deck-sidebar-input"
+                        />
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={commitEditPageName}
+                          className="cyber-deck-sidebar-icon-btn"
+                          aria-label="페이지 이름 저장"
+                        >
+                          <Check className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => selectPage(idx)}
+                          onDoubleClick={() => startEditPageName(idx, page.name)}
+                          className="cyber-deck-sidebar-btn"
+                          title={`${page.name} (더블클릭하여 이름 편집)`}
+                        >
+                          <span className="cyber-deck-sidebar-label">{page.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditPageName(idx, page.name)}
+                          className="cyber-deck-sidebar-icon-btn"
+                          aria-label={`${page.name} 이름 편집`}
+                          title="페이지 이름 편집"
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+
+              {deckState.pages.length < MAX_STREAM_DECK_PAGES && (
+                <button
+                  type="button"
+                  onClick={handleAddPage}
+                  className="cyber-deck-sidebar-add"
+                  title="새 페이지 추가"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>ADD PAGE</span>
+                </button>
+              )}
+            </div>
+
+            <div className="cyber-deck-sidebar-pager">
+              <button
+                type="button"
+                aria-label="이전 페이지"
+                disabled={deckState.activePageIndex === 0}
+                onClick={() => goPage(-1)}
+                className="cyber-deck-page-btn"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-            ))}
+              <span className="cyber-deck-page-text">
+                {deckState.activePageIndex + 1}/{deckState.pages.length}
+              </span>
+              <button
+                type="button"
+                aria-label="다음 페이지"
+                disabled={deckState.activePageIndex >= deckState.pages.length - 1}
+                onClick={() => goPage(1)}
+                className="cyber-deck-page-btn"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </aside>
 
-          <div className="cyber-deck-grid-viewport" onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd}>
-            <div className="cyber-deck-grid" style={{'--deck-alpha':String(brightness / 100), transform: slideOffset ? `translateX(${slideOffset}px)` : undefined} as React.CSSProperties}>
-              {currentPage.buttons.map((button,index) => (
-                <button key={button.id} type="button" className="cyber-deck-key" aria-label={button.name || `버튼 ${index + 1}`} onClick={() => void runButton(button.macros)} disabled={isExecuting}>
-                  <span className="cyber-deck-key-icon"><StreamDeckButtonIcon iconId={button.iconId} customIconDataUrl={button.customIconDataUrl} className="cyber-deck-key-svg" /></span>
-                  <span className="cyber-deck-key-label">{button.name}</span>
+          {/* 15-Slot Folder-Style Macro Buttons Canvas */}
+          <div
+            className="cyber-deck-canvas"
+            style={canvasStyle}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+          >
+            {currentPage.buttons.slice(0, 15).map((btn, idx) => {
+              const layout = themeLayouts[idx] ?? themeLayouts[0];
+              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png`;
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  className="cyber-deck-folder-btn"
+                  style={{
+                    left: `${layout.x}%`,
+                    top: `${layout.y}%`,
+                    width: `${layout.w}%`,
+                    height: `${layout.h}%`,
+                  }}
+                  aria-label={btn.name || `버튼 ${idx + 1}`}
+                  onClick={() => void runButton(btn.macros)}
+                  disabled={isExecuting}
+                >
+                  <img
+                    src={frameUrl}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                    className="cyber-deck-folder-frame"
+                  />
+                  <div className="cyber-deck-folder-content">
+                    <span className="cyber-deck-key-icon">
+                      <StreamDeckButtonIcon
+                        iconId={btn.iconId}
+                        customIconDataUrl={btn.customIconDataUrl}
+                        className="cyber-deck-key-svg"
+                      />
+                    </span>
+                    <span className="cyber-deck-key-label">{btn.name}</span>
+                  </div>
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
 
-          <footer className="cyber-deck-footer">
-            <span className="cyber-deck-build-mark">CR-OS / SD-15</span>
-            <span role="status" title={executionStatus}>{executionStatus}</span>
-            <button type="button" onClick={() => setIsSettingsOpen(true)}>SYSTEM STATUS <b>{brightness}%</b></button>
-          </footer>
+          {/* Bottom Execution Status (only shown when active) */}
+          {executionStatus && (
+            <div className="cyber-deck-status-bar" role="status" title={executionStatus}>
+              {executionStatus}
+            </div>
+          )}
         </div>
         {!winState.isMaximized && resizeHandles}
       </div>
-      <CyberRabbitDeckSettingsModal isOpen={isSettingsOpen} state={deckState} onClose={() => setIsSettingsOpen(false)} onApply={(nextState) => {
-        try { saveStreamDeckState(nextState); setDeckState(nextState); setIsSettingsOpen(false); return null; }
-        catch (error) { return error instanceof Error ? error.message : String(error); }
-      }} />
+
+      <CyberRabbitDeckSettingsModal
+        isOpen={isSettingsOpen}
+        state={deckState}
+        onClose={() => setIsSettingsOpen(false)}
+        onApply={(nextState) => {
+          try {
+            saveStreamDeckState(nextState);
+            setDeckState(nextState);
+            setIsSettingsOpen(false);
+            return null;
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        }}
+      />
     </>
   );
 }

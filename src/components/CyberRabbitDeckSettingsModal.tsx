@@ -410,6 +410,36 @@ export function CyberRabbitDeckSettingsModal({
                 ))}
               </div>
             </div>
+            <div className="col-span-2 sm:col-span-4 mt-1">
+              <div className="text-[11px] text-[#cbb4da] mb-1">스트림덱 테마 (시안 3종)</div>
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    { id: 'theme1', label: '테마 1 (디지털 가든)' },
+                    { id: 'theme2', label: '테마 2 (인터페이스)' },
+                    { id: 'theme3', label: '테마 3 (스트림 덱)' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, theme: t.id },
+                      }))
+                    }
+                    className={`flex-1 px-2 py-1 rounded border text-[11px] whitespace-nowrap cursor-pointer ${
+                      (draft.settings.theme ?? 'theme1') === t.id
+                        ? 'border-[#e5a2ff] bg-[#2c1945] text-white'
+                        : 'border-[#b085cd44] bg-[#17122b] text-[#cbb4da]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
