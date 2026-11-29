@@ -1678,6 +1678,8 @@ export function CyberRabbitControlModule({
             onFocusParticipant={handleFocusParticipant}
             onSignTask={handleSignTaskFromChat}
             onDiscardTask={handleDiscardTask}
+            onToggleManualWorkStatus={handleToggleManualWorkStatus}
+            debugMode={import.meta.env.DEV}
           />
 
           <CentralCommandPanel

@@ -44,6 +44,11 @@ interface MessageFlowLogPanelProps {
   onFocusParticipant?: (agentId: AIServiceId) => void;
   onSignTask?: (taskId: string) => void;
   onDiscardTask?: (taskId: string) => void;
+  onToggleManualWorkStatus?: (
+    agentId: AIServiceId,
+    nextStatus: '근무 중' | '퇴근'
+  ) => void;
+  debugMode?: boolean;
 }
 
 const DEFAULT_VISIBLE_MESSAGES = 120;
@@ -93,6 +98,11 @@ interface MessageRowProps {
   isTaskSigned?: boolean;
   onSignTask?: (taskId: string) => void;
   onDiscardTask?: (taskId: string) => void;
+  onToggleManualWorkStatus?: (
+    agentId: AIServiceId,
+    nextStatus: '근무 중' | '퇴근'
+  ) => void;
+  debugMode?: boolean;
 }
 
 const MessageRow = memo(function MessageRow({
@@ -309,6 +319,8 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
   onFocusParticipant,
   onSignTask,
   onDiscardTask,
+  onToggleManualWorkStatus,
+  debugMode = false,
 }: MessageFlowLogPanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const invitePopoverRef = useRef<HTMLDivElement | null>(null);
@@ -446,6 +458,48 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
           <h2 className="truncate text-xs font-bold text-white">
             {channelTitle}
           </h2>
+          {selection.scope === 'agent' && (() => {
+            const activeAgent = agentMap.get(selection.agentId);
+            if (!activeAgent) return null;
+            const callCount = activeAgent.probe?.quota.sessionCallCount ?? 0;
+            return (
+              <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
+                <span className="inline-flex items-center gap-1 rounded border border-purple-400/25 bg-[#120e24] px-1.5 py-0.5 text-slate-300">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      activeAgent.workStatus === '근무 중'
+                        ? 'bg-emerald-400'
+                        : activeAgent.workStatus === '한도 임박'
+                          ? 'bg-amber-400'
+                          : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>{activeAgent.workStatus}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-slate-400">{activeAgent.connectionStatus}</span>
+                </span>
+                {debugMode && (
+                  <span className="font-mono tabular-nums text-slate-400">
+                    호출 {callCount}회
+                  </span>
+                )}
+                {activeAgent.connectionStatus === '연결됨' && onToggleManualWorkStatus && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleManualWorkStatus(
+                        activeAgent.id,
+                        activeAgent.workStatus === '퇴근' ? '근무 중' : '퇴근'
+                      )
+                    }
+                    className="rounded border border-purple-400/30 bg-[#221942] px-1.5 py-0.5 text-[9.5px] font-medium text-purple-200 hover:border-purple-400 hover:bg-purple-600/30 whitespace-nowrap cursor-pointer"
+                  >
+                    {activeAgent.workStatus === '퇴근' ? '복귀' : '퇴근'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

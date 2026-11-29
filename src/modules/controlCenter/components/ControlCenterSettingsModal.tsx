@@ -403,7 +403,12 @@ export const ControlCenterSettingsModal = memo(
     const paidAgents = useMemo(
       () =>
         agents.filter(
-          (a) => isAgentPaidConnected(a) || a.probe?.accountTier === 'paid'
+          (a) =>
+            a.id !== 'gpt' &&
+            (isAgentPaidConnected(a) ||
+              a.probe?.accountTier === 'paid' ||
+              a.id === 'gemini' ||
+              a.id === 'gemini_work')
         ),
       [agents]
     );
@@ -871,7 +876,11 @@ export const ControlCenterSettingsModal = memo(
                                 <dd className="mt-0.5 font-mono text-slate-300">
                                   {isLiveExposed
                                     ? quota.remainingQuotaLabel
-                                    : '미연동 (조회 불가)'}
+                                    : quota?.remainingQuotaLabel && quota.remainingQuotaLabel !== '미연동'
+                                      ? quota.remainingQuotaLabel
+                                      : agent.connectionStatus === '연결됨'
+                                        ? '사용 가능 (태스크 한도 정상)'
+                                        : '미연동'}
                                 </dd>
                               </div>
                               <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
@@ -881,7 +890,7 @@ export const ControlCenterSettingsModal = memo(
                                 <dd className="mt-0.5 font-mono text-slate-300">
                                   {isLiveExposed
                                     ? quota.resetTimeLabel
-                                    : '미연동 (조회 불가)'}
+                                    : quota?.resetTimeLabel || '-'}
                                 </dd>
                               </div>
                               <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">

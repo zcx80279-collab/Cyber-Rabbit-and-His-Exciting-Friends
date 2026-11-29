@@ -224,24 +224,6 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
           </button>
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-purple-400/15 pt-1.5 text-[10px] text-slate-400">
-          <span className="font-mono tabular-nums">호출 {callCount}회</span>
-          {agent.connectionStatus === '연결됨' && (
-            <button
-              type="button"
-              onClick={() =>
-                onToggleManualWorkStatus(
-                  agent.id,
-                  agent.workStatus === '퇴근' ? '근무 중' : '퇴근'
-                )
-              }
-              className="rounded border border-purple-400/35 bg-[#221942] px-2 py-0.5 text-[9.5px] font-medium text-purple-200 hover:border-purple-400 hover:bg-purple-600/30 whitespace-nowrap cursor-pointer"
-            >
-              {agent.workStatus === '퇴근' ? '복귀' : '퇴근'}
-            </button>
-          )}
-        </div>
-
         {limit?.supported && (() => {
           const shortTerm = limit.data?.shortTerm;
           const weekly = limit.data?.weekly;
