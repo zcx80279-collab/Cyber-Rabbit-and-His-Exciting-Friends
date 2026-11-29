@@ -17,5 +17,6 @@
   },
   "feedBranch": "update-feeds",
   "feedRoot": "cyberrabbit-os",
-  "testSourceSha": "01490f0d6fe6268743aa7cc6ac137bb5df341fcd"
+  "testSourceSha": "01490f0d6fe6268743aa7cc6ac137bb5df341fcd",
+  "testBuildTrigger": "gemini-cli-model-selector-2"
 }
