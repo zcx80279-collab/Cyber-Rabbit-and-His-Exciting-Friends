@@ -1,6 +1,9 @@
 name: CyberRabbit OS Windows
 
 on:
+  push:
+    branches: [integration/ai-manager]
+    paths: [config/cyberrabbit-os.json]
   workflow_dispatch:
     inputs:
       source_ref: {description: Private source branch (main or integration/ai-manager) or full commit SHA, required: true, default: integration/ai-manager}
@@ -33,7 +36,7 @@ jobs:
       - name: Resolve and trust private source revision
         id: source
         shell: bash
-        env: {GH_TOKEN: '${{ steps.source_reader.outputs.token }}', REQUESTED_REF: '${{ inputs.source_ref }}'}
+        env: {GH_TOKEN: '${{ steps.source_reader.outputs.token }}', REQUESTED_REF: '${{ inputs.source_ref || 'integration/ai-manager' }}'}
         run: |
           set -euo pipefail
           if [ "$REQUESTED_REF" = main ] || [ "$REQUESTED_REF" = "integration/ai-manager" ]; then
@@ -63,7 +66,7 @@ jobs:
         id: version
         shell: bash
         env: {GITHUB_TOKEN: '${{ github.token }}', TEST_CHANNEL: '${{ github.ref != ''refs/heads/main'' && ''true'' || ''false'' }}'}
-        run: node scripts/resolve-version.mjs windows '${{ inputs.version }}'
+        run: node scripts/resolve-version.mjs windows '${{ inputs.version || 'auto' }}'
       - name: Scan private source before secrets are restored
         shell: bash
         run: bash scripts/security-scan.sh .source/cyberrabbit-os
