@@ -67,7 +67,8 @@ function isAgentId(value: string): value is AIServiceId {
 function matchesSelection(
   msg: CommonAIMessage,
   selection: ControlCenterSelection,
-  agentMap: Map<AIServiceId, AIAgentConfig>
+  agentMap: Map<AIServiceId, AIAgentConfig>,
+  participantSet?: ReadonlySet<AIServiceId>
 ): boolean {
   if (selection.scope === 'all') return true;
   if (selection.scope === 'department') {
@@ -84,6 +85,16 @@ function matchesSelection(
     return false;
   }
   const agentId = selection.agentId;
+  if (participantSet && participantSet.size > 1) {
+    if (
+      msg.participantIds?.some((id) => participantSet.has(id)) ||
+      (isAgentId(msg.fromId) && participantSet.has(msg.fromId)) ||
+      (isAgentId(msg.toId) && participantSet.has(msg.toId)) ||
+      (msg.conversationOwnerId && participantSet.has(msg.conversationOwnerId))
+    ) {
+      return true;
+    }
+  }
   return (
     msg.fromId === agentId ||
     msg.toId === agentId ||
@@ -347,9 +358,29 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
     [agents]
   );
 
+  const resolvedParticipantIds = useMemo(() => {
+    if (participantAgentIds && participantAgentIds.length > 0) {
+      return participantAgentIds;
+    }
+    return primaryTargetAgent ? [primaryTargetAgent.id] : [];
+  }, [participantAgentIds, primaryTargetAgent]);
+
+  const participantAgents = useMemo(
+    () =>
+      resolvedParticipantIds
+        .map((id) => agentMap.get(id))
+        .filter((a): a is AIAgentConfig => Boolean(a)),
+    [agentMap, resolvedParticipantIds]
+  );
+
+  const participantSet = useMemo(
+    () => new Set(resolvedParticipantIds),
+    [resolvedParticipantIds]
+  );
+
   const filteredMessages = useMemo(
-    () => messages.filter((m) => matchesSelection(m, selection, agentMap)),
-    [messages, selection, agentMap]
+    () => messages.filter((m) => matchesSelection(m, selection, agentMap, participantSet)),
+    [messages, selection, agentMap, participantSet]
   );
 
   const selectionKey =
@@ -388,13 +419,16 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
   };
 
   const channelTitle = useMemo(() => {
+    if (participantAgents.length > 1) {
+      return `${participantAgents.map((a) => a.name).join(' · ')} 단체 대화 (${participantAgents.length}명)`;
+    }
     if (selection.scope === 'all') return '전체 협업 대화';
     if (selection.scope === 'department') {
       return `${DEPARTMENT_DISPLAY_NAMES[selection.department]} 협업 대화`;
     }
     const agent = agentMap.get(selection.agentId);
     return agent ? `${agent.name} ${agent.rank} 개별 대화` : '개별 직원 대화';
-  }, [selection, agentMap]);
+  }, [selection, agentMap, participantAgents]);
 
   const latestWorkReportMessageIdByTask = useMemo(() => {
     const map = new Map<string, string>();
@@ -410,26 +444,6 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
     }
     return map;
   }, [filteredMessages]);
-
-  const resolvedParticipantIds = useMemo(() => {
-    if (participantAgentIds && participantAgentIds.length > 0) {
-      return participantAgentIds;
-    }
-    return primaryTargetAgent ? [primaryTargetAgent.id] : [];
-  }, [participantAgentIds, primaryTargetAgent]);
-
-  const participantAgents = useMemo(
-    () =>
-      resolvedParticipantIds
-        .map((id) => agentMap.get(id))
-        .filter((a): a is AIAgentConfig => Boolean(a)),
-    [agentMap, resolvedParticipantIds]
-  );
-
-  const participantSet = useMemo(
-    () => new Set(resolvedParticipantIds),
-    [resolvedParticipantIds]
-  );
 
   return (
     <section

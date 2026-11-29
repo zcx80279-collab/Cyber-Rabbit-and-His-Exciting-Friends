@@ -57,6 +57,12 @@ import type {
   WorkPlanRecord,
 } from '../types/controlCenter.ts';
 import type { EmployeeUsageLimitsMap } from '../types/usageLimits.ts';
+import {
+  getOfficialQuotaPageInfo,
+  readAgentCallBudgets,
+  writeAgentCallBudget,
+  type AgentCallBudgetMap,
+} from '../engine/autoClockOutPolicy.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
 import {
   AGENT_ICONS,
@@ -413,7 +419,11 @@ export const ControlCenterSettingsModal = memo(
       [agents]
     );
 
-    const usageLimitsList = useMemo(
+    const [agentCallBudgets, setAgentCallBudgets] = useState<AgentCallBudgetMap>(
+    () => readAgentCallBudgets()
+  );
+
+  const usageLimitsList = useMemo(
       () =>
         Object.values(usageLimits ?? {}).filter(
           (item): item is NonNullable<typeof item> => Boolean(item)
@@ -614,317 +624,95 @@ export const ControlCenterSettingsModal = memo(
               {/* 4-2. 직원 한도 관리 (자동 갱신 + 유료 사원) */}
               {activeTab === 'quota' && (
                 <section className="space-y-4">
-                  <div className="border-b border-purple-400/20 pb-2.5 flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-purple-100">
-                        직원 한도 관리
-                      </h3>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                        실시간 한도 자동 갱신 상태와 잔여 한도·초기화 일정을 관리합니다.
-                      </p>
-                    </div>
-                    {onRefreshUsageLimits && (
-                      <button
-                        type="button"
-                        onClick={onRefreshUsageLimits}
-                        className="shrink-0 rounded-lg border border-purple-400/35 bg-[#1b1535] px-2.5 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-400 hover:bg-purple-600/25 cursor-pointer"
-                      >
-                        상태 새로고침
-                      </button>
-                    )}
+                  <div className="border-b border-purple-400/20 pb-2.5">
+                    <h3 className="text-sm font-semibold text-purple-100">
+                      AI별 한도 페이지 바로가기 · 자동 퇴근 설정
+                    </h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                      자동 한도 조회(폴링)를 제거하고 각 AI 공식 한도 확인 페이지로 바로 이동합니다.
+                      직원별 세션 호출 한도를 입력해 두면 90% 도달(10% 여유) 또는 실제 한도 초과(429) 시 자동으로 작업보고서를 작성하고 퇴근 처리합니다.
+                    </p>
                   </div>
 
-                  {usageLimitsList.length > 0 && (
-                    <div className="space-y-3">
-                      {usageLimitsList.map((limit) => {
-                          const isRunning = limit.schedulerStatus === 'running';
-                          const isPending = Boolean(usageActionPendingById?.[limit.employeeId]);
-                          const actionError = usageActionErrorById?.[limit.employeeId];
-                          const shortTerm = limit.data?.shortTerm;
-                          const weekly = limit.data?.weekly;
-                          const hasQueryError = limit.data?.success === false;
-                          const intervalInputId = `usage-interval-${limit.employeeId}`;
+                  <div className="space-y-2.5">
+                    {agents.map((agent) => {
+                      const quotaPage = getOfficialQuotaPageInfo(
+                        agent.id,
+                        agent.probe?.quota.officialQuotaPageUrl
+                      );
+                      const callCount = agent.probe?.quota.sessionCallCount ?? 0;
+                      const maxCalls = agentCallBudgets[agent.id] ?? 0;
+                      const threshold90 =
+                        maxCalls > 0 ? Math.max(1, Math.ceil(maxCalls * 0.9)) : 0;
 
-                          return (
-                            <article
-                              key={limit.employeeId}
-                              className="rounded-xl border border-cyan-400/30 bg-[#161129] p-3.5 space-y-3 text-xs"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/20 pb-2.5">
-                                <div className="flex items-center gap-2">
-                                  <img
-                                    src={AGENT_ICONS[limit.employeeId]}
-                                    alt={`${limit.employeeName} 아이콘`}
-                                    className="h-8 w-8 shrink-0 object-contain"
-                                    draggable={false}
-                                  />
-                                  <div>
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="font-bold text-white">
-                                        {limit.employeeName}
-                                      </span>
-                                      <span
-                                        className={`rounded border px-1.5 py-0.2 text-[10px] font-semibold ${
-                                          isRunning
-                                            ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                                            : limit.schedulerStatus === 'error'
-                                              ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
-                                              : 'border-slate-500/45 bg-slate-700/30 text-slate-300'
-                                        }`}
-                                      >
-                                        {isRunning
-                                          ? '자동 갱신 작동 중'
-                                          : limit.schedulerStatus === 'error'
-                                            ? '스케줄러 오류'
-                                            : '자동 갱신 중지됨'}
-                                      </span>
-                                      {limit.isStale && (
-                                        <span className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-amber-200">
-                                          갱신 지연 (10분 초과)
-                                        </span>
-                                      )}
-                                      {hasQueryError && (
-                                        <span className="rounded border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-rose-200">
-                                          조회 오류
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[10.5px] text-slate-400">
-                                      작업 스케줄러: CodexUsageAutoUpdater · 주기 {limit.intervalMinutes}분
-                                    </div>
-                                  </div>
+                      return (
+                        <article
+                          key={agent.id}
+                          className="rounded-xl border border-purple-400/25 bg-[#161129] p-3.5 text-xs space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={AGENT_ICONS[agent.id]}
+                                alt={`${agent.name} 아이콘`}
+                                className="h-8 w-8 shrink-0 object-contain"
+                                draggable={false}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-white">{agent.name}</span>
+                                  <span className="text-[10.5px] text-purple-300">{agent.rank}</span>
+                                  <span className="rounded border border-slate-500/40 bg-slate-800/60 px-1.5 py-0.5 text-[10px] text-slate-200">
+                                    {agent.workStatus}
+                                  </span>
                                 </div>
-
-                                <div className="flex items-center gap-2">
-                                  <label
-                                    htmlFor={intervalInputId}
-                                    className="text-[11px] text-slate-300"
-                                  >
-                                    주기(분)
-                                  </label>
-                                  <input
-                                    id={intervalInputId}
-                                    type="number"
-                                    min={1}
-                                    max={1440}
-                                    defaultValue={limit.intervalMinutes || 5}
-                                    className="w-16 rounded-lg border border-purple-400/35 bg-[#100c20] px-2 py-1 text-center font-mono text-[11px] text-white"
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={isPending}
-                                    onClick={() => {
-                                      const inputEl = document.getElementById(
-                                        intervalInputId
-                                      ) as HTMLInputElement | null;
-                                      const mins = Math.max(
-                                        1,
-                                        Math.min(1440, Number(inputEl?.value ?? 5) || 5)
-                                      );
-                                      onStartUsageAutoRefresh?.(limit.employeeId, mins);
-                                    }}
-                                    className="rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
-                                  >
-                                    {isPending ? '처리 중...' : '자동 갱신 시작'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isPending}
-                                    onClick={() => onStopUsageAutoRefresh?.(limit.employeeId)}
-                                    className="rounded-lg border border-rose-400/45 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
-                                  >
-                                    자동 갱신 중지
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                                <div className="rounded-lg border border-purple-400/20 bg-[#100c20] p-2.5 space-y-1.5">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-[11px] text-slate-300">
-                                      5시간 잔여 한도
-                                    </span>
-                                    <span className="font-mono font-bold text-white">
-                                      {shortTerm ? `${shortTerm.remainingPercent}%` : '조회 대기'}
-                                    </span>
-                                  </div>
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                                    <div
-                                      className="h-full rounded-full bg-cyan-400 transition-all"
-                                      style={{
-                                        width: `${Math.min(100, Math.max(0, shortTerm?.remainingPercent ?? 0))}%`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="text-[10px] text-slate-400">
-                                    초기화: {shortTerm?.resetsAtKST ?? '-'}
-                                  </div>
-                                </div>
-
-                                <div className="rounded-lg border border-purple-400/20 bg-[#100c20] p-2.5 space-y-1.5">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-[11px] text-slate-300">
-                                      주간 잔여 한도
-                                    </span>
-                                    <span className="font-mono font-bold text-white">
-                                      {weekly ? `${weekly.remainingPercent}%` : '조회 대기'}
-                                    </span>
-                                  </div>
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                                    <div
-                                      className="h-full rounded-full bg-purple-400 transition-all"
-                                      style={{
-                                        width: `${Math.min(100, Math.max(0, weekly?.remainingPercent ?? 0))}%`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="text-[10px] text-slate-400">
-                                    초기화: {weekly?.resetsAtKST ?? '-'}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <dl className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
-                                <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                  <dt className="text-[10px] text-slate-400">
-                                    마지막 조회 시도 시간 (KST)
-                                  </dt>
-                                  <dd className="mt-0.5 font-mono text-slate-200">
-                                    {limit.data?.lastAttemptAtKST ?? '-'}
-                                  </dd>
-                                </div>
-                                <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                  <dt className="text-[10px] text-slate-400">
-                                    마지막 조회 성공 시간 (KST)
-                                  </dt>
-                                  <dd className="mt-0.5 font-mono text-emerald-300">
-                                    {limit.data?.lastSuccessAtKST ?? '-'}
-                                  </dd>
-                                </div>
-                              </dl>
-
-                              {(hasQueryError || actionError) && (
-                                <div className="rounded-lg border border-rose-400/35 bg-rose-500/10 p-2 text-[11px] text-rose-200">
-                                  <strong>오류 원인:</strong>{' '}
-                                  {actionError ?? limit.data?.lastError ?? '알 수 없는 오류'}
-                                </div>
-                              )}
-                            </article>
-                          );
-                        })}
-                    </div>
-                  )}
-
-                  {paidAgents.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-purple-400/25 bg-[#120d24] p-6 text-center text-xs text-slate-400">
-                      현재 유료 계정으로 확인된 AI 직원이 없습니다. AI 연동 관리에서
-                      연결 상태를 먼저 확인하세요.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      {paidAgents.map((agent) => {
-                        const quota = agent.probe?.quota;
-                        const isLiveExposed =
-                          quota && quota.source !== 'not_exposed';
-                        const officialUrl = quota?.officialQuotaPageUrl;
-
-                        return (
-                          <article
-                            key={agent.id}
-                            className="rounded-xl border border-amber-400/30 bg-[#161129] p-3.5 space-y-2.5 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2 border-b border-purple-400/20 pb-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <img
-                                  src={AGENT_ICONS[agent.id]}
-                                  alt={`${agent.name} 아이콘`}
-                                  className="h-8 w-8 shrink-0 object-contain"
-                                  draggable={false}
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="truncate font-bold text-white">
-                                      {agent.name}
-                                    </span>
-                                    <span className="text-[11px] text-purple-300">
-                                      {normalizeRank(agent.rank)}
-                                    </span>
-                                    <span className="rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.2 text-[9.5px] font-semibold text-amber-200">
-                                      유료
-                                    </span>
-                                  </div>
-                                  <div className="text-[10.5px] text-slate-400">
-                                    {agent.probe?.accountTierLabel ?? '유료 계정'}
-                                  </div>
-                                </div>
+                                <p className="text-[10.5px] text-slate-400">
+                                  현재 세션 호출: {callCount}회
+                                  {maxCalls > 0
+                                    ? ` · 90% 자동 보고서/퇴근 기준: ${threshold90}/${maxCalls}회`
+                                    : ' · 자동 퇴근 한도 미설정 (429 에러 시에만 자동 보고서/퇴근)'}
+                                </p>
                               </div>
                             </div>
 
-                            <dl className="grid grid-cols-2 gap-2 text-[11px]">
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  현재 세션 호출 수
-                                </dt>
-                                <dd className="mt-0.5 font-mono font-semibold text-purple-100">
-                                  {quota?.sessionCallCount ?? 0}회
-                                </dd>
-                              </div>
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  남은 한도
-                                </dt>
-                                <dd className="mt-0.5 font-mono text-slate-300">
-                                  {isLiveExposed
-                                    ? quota.remainingQuotaLabel
-                                    : quota?.remainingQuotaLabel && quota.remainingQuotaLabel !== '미연동'
-                                      ? quota.remainingQuotaLabel
-                                      : agent.connectionStatus === '연결됨'
-                                        ? '사용 가능 (태스크 한도 정상)'
-                                        : '미연동'}
-                                </dd>
-                              </div>
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  초기화 시간
-                                </dt>
-                                <dd className="mt-0.5 font-mono text-slate-300">
-                                  {isLiveExposed
-                                    ? quota.resetTimeLabel
-                                    : quota?.resetTimeLabel || '-'}
-                                </dd>
-                              </div>
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  공식 한도 확인 페이지
-                                </dt>
-                                <dd className="mt-0.5">
-                                  {officialUrl ? (
-                                    <a
-                                      href={officialUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
-                                    >
-                                      <span>공식 페이지 열기</span>
-                                      <ExternalLink className="h-3 w-3" />
-                                    </a>
-                                  ) : (
-                                    <span className="text-slate-400">
-                                      미연동 (후속 연동)
-                                    </span>
-                                  )}
-                                </dd>
-                              </div>
-                            </dl>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
+                            <a
+                              href={quotaPage.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:border-cyan-300 hover:bg-cyan-500/25 transition-colors"
+                            >
+                              {quotaPage.label} ↗
+                            </a>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-purple-400/15 pt-2">
+                            <label
+                              htmlFor={`budget-${agent.id}`}
+                              className="text-[11px] text-slate-300"
+                            >
+                              세션 호출 한도 (0 = 무제한, 90% 도달 시 자동 보고서 작성 후 퇴근)
+                            </label>
+                            <input
+                              id={`budget-${agent.id}`}
+                              type="number"
+                              min={0}
+                              max={9999}
+                              step={5}
+                              value={maxCalls}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setAgentCallBudgets(writeAgentCallBudget(agent.id, val));
+                              }}
+                              className="w-24 rounded-lg border border-purple-400/35 bg-[#0f0b1f] px-2.5 py-1 text-right text-xs font-mono text-white focus:border-cyan-400 focus:outline-none"
+                            />
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
                 </section>
               )}
 
-              {/* 4-3. 프롬프트 관리 (중앙 + 일반팀 + 코딩팀 + 통합팀) */}
               {activeTab === 'guidelines' && (
                 <section className="space-y-4 min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/20 pb-2.5">

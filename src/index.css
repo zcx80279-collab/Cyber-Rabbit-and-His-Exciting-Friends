@@ -1081,9 +1081,18 @@ button:active {
   contain: layout style;
 }
 
-.cyber-window-shell[data-focused="false"] *,
-.cyber-window-shell[data-focused="false"] *::before,
-.cyber-window-shell[data-focused="false"] *::after {
+.cyber-window-shell[data-focused="false"]:not([data-window-id="control_center"]) *,
+.cyber-window-shell[data-focused="false"]:not([data-window-id="control_center"]) *::before,
+.cyber-window-shell[data-focused="false"]:not([data-window-id="control_center"]) *::after,
+.main-os-window[data-focused="false"] *,
+.main-os-window[data-focused="false"] *::before,
+.main-os-window[data-focused="false"] *::after,
+.creative-ai-window[data-focused="false"] *,
+.creative-ai-window[data-focused="false"] *::before,
+.creative-ai-window[data-focused="false"] *::after,
+.cyber-deck-shell[data-focused="false"] *,
+.cyber-deck-shell[data-focused="false"] *::before,
+.cyber-deck-shell[data-focused="false"] *::after {
   animation-play-state: paused !important;
 }
 

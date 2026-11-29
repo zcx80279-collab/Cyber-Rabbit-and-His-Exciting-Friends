@@ -150,16 +150,13 @@ export function CyberRabbitControlModule({
     useState<ControlCenterSettingsTab>('connections');
   const [activeWorkPlanId, setActiveWorkPlanId] = useState<string | null>(null);
   const [workPlanSessionKey, setWorkPlanSessionKey] = useState<number>(0);
-  // [한도 조회 참조 1] 백그라운드 스케줄러(5분 주기) + UI 폴링(30초 주기) 한도 상태 맵
-  // - 실시간 커넥터 프로브 한도는 `store.agents[i].probe?.quota`에서 함께 참조됩니다.
-  const {
-    usageLimits,
-    actionPendingById: usageActionPendingById,
-    actionErrorById: usageActionErrorById,
-    refreshUsageLimits,
-    startAutoRefresh: handleStartUsageAutoRefresh,
-    stopAutoRefresh: handleStopUsageAutoRefresh,
-  } = useEmployeeUsageLimits();
+  // 한도 자동 조회/폴링 기능 제거 (AI별 공식 한도 페이지 바로가기 + 로컬 90%/429 자동 보고서·퇴근 정책으로 대체)
+  const usageLimits = useMemo(() => ({}), []);
+  const usageActionPendingById = useMemo(() => ({}), []);
+  const usageActionErrorById = useMemo(() => ({}), []);
+  const refreshUsageLimits = useCallback(async () => {}, []);
+  const handleStartUsageAutoRefresh = useCallback(async (..._args: unknown[]) => {}, []);
+  const handleStopUsageAutoRefresh = useCallback(async (..._args: unknown[]) => {}, []);
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
 
   // Live drag-resize preview state (only persists to SharedControlStore once on pointerup)

@@ -1316,8 +1316,16 @@ export function createWebFirebaseDriver(deps: WebFirebaseDriverDeps = {}): Googl
           emitUserSnapshot(auth.currentUser, false, 'token');
         });
 
+        let lastFocusUid: string | null = auth.currentUser?.uid ?? null;
+        let lastFocusCheckAt = 0;
         const handleVisibilityOrFocus = () => {
           if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          const now = Date.now();
+          const currentUid = auth.currentUser?.uid ?? null;
+          // 동일 계정 상태에서 창 포커스 전환만으로 반복 인증 갱신되는 것을 방지 (최소 60초 간격 또는 계정 변경 시에만 확인)
+          if (currentUid === lastFocusUid && now - lastFocusCheckAt < 60_000) return;
+          lastFocusUid = currentUid;
+          lastFocusCheckAt = now;
           emitUserSnapshot(auth.currentUser, false, 'focus');
         };
 

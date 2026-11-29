@@ -1801,6 +1801,8 @@ export default function App() {
             resize: 'none',
             overflow: 'visible',
           }}
+          data-window-id="main_os"
+          data-focused={isWindowFocused('main_os')}
           className={`main-os-window relative flex flex-col transform transition-opacity duration-100 ease-out p-2 sm:p-3 md:p-3.5 rounded-2xl bg-[#090414]/95 border-2 border-[#d946ef] cyber-purple-glow ${
             isMainOsDragging ? 'transition-none select-none' : ''
           } ${

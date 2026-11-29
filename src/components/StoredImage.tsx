@@ -56,6 +56,7 @@ export const StoredImage = React.memo(function StoredImage({
 
   return (
     <img
+      decoding="async"
       {...props}
       src={resolved || fallbackSrc}
       onError={(e) => {
