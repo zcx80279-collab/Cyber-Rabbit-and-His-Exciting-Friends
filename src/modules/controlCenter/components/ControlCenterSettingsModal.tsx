@@ -2,13 +2,16 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRightLeft,
+  Bell,
   BookMarked,
+  CheckCircle2,
   ExternalLink,
   FolderOpen,
   Gauge,
   Layers,
   Lock,
   Save,
+  Send,
   Shield,
   SlidersHorizontal,
   Unlock,
@@ -76,6 +79,7 @@ import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 
 export type ControlCenterSettingsTab =
   | 'connections'
+  | 'notifications'
   | 'quota'
   | 'guidelines'
   | 'library'
@@ -183,6 +187,7 @@ const SETTINGS_TABS: ReadonlyArray<{
   icon: typeof Activity;
 }> = [
   { id: 'connections', label: 'AI 연동 관리', icon: Activity },
+  { id: 'notifications', label: '알림 관리 (모바일/PC)', icon: Bell },
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
   { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
   { id: 'library', label: '통합 자료실', icon: FolderOpen },
@@ -495,6 +500,99 @@ export const ControlCenterSettingsModal = memo(
       );
     };
 
+    const [notifLoading, setNotifLoading] = useState(false);
+    const [notifSaving, setNotifSaving] = useState(false);
+    const [notifTesting, setNotifTesting] = useState<'windows' | 'telegram' | 'gotify' | null>(null);
+    const [winEnabled, setWinEnabled] = useState(true);
+    const [winSound, setWinSound] = useState(true);
+    const [tgEnabled, setTgEnabled] = useState(false);
+    const [tgToken, setTgToken] = useState('');
+    const [tgChatId, setTgChatId] = useState('');
+    const [gotifyEnabled, setGotifyEnabled] = useState(false);
+    const [gotifyUrl, setGotifyUrl] = useState('');
+    const [gotifyToken, setGotifyToken] = useState('');
+    const [notifLogs, setNotifLogs] = useState<Array<{ id: string; channel: string; title: string; ok: boolean; sentAt: string; errorMessage?: string }>>([]);
+
+    useEffect(() => {
+      if (isOpen && activeTab === 'notifications') {
+        setNotifLoading(true);
+        fetch('/api/control-center/notifications/settings')
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.settings) {
+              const s = data.settings;
+              setWinEnabled(Boolean(s.windows?.enabled));
+              setWinSound(Boolean(s.windows?.soundEnabled));
+              setTgEnabled(Boolean(s.telegram?.enabled));
+              setTgToken(s.telegram?.botToken || '');
+              setTgChatId(s.telegram?.chatId || '');
+              setGotifyEnabled(Boolean(s.gotify?.enabled));
+              setGotifyUrl(s.gotify?.serverUrl || '');
+              setGotifyToken(s.gotify?.appToken || '');
+            }
+            if (Array.isArray(data?.logs)) {
+              setNotifLogs(data.logs);
+            }
+          })
+          .catch(() => {})
+          .finally(() => setNotifLoading(false));
+      }
+    }, [isOpen, activeTab]);
+
+    const handleSaveNotificationSettings = async () => {
+      setNotifSaving(true);
+      try {
+        const res = await fetch('/api/control-center/notifications/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            windows: { enabled: winEnabled, soundEnabled: winSound },
+            telegram: { enabled: tgEnabled, botToken: tgToken, chatId: tgChatId },
+            gotify: { enabled: gotifyEnabled, serverUrl: gotifyUrl, appToken: gotifyToken },
+          }),
+        });
+        const json = await res.json();
+        if (json.ok) {
+          setFeedback('알림 환경설정(Windows, Telegram, Gotify)이 안전하게 저장되었습니다.');
+        } else {
+          setFeedback(json.error || '알림 설정 저장 실패');
+        }
+      } catch (err: unknown) {
+        setFeedback(err instanceof Error ? err.message : '알림 설정 저장 중 오류가 발생했습니다.');
+      } finally {
+        setNotifSaving(false);
+      }
+    };
+
+    const handleTestNotification = async (channel: 'windows' | 'telegram' | 'gotify') => {
+      setNotifTesting(channel);
+      try {
+        const res = await fetch('/api/control-center/notifications/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channel }),
+        });
+        const json = await res.json();
+        if (json.ok) {
+          setFeedback(`${channel.toUpperCase()} 테스트 알림 발송 성공! 기기를 확인해 주세요.`);
+        } else {
+          const detail = json.results?.find((r: { errorMessage?: string }) => r.errorMessage)?.errorMessage;
+          setFeedback(`${channel.toUpperCase()} 발송 실패: ${detail || json.error || '오류'}`);
+        }
+        // Refresh logs
+        fetch('/api/control-center/notifications/settings')
+          .then((r) => r.json())
+          .then((data) => {
+            if (Array.isArray(data?.logs)) setNotifLogs(data.logs);
+          })
+          .catch(() => {});
+      } catch (err: unknown) {
+        setFeedback(err instanceof Error ? err.message : '테스트 발송 오류');
+      } finally {
+        setNotifTesting(null);
+      }
+    };
+
     const handleAcquireLockClick = async (agentId: AIServiceId) => {
       const result = await onAcquireCodingLock(agentId);
       if (!result.ok) {
@@ -619,6 +717,190 @@ export const ControlCenterSettingsModal = memo(
                     </button>
                   </div>
                 </div>
+              )}
+
+              {/* 4-1-2. 알림 관리 (모바일/PC) */}
+              {activeTab === 'notifications' && (
+                <section className="space-y-4">
+                  <div className="border-b border-purple-400/20 pb-2.5">
+                    <h3 className="text-sm font-semibold text-purple-100 flex items-center gap-2">
+                      <Bell className="h-4 w-4 text-purple-300" />
+                      <span>알림 관리 환경설정 (Windows · Telegram · Gotify)</span>
+                    </h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                      작업계획서 승인 요청, 업무 인계, 전체 업무 완료 등 주요 이벤트를 Windows 알림 및 휴대폰(Telegram / Gotify)으로 수신합니다.
+                    </p>
+                  </div>
+
+                  {notifLoading ? (
+                    <div className="py-8 text-center text-xs text-purple-300">알림 설정을 불러오는 중...</div>
+                  ) : (
+                    <div className="space-y-4">
+                      {/* Windows Notification Card */}
+                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div className="font-semibold text-xs text-purple-100">Windows PC 알림</div>
+                          <button
+                            type="button"
+                            onClick={() => handleTestNotification('windows')}
+                            disabled={notifTesting === 'windows' || !winEnabled}
+                            className="rounded border border-purple-400/40 bg-purple-500/20 px-2.5 py-1 text-[10.5px] font-medium text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
+                          >
+                            {notifTesting === 'windows' ? '발송 중...' : 'PC 테스트 알림'}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-4 text-xs">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={winEnabled}
+                              onChange={(e) => setWinEnabled(e.target.checked)}
+                              className="accent-purple-500"
+                            />
+                            <span>Windows 알림 활성화</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={winSound}
+                              onChange={(e) => setWinSound(e.target.checked)}
+                              className="accent-purple-500"
+                            />
+                            <span>알림 소리 재생</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Telegram Notification Card */}
+                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-semibold text-xs text-purple-100">Telegram 모바일 알림 (휴대폰 전용)</div>
+                            <div className="text-[10px] text-slate-400">승인 요청, 업무 인계, 최종 검수 알림 수신</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleTestNotification('telegram')}
+                            disabled={notifTesting === 'telegram' || !tgEnabled}
+                            className="rounded border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-medium text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40"
+                          >
+                            {notifTesting === 'telegram' ? '전송 중...' : '휴대폰 텔레그램 테스트'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={tgEnabled}
+                            onChange={(e) => setTgEnabled(e.target.checked)}
+                            className="accent-purple-500"
+                          />
+                          <span>Telegram 알림 활성화</span>
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">Bot Token (예: 123456789:ABC...)</span>
+                            <input
+                              type="password"
+                              value={tgToken}
+                              onChange={(e) => setTgToken(e.target.value)}
+                              placeholder="기존 토큰 보존됨 (변경 시 입력)"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">Chat ID (숫자)</span>
+                            <input
+                              type="text"
+                              value={tgChatId}
+                              onChange={(e) => setTgChatId(e.target.value)}
+                              placeholder="예: 123456789"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Gotify Notification Card */}
+                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-semibold text-xs text-purple-100">Gotify 내부 시스템 알림</div>
+                            <div className="text-[10px] text-slate-400">완료, 백업 실패, 시스템 오류 알림 수신</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleTestNotification('gotify')}
+                            disabled={notifTesting === 'gotify' || !gotifyEnabled}
+                            className="rounded border border-indigo-400/40 bg-indigo-500/20 px-2.5 py-1 text-[10.5px] font-medium text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-40"
+                          >
+                            {notifTesting === 'gotify' ? '전송 중...' : 'Gotify 테스트'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={gotifyEnabled}
+                            onChange={(e) => setGotifyEnabled(e.target.checked)}
+                            className="accent-purple-500"
+                          />
+                          <span>Gotify 알림 활성화</span>
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">Gotify Server URL</span>
+                            <input
+                              type="text"
+                              value={gotifyUrl}
+                              onChange={(e) => setGotifyUrl(e.target.value)}
+                              placeholder="https://gotify.example.com"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">App Token</span>
+                            <input
+                              type="password"
+                              value={gotifyToken}
+                              onChange={(e) => setGotifyToken(e.target.value)}
+                              placeholder="기존 토큰 보존됨 (변경 시 입력)"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Save Button */}
+                      <div className="flex justify-end pt-2">
+                        <button
+                          type="button"
+                          onClick={handleSaveNotificationSettings}
+                          disabled={notifSaving}
+                          className="flex items-center gap-1.5 rounded-lg border border-purple-400/50 bg-purple-600/30 px-4 py-2 text-xs font-semibold text-purple-100 hover:bg-purple-600/45 cursor-pointer disabled:opacity-40"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>{notifSaving ? '저장 중...' : '알림 환경설정 저장'}</span>
+                        </button>
+                      </div>
+
+                      {/* Notification History Log */}
+                      {notifLogs.length > 0 && (
+                        <div className="rounded-xl border border-purple-400/20 bg-[#100b20] p-3 text-xs space-y-2">
+                          <div className="font-semibold text-[11px] text-slate-300">최근 알림 발송 기록 (최대 10건)</div>
+                          <div className="space-y-1 max-h-36 overflow-y-auto font-mono text-[10px]">
+                            {notifLogs.slice(0, 10).map((l) => (
+                              <div key={l.id} className="flex items-center justify-between border-b border-purple-400/10 py-0.5">
+                                <span className={l.ok ? 'text-emerald-300' : 'text-rose-300'}>
+                                  [{l.channel.toUpperCase()}] {l.title} {l.ok ? '✓' : `✗ (${l.errorMessage})`}
+                                </span>
+                                <span className="text-slate-500">{l.sentAt.slice(11, 19)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
               )}
 
               {/* 4-2. 직원 한도 관리 (자동 갱신 + 유료 사원) */}
