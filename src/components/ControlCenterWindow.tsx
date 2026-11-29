@@ -146,9 +146,9 @@ export const ControlCenterWindow: React.FC<ControlCenterWindowProps> = ({
       onMouseDown={() => bringToFront(CONTROL_CENTER_WINDOW_ID)}
       className={`cyber-window flex flex-col overflow-hidden rounded-xl border ${
         focused
-          ? 'border-purple-400/75 shadow-[0_0_24px_rgba(168,85,247,0.22)]'
+          ? 'border-purple-400/75 shadow-lg'
           : 'border-purple-500/30'
-      } bg-[#0d0919]/95 backdrop-blur-md`}
+      } bg-[#0d0919]/95`}
     >
       <div
         {...titleBarProps}
