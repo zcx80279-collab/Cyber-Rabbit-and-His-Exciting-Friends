@@ -169,32 +169,12 @@ export const ControlCenterWindow: React.FC<ControlCenterWindowProps> = ({
         />
       </div>
       <div className="relative flex-1 min-h-0 overflow-hidden">
-        {isAndroid ? (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-6 text-center">
-            <div className="rounded-xl border border-purple-400/35 bg-[#161029]/90 px-6 py-5 shadow-lg">
-              <p className="text-base font-semibold text-purple-100">
-                PC전용 컨텐츠 입니다
-              </p>
-              <p className="mt-2 text-xs text-slate-300">
-                AI 중앙통제실은 안드로이드에서 임시로 제한되어 있습니다.
-              </p>
-              <button
-                type="button"
-                onClick={() => closeWindow(CONTROL_CENTER_WINDOW_ID)}
-                className="mt-4 rounded-lg border border-purple-400/50 bg-purple-500/20 px-4 py-1.5 text-xs font-medium text-purple-100 hover:bg-purple-500/30"
-              >
-                확인
-              </button>
-            </div>
-          </div>
-        ) : (
-          <CyberRabbitControlModule
-            windowTitle="AI 중앙통제실"
-            runtimeBridge={runtimeBridge}
-            storageProvider={storageProvider}
-            onDataReferenceChange={onDataReferenceChange}
-          />
-        )}
+        <CyberRabbitControlModule
+          windowTitle="AI 중앙통제실"
+          runtimeBridge={runtimeBridge}
+          storageProvider={storageProvider}
+          onDataReferenceChange={onDataReferenceChange}
+        />
       </div>
       {!win.isMaximized && resizeHandles}
     </div>
