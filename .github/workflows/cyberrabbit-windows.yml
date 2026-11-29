@@ -36,7 +36,7 @@ jobs:
       - name: Resolve and trust private source revision
         id: source
         shell: bash
-        env: {GH_TOKEN: '${{ steps.source_reader.outputs.token }}', REQUESTED_REF: '${{ inputs.source_ref || 'integration/ai-manager' }}'}
+        env: {GH_TOKEN: '${{ steps.source_reader.outputs.token }}', REQUESTED_REF: "${{ inputs.source_ref || 'integration/ai-manager' }}"}
         run: |
           set -euo pipefail
           if [ "$REQUESTED_REF" = main ] || [ "$REQUESTED_REF" = "integration/ai-manager" ]; then
