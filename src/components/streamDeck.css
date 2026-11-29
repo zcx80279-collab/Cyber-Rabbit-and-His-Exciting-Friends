@@ -33,7 +33,7 @@
   padding: 6px 14px 0 16px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   cursor: grab;
   z-index: 10;
 }

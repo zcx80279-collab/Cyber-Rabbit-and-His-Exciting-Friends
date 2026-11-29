@@ -216,12 +216,21 @@ export function CyberRabbitDeckWindow() {
     }
   };
 
+  const workWidth =
+    typeof window !== 'undefined'
+      ? Math.min(window.innerWidth, window.screen?.availWidth || window.innerWidth)
+      : 824;
+  const workHeight =
+    typeof window !== 'undefined'
+      ? Math.min(window.innerHeight, window.screen?.availHeight || window.innerHeight)
+      : 447;
+
   const windowStyle: React.CSSProperties = winState.isMaximized
     ? {
         left: 0,
         top: 0,
-        width: '100vw',
-        height: '100vh',
+        width: workWidth,
+        height: workHeight,
         zIndex: getZIndex('stream_deck'),
       }
     : {
@@ -260,41 +269,9 @@ export function CyberRabbitDeckWindow() {
             backgroundImage: `url('/streamdeck/backgrounds/${activeTheme}_approx.png')`,
           }}
         >
-          {/* Top Title Bar */}
+          {/* Top Title Bar (drag handle + window controls only) */}
           <div {...titleBarProps} className="cyber-deck-titlebar">
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              title="클릭하여 매크로 스트림덱 설정 열기"
-              className="cyber-deck-title-trigger"
-            >
-              <RabbitDeckLogoSvg className="w-7 h-7 shrink-0" />
-              <div className="cyber-deck-title-group">
-                <span className="cyber-deck-title-text">CYBER RABBIT OS</span>
-                <span className="cyber-deck-subtitle-text">
-                  {THEME_SUBTITLES[activeTheme]}
-                </span>
-              </div>
-            </button>
-
             <div className="cyber-deck-win-controls">
-              {/* Quick Theme Switcher */}
-              <div className="cyber-deck-theme-switcher" role="group" aria-label="테마 선택">
-                {(['theme1', 'theme2', 'theme3'] as const).map((t, i) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => selectTheme(t)}
-                    className={`cyber-deck-theme-pill ${
-                      activeTheme === t ? 'is-active' : ''
-                    }`}
-                    title={`시안 ${i + 1}`}
-                  >
-                    T{i + 1}
-                  </button>
-                ))}
-              </div>
-
               <button
                 type="button"
                 aria-label="CYBER RABBIT DECK 설정"
