@@ -55,10 +55,8 @@
 }
 .cai-wave-light-beam {
   stroke-dasharray: 60 290;
-  stroke-dashoffset: 350;
-  animation: caiWaveScan 2.5s linear infinite;
-  will-change: stroke-dashoffset;
-  filter: drop-shadow(0 0 5px #00f3ff) drop-shadow(0 0 12px #ff7af6);
+  stroke-dashoffset: 0;
+  opacity: 0.72;
 }
 .cai-hero-bunny { width: 90px; height: 92px; margin: 0 2% -44px 2%; color: #e5b3ff; transform: rotate(14deg); filter: drop-shadow(0 0 5px #cc6dff); }
 .cai-hero-bunny svg { width: 100%; }
@@ -154,9 +152,6 @@
   aspect-ratio: 181/177;
   margin: auto -8px 0;
   overflow: hidden;
-  animation: caiRabbitGlitch 4.2s ease-in-out infinite;
-  filter: drop-shadow(0 0 6px rgba(217, 70, 239, 0.45));
-  will-change: transform, opacity;
 }
 
 .cai-art-rabbit img {
@@ -167,23 +162,7 @@
 
 .cai-art-rabbit::before,
 .cai-art-rabbit::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: inherit;
-  opacity: 0;
-  z-index: 2;
-}
-
-.cai-art-rabbit::before {
-  box-shadow: inset 2px 0 0 rgba(0, 243, 255, 0.7);
-  animation: caiGlitchSliceA 3.6s infinite steps(2, start);
-}
-
-.cai-art-rabbit::after {
-  box-shadow: inset -2px 0 0 rgba(255, 114, 246, 0.7);
-  animation: caiGlitchSliceB 3.6s infinite steps(2, start);
+  content: none;
 }
 
 @keyframes caiRabbitGlitch {

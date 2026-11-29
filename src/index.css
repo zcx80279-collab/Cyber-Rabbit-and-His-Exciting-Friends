@@ -150,31 +150,12 @@
 
 .cyber-zigzag-pulse {
   stroke-dasharray: 45 180;
-  animation: cyberZigzagFlow 2.8s linear infinite;
-  will-change: stroke-dashoffset;
-}
-
-@keyframes cyberEcgScanFlow {
-  0% {
-    stroke-dashoffset: 320;
-    opacity: 0;
-  }
-  10% {
-    opacity: 0.9;
-  }
-  90% {
-    opacity: 0.9;
-  }
-  100% {
-    stroke-dashoffset: -320;
-    opacity: 0;
-  }
+  opacity: 0.78;
 }
 
 .cyber-ecg-scan-pulse {
   stroke-dasharray: 220;
-  animation: cyberEcgScanFlow 3s linear infinite;
-  will-change: stroke-dashoffset;
+  opacity: 0.78;
 }
 
 @keyframes cyberRotateCw {
@@ -190,59 +171,33 @@
 .cyber-ring-outer {
   transform-box: view-box;
   transform-origin: 120px 132px;
-  animation: cyberRotateCw 24s linear infinite;
-  will-change: transform;
 }
 
 .cyber-ring-inner {
   transform-box: view-box;
   transform-origin: 120px 132px;
-  animation: cyberRotateCcw 18s linear infinite;
-  will-change: transform;
-}
-
-@keyframes cyberBunnyBreathGlow {
-  0%, 100% { opacity: 0.85; }
-  50% { opacity: 1; }
 }
 
 .cyber-bunny-glow {
-  animation: cyberBunnyBreathGlow 3.8s ease-in-out infinite;
-  filter: drop-shadow(0 0 9px #ff7af6) drop-shadow(0 0 14px #d946ef);
-  will-change: opacity;
-}
-
-@keyframes cyberMiniBunnyGlow {
-  0%, 100% { opacity: 0.8; }
-  50% { opacity: 1; }
+  opacity: 0.96;
 }
 
 .cyber-mini-bunny-glow {
-  animation: cyberMiniBunnyGlow 3.4s ease-in-out infinite;
-  filter: drop-shadow(0 0 7px #ff7af6) drop-shadow(0 0 12px #d946ef);
-  will-change: opacity;
+  opacity: 0.94;
 }
 
-/* 9개 순차 게이지 애니메이션 (2.4초 주기: 순차 점등 -> 채워진 상태 유지 -> 초기화) */
-@keyframes gaugeSeq0 { 0%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq1 { 0%, 6% { opacity: 0.22; } 7%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq2 { 0%, 12% { opacity: 0.22; } 13%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq3 { 0%, 18% { opacity: 0.22; } 19%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq4 { 0%, 24% { opacity: 0.22; } 25%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq5 { 0%, 30% { opacity: 0.22; } 31%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq6 { 0%, 36% { opacity: 0.22; } 37%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq7 { 0%, 42% { opacity: 0.22; } 43%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-@keyframes gaugeSeq8 { 0%, 48% { opacity: 0.22; } 49%, 75% { opacity: 1; } 83%, 100% { opacity: 0.22; } }
-
-.cyber-gauge-0 { animation: gaugeSeq0 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-1 { animation: gaugeSeq1 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-2 { animation: gaugeSeq2 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-3 { animation: gaugeSeq3 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-4 { animation: gaugeSeq4 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-5 { animation: gaugeSeq5 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-6 { animation: gaugeSeq6 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-7 { animation: gaugeSeq7 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
-.cyber-gauge-8 { animation: gaugeSeq8 2.4s ease-in-out infinite; filter: brightness(1.2) drop-shadow(0 0 6px #f472b6); will-change: opacity; }
+/* 9개 게이지 정적 점등 (매 프레임 filter+opacity 리페인트 제거로 CPU 부하 최소화) */
+.cyber-gauge-0,
+.cyber-gauge-1,
+.cyber-gauge-2,
+.cyber-gauge-3,
+.cyber-gauge-4,
+.cyber-gauge-5,
+.cyber-gauge-6,
+.cyber-gauge-7,
+.cyber-gauge-8 {
+  opacity: 0.92;
+}
 
 /* 탭 비활성화 및 사용자 애니메이션 OFF 토글 제어 */
 .page-hidden .cyber-zigzag-pulse,
@@ -801,28 +756,18 @@ button:active {
 .cyber-frame-signal-subboard i:nth-child(2n) { height: 12px; }
 .cyber-frame-signal-subboard i:nth-child(3n) { height: 10px; }
 
-/* 2~3개의 바만 무작위로 통통 튀도록 설정 (무한 반복) */
 .cyber-frame-signal-subboard i:nth-child(1),
 .cyber-frame-signal-subboard i:nth-child(4),
 .cyber-frame-signal-subboard i:nth-child(6) {
-  animation: subboardBarBounce 1.5s ease-in-out infinite;
+  opacity: 0.85;
 }
 
 .cyber-frame-signal-subboard i:hover {
-  animation-duration: 0.5s !important;
-  filter: brightness(2) drop-shadow(0 0 8px currentColor) !important;
+  opacity: 1;
   cursor: pointer;
 }
 
-.cyber-frame-signal-subboard i:nth-child(1) { animation-delay: 0.1s; }
-.cyber-frame-signal-subboard i:nth-child(4) { animation-delay: 0.5s; }
-.cyber-frame-signal-subboard i:nth-child(6) { animation-delay: 0.9s; }
-
-
-
-
-
-/* 서브모니터 프레임 4면 전체 순환 전류 애니메이션 (상단 → 우측 → 하단 → 좌측 순환) */
+/* 서브모니터 프레임 4면 정적 네온 테두리 (매 프레임 전체 창 SVG stroke-dashoffset + 2중 drop-shadow CPU 부하 제거) */
 .subboard-perimeter-svg {
   position: absolute;
   top: 1px;
@@ -838,27 +783,24 @@ button:active {
 .subboard-perimeter-core {
   fill: none;
   pointer-events: none;
-  will-change: stroke-dashoffset;
 }
 
 .subboard-perimeter-aura {
   stroke: var(--frame-accent, #9caeff);
-  stroke-width: 2.2px;
+  stroke-width: 1.8px;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 6 94;
-  filter: drop-shadow(0 0 4px #9caeff) drop-shadow(0 0 8px #f1a1ec);
-  animation: subboardPerimeterCircuit 7.2s linear infinite;
+  stroke-dasharray: 14 86;
+  opacity: 0.55;
 }
 
 .subboard-perimeter-core {
   stroke: #ffffff;
-  stroke-width: 1.5px;
+  stroke-width: 1.1px;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 3 97;
-  filter: drop-shadow(0 0 2px #ffffff);
-  animation: subboardPerimeterCore 7.2s linear infinite;
+  stroke-dasharray: 6 94;
+  opacity: 0.65;
 }
 
 @keyframes subboardPerimeterCircuit {
@@ -1131,9 +1073,23 @@ button:active {
 
 .animate-ecg-scan {
   stroke-dasharray: 65 240;
-  animation: ecgScan 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  filter: drop-shadow(0 0 4px currentColor);
-  will-change: stroke-dashoffset, opacity;
+  opacity: 0.72;
+}
+
+/* 성능 최적화: 비활성 창 애니메이션 일시 정지 및 다중 창 backdrop-filter 중첩 CPU 부하 제거 */
+.cyber-window-shell {
+  contain: layout style;
+}
+
+.cyber-window-shell[data-focused="false"] *,
+.cyber-window-shell[data-focused="false"] *::before,
+.cyber-window-shell[data-focused="false"] *::after {
+  animation-play-state: paused !important;
+}
+
+[class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .profile-options > label { display: flex; align-items: center; gap: 8px; }
