@@ -58,7 +58,7 @@ export function parseRateLimitHeaders(
     resetTimeLabel: reset || '-',
     isExhausted,
     isApproachingLimit,
-    source: 'live_header',
+    source: 'http_headers',
     sessionCallCount,
     lastUpdatedAt: new Date().toISOString(),
   };
