@@ -202,20 +202,33 @@ async function sendTelegramMessage(
   title: string,
   body: string
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!botToken || !chatId) {
+  const cleanToken = botToken.trim();
+  const cleanChatId = chatId.trim();
+  if (!cleanToken || !cleanChatId) {
     return { ok: false, error: 'Telegram Bot Token 또는 Chat ID가 설정되지 않았습니다.' };
   }
   try {
-    const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cleanToken)}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chat_id: chatId,
+        chat_id: cleanChatId,
         text: `[CyberRabbit OS] ${title}\n\n${body}`,
       }),
     });
     if (!res.ok) {
-      return { ok: false, error: `Telegram API HTTP ${res.status}` };
+      let detail = '';
+      try {
+        const errJson = (await res.json()) as { error_code?: number; description?: string };
+        if (errJson?.description) {
+          detail = errJson.error_code
+            ? ` (${errJson.error_code}: ${errJson.description})`
+            : ` (${errJson.description})`;
+        }
+      } catch {
+        // ignore JSON parse failure
+      }
+      return { ok: false, error: `Telegram API HTTP ${res.status}${detail}` };
     }
     return { ok: true };
   } catch (err: unknown) {
