@@ -1,0 +1,358 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type {
+  NotificationDeliveryLog,
+  NotificationEventType,
+  NotificationSettings,
+} from '../../src/modules/controlCenter/types/controlCenter.ts';
+
+const execFileAsync = promisify(execFile);
+
+const DEFAULT_SETTINGS: NotificationSettings = {
+  windows: {
+    enabled: true,
+    soundEnabled: true,
+    autoHideMs: 6000,
+  },
+  telegram: {
+    enabled: false,
+    botToken: '',
+    chatId: '',
+    connected: false,
+    lastTestedAt: null,
+  },
+  gotify: {
+    enabled: false,
+    serverUrl: '',
+    appToken: '',
+    connected: false,
+    lastTestedAt: null,
+  },
+  events: {
+    PLAN_APPROVAL_REQUEST: true,
+    TASK_HANDOFF: true,
+    TASK_ALL_COMPLETED: true,
+    ADHOC_APPROVAL_REQUEST: true,
+    ANOMALY_OR_ERROR: true,
+    TASK_PAUSED: false,
+    SYSTEM_SHUTDOWN: true,
+  },
+  dedupeWindowMs: 30_000,
+  updatedAt: new Date().toISOString(),
+};
+
+/**
+ * Channel routing policy (Section 9):
+ * - Telegram: admin approvals, handoff, plan changes, external results
+ * - Gotify: system status, completion, errors, backup failure, shutdown
+ * - Windows: all enabled events on PC
+ */
+const TELEGRAM_EVENTS = new Set<NotificationEventType>([
+  'PLAN_APPROVAL_REQUEST',
+  'TASK_HANDOFF',
+  'ADHOC_APPROVAL_REQUEST',
+  'TASK_ALL_COMPLETED',
+  'ANOMALY_OR_ERROR',
+]);
+
+const GOTIFY_EVENTS = new Set<NotificationEventType>([
+  'TASK_ALL_COMPLETED',
+  'TASK_HANDOFF',
+  'ANOMALY_OR_ERROR',
+  'TASK_PAUSED',
+  'SYSTEM_SHUTDOWN',
+]);
+
+const recentDedupeMap = new Map<string, number>();
+const deliveryLogs: NotificationDeliveryLog[] = [];
+const MAX_DELIVERY_LOGS = 200;
+
+function getPrivateSettingsPath(): string {
+  const baseDir =
+    process.env.CYBERRABBIT_PRIVATE_DIR ||
+    path.join(process.cwd(), '.private');
+  return path.join(baseDir, 'notification-settings.json');
+}
+
+function recordLog(entry: NotificationDeliveryLog): void {
+  deliveryLogs.unshift(entry);
+  if (deliveryLogs.length > MAX_DELIVERY_LOGS) {
+    deliveryLogs.length = MAX_DELIVERY_LOGS;
+  }
+}
+
+export function getNotificationDeliveryLogs(): NotificationDeliveryLog[] {
+  return [...deliveryLogs];
+}
+
+export function clearNotificationDedupeCache(): void {
+  recentDedupeMap.clear();
+}
+
+export async function readNotificationSettings(): Promise<NotificationSettings> {
+  try {
+    const raw = await fs.readFile(getPrivateSettingsPath(), 'utf8');
+    const parsed = JSON.parse(raw) as Partial<NotificationSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      windows: { ...DEFAULT_SETTINGS.windows, ...(parsed.windows ?? {}) },
+      telegram: { ...DEFAULT_SETTINGS.telegram, ...(parsed.telegram ?? {}) },
+      gotify: { ...DEFAULT_SETTINGS.gotify, ...(parsed.gotify ?? {}) },
+      events: { ...DEFAULT_SETTINGS.events, ...(parsed.events ?? {}) },
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export async function saveNotificationSettings(
+  patch: Partial<NotificationSettings>
+): Promise<NotificationSettings> {
+  const current = await readNotificationSettings();
+  const next: NotificationSettings = {
+    ...current,
+    ...patch,
+    windows: { ...current.windows, ...(patch.windows ?? {}) },
+    telegram: {
+      ...current.telegram,
+      ...(patch.telegram ?? {}),
+      botToken:
+        patch.telegram?.botToken === '***'
+          ? current.telegram.botToken
+          : (patch.telegram?.botToken ?? current.telegram.botToken),
+    },
+    gotify: {
+      ...current.gotify,
+      ...(patch.gotify ?? {}),
+      appToken:
+        patch.gotify?.appToken === '***'
+          ? current.gotify.appToken
+          : (patch.gotify?.appToken ?? current.gotify.appToken),
+    },
+    events: { ...current.events, ...(patch.events ?? {}) },
+    updatedAt: new Date().toISOString(),
+  };
+
+  const filePath = getPrivateSettingsPath();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, JSON.stringify(next, null, 2), 'utf8');
+  return next;
+}
+
+/**
+ * Returns settings safe for UI display (secrets masked).
+ */
+export function maskNotificationSettings(settings: NotificationSettings): NotificationSettings {
+  return {
+    ...settings,
+    telegram: {
+      ...settings.telegram,
+      botToken: settings.telegram.botToken ? '***' : '',
+    },
+    gotify: {
+      ...settings.gotify,
+      appToken: settings.gotify.appToken ? '***' : '',
+    },
+  };
+}
+
+async function sendWindowsNotification(
+  title: string,
+  body: string,
+  soundEnabled: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const desktopNotify = (globalThis as Record<string, unknown>).__cyberRabbitWindowsNotify as
+    | ((opts: { title: string; body: string; silent: boolean }) => void)
+    | undefined;
+
+  if (typeof desktopNotify === 'function') {
+    try {
+      desktopNotify({ title, body, silent: !soundEnabled });
+      return { ok: true };
+    } catch (err: unknown) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Electron 알림 실패' };
+    }
+  }
+
+  if (process.platform !== 'win32') {
+    return { ok: true };
+  }
+
+  const safeTitle = title.replace(/['"\r\n]/g, ' ').slice(0, 100);
+  const safeBody = body.replace(/['"\r\n]/g, ' ').slice(0, 240);
+  const soundCmd = soundEnabled ? '[System.Media.SystemSounds]::Asterisk.Play();' : '';
+  const psScript = `${soundCmd} Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle = '${safeTitle}'; $n.BalloonTipText = '${safeBody}'; $n.Visible = $true; $n.ShowBalloonTip(5000); Start-Sleep -Milliseconds 1500; $n.Dispose()`;
+
+  try {
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+      timeout: 8000,
+    });
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Windows 알림 발송 실패' };
+  }
+}
+
+async function sendTelegramMessage(
+  botToken: string,
+  chatId: string,
+  title: string,
+  body: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!botToken || !chatId) {
+    return { ok: false, error: 'Telegram Bot Token 또는 Chat ID가 설정되지 않았습니다.' };
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: `[CyberRabbit OS] ${title}\n\n${body}`,
+      }),
+    });
+    if (!res.ok) {
+      return { ok: false, error: `Telegram API HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Telegram 전송 실패' };
+  }
+}
+
+async function sendGotifyMessage(
+  serverUrl: string,
+  appToken: string,
+  title: string,
+  body: string,
+  priority = 5
+): Promise<{ ok: boolean; error?: string }> {
+  if (!serverUrl || !appToken) {
+    return { ok: false, error: 'Gotify 서버 주소 또는 앱 토큰이 설정되지 않았습니다.' };
+  }
+  try {
+    const cleanUrl = serverUrl.replace(/\/+$/, '');
+    const res = await fetch(`${cleanUrl}/message?token=${encodeURIComponent(appToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: `[CyberRabbit OS] ${title}`, message: body, priority }),
+    });
+    if (!res.ok) {
+      return { ok: false, error: `Gotify API HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Gotify 전송 실패' };
+  }
+}
+
+export interface DispatchNotificationParams {
+  eventType: NotificationEventType;
+  title: string;
+  body: string;
+  dedupeKey?: string;
+  forceChannels?: Array<'windows' | 'telegram' | 'gotify'>;
+  skipWindowsExec?: boolean;
+}
+
+export async function dispatchNotification(
+  params: DispatchNotificationParams
+): Promise<{ deduped: boolean; results: NotificationDeliveryLog[] }> {
+  const settings = await readNotificationSettings();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+
+  if (!params.forceChannels && settings.events[params.eventType] === false) {
+    return { deduped: false, results: [] };
+  }
+
+  const key = params.dedupeKey || `${params.eventType}::${params.title}`;
+  const lastSent = recentDedupeMap.get(key);
+  if (!params.forceChannels && lastSent && now - lastSent < settings.dedupeWindowMs) {
+    const log: NotificationDeliveryLog = {
+      id: `notif-dedupe-${now}`,
+      eventType: params.eventType,
+      channel: 'windows',
+      title: params.title,
+      ok: true,
+      deduped: true,
+      sentAt: nowIso,
+    };
+    recordLog(log);
+    return { deduped: true, results: [log] };
+  }
+  recentDedupeMap.set(key, now);
+
+  const results: NotificationDeliveryLog[] = [];
+  const shouldSend = (ch: 'windows' | 'telegram' | 'gotify'): boolean => {
+    if (params.forceChannels) return params.forceChannels.includes(ch);
+    if (ch === 'windows') return settings.windows.enabled;
+    if (ch === 'telegram') return settings.telegram.enabled && TELEGRAM_EVENTS.has(params.eventType);
+    if (ch === 'gotify') return settings.gotify.enabled && GOTIFY_EVENTS.has(params.eventType);
+    return false;
+  };
+
+  if (shouldSend('windows')) {
+    const r = params.skipWindowsExec
+      ? { ok: true }
+      : await sendWindowsNotification(params.title, params.body, settings.windows.soundEnabled);
+    const log: NotificationDeliveryLog = {
+      id: `notif-win-${Date.now()}`,
+      eventType: params.eventType,
+      channel: 'windows',
+      title: params.title,
+      ok: r.ok,
+      errorMessage: r.error,
+      sentAt: nowIso,
+    };
+    recordLog(log);
+    results.push(log);
+  }
+
+  if (shouldSend('telegram')) {
+    const r = await sendTelegramMessage(
+      settings.telegram.botToken || '',
+      settings.telegram.chatId || '',
+      params.title,
+      params.body
+    );
+    const log: NotificationDeliveryLog = {
+      id: `notif-tg-${Date.now()}`,
+      eventType: params.eventType,
+      channel: 'telegram',
+      title: params.title,
+      ok: r.ok,
+      errorMessage: r.error,
+      sentAt: nowIso,
+    };
+    recordLog(log);
+    results.push(log);
+  }
+
+  if (shouldSend('gotify')) {
+    const priority = params.eventType === 'ANOMALY_OR_ERROR' ? 8 : 5;
+    const r = await sendGotifyMessage(
+      settings.gotify.serverUrl || '',
+      settings.gotify.appToken || '',
+      params.title,
+      params.body,
+      priority
+    );
+    const log: NotificationDeliveryLog = {
+      id: `notif-gotify-${Date.now()}`,
+      eventType: params.eventType,
+      channel: 'gotify',
+      title: params.title,
+      ok: r.ok,
+      errorMessage: r.error,
+      sentAt: nowIso,
+    };
+    recordLog(log);
+    results.push(log);
+  }
+
+  return { deduped: false, results };
+}
