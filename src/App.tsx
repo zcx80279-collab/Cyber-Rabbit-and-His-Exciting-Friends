@@ -821,22 +821,13 @@ export default function App() {
   };
   const openConvenienceShortcut = (id: string) => {
     if (id === 'subboard') { openMenuFolder('slot-subboard'); return; }
-    if (id === 'archive') { openMenuFolder('slot-archive'); return; }
     if (id === 'gallery') { openWindow('image_viewer'); return; }
     openWindow(id);
   };
   const sharedStartEntries: StartMenuEntry[] = [
     {id:'subboard', label:'서브보드', icon:getFolderIconKind(menuFolder('slot-subboard')!), onOpen:()=>openMenuFolder('slot-subboard')},
     {id:'main', label:'사이버토끼OS', description:'메인 대시보드 & 사운드 플레이어', icon:'main', onOpen:()=>openWindow('main_os')},
-    {id:'archive', label:'월드 아카이브', description:'다중 차원 세계관 아카이브 및 인물 도감', icon:getFolderIconKind(menuFolder('slot-archive')!), onOpen:() => {
-      try {
-        localStorage.setItem('omnis_archive_initial_view', 'index');
-      } catch {}
-      openMenuFolder('slot-archive');
-      window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
-    }},
     {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
-    {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
     {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
