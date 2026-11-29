@@ -456,6 +456,45 @@ export const ControlCenterSettingsModal = memo(
       generalTeamPolicy ?? createDefaultGeneralTeamPolicy();
     const currentCodingLock = codingTeamLock ?? createDefaultCodingTeamLock();
 
+    const [notifLoading, setNotifLoading] = useState(false);
+    const [notifSaving, setNotifSaving] = useState(false);
+    const [notifTesting, setNotifTesting] = useState<'windows' | 'telegram' | 'gotify' | null>(null);
+    const [winEnabled, setWinEnabled] = useState(true);
+    const [winSound, setWinSound] = useState(true);
+    const [tgEnabled, setTgEnabled] = useState(false);
+    const [tgToken, setTgToken] = useState('');
+    const [tgChatId, setTgChatId] = useState('');
+    const [gotifyEnabled, setGotifyEnabled] = useState(false);
+    const [gotifyUrl, setGotifyUrl] = useState('');
+    const [gotifyToken, setGotifyToken] = useState('');
+    const [notifLogs, setNotifLogs] = useState<Array<{ id: string; channel: string; title: string; ok: boolean; sentAt: string; errorMessage?: string }>>([]);
+
+    useEffect(() => {
+      if (isOpen && activeTab === 'notifications') {
+        setNotifLoading(true);
+        fetch('/api/control-center/notifications/settings')
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.settings) {
+              const s = data.settings;
+              setWinEnabled(Boolean(s.windows?.enabled));
+              setWinSound(Boolean(s.windows?.soundEnabled));
+              setTgEnabled(Boolean(s.telegram?.enabled));
+              setTgToken(s.telegram?.botToken || '');
+              setTgChatId(s.telegram?.chatId || '');
+              setGotifyEnabled(Boolean(s.gotify?.enabled));
+              setGotifyUrl(s.gotify?.serverUrl || '');
+              setGotifyToken(s.gotify?.appToken || '');
+            }
+            if (Array.isArray(data?.logs)) {
+              setNotifLogs(data.logs);
+            }
+          })
+          .catch(() => {})
+          .finally(() => setNotifLoading(false));
+      }
+    }, [isOpen, activeTab]);
+
     if (!isOpen) return null;
 
     const handleSaveGuidelinesClick = () => {
@@ -499,45 +538,6 @@ export const ControlCenterSettingsModal = memo(
         `${agentNameDraft.trim() || selectedAgent.name} 직원 세부 설정 및 개인 지침서를 저장했습니다.`
       );
     };
-
-    const [notifLoading, setNotifLoading] = useState(false);
-    const [notifSaving, setNotifSaving] = useState(false);
-    const [notifTesting, setNotifTesting] = useState<'windows' | 'telegram' | 'gotify' | null>(null);
-    const [winEnabled, setWinEnabled] = useState(true);
-    const [winSound, setWinSound] = useState(true);
-    const [tgEnabled, setTgEnabled] = useState(false);
-    const [tgToken, setTgToken] = useState('');
-    const [tgChatId, setTgChatId] = useState('');
-    const [gotifyEnabled, setGotifyEnabled] = useState(false);
-    const [gotifyUrl, setGotifyUrl] = useState('');
-    const [gotifyToken, setGotifyToken] = useState('');
-    const [notifLogs, setNotifLogs] = useState<Array<{ id: string; channel: string; title: string; ok: boolean; sentAt: string; errorMessage?: string }>>([]);
-
-    useEffect(() => {
-      if (isOpen && activeTab === 'notifications') {
-        setNotifLoading(true);
-        fetch('/api/control-center/notifications/settings')
-          .then((r) => r.json())
-          .then((data) => {
-            if (data?.settings) {
-              const s = data.settings;
-              setWinEnabled(Boolean(s.windows?.enabled));
-              setWinSound(Boolean(s.windows?.soundEnabled));
-              setTgEnabled(Boolean(s.telegram?.enabled));
-              setTgToken(s.telegram?.botToken || '');
-              setTgChatId(s.telegram?.chatId || '');
-              setGotifyEnabled(Boolean(s.gotify?.enabled));
-              setGotifyUrl(s.gotify?.serverUrl || '');
-              setGotifyToken(s.gotify?.appToken || '');
-            }
-            if (Array.isArray(data?.logs)) {
-              setNotifLogs(data.logs);
-            }
-          })
-          .catch(() => {})
-          .finally(() => setNotifLoading(false));
-      }
-    }, [isOpen, activeTab]);
 
     const handleSaveNotificationSettings = async () => {
       setNotifSaving(true);
