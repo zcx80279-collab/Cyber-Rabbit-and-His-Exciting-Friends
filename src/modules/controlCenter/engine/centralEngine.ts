@@ -3,6 +3,7 @@ import {
   deriveWorkStatusFromProbe,
   probeAllConnectors,
 } from '../connectors/aiConnectors.ts';
+import { evaluateAutoClockOut } from './autoClockOutPolicy.ts';
 import { defaultRuntimeBridge, type RuntimeBridge } from '../runtime/runtimeBridge.ts';
 import { DEPARTMENTS, type SharedStorageProvider } from '../storage/sharedRepository.ts';
 import type {
@@ -1671,6 +1672,47 @@ export class CentralControlEngine {
         }));
       } else {
         await this.setAgentBusy(agent.id, false);
+      }
+
+      // 한도 90% 도달(10% 여유분) 또는 429 한도 초과 시 자동 작업보고서 작성 후 퇴근 처리
+      const latestStore = this.getStore();
+      const latestAgent = latestStore.agents.find((a) => a.id === agent.id);
+      if (latestAgent) {
+        const latestCallCount = latestAgent.probe?.quota.sessionCallCount ?? 0;
+        const isExhausted429 =
+          res.errorCode === 'QUOTA_EXHAUSTED' ||
+          Boolean(latestAgent.probe?.quota.isExhausted);
+        const clockOutEval = evaluateAutoClockOut({
+          agent: {
+            ...latestAgent,
+            // 429 직전 commit에서 이미 '퇴근'으로 바뀌었을 수 있으므로 보고서 발행 허용
+            workStatus: isExhausted429 ? '근무 중' : latestAgent.workStatus,
+          },
+          sessionCallCount: latestCallCount,
+          isExhausted429,
+          tasks: latestStore.tasks,
+        });
+        if (clockOutEval.shouldClockOut && clockOutEval.reportContent) {
+          const reportMsg: CommonAIMessage = {
+            id: uid('msg'),
+            taskId,
+            fromId: agent.id,
+            toId: 'CENTRAL_ENGINE',
+            department: agent.department,
+            messageType: 'AI_RESPONSE',
+            content: clockOutEval.reportContent,
+            timestamp: new Date().toISOString(),
+            hopCount: 0,
+            conversationOwnerId: agent.id,
+          };
+          await this.commit((prev) => ({
+            ...prev,
+            agents: prev.agents.map((a) =>
+              a.id === agent.id ? { ...a, workStatus: '퇴근' } : a
+            ),
+            messages: [...prev.messages, reportMsg],
+          }));
+        }
       }
 
       if (!res.ok) {

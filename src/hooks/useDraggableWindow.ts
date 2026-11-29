@@ -57,9 +57,15 @@ export function useDraggableWindow(
         return;
       }
       bringToFront(windowId);
-      window.dispatchEvent(new CustomEvent('trigger-neon-particle', {
-        detail: { x: (e as any).clientX, y: (e as any).clientY }
-      }));
+      const particleX = (e as any).clientX;
+      const particleY = (e as any).clientY;
+      if (Number.isFinite(particleX) && Number.isFinite(particleY)) {
+        window.requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('trigger-neon-particle', {
+            detail: { x: particleX, y: particleY }
+          }));
+        });
+      }
 
       const { position: currentPos, isMaximized: max, isPinned: pin } = stateRef.current;
       // Maximized windows keep their viewport size until explicitly restored.

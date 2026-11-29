@@ -143,8 +143,23 @@ function getCurrentAuthSnapshot(): GoogleDriveAuthStateSnapshot {
   };
 }
 
+let lastEmittedAuthSignature: string | null = null;
+
+function getAuthSnapshotSignature(snapshot: GoogleDriveAuthStateSnapshot): string {
+  return [
+    snapshot.user?.uid ?? '',
+    snapshot.account?.email ?? '',
+    snapshot.account?.displayName ?? '',
+    snapshot.hasValidToken ? '1' : '0',
+    snapshot.platform,
+  ].join('|');
+}
+
 function emitAuthState(): void {
   const snapshot = getCurrentAuthSnapshot();
+  const signature = getAuthSnapshotSignature(snapshot);
+  if (signature === lastEmittedAuthSignature) return;
+  lastEmittedAuthSignature = signature;
   for (const listener of authListeners) {
     try {
       listener(snapshot);

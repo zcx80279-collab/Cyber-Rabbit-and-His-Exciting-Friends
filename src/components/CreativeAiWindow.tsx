@@ -86,7 +86,7 @@ function ReviewItems({ items }: { items: CreativeReviewResult['items'] }) {
 
 export function CreativeAiWindow() {
   const windowRef = useRef<HTMLDivElement | null>(null);
-  const { windows, closeWindow, bringToFront } = useWindowManager();
+  const { windows, closeWindow, bringToFront, isWindowFocused } = useWindowManager();
   const windowState = windows[CREATIVE_AI_WINDOW_ID] || createDefaultFolderWindowState(CREATIVE_AI_WINDOW_ID, '창작 AI');
   const { isDragging, titleBarProps, windowStyle } = useDraggableWindow(CREATIVE_AI_WINDOW_ID, windowRef);
   const { resizeHandles, isResizing } = useResizableWindow(CREATIVE_AI_WINDOW_ID, windowRef, { width: 360, height: 480 });
@@ -402,7 +402,7 @@ export function CreativeAiWindow() {
   const keywordText = workspace.keyword.groups.map((g, i) => `조합 ${i + 1}: ${g.words.join(', ')}`).join('\n');
   const entityText = creation.entity ? [creation.entity.name, creation.entity.description, creation.entity.role, creation.entity.personality, creation.entity.rules, creation.entity.conflictNotes].filter(Boolean).join('\n\n') : '';
   const primary = (label: string, Icon = Sparkles) => <button type="button" className="cai-button cai-primary" disabled={!!busy} onClick={request}><Icon size={23}/>{label}</button>;
-  return <div ref={windowRef} data-window-id={CREATIVE_AI_WINDOW_ID} className={`creative-ai-window ${windowState.isMinimized ? 'cai-minimized' : ''} ${isDragging || isResizing ? 'cai-moving' : ''}`} onPointerDown={() => bringToFront(CREATIVE_AI_WINDOW_ID)}
+  return <div ref={windowRef} data-window-id={CREATIVE_AI_WINDOW_ID} data-focused={isWindowFocused(CREATIVE_AI_WINDOW_ID)} className={`creative-ai-window ${windowState.isMinimized ? 'cai-minimized' : ''} ${isDragging || isResizing ? 'cai-moving' : ''}`} onPointerDown={() => bringToFront(CREATIVE_AI_WINDOW_ID)}
     style={{
       ...windowStyle,
       ...(windowState.isMaximized
