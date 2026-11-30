@@ -37,6 +37,7 @@ import type {
   TeamPromptId,
   WorkLogEntry,
   WorkPlanRecord,
+  WorkPlanRevisionResult,
   WorkPlanStatus,
 } from '../types/controlCenter.ts';
 import {
@@ -75,6 +76,10 @@ import {
   sanitizeWindowsEntryName,
   type DiskReferenceFileEntry,
 } from '../storage/referenceLibraryStorage.ts';
+import {
+  buildWorkPlanRevisionPrompts,
+  parseWorkPlanRevisionResponse,
+} from './workPlanRevision.ts';
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -142,6 +147,7 @@ export class CentralControlEngine {
   private storage: SharedStorageProvider;
   private bridge: RuntimeBridge;
   private abortController: AbortController | null = null;
+  private revisingWorkPlanIds = new Set<string>();
   private onStoreChange: (next: SharedControlStore) => void;
   private readDiskReferenceDocument?: ReadDiskReferenceDocumentFn;
 
@@ -206,6 +212,45 @@ export class CentralControlEngine {
         errors: [errorRecord, ...this.store.errors].slice(0, 200),
       };
       this.onStoreChange(this.store);
+    }
+  }
+
+  private async commitStrict(
+    mutator: (draft: SharedControlStore) => SharedControlStore
+  ): Promise<
+    { ok: true; store: SharedControlStore } | { ok: false; error: string }
+  > {
+    const mutated = mutator(this.store);
+    if (mutated === this.store) {
+      return { ok: true, store: this.store };
+    }
+    const next: SharedControlStore = {
+      ...mutated,
+      lastSavedAt: new Date().toISOString(),
+    };
+    try {
+      const saved = await this.storage.save(next);
+      this.store = {
+        ...next,
+        lastSavedAt: saved.lastSavedAt || next.lastSavedAt,
+      };
+      this.onStoreChange(this.store);
+      return { ok: true, store: this.store };
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : '공용 저장소 저장 오류';
+      const errorRecord: ErrorRecord = {
+        id: uid('err'),
+        code: 'STORAGE_SAVE_ERROR',
+        message,
+        timestamp: new Date().toISOString(),
+      };
+      this.store = {
+        ...this.store,
+        errors: [errorRecord, ...this.store.errors].slice(0, 200),
+      };
+      this.onStoreChange(this.store);
+      return { ok: false, error: message };
     }
   }
 
@@ -337,6 +382,16 @@ export class CentralControlEngine {
     content: string;
     status?: WorkPlanStatus;
   }): Promise<WorkPlanRecord> {
+    const existingPreCheck = params.id
+      ? (this.store.workPlans ?? []).find((item) => item.id === params.id)
+      : undefined;
+    if (
+      existingPreCheck?.status === 'ON_HOLD' &&
+      params.status === 'APPROVED'
+    ) {
+      throw new Error('보류 상태의 작업 계획서는 승인할 수 없습니다.');
+    }
+
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 작업 계획서';
     let resultRecord: WorkPlanRecord | null = null;
@@ -364,13 +419,20 @@ export class CentralControlEngine {
           approvedAt:
             nextStatus === 'APPROVED'
               ? existing.approvedAt ?? now
-              : nextStatus === 'SAVED' || nextStatus === 'DRAFT'
+              : nextStatus === 'SAVED' ||
+                  nextStatus === 'DRAFT' ||
+                  nextStatus === 'ON_HOLD' ||
+                  nextStatus === 'PENDING_APPROVAL'
                 ? null
                 : existing.approvedAt ?? null,
           discardedAt:
             nextStatus === 'DISCARDED'
               ? existing.discardedAt ?? now
               : null,
+          lastRevisionError:
+            nextStatus === 'APPROVED' || nextStatus === 'PENDING_APPROVAL'
+              ? null
+              : existing.lastRevisionError ?? null,
         };
         resultRecord = updated;
         return {
@@ -404,6 +466,16 @@ export class CentralControlEngine {
   }
 
   public async approveWorkPlan(planId: string): Promise<WorkPlanRecord | null> {
+    const existing = (this.store.workPlans ?? []).find(
+      (item) => item.id === planId
+    );
+    if (!existing) {
+      return null;
+    }
+    if (existing.status === 'ON_HOLD') {
+      throw new Error('보류 상태의 작업 계획서는 승인할 수 없습니다.');
+    }
+
     const now = new Date().toISOString();
     let updated: WorkPlanRecord | null = null;
     await this.commit((prev) => {
@@ -421,12 +493,317 @@ export class CentralControlEngine {
             updatedAt: now,
             approvedAt: now,
             discardedAt: null,
+            lastRevisionError: null,
           };
           return updated;
         }),
       };
     });
     return updated;
+  }
+
+  public canExecuteWorkPlan(planId: string): {
+    allowed: boolean;
+    reason?: string;
+  } {
+    const plan = (this.store.workPlans ?? []).find((item) => item.id === planId);
+    if (!plan) {
+      return {
+        allowed: false,
+        reason: '지정한 작업 계획서를 찾을 수 없습니다.',
+      };
+    }
+    if (plan.status === 'ON_HOLD') {
+      return {
+        allowed: false,
+        reason: '보류 상태의 작업 계획서는 업무를 실행할 수 없습니다.',
+      };
+    }
+    if (plan.status !== 'APPROVED') {
+      return {
+        allowed: false,
+        reason: '승인된 작업 계획서만 업무를 실행할 수 있습니다.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  public async requestWorkPlanRevision(params: {
+    planId: string;
+    revisionRequest: string;
+    signal?: AbortSignal;
+  }): Promise<WorkPlanRevisionResult> {
+    const cleanRequest = params.revisionRequest.trim();
+    const existing = (this.store.workPlans ?? []).find(
+      (item) => item.id === params.planId
+    );
+    if (!existing) {
+      return {
+        ok: false,
+        plan: null,
+        error: '수정할 작업 계획서를 찾을 수 없습니다.',
+        errorCode: 'PLAN_NOT_FOUND',
+      };
+    }
+    if (!cleanRequest) {
+      return {
+        ok: false,
+        plan: existing,
+        error: '수정 요청사항을 입력하세요.',
+        errorCode: 'EMPTY_REVISION_REQUEST',
+      };
+    }
+    if (this.revisingWorkPlanIds.has(params.planId)) {
+      return {
+        ok: false,
+        plan: existing,
+        error: '이미 해당 작업 계획서의 수정 요청이 진행 중입니다.',
+        errorCode: 'REVISION_IN_PROGRESS',
+      };
+    }
+
+    const originalTitle = existing.title;
+    const originalContent = existing.content;
+    this.revisingWorkPlanIds.add(params.planId);
+
+    const recordHoldError = async (
+      errorMessage: string,
+      errorCode: string
+    ): Promise<WorkPlanRevisionResult> => {
+      const failedAt = new Date().toISOString();
+      const errRecord: ErrorRecord = {
+        id: uid('err'),
+        taskId: `workplan-revision:${params.planId}`,
+        serviceId: 'gpt',
+        code: errorCode,
+        message: errorMessage,
+        timestamp: failedAt,
+      };
+      let heldPlan: WorkPlanRecord | null = null;
+      await this.commit((prev) => {
+        const list = prev.workPlans ?? [];
+        const nextPlans = list.map((item) => {
+          if (item.id !== params.planId) return item;
+          heldPlan = {
+            ...item,
+            title: originalTitle,
+            content: originalContent,
+            status: 'ON_HOLD',
+            approvedAt: null,
+            discardedAt: null,
+            updatedAt: failedAt,
+            lastRevisionRequest: cleanRequest,
+            lastRevisionError: errorMessage,
+          };
+          return heldPlan;
+        });
+        return {
+          ...prev,
+          workPlans: nextPlans,
+          errors: [errRecord, ...prev.errors].slice(0, 200),
+        };
+      });
+      return {
+        ok: false,
+        plan:
+          heldPlan ??
+          (this.store.workPlans ?? []).find((p) => p.id === params.planId) ??
+          null,
+        error: errorMessage,
+        errorCode,
+      };
+    };
+
+    try {
+      // 1. Transition status to ON_HOLD immediately and persist
+      const holdAt = new Date().toISOString();
+      let onHoldPlan: WorkPlanRecord | null = null;
+      const holdSaveRes = await this.commitStrict((prev) => {
+        const list = prev.workPlans ?? [];
+        return {
+          ...prev,
+          workPlans: list.map((item) => {
+            if (item.id !== params.planId) return item;
+            onHoldPlan = {
+              ...item,
+              status: 'ON_HOLD',
+              approvedAt: null,
+              discardedAt: null,
+              updatedAt: holdAt,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: null,
+            };
+            return onHoldPlan;
+          }),
+        };
+      });
+
+      if (!holdSaveRes.ok) {
+        const holdErrMsg = `보류 상태 저장에 실패했습니다: ${holdSaveRes.error}`;
+        const failedAt = new Date().toISOString();
+        let fallbackHeld: WorkPlanRecord | null = null;
+        this.store = {
+          ...this.store,
+          workPlans: (this.store.workPlans ?? []).map((item) => {
+            if (item.id !== params.planId) return item;
+            fallbackHeld = {
+              ...item,
+              title: originalTitle,
+              content: originalContent,
+              status: 'ON_HOLD',
+              approvedAt: null,
+              discardedAt: null,
+              updatedAt: failedAt,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: holdErrMsg,
+            };
+            return fallbackHeld;
+          }),
+        };
+        this.onStoreChange(this.store);
+        return {
+          ok: false,
+          plan: fallbackHeld,
+          error: holdErrMsg,
+          errorCode: 'STORAGE_SAVE_ERROR',
+        };
+      }
+
+      // 2. Resolve existing GPT connector without modifying AI connection/auth/model settings
+      let gptAgent = this.store.agents.find((a) => a.id === 'gpt');
+      if (gptAgent && !gptAgent.probe) {
+        await this.refreshConnectorProbes();
+        gptAgent = this.store.agents.find((a) => a.id === 'gpt');
+      }
+      if (!gptAgent) {
+        return await recordHoldError(
+          'GPT 에이전트 설정을 찾을 수 없습니다.',
+          'GPT_AGENT_MISSING'
+        );
+      }
+
+      const { systemInstruction, prompt } = buildWorkPlanRevisionPrompts({
+        plan: { title: originalTitle, content: originalContent },
+        revisionRequest: cleanRequest,
+      });
+
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      if (params.signal) {
+        if (params.signal.aborted) {
+          controller.abort();
+        } else {
+          params.signal.addEventListener('abort', onExternalAbort, {
+            once: true,
+          });
+        }
+      }
+
+      let gptRes: Awaited<ReturnType<CentralControlEngine['executeSingleAgent']>>;
+      try {
+        gptRes = await this.executeSingleAgent({
+          taskId: `workplan-revision:${params.planId}`,
+          agent: gptAgent,
+          prompt,
+          systemInstruction,
+          userApprovedExecution: true,
+          signal: controller.signal,
+        });
+      } finally {
+        params.signal?.removeEventListener('abort', onExternalAbort);
+      }
+
+      if (!gptRes.ok) {
+        return await recordHoldError(
+          gptRes.blockedReason || 'GPT 수정 요청 처리에 실패했습니다.',
+          gptRes.errorCode ?? 'GPT_REVISION_FAILED'
+        );
+      }
+
+      // 3. Parse revised work plan content from GPT response
+      const parsed = parseWorkPlanRevisionResponse(gptRes.text, originalTitle);
+      if (!parsed.ok) {
+        return await recordHoldError(parsed.error, 'WORK_PLAN_PARSE_ERROR');
+      }
+
+      // Verify target plan still exists before applying update
+      const currentTarget = (this.store.workPlans ?? []).find(
+        (item) => item.id === params.planId
+      );
+      if (!currentTarget) {
+        return {
+          ok: false,
+          plan: null,
+          error: '수정 처리 중 작업 계획서가 삭제되었습니다.',
+          errorCode: 'PLAN_NOT_FOUND',
+        };
+      }
+
+      // 4. Update existing record in place, persist strictly, and transition to PENDING_APPROVAL
+      const completedAt = new Date().toISOString();
+      let revisedPlan: WorkPlanRecord | null = null;
+      const saveRevisedRes = await this.commitStrict((prev) => {
+        const list = prev.workPlans ?? [];
+        return {
+          ...prev,
+          workPlans: list.map((item) => {
+            if (item.id !== params.planId) return item;
+            revisedPlan = {
+              ...item,
+              title: parsed.title,
+              content: parsed.content,
+              status: 'PENDING_APPROVAL',
+              updatedAt: completedAt,
+              approvedAt: null,
+              discardedAt: null,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: null,
+              lastRevisedAt: completedAt,
+              revisionCount: (item.revisionCount ?? 0) + 1,
+            };
+            return revisedPlan;
+          }),
+        };
+      });
+
+      if (!saveRevisedRes.ok) {
+        const saveErrMsg = `수정된 작업 계획서 저장에 실패했습니다: ${saveRevisedRes.error}`;
+        const failedAt = new Date().toISOString();
+        let keptOnHold: WorkPlanRecord | null = null;
+        this.store = {
+          ...this.store,
+          workPlans: (this.store.workPlans ?? []).map((item) => {
+            if (item.id !== params.planId) return item;
+            keptOnHold = {
+              ...item,
+              title: originalTitle,
+              content: originalContent,
+              status: 'ON_HOLD',
+              approvedAt: null,
+              discardedAt: null,
+              updatedAt: failedAt,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: saveErrMsg,
+            };
+            return keptOnHold;
+          }),
+        };
+        this.onStoreChange(this.store);
+        return {
+          ok: false,
+          plan: keptOnHold,
+          error: saveErrMsg,
+          errorCode: 'STORAGE_SAVE_ERROR',
+        };
+      }
+
+      return {
+        ok: true,
+        plan: revisedPlan,
+      };
+    } finally {
+      this.revisingWorkPlanIds.delete(params.planId);
+    }
   }
 
   public async discardWorkPlan(planId: string): Promise<WorkPlanRecord | null> {
@@ -1801,12 +2178,24 @@ export class CentralControlEngine {
     conversationOwnerId?: AIServiceId;
     /** `@직원명` 멘션으로 호출된 직원 ID 목록 */
     mentionedAgentIds?: AIServiceId[];
+    /** 특정 작업 계획서에 연동된 업무 실행 시 계획서 ID (보류 상태 실행 차단) */
+    workPlanId?: string;
   }): Promise<{
     skippedDuplicate?: boolean;
     duplicateTaskId?: string;
     taskId?: string;
     attachedToExistingTask?: boolean;
   }> {
+    if (params.workPlanId) {
+      const execCheck = this.canExecuteWorkPlan(params.workPlanId);
+      if (!execCheck.allowed) {
+        throw new Error(
+          execCheck.reason ??
+            '보류 상태의 작업 계획서는 업무를 실행할 수 없습니다.'
+        );
+      }
+    }
+
     if (this.abortController) {
       throw new Error('이미 진행 중인 요청이 있습니다. 중지 후 다시 시도하세요.');
     }

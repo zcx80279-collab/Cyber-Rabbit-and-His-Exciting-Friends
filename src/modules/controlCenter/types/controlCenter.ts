@@ -135,7 +135,13 @@ export interface TeamPromptDoc {
 
 export type TeamPromptsMap = Record<TeamPromptId, TeamPromptDoc>;
 
-export type WorkPlanStatus = 'DRAFT' | 'SAVED' | 'APPROVED' | 'DISCARDED';
+export type WorkPlanStatus =
+  | 'DRAFT'
+  | 'SAVED'
+  | 'ON_HOLD'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'DISCARDED';
 
 export interface WorkPlanRecord {
   id: string;
@@ -146,6 +152,17 @@ export interface WorkPlanRecord {
   updatedAt: string;
   approvedAt?: string | null;
   discardedAt?: string | null;
+  lastRevisionRequest?: string | null;
+  lastRevisionError?: string | null;
+  lastRevisedAt?: string | null;
+  revisionCount?: number;
+}
+
+export interface WorkPlanRevisionResult {
+  ok: boolean;
+  plan: WorkPlanRecord | null;
+  error?: string;
+  errorCode?: string;
 }
 
 export type ReferenceDocumentFormat = 'md' | 'txt';

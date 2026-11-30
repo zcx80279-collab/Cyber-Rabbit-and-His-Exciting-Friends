@@ -1055,6 +1055,21 @@ export function CyberRabbitControlModule({
     []
   );
 
+  const handleRequestWorkPlanRevision = useCallback(
+    async (params: { planId: string; revisionRequest: string }) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return {
+          ok: false,
+          plan: null,
+          error: '엔진이 초기화되지 않았습니다.',
+        };
+      }
+      return engine.requestWorkPlanRevision(params);
+    },
+    []
+  );
+
   const handleDiscardWorkPlan = useCallback(async (planId: string) => {
     await engineRef.current?.discardWorkPlan(planId);
   }, []);
@@ -1830,6 +1845,7 @@ export function CyberRabbitControlModule({
         onStartNewPlan={handleCreateWorkPlan}
         onSavePlan={handleSaveWorkPlan}
         onApprovePlan={handleApproveWorkPlan}
+        onRequestRevision={handleRequestWorkPlanRevision}
         onDiscardPlan={handleDiscardWorkPlan}
         onDeletePlan={handleDeleteWorkPlan}
       />

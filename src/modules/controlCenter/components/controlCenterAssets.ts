@@ -316,6 +316,16 @@ export function getWorkPlanStatusMeta(status: WorkPlanStatus): {
         label: '승인됨',
         badge: 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300',
       };
+    case 'PENDING_APPROVAL':
+      return {
+        label: '승인 대기',
+        badge: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+      };
+    case 'ON_HOLD':
+      return {
+        label: '보류',
+        badge: 'border-orange-400/55 bg-orange-500/15 text-orange-200',
+      };
     case 'DISCARDED':
       return {
         label: '폐기됨',
