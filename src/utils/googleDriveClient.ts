@@ -259,7 +259,7 @@ export async function uploadBackupJsonMultipart(options: {
   accessToken: string;
   folderId: string;
   fileName: string;
-  jsonContent: string;
+  jsonContent: string | string[];
   fileId?: string;
   properties?: Record<string, string>;
 }): Promise<DriveUploadResult> {
@@ -286,18 +286,21 @@ export async function uploadBackupJsonMultipart(options: {
 
   const epilogue = `\r\n--${boundary}--`;
 
-  const multipartBlob = new Blob([preamble, jsonContent, epilogue], {
+  const jsonParts = Array.isArray(jsonContent) ? jsonContent : [jsonContent];
+  const jsonLength = jsonParts.reduce((sum, p) => sum + p.length, 0);
+
+  const multipartBlob = new Blob([preamble, ...jsonParts, epilogue], {
     type: `multipart/related; boundary=${boundary}`,
   });
 
   console.info('[GoogleDriveClient] Starting multipart upload', {
     folderId,
     fileName,
-    jsonBytes: jsonContent.length,
+    jsonBytes: jsonLength,
     multipartBytes: multipartBlob.size,
   });
 
-  const jsonBlob = new Blob([jsonContent], { type: 'application/json; charset=UTF-8' });
+  const jsonBlob = new Blob(jsonParts, { type: 'application/json; charset=UTF-8' });
   type UploadedDriveFile = {
     id?: string;
     name?: string;

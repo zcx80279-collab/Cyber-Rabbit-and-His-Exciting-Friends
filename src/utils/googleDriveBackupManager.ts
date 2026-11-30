@@ -1,4 +1,5 @@
 import { getCurrentAppVersion } from './appUpdater';
+import { serializeJsonSafely } from './localBackupManager';
 import { hasLocalStorage } from './crossPlatformStorage';
 import { getGoogleAuthManager } from './googleAuthManager';
 import {
@@ -317,7 +318,7 @@ function writePersistedDriveSettings(settings: GoogleDriveBackupPersistedSetting
 
 function summarizeBackupPayloadForLog(
   payload: Awaited<ReturnType<typeof collectCyberDiaryBackupPayload>>,
-  jsonContent: string
+  jsonContent: string | string[]
 ) {
   const loreKeys = Object.keys(payload.data.indexedDB.OmnisLoreDB?.appData || {});
   const imageKeys = Object.keys(payload.data.indexedDB.OmnisImageDB?.images || {});
@@ -334,7 +335,9 @@ function summarizeBackupPayloadForLog(
       extraDatabases: extraDbNames,
     },
     localStorageKeyCount: localKeys.length,
-    jsonBytes: jsonContent.length,
+    jsonBytes: Array.isArray(jsonContent)
+      ? jsonContent.reduce((sum, part) => sum + part.length, 0)
+      : jsonContent.length,
   };
 }
 
@@ -929,7 +932,7 @@ export class GoogleDriveBackupManager {
         devicePlatform: this.state.devicePlatform,
         adapter: this.storageAdapter,
       });
-      const jsonContent = JSON.stringify(payload);
+      const jsonContent = serializeJsonSafely(payload);
       const fileName = formatCyberDiaryDriveFileName(now);
 
       console.info('[GoogleDriveBackup] Collected backup payload summary', {
@@ -1183,7 +1186,7 @@ export class GoogleDriveBackupManager {
             devicePlatform: this.state.devicePlatform,
             adapter: this.storageAdapter,
           });
-          const jsonContent = JSON.stringify(payload);
+          const jsonContent = serializeJsonSafely(payload);
           const fileName = formatCyberDiaryDriveFileName(now);
 
           console.info('[GoogleDriveBackup] Auto-backup payload ready', {

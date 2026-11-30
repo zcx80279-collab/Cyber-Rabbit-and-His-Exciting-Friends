@@ -22,7 +22,7 @@ import {
 } from './localBackupEvents';
 import { validateCyberDiaryBackupJson } from './googleDriveBackupSchema';
 
-function serializeJsonSafely(value: unknown): string | string[] {
+export function serializeJsonSafely(value: unknown): string | string[] {
   try {
     return JSON.stringify(value);
   } catch {
