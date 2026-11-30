@@ -461,6 +461,25 @@ function createDesktopLocalBackup({
             error: '선택한 경로가 폴더이거나 일반 파일이 아니에요.',
           };
         }
+      } else if (
+        typeof fsModule.openSync === 'function' &&
+        typeof fsModule.closeSync === 'function' &&
+        typeof fsModule.rmSync === 'function'
+      ) {
+        const probePath = path.join(
+          parentDir,
+          `.cyberrabbit-probe.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+        );
+        try {
+          const probeFd = fsModule.openSync(probePath, 'wx');
+          fsModule.closeSync(probeFd);
+        } finally {
+          try {
+            if (fsModule.existsSync(probePath)) {
+              fsModule.rmSync(probePath, { force: true });
+            }
+          } catch {}
+        }
       }
     } catch (err) {
       return {
