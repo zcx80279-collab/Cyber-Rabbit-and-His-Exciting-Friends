@@ -51,9 +51,11 @@ export interface StreamDeckButtonConfig {
 
 export interface StreamDeckPageCustomConfig {
   themeOverride?: DeckThemeId;
+  iconThemeId?: string;
   customBgDataUrl?: string;
   cardOpacity?: number; // 40..100
-  iconScale?: number; // 80..130
+  iconScale?: number; // 80..200
+  autoFitIconSize?: boolean; // default true
   labelColor?: string;
   showLabels?: boolean;
 }

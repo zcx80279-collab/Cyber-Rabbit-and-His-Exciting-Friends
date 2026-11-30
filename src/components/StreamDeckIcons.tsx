@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   Clock,
   FolderOpen,
@@ -10,6 +10,11 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { MacroActionType, StreamDeckIconId } from '../utils/streamDeckState';
+import {
+  getCachedIconUrl,
+  loadStoredIconUrl,
+  subscribeIconUrlUpdates,
+} from '../utils/streamDeckIconLibrary';
 
 export function StreamDeckDockIcon({ className = 'w-full h-full' }: { className?: string }) {
   const uid = useId().replace(/:/g, '');
@@ -140,11 +145,53 @@ export function StreamDeckButtonIcon({
 }) {
   const uid = useId().replace(/:/g, '');
   const neonGrad = `sdb-neon-${uid}`;
+  const isIdbRef = Boolean(customIconDataUrl && customIconDataUrl.startsWith('idb://'));
+  const [resolvedIdbUrl, setResolvedIdbUrl] = useState<string | null>(() =>
+    isIdbRef && customIconDataUrl ? getCachedIconUrl(customIconDataUrl) ?? null : null
+  );
 
-  if (customIconDataUrl) {
+  useEffect(() => {
+    if (!customIconDataUrl || !customIconDataUrl.startsWith('idb://')) {
+      setResolvedIdbUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    const cached = getCachedIconUrl(customIconDataUrl);
+    if (cached) {
+      setResolvedIdbUrl(cached);
+    } else {
+      setResolvedIdbUrl(null);
+    }
+
+    const unsubscribe = subscribeIconUrlUpdates(() => {
+      if (cancelled) return;
+      const next = getCachedIconUrl(customIconDataUrl);
+      if (next) setResolvedIdbUrl(next);
+    });
+
+    void loadStoredIconUrl(customIconDataUrl).then((url) => {
+      if (!cancelled && url) {
+        setResolvedIdbUrl(url);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [customIconDataUrl]);
+
+  const effectiveCustomUrl = customIconDataUrl
+    ? isIdbRef
+      ? resolvedIdbUrl
+      : customIconDataUrl
+    : null;
+
+  if (effectiveCustomUrl) {
     return (
       <img
-        src={customIconDataUrl}
+        src={effectiveCustomUrl}
         alt=""
         className={`${className} object-contain rounded`}
         draggable={false}

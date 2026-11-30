@@ -15,6 +15,11 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       if (!result.ok) throw new Error(result.error);
       return result.value;
     },
+    pickZip: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-deck-pick-zip');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
   }),
   checkRelease: async () => {
     const result = await ipcRenderer.invoke('magicrabbit-app-check-release');

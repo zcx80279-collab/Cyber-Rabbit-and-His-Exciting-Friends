@@ -5,6 +5,8 @@ import {
   createDefaultFolderWindowState,
 } from '../context/WindowManagerContext';
 
+import { getViewportBounds, TASKBAR_CLEARANCE, WINDOW_MARGIN } from '../utils/windowGeometry';
+
 interface UseDraggableWindowOptions {
   onPlaySound?: (freq: number, duration?: number) => void;
 }
@@ -53,7 +55,7 @@ export function useDraggableWindow(
       const now = Date.now();
       if ('pointerId' in e) {
         lastPointerDownAtRef.current = now;
-      } else if (now - lastPointerDownAtRef.current < 100) {
+      } else if (now - lastPointerDownAtRef.current < 350) {
         return;
       }
       bringToFront(windowId);
@@ -113,10 +115,12 @@ export function useDraggableWindow(
       let startRectLeft = currentPos.x;
       let startRectTop = currentPos.y;
       let width = 400;
+      let height = 300;
 
       if (el) {
         const rect = el.getBoundingClientRect();
         width = rect.width;
+        height = rect.height;
         startRectLeft = Math.round(rect.left);
         startRectTop = Math.round(rect.top);
         if (currentPos.x === 0 && currentPos.y === 0) {
@@ -148,18 +152,17 @@ export function useDraggableWindow(
         let nextY = targetTop;
 
         if (width > 0) {
-          const vw = window.innerWidth;
-          const vh = window.innerHeight;
-          const taskbarHeight = 52;
-          const margin = 8;
-
-          const minTop = margin;
-          const maxTop = Math.max(minTop, vh - taskbarHeight - 56);
+          const { width: vw, height: vh } = getViewportBounds();
+          const minTop = WINDOW_MARGIN;
+          const maxTop =
+            height > 0 && height <= vh - TASKBAR_CLEARANCE - WINDOW_MARGIN
+              ? Math.max(minTop, vh - height - TASKBAR_CLEARANCE)
+              : Math.max(minTop, vh - TASKBAR_CLEARANCE - 48);
 
           const minLeft =
-            width <= vw - margin * 2 ? margin : Math.min(margin, -(width - 180));
+            width <= vw - WINDOW_MARGIN * 2 ? WINDOW_MARGIN : Math.min(WINDOW_MARGIN, -(width - 180));
           const maxLeft =
-            width <= vw - margin * 2 ? vw - width - margin : Math.max(margin, vw - 180);
+            width <= vw - WINDOW_MARGIN * 2 ? vw - width - WINDOW_MARGIN : Math.max(WINDOW_MARGIN, vw - 180);
 
           nextX = Math.round(Math.min(Math.max(targetLeft, minLeft), maxLeft));
           nextY = Math.round(Math.min(Math.max(targetTop, minTop), maxTop));

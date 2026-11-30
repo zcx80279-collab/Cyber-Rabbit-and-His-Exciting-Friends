@@ -93,9 +93,25 @@ export default defineConfig(({command}) => {
       __APP_BUILD_TIMESTAMP__: JSON.stringify(meta.builtAt),
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': fileURLToPath(new URL('.', import.meta.url)),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        '@google/genai',
+        'firebase/app',
+        'firebase/auth',
+        '@capacitor/core',
+        '@capacitor/app-launcher',
+      ],
     },
     build: {
       rollupOptions: {

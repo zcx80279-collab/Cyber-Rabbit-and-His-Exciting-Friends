@@ -196,7 +196,7 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
         windowState.isMinimized
           ? 'opacity-0 scale-95 pointer-events-none hidden'
           : 'opacity-100 scale-100'
-      } ${windowState.isMaximized ? '' : 'inset-2 sm:inset-4 bottom-16'}`}
+      }`}
     >
       <div className="relative w-full h-full flex flex-col">
         <div

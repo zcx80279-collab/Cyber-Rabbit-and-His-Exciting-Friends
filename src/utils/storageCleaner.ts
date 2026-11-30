@@ -345,7 +345,7 @@ export function runDeepStorageCleanup(options: DeepCleanOptions): CleanupResult 
 }
 
 function collectMediaRefsFromUnknown(value: unknown, refs: Set<string>, depth = 0): void {
-  if (depth > 5 || value == null) return;
+  if (depth > 8 || value == null) return;
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (
@@ -410,6 +410,8 @@ export async function collectAllActiveMediaRefs(
         'omnis_custom_tracks',
         'omnis_media_dashboard',
         'omnis_lore_data',
+        'cyberrabbit_stream_deck_ui_v1',
+        'cyberrabbit_stream_deck_icon_themes_v1',
       ];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);

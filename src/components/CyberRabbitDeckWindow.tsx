@@ -23,7 +23,9 @@ import {
   type DeckThemeId,
   type StreamDeckState,
 } from '../utils/streamDeckState';
+import { STREAM_DECK_THEMES_CHANGED_EVENT } from '../utils/streamDeckIconLibrary';
 import {
+  getSlotContentBox,
   STREAM_DECK_THEME_LAYOUTS,
   STREAM_DECK_WINDOW_CONTROL_LAYOUTS,
 } from '../utils/streamDeckLayouts';
@@ -77,6 +79,16 @@ export function CyberRabbitDeckWindow() {
     window.addEventListener(STREAM_DECK_OPEN_PAGE_EVENT, handleOpenPage);
     return () => window.removeEventListener(STREAM_DECK_OPEN_PAGE_EVENT, handleOpenPage);
   }, []);
+
+  useEffect(() => {
+    const handleThemesChanged = () => {
+      if (!isSettingsOpen) {
+        setDeckState(loadStreamDeckState());
+      }
+    };
+    window.addEventListener(STREAM_DECK_THEMES_CHANGED_EVENT, handleThemesChanged);
+    return () => window.removeEventListener(STREAM_DECK_THEMES_CHANGED_EVENT, handleThemesChanged);
+  }, [isSettingsOpen]);
 
   useEffect(() => {
     const prev = prevNavRef.current;
@@ -160,6 +172,7 @@ export function CyberRabbitDeckWindow() {
     typeof pageCustom?.iconScale === 'number'
       ? Math.max(0.8, Math.min(2.0, pageCustom.iconScale / 100))
       : 1;
+  const autoFitIconSize = pageCustom?.autoFitIconSize !== false;
   const showButtonLabels = pageCustom?.showLabels !== false;
 
   const persistState = (updater: (prev: StreamDeckState) => StreamDeckState) => {
@@ -534,6 +547,7 @@ export function CyberRabbitDeckWindow() {
           >
             {currentInternalPage.buttons.slice(0, 15).map((btn, idx) => {
               const layout = themeLayouts[idx] ?? themeLayouts[0];
+              const contentBox = layout.contentBox ?? getSlotContentBox(activeTheme, layout.slot);
               const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=4`;
               const isTooltipTarget = idx === 2;
               const isPowerSlot =
@@ -581,7 +595,17 @@ export function CyberRabbitDeckWindow() {
                     draggable={false}
                     className="cyber-deck-folder-frame"
                   />
-                  <div className="cyber-deck-folder-content">
+                  <div
+                    className="cyber-deck-folder-content"
+                    data-auto-fit={autoFitIconSize ? 'true' : 'false'}
+                    data-has-label={showButtonLabels ? 'true' : 'false'}
+                    style={{
+                      left: `${contentBox.x}%`,
+                      top: `${contentBox.y}%`,
+                      width: `${contentBox.w}%`,
+                      height: `${contentBox.h}%`,
+                    }}
+                  >
                     <span className="cyber-deck-key-icon">
                       <StreamDeckButtonIcon
                         iconId={btn.iconId}
@@ -627,7 +651,10 @@ export function CyberRabbitDeckWindow() {
         <CyberRabbitDeckSettingsModal
           isOpen={isSettingsOpen}
           state={deckState}
-          onClose={() => setIsSettingsOpen(false)}
+          onClose={() => {
+            setIsSettingsOpen(false);
+            setDeckState(loadStreamDeckState());
+          }}
           onApply={(nextState) => {
             try {
               saveStreamDeckState(nextState);

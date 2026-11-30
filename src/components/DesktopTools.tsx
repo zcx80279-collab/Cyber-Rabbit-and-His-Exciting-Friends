@@ -186,26 +186,32 @@ export function DesktopIconLayer({
   }, [recomputeLayout]);
 
   useEffect(() => {
-    const handleResize = () => {
-      recomputeLayout();
+    let rafId = 0;
+    const scheduleRecompute = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        recomputeLayout();
+      });
     };
 
-    window.addEventListener('resize', handleResize);
-    window.addEventListener('orientationchange', handleResize);
-    window.visualViewport?.addEventListener('resize', handleResize);
+    window.addEventListener('resize', scheduleRecompute, { passive: true });
+    window.addEventListener('orientationchange', scheduleRecompute, { passive: true });
+    window.visualViewport?.addEventListener('resize', scheduleRecompute, { passive: true });
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && layerRef.current) {
       observer = new ResizeObserver(() => {
-        recomputeLayout();
+        scheduleRecompute();
       });
       observer.observe(layerRef.current);
     }
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('orientationchange', handleResize);
-      window.visualViewport?.removeEventListener('resize', handleResize);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', scheduleRecompute);
+      window.removeEventListener('orientationchange', scheduleRecompute);
+      window.visualViewport?.removeEventListener('resize', scheduleRecompute);
       observer?.disconnect();
     };
   }, [recomputeLayout]);

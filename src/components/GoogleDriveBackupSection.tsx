@@ -402,7 +402,11 @@ export function GoogleDriveBackupSection({ onNotice }: GoogleDriveBackupSectionP
     return unsub;
   }, [authManager]);
 
+  const lastPushedNoticeRef = useRef<string | null | undefined>(state.lastNotice);
+
   useEffect(() => {
+    if (state.lastNotice === lastPushedNoticeRef.current) return;
+    lastPushedNoticeRef.current = state.lastNotice;
     if (state.lastNotice && onNotice) {
       onNotice(state.lastNotice);
     }

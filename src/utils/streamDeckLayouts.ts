@@ -1,11 +1,19 @@
 import type { DeckThemeId } from "./streamDeckState";
 
+export interface StreamDeckFolderContentBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface StreamDeckSlotLayout {
   slot: string;
   x: number;
   y: number;
   w: number;
   h: number;
+  contentBox?: StreamDeckFolderContentBox;
 }
 
 export interface StreamDeckWindowControlBox {
@@ -398,3 +406,36 @@ export const STREAM_DECK_OFFICIAL_LAYOUTS: Record<'custom-page-1' | 'custom-page
   },
 };
 
+export function getSlotContentBox(
+  themeId: DeckThemeId,
+  slot: string
+): StreamDeckFolderContentBox {
+  if (themeId === 'theme1') {
+    if (slot === 'power') {
+      return { x: 12, y: 12, w: 76, h: 76 };
+    }
+    return { x: 4, y: 10, w: 92, h: 86 };
+  }
+
+  if (themeId === 'theme2') {
+    if (slot === 'browser') {
+      return { x: 4, y: 17, w: 92, h: 79 };
+    }
+    if (slot === 'power') {
+      return { x: 11, y: 12, w: 78, h: 76 };
+    }
+    if (slot === 'setting' || slot === 'download') {
+      return { x: 6, y: 7, w: 88, h: 89 };
+    }
+    return { x: 4, y: 7, w: 92, h: 89 };
+  }
+
+  // theme3
+  if (slot === 'browser' || slot === 'draw' || slot === 'video') {
+    return { x: 4, y: 12.5, w: 92, h: 83.5 };
+  }
+  if (slot === 'setting') {
+    return { x: 4, y: 10.5, w: 92, h: 85.5 };
+  }
+  return { x: 4, y: 9.5, w: 92, h: 86.5 };
+}

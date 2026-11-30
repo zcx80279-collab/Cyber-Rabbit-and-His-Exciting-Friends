@@ -6,6 +6,7 @@ import {
   createDefaultFolderWindowState,
 } from '../context/WindowManagerContext';
 import { getResizeCursorAxis } from '../utils/neonRabbitCursor';
+import { getViewportBounds, TASKBAR_CLEARANCE, WINDOW_MARGIN } from '../utils/windowGeometry';
 
 type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
 
@@ -62,10 +63,9 @@ export function useResizableWindow(
       updateWindowPosition(windowId, { x: Math.round(x), y: Math.round(y) });
     }
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const taskbarHeight = 54;
-    const margin = 6;
+    const { width: vw, height: vh } = getViewportBounds();
+    const taskbarHeight = TASKBAR_CLEARANCE;
+    const margin = WINDOW_MARGIN;
     const maxW = Math.max(120, vw - margin * 2);
     const maxH = Math.max(100, vh - taskbarHeight - margin);
     const minW = Math.min(minSize.width, maxW);

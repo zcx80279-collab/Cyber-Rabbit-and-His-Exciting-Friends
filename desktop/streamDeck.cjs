@@ -4,12 +4,45 @@ const fs = require('node:fs');
 const path = require('node:path');
 const runFile = promisify(execFile);
 
+const MAX_ZIP_FILE_BYTES = 50 * 1024 * 1024;
+
 function createDesktopStreamDeck({ipcMain, shell, dialog, getWindow, isAuthorized, platform = process.platform}) {
   ipcMain.handle('magicrabbit-deck-pick', async (event, kind) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     if (kind !== 'program' && kind !== 'file') return {ok:false,error:'지원하지 않는 선택 종류입니다.'};
     const result = await dialog.showOpenDialog(getWindow(), {properties:kind === 'file' ? ['openFile','openDirectory'] : ['openFile'], filters:kind === 'program' ? [{name:'실행 파일',extensions:['exe']}] : undefined});
     return {ok:true,value:result.canceled ? null : result.filePaths[0]};
+  });
+  ipcMain.handle('magicrabbit-deck-pick-zip', async (event) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    const result = await dialog.showOpenDialog(getWindow(), {
+      title: '아이콘 패키지 ZIP 선택',
+      properties: ['openFile'],
+      filters: [{ name: 'ZIP 아이콘 패키지', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { ok: true, value: null };
+    }
+    try {
+      const filePath = result.filePaths[0];
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile()) {
+        return { ok: false, error: '유효한 ZIP 파일이 아닙니다.' };
+      }
+      if (stat.size > MAX_ZIP_FILE_BYTES) {
+        return { ok: false, error: 'ZIP 파일 크기는 50MB 이하만 지원합니다.' };
+      }
+      const data = fs.readFileSync(filePath);
+      return {
+        ok: true,
+        value: {
+          fileName: path.basename(filePath),
+          base64: data.toString('base64'),
+        },
+      };
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error) };
+    }
   });
   ipcMain.handle('magicrabbit-deck-execute', async (event, action) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
