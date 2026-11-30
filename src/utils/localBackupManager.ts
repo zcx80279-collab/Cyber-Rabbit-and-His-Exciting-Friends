@@ -22,6 +22,64 @@ import {
 } from './localBackupEvents';
 import { validateCyberDiaryBackupJson } from './googleDriveBackupSchema';
 
+function serializeJsonSafely(value: unknown): string | string[] {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    const chunks: string[] = [];
+    const CHUNK_LIMIT = 8 * 1024 * 1024;
+    let buf = '';
+    const pushPart = (part: string) => {
+      if (buf.length + part.length > CHUNK_LIMIT) {
+        if (buf) chunks.push(buf);
+        if (part.length > CHUNK_LIMIT) {
+          chunks.push(part);
+          buf = '';
+        } else {
+          buf = part;
+        }
+      } else {
+        buf += part;
+      }
+    };
+    const emit = (v: unknown) => {
+      try {
+        pushPart(JSON.stringify(v) ?? 'null');
+        return;
+      } catch {
+        // Split large object/array recursively
+      }
+      if (Array.isArray(v)) {
+        pushPart('[');
+        for (let i = 0; i < v.length; i += 1) {
+          if (i > 0) pushPart(',');
+          emit(v[i] === undefined ? null : v[i]);
+        }
+        pushPart(']');
+        return;
+      }
+      if (v && typeof v === 'object') {
+        pushPart('{');
+        const entries = Object.entries(v as Record<string, unknown>).filter(
+          ([, val]) => val !== undefined && typeof val !== 'function' && typeof val !== 'symbol'
+        );
+        for (let i = 0; i < entries.length; i += 1) {
+          const [k, val] = entries[i];
+          if (i > 0) pushPart(',');
+          pushPart(`${JSON.stringify(k)}:`);
+          emit(val);
+        }
+        pushPart('}');
+        return;
+      }
+      pushPart(JSON.stringify(v) ?? 'null');
+    };
+    emit(value);
+    if (buf) chunks.push(buf);
+    return chunks;
+  }
+}
+
 export type AutoSaveStatus =
   | 'unconfigured'
   | 'ready'
@@ -444,7 +502,7 @@ export class LocalBackupManager {
             appVersion: this.appVersion,
             adapter: this.storageAdapter,
           });
-          const serialized = JSON.stringify(payload);
+          const serialized = serializeJsonSafely(payload);
           const result = await this.driver.writeAutoSave({
             content: serialized,
             requireExisting: nextRequireExisting,
@@ -724,7 +782,7 @@ export class LocalBackupManager {
         appVersion: this.appVersion,
         adapter: this.storageAdapter,
       });
-      const content = JSON.stringify(payload);
+      const content = serializeJsonSafely(payload);
       const result = await this.driver.manualBackupSave({
         content,
         defaultFileName: formatBackupFileName(),

@@ -32,19 +32,23 @@ function stripUtf8Bom(text) {
 }
 
 function validateJsonBackupContent(content) {
-  if (typeof content !== 'string') {
+  const chunks = Array.isArray(content) ? content : null;
+  if (!chunks && typeof content !== 'string') {
     return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 데이터 형식이 올바르지 않아요.' };
+  }
+  if (chunks) {
+    if (chunks.length === 0 || chunks.some((c) => typeof c !== 'string')) {
+      return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 청크 형식이 올바르지 않아요.' };
+    }
+    const byteLength = chunks.reduce((sum, c) => sum + Buffer.byteLength(c, 'utf8'), 0);
+    if (byteLength === 0) {
+      return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 데이터가 비어 있어요.' };
+    }
+    return { ok: true, byteLength };
   }
   const byteLength = Buffer.byteLength(content, 'utf8');
   if (byteLength === 0 || !content.trim()) {
     return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 데이터가 비어 있어요.' };
-  }
-  if (byteLength > MAX_BACKUP_BYTES) {
-    return {
-      ok: false,
-      errorCode: 'IO_ERROR',
-      error: '백업 데이터가 허용된 최대 크기(256MB)를 초과했어요.',
-    };
   }
   try {
     const parsed = JSON.parse(stripUtf8Bom(content));
@@ -98,7 +102,11 @@ function writeFileAtomicallySameDir(targetPath, content, fsModule = fs, encoding
     dir,
     `.${baseName}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
   );
-  const dataBuffer = Buffer.isBuffer(content) ? content : Buffer.from(String(content), encoding);
+  const chunks = Array.isArray(content) ? content : [content];
+  const buffers = chunks.map((chunk) =>
+    Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding)
+  );
+  const totalBytes = buffers.reduce((sum, buf) => sum + buf.byteLength, 0);
 
   try {
     if (
@@ -107,22 +115,24 @@ function writeFileAtomicallySameDir(targetPath, content, fsModule = fs, encoding
     ) {
       const fd = fsModule.openSync(tempPath, 'wx');
       try {
-        if (typeof fsModule.writeSync === 'function') {
-          let offset = 0;
-          while (offset < dataBuffer.byteLength) {
-            const written = fsModule.writeSync(
-              fd,
-              dataBuffer,
-              offset,
-              dataBuffer.byteLength - offset
-            );
-            if (!written || written <= 0) {
-              throw new Error('임시 백업 파일에 전체 데이터를 기록하지 못했어요.');
+        for (const dataBuffer of buffers) {
+          if (typeof fsModule.writeSync === 'function') {
+            let offset = 0;
+            while (offset < dataBuffer.byteLength) {
+              const written = fsModule.writeSync(
+                fd,
+                dataBuffer,
+                offset,
+                dataBuffer.byteLength - offset
+              );
+              if (!written || written <= 0) {
+                throw new Error('임시 백업 파일에 전체 데이터를 기록하지 못했어요.');
+              }
+              offset += written;
             }
-            offset += written;
+          } else {
+            fsModule.writeFileSync(fd, dataBuffer);
           }
-        } else {
-          fsModule.writeFileSync(fd, dataBuffer);
         }
 
         if (typeof fsModule.fsyncSync === 'function') {
@@ -140,12 +150,12 @@ function writeFileAtomicallySameDir(targetPath, content, fsModule = fs, encoding
         fsModule.closeSync(fd);
       }
     } else {
-      fsModule.writeFileSync(tempPath, content, encoding);
+      fsModule.writeFileSync(tempPath, Buffer.concat(buffers), encoding);
     }
 
     if (typeof fsModule.statSync === 'function') {
       const tempStat = fsModule.statSync(tempPath);
-      if (tempStat.size !== dataBuffer.byteLength) {
+      if (tempStat.size !== totalBytes) {
         throw new Error('임시 백업 파일 크기 검증에 실패해 기존 파일을 보호했어요.');
       }
     }
@@ -167,8 +177,8 @@ function writeFileAtomicallySameDir(targetPath, content, fsModule = fs, encoding
       if (
         !finalStat ||
         (typeof finalStat.isFile === 'function' && !finalStat.isFile()) ||
-        finalStat.size !== dataBuffer.byteLength ||
-        (dataBuffer.byteLength > 0 && finalStat.size === 0)
+        finalStat.size !== totalBytes ||
+        (totalBytes > 0 && finalStat.size === 0)
       ) {
         throw new Error('지정한 경로에 실제 백업 파일이 생성되지 않아 저장을 완료할 수 없어요.');
       }
@@ -323,7 +333,7 @@ function createDesktopLocalBackup({
 
     try {
       const stat = fsModule.statSync(target.filePath);
-      if (!stat.isFile()) {
+      if (stat.isDirectory()) {
         return {
           ...baseInfo,
           accessible: false,
@@ -331,7 +341,19 @@ function createDesktopLocalBackup({
           error: '지정한 경로가 올바른 백업 파일이 아니에요. 파일을 다시 지정해 주세요.',
         };
       }
-      fsModule.accessSync(target.filePath, fsModule.constants.R_OK | fsModule.constants.W_OK);
+      try {
+        fsModule.accessSync(target.filePath, fsModule.constants.R_OK | fsModule.constants.W_OK);
+      } catch (accessErr) {
+        const accessCode = String(accessErr?.code || '').toUpperCase();
+        if (
+          accessCode === 'EACCES' ||
+          accessCode === 'EPERM' ||
+          accessCode === 'EROFS' ||
+          !fsModule.existsSync(target.filePath)
+        ) {
+          throw accessErr;
+        }
+      }
       return {
         ...baseInfo,
         accessible: true,
@@ -559,7 +581,7 @@ function createDesktopLocalBackup({
       try {
         if (fsModule.existsSync(target.filePath)) {
           const stat = fsModule.statSync(target.filePath);
-          if (!stat.isFile()) {
+          if (stat.isDirectory()) {
             return {
               ok: false,
               accessLost: true,
@@ -569,7 +591,13 @@ function createDesktopLocalBackup({
               error: '지정한 백업 경로가 파일이 아니어서 저장할 수 없어요.',
             };
           }
-          fsModule.accessSync(target.filePath, fsModule.constants.W_OK);
+          try {
+            fsModule.accessSync(target.filePath, fsModule.constants.W_OK);
+          } catch (accessErr) {
+            if (!fsModule.existsSync(target.filePath)) {
+              throw accessErr;
+            }
+          }
         }
 
         writeFileAtomicallySameDir(target.filePath, payload.content, fsModule, 'utf8');
