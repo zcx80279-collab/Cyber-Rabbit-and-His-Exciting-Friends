@@ -163,6 +163,8 @@
 }
 
 .cyber-deck-sidebar-list {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -170,6 +172,7 @@
 }
 
 .cyber-deck-sidebar-item {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -246,6 +249,7 @@
 }
 
 .cyber-deck-sidebar-add {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -267,6 +271,7 @@
 }
 
 .cyber-deck-sidebar-pager {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -295,7 +300,17 @@
 .cyber-deck-page-text {
   font-size: 10px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: #d6f1ff;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 4px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cyber-deck-page-text:hover {
+  background: rgba(112, 214, 255, 0.2);
+  color: #ffffff;
 }
 
 /* 15-Slot Folder Buttons Canvas */
@@ -304,6 +319,61 @@
   inset: 0;
   z-index: 4;
   transition: transform 140ms ease-out;
+  --deck-wave-duration: 5.5s;
+}
+
+@keyframes cyberDeckCanvasStandard {
+  from {
+    opacity: 0.35;
+    transform: scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cyberDeckCanvasSlideNext {
+  from {
+    opacity: 0.4;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes cyberDeckCanvasSlidePrev {
+  from {
+    opacity: 0.4;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.cyber-deck-canvas--enter-standard {
+  animation: cyberDeckCanvasStandard 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cyber-deck-canvas--enter-slide-next {
+  animation: cyberDeckCanvasSlideNext 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cyber-deck-canvas--enter-slide-prev {
+  animation: cyberDeckCanvasSlidePrev 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes cyberDeckRgbWavePulse {
+  0%, 100% {
+    filter: brightness(1) drop-shadow(0 0 2px rgba(56, 232, 255, 0.25));
+  }
+  50% {
+    filter: brightness(1.13) drop-shadow(0 0 8px rgba(217, 70, 239, 0.45));
+  }
 }
 
 .cyber-deck-folder-btn {
@@ -316,16 +386,25 @@
   align-items: center;
   justify-content: center;
   opacity: var(--deck-alpha, 1);
-  transition: transform 90ms ease-out, filter 90ms ease-out;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease-out;
+}
+
+.cyber-deck-canvas[data-lighting='rgb-wave'] .cyber-deck-folder-btn .cyber-deck-folder-frame {
+  animation: cyberDeckRgbWavePulse var(--deck-wave-duration, 5.5s) ease-in-out infinite;
+  animation-delay: calc(var(--slot-index, 0) * 110ms);
+}
+
+.cyber-deck-canvas[data-lighting='static'] .cyber-deck-folder-btn .cyber-deck-folder-frame {
+  filter: drop-shadow(0 0 6px var(--key-static-tint, rgba(56, 232, 255, 0.35)));
 }
 
 .cyber-deck-folder-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  filter: brightness(1.08);
+  transform: translateY(-1.5px) scale(1.015);
+  filter: brightness(1.1) drop-shadow(0 0 8px rgba(125, 234, 255, 0.45));
 }
 
 .cyber-deck-folder-btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(1px) scale(0.975);
 }
 
 .cyber-deck-folder-btn:disabled {
@@ -353,6 +432,43 @@
   width: 84%;
   padding-top: 7%;
   pointer-events: none;
+}
+
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='browser'] .cyber-deck-folder-content {
+  padding-top: 11%;
+}
+
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-folder-content,
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-folder-content {
+  width: 88%;
+  padding-top: 5%;
+  gap: 2px;
+}
+
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-key-icon,
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-key-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-key-label,
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-key-label {
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+}
+
+.cyber-deck-shell--theme3 .cyber-deck-folder-content {
+  padding-top: 9%;
+  gap: 2.5px;
+}
+
+.cyber-deck-shell--theme3 .cyber-deck-key-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.cyber-deck-shell--theme3 .cyber-deck-key-label {
+  font-size: 10.5px;
 }
 
 .cyber-deck-folder-btn--circle .cyber-deck-folder-content {
@@ -388,6 +504,13 @@
   letter-spacing: 0.05em;
   color: var(--deck-label-color, #ffffff);
   text-shadow: 0 1px 3px rgba(4, 14, 34, 0.72);
+}
+
+.cyber-animations-off .cyber-deck-shell *,
+.cyber-animations-off .cyber-deck-shell *::before,
+.cyber-animations-off .cyber-deck-shell *::after {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* Status Bar */

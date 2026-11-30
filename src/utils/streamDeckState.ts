@@ -76,6 +76,7 @@ export interface StreamDeckSettingsConfig {
   speed: number; // 1..10
   pageTransitionMode: DeckPageTransitionMode;
   theme?: DeckThemeId;
+  pageCount?: number; // 1..10
 }
 
 export interface StreamDeckState {
@@ -85,7 +86,9 @@ export interface StreamDeckState {
 }
 
 export const STREAM_DECK_STORAGE_KEY = 'cyberrabbit_stream_deck_ui_v1';
-export const MAX_STREAM_DECK_PAGES = 3;
+export const MIN_STREAM_DECK_PAGES = 1;
+export const DEFAULT_STREAM_DECK_PAGES = 3;
+export const MAX_STREAM_DECK_PAGES = 10;
 export const BUTTONS_PER_PAGE = 15;
 
 export const DEFAULT_BUTTON_PRESETS: ReadonlyArray<{
@@ -259,12 +262,32 @@ export function createDefaultPage(pageNumber: number, seedSampleMacros = false):
     id: pageId,
     name: `PAGE ${pageNumber}`,
     buttons,
+    ...(pageNumber === 2
+      ? { custom: { themeOverride: 'theme2' as DeckThemeId } }
+      : pageNumber === 3
+        ? { custom: { themeOverride: 'theme3' as DeckThemeId } }
+        : {}),
   };
+}
+
+export function resizeStreamDeckPages(
+  pages: StreamDeckPageConfig[],
+  targetCount: number
+): StreamDeckPageConfig[] {
+  const clamped = Math.max(
+    MIN_STREAM_DECK_PAGES,
+    Math.min(MAX_STREAM_DECK_PAGES, Math.round(targetCount))
+  );
+  const nextPages = pages.slice(0, clamped);
+  while (nextPages.length < clamped) {
+    nextPages.push(createDefaultPage(nextPages.length + 1, false));
+  }
+  return nextPages;
 }
 
 export function createDefaultStreamDeckState(): StreamDeckState {
   return {
-    pages: [createDefaultPage(1, true)],
+    pages: [createDefaultPage(1, true), createDefaultPage(2, false), createDefaultPage(3, false)],
     activePageIndex: 0,
     settings: {
       lightingMode: 'rgb-wave',
@@ -273,6 +296,7 @@ export function createDefaultStreamDeckState(): StreamDeckState {
       speed: 5,
       pageTransitionMode: 'standard',
       theme: 'theme1',
+      pageCount: DEFAULT_STREAM_DECK_PAGES,
     },
   };
 }
@@ -288,38 +312,63 @@ export function loadStreamDeckState(): StreamDeckState {
     if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) {
       return createDefaultStreamDeckState();
     }
-    const pages = parsed.pages.slice(0, MAX_STREAM_DECK_PAGES).map((page) => {
-      if (!Array.isArray(page.buttons) || page.buttons.length !== BUTTONS_PER_PAGE) {
-        return page;
-      }
-      const legacyMatchCount = page.buttons.reduce((count, btn, idx) => {
-        const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
-        return legacy &&
-          !btn.customIconDataUrl &&
-          btn.iconId === legacy.iconId &&
-          btn.name === legacy.name
-          ? count + 1
-          : count;
-      }, 0);
-      if (legacyMatchCount < 10) return page;
-      return {
-        ...page,
-        buttons: page.buttons.map((btn, idx) => {
+    const normalizedPages = parsed.pages.slice(0, MAX_STREAM_DECK_PAGES).map((page, pageIdx) => {
+      let nextPage = page;
+      if (Array.isArray(page.buttons) && page.buttons.length === BUTTONS_PER_PAGE) {
+        const legacyMatchCount = page.buttons.reduce((count, btn, idx) => {
           const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
-          const nextPreset = DEFAULT_BUTTON_PRESETS[idx];
-          if (
-            legacy &&
-            nextPreset &&
+          return legacy &&
             !btn.customIconDataUrl &&
             btn.iconId === legacy.iconId &&
             btn.name === legacy.name
-          ) {
-            return { ...btn, iconId: nextPreset.iconId, name: nextPreset.name };
-          }
-          return btn;
-        }),
-      };
+            ? count + 1
+            : count;
+        }, 0);
+        if (legacyMatchCount >= 10) {
+          nextPage = {
+            ...nextPage,
+            buttons: nextPage.buttons.map((btn, idx) => {
+              const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
+              const nextPreset = DEFAULT_BUTTON_PRESETS[idx];
+              if (
+                legacy &&
+                nextPreset &&
+                !btn.customIconDataUrl &&
+                btn.iconId === legacy.iconId &&
+                btn.name === legacy.name
+              ) {
+                return { ...btn, iconId: nextPreset.iconId, name: nextPreset.name };
+              }
+              return btn;
+            }),
+          };
+        }
+      }
+      if (pageIdx === 1 && !nextPage.custom?.themeOverride && !nextPage.custom?.customBgDataUrl) {
+        nextPage = {
+          ...nextPage,
+          custom: {
+            ...nextPage.custom,
+            themeOverride: 'theme2',
+          },
+        };
+      }
+      if (pageIdx === 2 && !nextPage.custom?.themeOverride && !nextPage.custom?.customBgDataUrl) {
+        nextPage = {
+          ...nextPage,
+          custom: {
+            ...nextPage.custom,
+            themeOverride: 'theme3',
+          },
+        };
+      }
+      return nextPage;
     });
+    const configuredCount =
+      typeof parsed.settings?.pageCount === 'number' && Number.isFinite(parsed.settings.pageCount)
+        ? Math.max(MIN_STREAM_DECK_PAGES, Math.min(MAX_STREAM_DECK_PAGES, Math.round(parsed.settings.pageCount)))
+        : Math.max(DEFAULT_STREAM_DECK_PAGES, Math.min(MAX_STREAM_DECK_PAGES, normalizedPages.length));
+    const pages = resizeStreamDeckPages(normalizedPages, configuredCount);
     const activePageIndex = Math.max(
       0,
       Math.min(pages.length - 1, Number(parsed.activePageIndex) || 0)
@@ -351,6 +400,7 @@ export function loadStreamDeckState(): StreamDeckState {
           parsed.settings?.theme === 'theme2' || parsed.settings?.theme === 'theme3'
             ? parsed.settings.theme
             : 'theme1',
+        pageCount: pages.length,
       },
     };
   } catch {
@@ -361,6 +411,50 @@ export function loadStreamDeckState(): StreamDeckState {
 export function saveStreamDeckState(state: StreamDeckState): void {
   if (typeof localStorage === 'undefined') throw new Error('설정 저장소를 사용할 수 없습니다.');
   localStorage.setItem(STREAM_DECK_STORAGE_KEY, JSON.stringify(state));
+}
+
+export const STREAM_DECK_OPEN_PAGE_EVENT = 'cyberrabbit:open-stream-deck-page';
+
+export function activateStreamDeckPage(pageIndex: number, applyOfficialCustomTheme = false): StreamDeckState {
+  const current = loadStreamDeckState();
+  const pages = [...current.pages];
+  while (pages.length <= pageIndex && pages.length < MAX_STREAM_DECK_PAGES) {
+    pages.push(createDefaultPage(pages.length + 1, false));
+  }
+  const safeIdx = Math.max(0, Math.min(pages.length - 1, pageIndex));
+  if (applyOfficialCustomTheme && (safeIdx === 1 || safeIdx === 2)) {
+    const targetTheme: DeckThemeId = safeIdx === 1 ? 'theme2' : 'theme3';
+    pages[safeIdx] = {
+      ...pages[safeIdx],
+      custom: {
+        ...pages[safeIdx].custom,
+        themeOverride: targetTheme,
+        customBgDataUrl: undefined,
+      },
+    };
+  }
+  const next: StreamDeckState = {
+    ...current,
+    pages,
+    activePageIndex: safeIdx,
+    settings: {
+      ...current.settings,
+      pageCount: pages.length,
+    },
+  };
+  try {
+    saveStreamDeckState(next);
+  } catch {
+    // ignore storage quota errors when launching from dashboard
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(STREAM_DECK_OPEN_PAGE_EVENT, {
+        detail: { pageIndex: safeIdx, state: next },
+      })
+    );
+  }
+  return next;
 }
 
 export function createMacroAction(

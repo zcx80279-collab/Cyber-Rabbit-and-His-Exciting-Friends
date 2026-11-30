@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createRequire} from 'node:module';
-import {createDefaultStreamDeckState, executeMacroActions, loadStreamDeckState, saveStreamDeckState, STREAM_DECK_STORAGE_KEY, validateMacroAction, type MacroActionItem} from '../src/utils/streamDeckState';
+import {activateStreamDeckPage, createDefaultStreamDeckState, executeMacroActions, loadStreamDeckState, MAX_STREAM_DECK_PAGES, MIN_STREAM_DECK_PAGES, resizeStreamDeckPages, saveStreamDeckState, STREAM_DECK_STORAGE_KEY, validateMacroAction, type MacroActionItem} from '../src/utils/streamDeckState';
+import {STREAM_DECK_OFFICIAL_LAYOUTS} from '../src/utils/streamDeckLayouts';
 const {createDesktopStreamDeck} = createRequire(import.meta.url)('../desktop/streamDeck.cjs');
 
 const action = (type: MacroActionItem['type'], config: Record<string,string>): MacroActionItem => ({id:type,type,label:type,summary:'',config});
@@ -51,5 +52,73 @@ test('button actions, order, and settings survive a fresh load', () => {
     const restored = loadStreamDeckState();
     assert.deepEqual(restored.pages[0].buttons[0].macros.map(item=>item.type),['delay','website']);
     assert.equal(restored.settings.brightness,60);
+    assert.equal(restored.pages[1]?.custom?.themeOverride, 'theme2');
+    assert.deepEqual(
+      restored.pages[1]?.buttons.map((b) => b.name),
+      restored.pages[0]?.buttons.map((b) => b.name),
+    );
   } finally { (globalThis as any).localStorage = prior; }
 });
+
+test('official custom page 2 and 3 layouts are registered and loadable on pages 2 and 3', () => {
+  const official2 = STREAM_DECK_OFFICIAL_LAYOUTS['custom-page-2'];
+  const official3 = STREAM_DECK_OFFICIAL_LAYOUTS['custom-page-3'];
+  assert.equal(official2.themeId, 'theme2');
+  assert.equal(official2.pageNumber, 2);
+  assert.equal(official3.themeId, 'theme3');
+  assert.equal(official3.pageNumber, 3);
+  const prior = (globalThis as any).localStorage;
+  const values = new Map<string,string>();
+  (globalThis as any).localStorage = {getItem:(key:string)=>values.get(key) ?? null,setItem:(key:string,value:string)=>values.set(key,value)};
+  try {
+    const activated2 = activateStreamDeckPage(1, true);
+    assert.equal(activated2.activePageIndex, 1);
+    assert.equal(activated2.pages[1]?.custom?.themeOverride, 'theme2');
+    const activated3 = activateStreamDeckPage(2, true);
+    assert.equal(activated3.activePageIndex, 2);
+    assert.equal(activated3.pages[2]?.custom?.themeOverride, 'theme3');
+    assert.deepEqual(
+      activated3.pages[2]?.buttons.map((b) => b.name),
+      activated3.pages[0]?.buttons.map((b) => b.name),
+    );
+  } finally { (globalThis as any).localStorage = prior; }
+});
+
+test('configurable pageCount resizes pages cleanly and persists across reloads', () => {
+  const prior = (globalThis as any).localStorage;
+  const values = new Map<string,string>();
+  (globalThis as any).localStorage = {getItem:(key:string)=>values.get(key) ?? null,setItem:(key:string,value:string)=>values.set(key,value)};
+  try {
+    const base = createDefaultStreamDeckState();
+    const expandedPages = resizeStreamDeckPages(base.pages, 6);
+    assert.equal(expandedPages.length, 6);
+    assert.equal(expandedPages[5].name, 'PAGE 6');
+    saveStreamDeckState({
+      ...base,
+      pages: expandedPages,
+      activePageIndex: 5,
+      settings: { ...base.settings, pageCount: 6 },
+    });
+    const reloaded6 = loadStreamDeckState();
+    assert.equal(reloaded6.pages.length, 6);
+    assert.equal(reloaded6.settings.pageCount, 6);
+    assert.equal(reloaded6.activePageIndex, 5);
+
+    const shrunkPages = resizeStreamDeckPages(reloaded6.pages, 2);
+    saveStreamDeckState({
+      ...reloaded6,
+      pages: shrunkPages,
+      activePageIndex: 1,
+      settings: { ...reloaded6.settings, pageCount: 2 },
+    });
+    const reloaded2 = loadStreamDeckState();
+    assert.equal(reloaded2.pages.length, 2);
+    assert.equal(reloaded2.settings.pageCount, 2);
+
+    assert.equal(resizeStreamDeckPages(reloaded2.pages, 0).length, MIN_STREAM_DECK_PAGES);
+    assert.equal(resizeStreamDeckPages(reloaded2.pages, 99).length, MAX_STREAM_DECK_PAGES);
+  } finally { (globalThis as any).localStorage = prior; }
+});
+
+
+

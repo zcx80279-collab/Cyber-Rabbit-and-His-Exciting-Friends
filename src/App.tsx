@@ -96,6 +96,7 @@ import {
   type OsBackupToastDetail,
   type OsBackupToastTone,
 } from './utils/trayQuickBackup';
+import { activateStreamDeckPage } from './utils/streamDeckState';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(() => {
@@ -825,10 +826,25 @@ export default function App() {
     if (id === 'gallery') { openWindow('image_viewer'); return; }
     openWindow(id);
   };
+  const openCustomPage2Deck = () => {
+    activateStreamDeckPage(1, true);
+    openWindow('stream_deck');
+    playCyberBlip(780, 0.08);
+  };
+
+  const openCustomPage3Deck = () => {
+    activateStreamDeckPage(2, true);
+    openWindow('stream_deck');
+    playCyberBlip(800, 0.08);
+  };
+
   const sharedStartEntries: StartMenuEntry[] = [
     {id:'subboard', label:'서브보드', icon:getFolderIconKind(menuFolder('slot-subboard')!), onOpen:()=>openMenuFolder('slot-subboard')},
     {id:'main', label:'사이버토끼OS', description:'메인 대시보드 & 사운드 플레이어', icon:'main', onOpen:()=>openWindow('main_os')},
     {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
+    {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
+    {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
+    {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
     {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
@@ -2328,7 +2344,7 @@ export default function App() {
                   <button
                     type="button"
                     aria-label="매크로 스트림덱"
-                    title="매크로 스트림덱 (클릭하여 열기)"
+                    title="매크로 스트림덱 (클릭: 열기 / 우클릭: 커스텀 페이지 2 불러오기)"
                     onTouchStart={() => {
                       isFolderLongPressedRef.current = false;
                       if (folderLongPressTimerRef.current) {
@@ -2361,6 +2377,11 @@ export default function App() {
                       }
                       openWindow('stream_deck');
                       playCyberBlip(760, 0.08);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openCustomPage2Deck();
                     }}
                     className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
                   >
@@ -2648,6 +2669,32 @@ export default function App() {
           >
             <Monitor className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>사이버토끼 OS 열기</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              openCustomPage2Deck();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 hover:bg-[#122e23] text-[#7deaff] hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#e879f9] shrink-0" />
+            <span>커스텀 페이지 2 (스트림덱) 열기</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              openCustomPage3Deck();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 hover:bg-[#122e23] text-[#f4c2ff] hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#f472b6] shrink-0" />
+            <span>커스텀 페이지 3 (스트림덱) 열기</span>
           </button>
 
           <button

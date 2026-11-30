@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -20,6 +20,7 @@ import {
   loadStreamDeckState,
   MAX_STREAM_DECK_PAGES,
   saveStreamDeckState,
+  STREAM_DECK_OPEN_PAGE_EVENT,
   type DeckThemeId,
   type StreamDeckState,
 } from '../utils/streamDeckState';
@@ -57,7 +58,34 @@ export function CyberRabbitDeckWindow() {
   const [isExecuting, setIsExecuting] = useState(false);
   const [editingPageIdx, setEditingPageIdx] = useState<number | null>(null);
   const [editingPageName, setEditingPageName] = useState('');
+  const [transitionDir, setTransitionDir] = useState<'none' | 'standard' | 'slide-next' | 'slide-prev'>('none');
+  const prevPageIndexRef = useRef<number>(deckState.activePageIndex);
   const pointerStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const handleOpenPage = (event: Event) => {
+      const detail = (event as CustomEvent<{ pageIndex?: number; state?: StreamDeckState }>).detail;
+      if (detail?.state) {
+        setDeckState(detail.state);
+      } else {
+        setDeckState(loadStreamDeckState());
+      }
+    };
+    window.addEventListener(STREAM_DECK_OPEN_PAGE_EVENT, handleOpenPage);
+    return () => window.removeEventListener(STREAM_DECK_OPEN_PAGE_EVENT, handleOpenPage);
+  }, []);
+
+  useEffect(() => {
+    const prevIdx = prevPageIndexRef.current;
+    if (prevIdx !== deckState.activePageIndex) {
+      if (deckState.settings.pageTransitionMode === 'slide') {
+        setTransitionDir(deckState.activePageIndex > prevIdx ? 'slide-next' : 'slide-prev');
+      } else {
+        setTransitionDir('standard');
+      }
+      prevPageIndexRef.current = deckState.activePageIndex;
+    }
+  }, [deckState.activePageIndex, deckState.settings.pageTransitionMode]);
 
   const { titleBarProps } = useDraggableWindow('stream_deck', windowRef);
 
@@ -104,7 +132,7 @@ export function CyberRabbitDeckWindow() {
 
   const currentPage =
     deckState.pages[deckState.activePageIndex] || deckState.pages[0];
-  const { lightingMode, staticColor, brightness, pageTransitionMode } =
+  const { lightingMode, staticColor, brightness, speed, pageTransitionMode } =
     deckState.settings;
   const pageCustom = currentPage.custom;
   const activeTheme: DeckThemeId =
@@ -152,14 +180,18 @@ export function CyberRabbitDeckWindow() {
     if (deckState.pages.length >= MAX_STREAM_DECK_PAGES) return;
     persistState((prev) => {
       if (prev.pages.length >= MAX_STREAM_DECK_PAGES) return prev;
-      const nextPages = [...prev.pages];
-      while (nextPages.length < MAX_STREAM_DECK_PAGES) {
-        nextPages.push(createDefaultPage(nextPages.length + 1, false));
-      }
+      const nextPages = [
+        ...prev.pages,
+        createDefaultPage(prev.pages.length + 1, false),
+      ];
       return {
         ...prev,
         pages: nextPages,
         activePageIndex: nextPages.length - 1,
+        settings: {
+          ...prev.settings,
+          pageCount: nextPages.length,
+        },
       };
     });
   };
@@ -258,9 +290,10 @@ export function CyberRabbitDeckWindow() {
   const canvasStyle = {
     '--deck-alpha': String(effectiveOpacity),
     '--deck-icon-scale': String(effectiveIconScale),
+    '--deck-wave-duration': `${Math.max(2.2, 10 - (speed ?? 5) * 0.75).toFixed(2)}s`,
     ...(pageCustom?.labelColor ? { '--deck-label-color': pageCustom.labelColor } : {}),
     ...(lightingMode === 'static'
-      ? { '--key-static-tint': `${staticColor}33` }
+      ? { '--key-static-tint': `${staticColor}66` }
       : {}),
     ...(pageTransitionMode === 'slide' && slideOffset !== 0
       ? { transform: `translateX(${slideOffset}px)` }
@@ -269,7 +302,7 @@ export function CyberRabbitDeckWindow() {
 
   const shellBackgroundUrl = pageCustom?.customBgDataUrl
     ? `url('${pageCustom.customBgDataUrl}')`
-    : `url('/streamdeck/backgrounds/${activeTheme}_approx.png?v=3')`;
+    : `url('/streamdeck/backgrounds/${activeTheme}_approx.png?v=5')`;
 
   return (
     <>
@@ -426,7 +459,19 @@ export function CyberRabbitDeckWindow() {
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="cyber-deck-page-text">
+              <span
+                className="cyber-deck-page-text"
+                role="button"
+                tabIndex={0}
+                onClick={() => setIsSettingsOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsSettingsOpen(true);
+                  }
+                }}
+                title={`현재 ${deckState.activePageIndex + 1} / 총 ${deckState.pages.length}페이지 (클릭하여 설정에서 페이지 장수 변경)`}
+              >
                 {deckState.activePageIndex + 1}/{deckState.pages.length}
               </span>
               <button
@@ -443,7 +488,12 @@ export function CyberRabbitDeckWindow() {
 
           {/* 15-Slot Folder-Style Macro Buttons Canvas */}
           <div
-            className="cyber-deck-canvas"
+            key={currentPage.id}
+            data-lighting={lightingMode}
+            data-transition={pageTransitionMode}
+            className={`cyber-deck-canvas ${
+              transitionDir !== 'none' ? `cyber-deck-canvas--enter-${transitionDir}` : ''
+            }`}
             style={canvasStyle}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
@@ -452,9 +502,11 @@ export function CyberRabbitDeckWindow() {
           >
             {currentPage.buttons.slice(0, 15).map((btn, idx) => {
               const layout = themeLayouts[idx] ?? themeLayouts[0];
-              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=2`;
+              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=4`;
               const isTooltipTarget = idx === 2;
-              const isPowerSlot = activeTheme === 'theme1' && layout.slot === 'power';
+              const isPowerSlot =
+                (activeTheme === 'theme1' || activeTheme === 'theme2') &&
+                layout.slot === 'power';
               const tooltipDesc = isTooltipTarget
                 ? btn.macros.length > 0
                   ? btn.macros.map((m) => `${m.label}: ${m.summary}`).join(' → ')
@@ -474,13 +526,17 @@ export function CyberRabbitDeckWindow() {
                 <button
                   key={btn.id}
                   type="button"
+                  data-slot={layout.slot}
                   className={btnClass}
-                  style={{
-                    left: `${layout.x}%`,
-                    top: `${layout.y}%`,
-                    width: `${layout.w}%`,
-                    height: `${layout.h}%`,
-                  }}
+                  style={
+                    {
+                      left: `${layout.x}%`,
+                      top: `${layout.y}%`,
+                      width: `${layout.w}%`,
+                      height: `${layout.h}%`,
+                      '--slot-index': idx,
+                    } as React.CSSProperties
+                  }
                   title={tooltipText}
                   aria-label={btn.name || `버튼 ${idx + 1}`}
                   onClick={() => void runButton(btn.macros)}
@@ -499,7 +555,13 @@ export function CyberRabbitDeckWindow() {
                         iconId={btn.iconId}
                         customIconDataUrl={btn.customIconDataUrl}
                         className="cyber-deck-key-svg"
-                        variant={activeTheme === 'theme1' ? 'crisp-white' : 'neon'}
+                        variant={
+                          activeTheme === 'theme1' ||
+                          activeTheme === 'theme2' ||
+                          activeTheme === 'theme3'
+                            ? 'crisp-white'
+                            : 'neon'
+                        }
                       />
                     </span>
                     {showButtonLabels && (
