@@ -181,6 +181,8 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
         setSelectedImage(filteredImages[idx + 1]);
         playBlip(450, 0.05);
       } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setSelectedImage(null);
       }
     };
@@ -597,7 +599,7 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
             <div className="mt-3 overflow-y-auto flex-1 pr-1 min-h-[300px]">
               {selectedImage ? (
                 /* 단일 이미지 상세 인스펙션 뷰 */
-                <div className="space-y-4 bg-[#071911] p-4 rounded border border-emerald-500/40">
+                <div data-os-modal-open="true" className="space-y-4 bg-[#071911] p-4 rounded border border-emerald-500/40">
                   <div className="flex items-center justify-between border-b border-emerald-500/30 pb-3">
                     <button
                       type="button"

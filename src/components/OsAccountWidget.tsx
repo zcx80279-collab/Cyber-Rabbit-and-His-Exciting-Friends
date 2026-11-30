@@ -296,6 +296,7 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
       ref={popoverRef}
       className="tray-hud-popover tray-account-popover"
       role="dialog"
+      data-os-popover-open="true"
       aria-label="OS 실시간 Google 계정 상태"
     >
       <div className="tray-hud-popover-head">

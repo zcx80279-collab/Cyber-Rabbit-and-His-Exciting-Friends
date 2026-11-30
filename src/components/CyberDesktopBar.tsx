@@ -66,7 +66,11 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       setHudOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setHudOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setHudOpen(false);
+      }
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -85,7 +89,11 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       setAccountPopoverOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAccountPopoverOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setAccountPopoverOpen(false);
+      }
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);

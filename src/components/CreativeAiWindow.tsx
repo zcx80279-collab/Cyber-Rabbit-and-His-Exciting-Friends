@@ -287,7 +287,7 @@ export function CreativeAiWindow() {
     const root = dialogRef.current;
     root?.querySelector<HTMLElement>('button, select, input')?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setDialog(null); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDialog(null); return; }
       if (e.key !== 'Tab') return;
       const nodes = Array.from(root?.querySelectorAll<HTMLElement>('button:not(:disabled), select, input:not([type="file"])') || []);
       const first = nodes[0], last = nodes[nodes.length - 1];

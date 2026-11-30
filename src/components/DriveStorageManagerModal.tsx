@@ -109,7 +109,11 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -125,6 +129,9 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="구글 드라이브 저장소 관리 및 통계"
         className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-xl border border-[#e5a2ff55] bg-[#11091c] shadow-[0_0_40px_rgba(229,162,255,0.2)] overflow-hidden font-mono text-xs text-[#f5e9ff]"
         onClick={e => e.stopPropagation()}
       >

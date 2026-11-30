@@ -104,6 +104,7 @@ export function StorageSummaryOverlay({
     if (!isOpen || driveModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }

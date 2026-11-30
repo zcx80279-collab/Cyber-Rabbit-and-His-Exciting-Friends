@@ -421,6 +421,8 @@ export function CyberRabbitDeckWindow() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') commitEditPageName();
                             if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
                               setEditingPageIdx(null);
                               setEditingPageName('');
                             }

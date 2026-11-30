@@ -128,6 +128,8 @@ export const FolderPhotoAlbumView: React.FC<FolderPhotoAlbumViewProps> = ({
         setSelectedImage(filteredImages[idx + 1]);
         playBlip(450, 0.05);
       } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setSelectedImage(null);
       }
     };
@@ -444,7 +446,7 @@ export const FolderPhotoAlbumView: React.FC<FolderPhotoAlbumViewProps> = ({
       <div className="flex-1 overflow-y-auto pr-1 min-h-[300px]">
         {selectedImage ? (
           /* [확대 뷰어 레이아웃 (Expanded Inspector View)] */
-          <div className="space-y-4 bg-[#071911] p-4 rounded-lg border border-emerald-500/40 animate-fadeIn">
+          <div data-os-modal-open="true" className="space-y-4 bg-[#071911] p-4 rounded-lg border border-emerald-500/40 animate-fadeIn">
             <div className="flex items-center justify-between border-b border-emerald-500/30 pb-3">
               <button
                 type="button"

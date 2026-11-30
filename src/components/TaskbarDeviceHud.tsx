@@ -251,6 +251,7 @@ export const TaskbarDeviceHudPopover = memo(function TaskbarDeviceHudPopover({
       ref={popoverRef}
       className="tray-hud-popover"
       role="dialog"
+      data-os-popover-open="true"
       aria-label="기기 배터리 및 네트워크 실시간 상태"
     >
       <div className="tray-hud-popover-section">

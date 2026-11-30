@@ -844,7 +844,7 @@ export function ConvenienceWindow({
     setFormError('');
     const previous=document.activeElement as HTMLElement|null;
     dialogRef.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])')?.focus();
-    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setDialog(null);};
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setDialog(null);}};
     window.addEventListener('keydown',escape);
     return()=>{window.removeEventListener('keydown',escape);previous?.focus();};
   },[dialog]);

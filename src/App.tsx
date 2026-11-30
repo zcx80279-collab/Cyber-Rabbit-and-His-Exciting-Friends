@@ -97,6 +97,12 @@ import {
   type OsBackupToastTone,
 } from './utils/trayQuickBackup';
 import { activateStreamDeckPage } from './utils/streamDeckState';
+import {
+  hasOpenBlockingDomModal,
+  isSaveShortcutEvent,
+  resolveTopmostClosableWindowId,
+  runKeyboardBackupShortcut,
+} from './utils/keyboardShortcuts';
 
 export default function App() {
   const [showStartupVideo, setShowStartupVideo] = useState(() => {
@@ -280,6 +286,7 @@ export default function App() {
   const {
     windows,
     openWindows,
+    windowOrder,
     openWindow,
     closeWindow,
     bringToFront,
@@ -1414,11 +1421,24 @@ export default function App() {
     folder.id === 'folder-2' ? {...folder, type: 'link' as FolderType, name: folder.name.trim() === '메인 스토리' ? '자료수집' : folder.name} : folder
   );
 
+  const lastSaveErrorToastRef = useRef<{ message: string; at: number } | null>(null);
+  const lastAccessLostToastRef = useRef<string | null>(null);
+
   useEffect(() => {
     const report = (event: Event) => {
-      const message = (event as CustomEvent<string>).detail;
+      const message = String((event as CustomEvent<string>).detail || '').trim();
+      if (!message) return;
+      const now = Date.now();
+      if (
+        lastSaveErrorToastRef.current &&
+        lastSaveErrorToastRef.current.message === message &&
+        now - lastSaveErrorToastRef.current.at < 8000
+      ) {
+        return;
+      }
+      lastSaveErrorToastRef.current = { message, at: now };
       setSettingsNotice(`저장 실패: ${message}`);
-      showBackupToast(`저장 실패: ${message}`);
+      showBackupToast(`저장 실패: ${message}`, 'error', 3);
     };
     window.addEventListener('omnis-save-error', report);
     return () => window.removeEventListener('omnis-save-error', report);
@@ -1438,10 +1458,21 @@ export default function App() {
   useEffect(() => {
     if (!isHydrated) return;
     const manager = getLocalBackupManager();
+    const unsubscribeReset = manager.subscribe((next) => {
+      if (next.status === 'saved' || next.status === 'unconfigured') {
+        lastAccessLostToastRef.current = null;
+      }
+    });
     manager.configureHandlers({
       onAccessLost: (message) => {
         setSettingsNotice(`로컬 백업 접근 불가: ${message}`);
-        showBackupToast('지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.');
+        if (lastAccessLostToastRef.current === message) return;
+        lastAccessLostToastRef.current = message;
+        showBackupToast(
+          '지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.',
+          'error',
+          3
+        );
       },
       onRestoreSuccess: (fileName) => {
         try {
@@ -1469,6 +1500,9 @@ export default function App() {
     });
     driveManager.initialize();
     void getGoogleAuthManager().initialize({ verifyDrive: false });
+    return () => {
+      unsubscribeReset();
+    };
   }, [isHydrated]);
 
 
@@ -1671,17 +1705,93 @@ export default function App() {
   };
   const mainDisplayImage = getMainImage();
 
+  const showStartupVideoRef = useRef(showStartupVideo);
+  showStartupVideoRef.current = showStartupVideo;
+  const isCreateFolderModalOpenRef = useRef(isCreateFolderModalOpen);
+  isCreateFolderModalOpenRef.current = isCreateFolderModalOpen;
+  const folderContextMenuRef = useRef(folderContextMenu);
+  folderContextMenuRef.current = folderContextMenu;
+  const desktopContextMenuRef = useRef(desktopContextMenu);
+  desktopContextMenuRef.current = desktopContextMenu;
+  const isStartMenuOpenRef = useRef(isStartMenuOpen);
+  isStartMenuOpenRef.current = isStartMenuOpen;
+  const editingFolderIdRef = useRef(editingFolderId);
+  editingFolderIdRef.current = editingFolderId;
+  const windowsRef = useRef(windows);
+  windowsRef.current = windows;
+  const windowOrderRef = useRef(windowOrder);
+  windowOrderRef.current = windowOrder;
+  const openWindowsRef = useRef(openWindows);
+  openWindowsRef.current = openWindows;
+  const closeWindowRef = useRef(closeWindow);
+  closeWindowRef.current = closeWindow;
+
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsStartMenuOpen(false);
-        setDesktopContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
-        setFolderContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+    const handleKeyDownCapture = (e: KeyboardEvent) => {
+      if (isSaveShortcutEvent(e)) {
+        e.preventDefault();
+        if (e.repeat || !isMountedRef.current || showStartupVideoRef.current) return;
+        void runKeyboardBackupShortcut();
+        return;
+      }
+
+      if (e.key === 'Escape' && !e.repeat && !e.isComposing && editingFolderIdRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        setEditingFolderId(null);
+        setEditingFolderName('');
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
+    const handleKeyDownBubble = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (showStartupVideoRef.current) return;
+
+      if (isCreateFolderModalOpenRef.current) {
+        e.preventDefault();
+        setIsCreateFolderModalOpen(false);
+        return;
+      }
+
+      if (hasOpenBlockingDomModal(document)) {
+        return;
+      }
+
+      if (folderContextMenuRef.current.isOpen) {
+        e.preventDefault();
+        setFolderContextMenu({ isOpen: false, x: 0, y: 0, folder: null });
+        return;
+      }
+
+      if (desktopContextMenuRef.current.isOpen) {
+        e.preventDefault();
+        setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+        return;
+      }
+
+      if (isStartMenuOpenRef.current) {
+        e.preventDefault();
+        setIsStartMenuOpen(false);
+        return;
+      }
+
+      const topWindowId = resolveTopmostClosableWindowId(
+        windowsRef.current,
+        windowOrderRef.current,
+        openWindowsRef.current
+      );
+      if (topWindowId) {
+        e.preventDefault();
+        closeWindowRef.current(topWindowId);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDownCapture, true);
+    window.addEventListener('keydown', handleKeyDownBubble, false);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDownCapture, true);
+      window.removeEventListener('keydown', handleKeyDownBubble, false);
+    };
   }, []);
 
   // --- RENDER ---
@@ -2721,6 +2831,9 @@ export default function App() {
           onClick={() => setIsCreateFolderModalOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="신규 폴더 생성"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg bg-[#071310] border-2 border-[#00ff9d] rounded-xl shadow-[0_0_35px_rgba(0,255,157,0.3)] p-5 sm:p-6 text-emerald-200 font-mono relative overflow-hidden"
           >
