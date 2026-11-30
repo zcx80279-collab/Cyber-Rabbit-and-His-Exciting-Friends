@@ -1,10 +1,5 @@
 import {isRetiredWindow} from '../utils/retiredFeatures';
-import {
-  computeCenteredWindowPosition,
-  fitWindowBounds,
-  fitWindowSize,
-  getViewportBounds,
-} from '../utils/windowGeometry';
+import {fitWindowPosition} from '../utils/windowGeometry';
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import { loadAppState, saveAppState } from '../utils/idbStorage';
 
@@ -67,16 +62,6 @@ interface WindowManagerContextType {
   isWindowFocused: (id: WindowId) => boolean;
 }
 
-function getWindowMinBounds(id: WindowId): { minWidth: number; minHeight: number } {
-  if (id === 'main_os') {
-    return { minWidth: 520, minHeight: 420 };
-  }
-  if (id === 'settings') {
-    return { minWidth: 340, minHeight: 300 };
-  }
-  return { minWidth: 320, minHeight: 240 };
-}
-
 export const createDefaultFolderWindowState = (id: string, title = 'LORE_ARCHIVE'): WindowState => ({
   id,
   title,
@@ -132,7 +117,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     isPinned: false,
     isAspectRatioLocked: false,
     position: { x: 0, y: 0 },
-    size: { width: 1024, height: 680 },
+    size: { width: 1180, height: 740 },
   },
   convenience: {
     ...createDefaultFolderWindowState('convenience', '다이어리'),
@@ -170,7 +155,6 @@ function sanitizeWindowsRecord(
   raw?: Partial<Record<string, Partial<WindowState>>>,
   forceMainOsOpen = false
 ): Record<string, WindowState> {
-  const viewport = getViewportBounds();
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_WINDOWS };
   const next: Record<string, WindowState> = { ...DEFAULT_WINDOWS };
 
@@ -179,26 +163,18 @@ function sanitizeWindowsRecord(
     const item = raw[id];
     const def = DEFAULT_WINDOWS[id] || createDefaultFolderWindowState(id);
     if (item && typeof item === 'object') {
-      const { minWidth, minHeight } = getWindowMinBounds(id);
+      const minW = id === 'main_os' ? 760 : 340;
+      const minH = id === 'main_os' ? 500 : 280;
       const rawW = item.size && typeof item.size.width === 'number' && Number.isFinite(item.size.width) ? item.size.width : def.size.width;
       const rawH = item.size && typeof item.size.height === 'number' && Number.isFinite(item.size.height) ? item.size.height : def.size.height;
-      const clampedRawW = Math.max(minWidth, Math.min(2560, rawW));
-      const clampedRawH = Math.max(minHeight, Math.min(1600, rawH));
+      const safeW = Math.max(minW, Math.min(2560, rawW));
+      const safeH = Math.max(minH, Math.min(1600, rawH));
 
       const rawX = item.position && typeof item.position.x === 'number' && Number.isFinite(item.position.x) ? item.position.x : def.position.x;
       const rawY = item.position && typeof item.position.y === 'number' && Number.isFinite(item.position.y) ? item.position.y : def.position.y;
-      const isAspectRatioLocked =
-        typeof item.isAspectRatioLocked === 'boolean'
-          ? item.isAspectRatioLocked
-          : def.isAspectRatioLocked;
-      const fitted = fitWindowBounds(
-        { x: rawX, y: rawY },
-        { width: clampedRawW, height: clampedRawH },
-        viewport,
-        { minWidth, minHeight, isAspectRatioLocked }
-      );
-      const safeX = id === 'main_os' ? 0 : fitted.position.x;
-      const safeY = id === 'main_os' ? 0 : fitted.position.y;
+      const fitted = fitWindowPosition({x: rawX, y: rawY}, {width: safeW, height: safeH});
+      const safeX = id === 'main_os' ? 0 : fitted.x;
+      const safeY = id === 'main_os' ? 0 : fitted.y;
 
       const rawTitle = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : def.title;
       const normalizedTitle =
@@ -212,9 +188,12 @@ function sanitizeWindowsRecord(
         isMinimized: id === 'main_os' && forceMainOsOpen ? false : typeof item.isMinimized === 'boolean' ? item.isMinimized : def.isMinimized,
         isMaximized: id === 'main_os' && forceMainOsOpen ? true : typeof item.isMaximized === 'boolean' ? item.isMaximized : def.isMaximized,
         isPinned: typeof item.isPinned === 'boolean' ? item.isPinned : def.isPinned,
-        isAspectRatioLocked,
+        isAspectRatioLocked:
+          typeof item.isAspectRatioLocked === 'boolean'
+            ? item.isAspectRatioLocked
+            : def.isAspectRatioLocked,
         position: { x: safeX, y: safeY },
-        size: fitted.size,
+        size: { width: safeW, height: safeH },
       };
     }
   }
@@ -290,60 +269,27 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     let rafId = 0;
-    const recalibrateWindowsForViewport = () => {
+    const keepControlsVisible = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        const viewport = getViewportBounds();
         setWindows(previous => {
           let next = previous;
           for (const [id, item] of Object.entries(previous)) {
-            if (item.isMaximized) continue;
-            if (id === 'main_os' && item.position.x === 0 && item.position.y === 0) {
-              const { minWidth, minHeight } = getWindowMinBounds(id);
-              const fittedSize = fitWindowSize(item.size, viewport, {
-                minWidth,
-                minHeight,
-                isAspectRatioLocked: item.isAspectRatioLocked,
-              });
-              if (fittedSize.width === item.size.width && fittedSize.height === item.size.height) continue;
-              if (next === previous) next = { ...previous };
-              next[id] = { ...item, size: fittedSize };
-              continue;
-            }
-            const { minWidth, minHeight } = getWindowMinBounds(id);
-            const fitted = fitWindowBounds(item.position, item.size, viewport, {
-              minWidth,
-              minHeight,
-              isAspectRatioLocked: item.isAspectRatioLocked,
-            });
-            if (
-              fitted.position.x === item.position.x &&
-              fitted.position.y === item.position.y &&
-              fitted.size.width === item.size.width &&
-              fitted.size.height === item.size.height
-            ) {
-              continue;
-            }
-            if (next === previous) next = { ...previous };
-            next[id] = {
-              ...item,
-              position: fitted.position,
-              size: fitted.size,
-            };
+            if (id === 'main_os' || item.isMaximized) continue;
+            const position = fitWindowPosition(item.position, item.size);
+            if (position.x === item.position.x && position.y === item.position.y) continue;
+            if (next === previous) next = {...previous};
+            next[id] = {...item, position};
           }
           return next;
         });
       });
     };
-    window.addEventListener('resize', recalibrateWindowsForViewport, { passive: true });
-    window.addEventListener('orientationchange', recalibrateWindowsForViewport, { passive: true });
-    window.visualViewport?.addEventListener('resize', recalibrateWindowsForViewport, { passive: true });
+    window.addEventListener('resize', keepControlsVisible, { passive: true });
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', recalibrateWindowsForViewport);
-      window.removeEventListener('orientationchange', recalibrateWindowsForViewport);
-      window.visualViewport?.removeEventListener('resize', recalibrateWindowsForViewport);
+      window.removeEventListener('resize', keepControlsVisible);
     };
   }, []);
 
@@ -394,43 +340,35 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       setWindows((prev) => {
         const target = prev[id] || createDefaultFolderWindowState(id);
-        const viewport = getViewportBounds();
-        const { minWidth, minHeight } = getWindowMinBounds(id);
-        const fittedSize = fitWindowSize(target.size, viewport, {
-          minWidth,
-          minHeight,
-          isAspectRatioLocked: target.isAspectRatioLocked,
-        });
-
         // 현재 열려 있는 다른 모달 창 개수 계산 (main_os 제외)
         const activeSubWindowsCount = Object.values(prev).filter(
           (w) => w.id !== 'main_os' && w.id !== id && w.isOpen && !w.isMinimized
         ).length;
 
         let nextPos = target.position;
-        if (id !== 'main_os' && !target.isMaximized) {
-          if (!target.isOpen || (target.position.x === 0 && target.position.y === 0)) {
-            nextPos = computeCenteredWindowPosition(fittedSize, viewport, activeSubWindowsCount, {
-              minWidth,
-              minHeight,
-              isAspectRatioLocked: target.isAspectRatioLocked,
-            });
-          } else {
-            nextPos = fitWindowBounds(target.position, fittedSize, viewport, {
-              minWidth,
-              minHeight,
-              isAspectRatioLocked: target.isAspectRatioLocked,
-            }).position;
-          }
+        // 창이 처음 열리거나 위치가 (0,0)인 경우 기존 창과 포개지지 않도록 계단식(Cascade) 오프셋 부여
+        if (id !== 'main_os' && (!target.isOpen || (target.position.x === 0 && target.position.y === 0))) {
+          const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+          const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
+          const effectiveWidth = Math.min(target.size.width, viewportWidth - 24);
+          const effectiveHeight = Math.min(target.size.height, viewportHeight - 80);
+          const baseLeft = Math.max(12, Math.round((viewportWidth - effectiveWidth) / 2));
+          const baseTop = Math.max(28, Math.round((viewportHeight - effectiveHeight) / 2) - 15);
+          const step = 24;
+          const cascadeOffset = (activeSubWindowsCount * step) % 150;
+          nextPos = {
+            x: baseLeft + cascadeOffset,
+            y: baseTop + cascadeOffset,
+          };
         }
 
+        if (id !== 'main_os' && !target.isMaximized) nextPos = fitWindowPosition(nextPos, target.size);
         return {
           ...prev,
           [id]: {
             ...target,
             isOpen: true,
             isMinimized: false,
-            size: target.isMaximized ? target.size : fittedSize,
             position: nextPos,
           },
         };
@@ -474,33 +412,11 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     (id: WindowId) => {
       setWindows((prev) => {
         const target = prev[id] || createDefaultFolderWindowState(id);
-        const nextMaximized = !target.isMaximized;
-        if (nextMaximized) {
-          return {
-            ...prev,
-            [id]: {
-              ...target,
-              isMaximized: true,
-            },
-          };
-        }
-        const viewport = getViewportBounds();
-        const { minWidth, minHeight } = getWindowMinBounds(id);
-        const fitted = fitWindowBounds(target.position, target.size, viewport, {
-          minWidth,
-          minHeight,
-          isAspectRatioLocked: target.isAspectRatioLocked,
-        });
         return {
           ...prev,
           [id]: {
             ...target,
-            isMaximized: false,
-            size: fitted.size,
-            position:
-              id !== 'main_os' && target.position.x === 0 && target.position.y === 0
-                ? computeCenteredWindowPosition(fitted.size, viewport, 0, { minWidth, minHeight })
-                : fitted.position,
+            isMaximized: !target.isMaximized,
           },
         };
       });
@@ -514,32 +430,11 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
       setWindows((prev) => {
         const target = prev[id] || createDefaultFolderWindowState(id);
         if (target.isMaximized === isMaximized) return prev;
-        if (isMaximized) {
-          return {
-            ...prev,
-            [id]: {
-              ...target,
-              isMaximized: true,
-            },
-          };
-        }
-        const viewport = getViewportBounds();
-        const { minWidth, minHeight } = getWindowMinBounds(id);
-        const fitted = fitWindowBounds(target.position, target.size, viewport, {
-          minWidth,
-          minHeight,
-          isAspectRatioLocked: target.isAspectRatioLocked,
-        });
         return {
           ...prev,
           [id]: {
             ...target,
-            isMaximized: false,
-            size: fitted.size,
-            position:
-              id !== 'main_os' && target.position.x === 0 && target.position.y === 0
-                ? computeCenteredWindowPosition(fitted.size, viewport, 0, { minWidth, minHeight })
-                : fitted.position,
+            isMaximized,
           },
         };
       });

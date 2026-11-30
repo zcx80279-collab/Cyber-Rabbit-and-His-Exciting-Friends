@@ -19,15 +19,15 @@ import {
   runTrayLocalFolderBackup,
 } from '../utils/trayQuickBackup';
 
-import {
-  CYBER_OPEN_SETTINGS_SECTION_EVENT,
-  dispatchOpenSettingsSection,
-} from '../utils/settingsNavigation';
-
-export { CYBER_OPEN_SETTINGS_SECTION_EVENT };
+export const CYBER_OPEN_SETTINGS_SECTION_EVENT = 'cyber-open-settings-section';
 
 export function openGoogleAccountSettings(): void {
-  dispatchOpenSettingsSection('google');
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent(CYBER_OPEN_SETTINGS_SECTION_EVENT, {
+      detail: { section: 'google' },
+    })
+  );
 }
 
 /**

@@ -54,8 +54,7 @@ export interface StreamDeckPageCustomConfig {
   iconThemeId?: string;
   customBgDataUrl?: string;
   cardOpacity?: number; // 40..100
-  iconScale?: number; // 80..200
-  autoFitIconSize?: boolean; // default true
+  iconScale?: number; // 80..130
   labelColor?: string;
   showLabels?: boolean;
 }

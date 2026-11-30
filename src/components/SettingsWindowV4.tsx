@@ -10,14 +10,8 @@ import {LocalBackupSection} from './LocalBackupSection';
 import {GoogleProgramLinkSection} from './GoogleProgramLinkSection';
 import {StoredImage} from './StoredImage';
 import {compareVersions, getPlatformDisplayLabel, type UpdateCheckResult, type UpdatePlatform} from '../utils/appUpdater';
-import {
-  CYBER_OPEN_SETTINGS_SECTION_EVENT,
-  consumePendingSettingsSection,
-  extractSettingsSectionFromDetail,
-  setPendingSettingsSection,
-} from '../utils/settingsNavigation';
 
-const SETTINGS_STYLES_V4 = "/* Restored settings window, sharing the existing neon OS frame. */\n.cyber-settings-window {position:fixed;max-width:calc(100vw - 12px);max-height:calc(100dvh - 64px);min-width:min(340px,calc(100vw - 12px));min-height:min(300px,calc(100dvh - 64px));pointer-events:auto;z-index:60;}\n.cyber-settings-shell {height:100%;display:flex;flex-direction:column;padding:8px;min-height:0;overflow:hidden;background:#11091c;color:#ead8f6;border:1px solid #b16be0;border-radius:9px;--frame-accent:#e5a2ff;--frame-secondary:#80e5ee;}\n.cyber-settings-titlebar {display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative;z-index:40;flex-shrink:0;}\n.cyber-settings-title {display:flex;align-items:center;gap:9px;min-width:0;color:var(--frame-accent);}\n.cyber-settings-window-controls {display:flex;align-items:center;gap:6px;flex-shrink:0;position:relative;z-index:48;}\n.cyber-settings-window-controls .cyber-window-control {display:flex;align-items:center;justify-content:center;}\n.cyber-settings-body {display:flex;flex:1;min-height:0;gap:10px;margin-top:10px;position:relative;z-index:1;container-type:inline-size;}\n.cyber-settings-navigation {width:148px;flex-shrink:0;display:flex;flex-direction:column;border-right:1px solid #b085cd33;padding:10px 10px 0 2px;gap:15px;overflow-y:auto;}\n.cyber-settings-navigation>span {color:#9d80b3;font:8px monospace;letter-spacing:.1em;}\n.cyber-settings-navigation nav {display:flex;flex-direction:column;gap:6px;}\n.cyber-settings-navigation nav button {display:flex;align-items:center;gap:8px;border:1px solid #b085cd33;border-radius:7px 2px;background:#1b1027;color:#cbb4da;padding:10px 8px;font-size:11px;text-align:left;cursor:pointer;}\n.cyber-settings-navigation nav button:hover,.cyber-settings-navigation nav button[aria-current] {border-color:#e5a2ff;color:#f7d9ff;background:#3c1f4d;}\n.cyber-settings-navigation>small {margin-top:auto;color:#90729f;font:8px/1.8 monospace;padding:12px 0;}\n.cyber-settings-content {flex:1;min-width:0;min-height:0;overflow-y:auto;padding:2px 8px 8px 2px;scroll-behavior:auto;overscroll-behavior:contain;}\n.cyber-settings-card {border:1px solid #b085cd55;border-radius:9px 3px;background:#140d20;padding:14px;margin-bottom:12px;scroll-margin-top:4px;color:#e4d4ee;}\n.cyber-settings-card>header {display:flex;align-items:center;gap:8px;border-bottom:1px solid #b085cd33;padding-bottom:9px;margin-bottom:10px;color:#e5a2ff;}\n.cyber-settings-card h3 {font-size:13px;font-weight:700;}\n.cyber-settings-card>header small {margin-left:auto;font:8px monospace;color:#a28bb4;}\n.cyber-settings-card>p {font-size:11px;line-height:1.8;color:#b39bc6;margin:9px 0;}\n.cyber-settings-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;}\n.cyber-settings-actions button {display:flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 9px;border:1px solid #b085cd66;border-radius:5px;background:#241532;color:#ecd6f5;font-size:11px;cursor:pointer;overflow-wrap:anywhere;}\n.cyber-settings-actions button:hover {background:#3c224e;border-color:#e5a2ff;}\n.cyber-settings-actions button:disabled {opacity:.4;cursor:default;}\n.cyber-settings-actions .cyber-settings-primary {background:#50305e;border-color:#e5a2ff;color:#fff0ff;}\n.cyber-settings-motion-row {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:12px;border:1px solid #b085cd4d;border-radius:6px;background:#0e0917;}\n.cyber-settings-motion-copy {display:flex;align-items:flex-start;gap:9px;min-width:0;}\n.cyber-settings-motion-copy svg {color:#80e5ee;flex-shrink:0;margin-top:2px;}\n.cyber-settings-motion-copy strong {display:block;font-size:12px;font-weight:700;color:#f4e3ff;}\n.cyber-settings-motion-copy span {display:block;margin-top:2px;font-size:10.5px;line-height:1.45;color:#a990bc;}\n.cyber-settings-switch {display:inline-flex;align-items:center;gap:8px;flex-shrink:0;padding:4px 8px 4px 10px;border:1px solid #b085cd66;border-radius:999px;background:#221330;color:#d6bfe6;font:700 10px/1 'JetBrains Mono',monospace;letter-spacing:.06em;cursor:pointer;transition:border-color .18s ease,background-color .18s ease,box-shadow .18s ease,color .18s ease;}\n.cyber-settings-switch:hover {border-color:#e5a2ff;}\n.cyber-settings-switch[aria-checked=\"true\"] {border-color:#80e5ee;background:linear-gradient(120deg,#1a3b47,#3d1f57);color:#dffcff;box-shadow:0 0 12px rgba(128,229,238,0.28);}\n.cyber-settings-switch-track {position:relative;width:30px;height:16px;border-radius:999px;background:#3a274c;border:1px solid #9672b366;display:inline-flex;align-items:center;transition:background-color .18s ease,border-color .18s ease;}\n.cyber-settings-switch[aria-checked=\"true\"] .cyber-settings-switch-track {background:#237589;border-color:#80e5ee;}\n.cyber-settings-switch-thumb {width:12px;height:12px;border-radius:50%;background:#c9b1dc;transform:translateX(1px);transition:transform .18s ease,background-color .18s ease,box-shadow .18s ease;}\n.cyber-settings-switch[aria-checked=\"true\"] .cyber-settings-switch-thumb {background:#ffffff;transform:translateX(15px);box-shadow:0 0 8px #80e5ee;}\n.cyber-settings-notice {position:relative;z-index:2;padding:9px 11px;margin-bottom:10px;border:1px solid #80e5ee70;border-radius:5px;background:#172532;color:#b8ecf1;font-size:11px;line-height:1.7;white-space:pre-wrap;}\n.cyber-settings-image-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}\n.cyber-settings-image-grid article {min-width:0;border:1px solid #b085cd33;padding:8px;border-radius:5px;background:#0e0917;}\n.cyber-settings-image-grid h4 {display:flex;justify-content:space-between;gap:5px;font-size:11px;margin-bottom:7px;}\n.cyber-settings-image-grid h4 small {font-size:9px;color:#9a82ae;}\n.cyber-settings-image-preview {height:110px;display:flex;align-items:center;justify-content:center;border:1px solid #b085cd33;border-radius:4px;overflow:hidden;background:#090610;color:#997ea9;font-size:10px;margin-bottom:8px;}\n.cyber-settings-image-preview img,.cyber-settings-image-preview video {width:100%;height:100%;object-fit:cover;}\n.cyber-settings-image-grid .cyber-settings-actions {grid-template-columns:minmax(0,1fr);}\n.cyber-settings-content .ai-api-panel {width:100%;max-width:none;border:0;padding:0;background:transparent;}\n.cyber-settings-content .ai-api-panel>header {display:none;}\n.cyber-settings-version-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px;}\n.cyber-settings-version-item {border:1px solid #b085cd33;border-radius:5px;background:#0e0917;padding:8px 10px;display:flex;flex-direction:column;gap:3px;min-width:0;}\n.cyber-settings-version-item span {font-size:10px;color:#9c84b2;}\n.cyber-settings-version-item strong {font-size:12px;color:#f5e9ff;font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n.cyber-settings-update-status {margin-top:9px;padding:8px 10px;border:1px solid #80e5ee55;border-radius:5px;background:#101c2a;color:#c3f2f8;font-size:11px;line-height:1.55;}\n.cyber-settings-content-footer {font:8px monospace;color:#987aab;text-align:center;padding:8px;}\n.cyber-settings-window :focus-visible {outline:2px solid #80e5ee;outline-offset:2px;}\n@container (max-width:600px) {\n .cyber-settings-navigation {width:98px;padding-right:7px;}\n .cyber-settings-navigation nav button {font-size:10px;padding:9px 5px;gap:4px;}\n .cyber-settings-navigation>span {font-size:7px;}\n .cyber-settings-image-grid,.cyber-settings-version-grid {grid-template-columns:minmax(0,1fr);}\n .cyber-settings-card {padding:10px;}\n .cyber-settings-card>header small {display:none;}\n .cyber-settings-motion-row {flex-direction:column;align-items:flex-start;}\n}\n@container (max-width:400px) {\n .cyber-settings-body {gap:6px;}\n .cyber-settings-actions {grid-template-columns:minmax(0,1fr);}\n .cyber-settings-navigation {width:86px;}\n}\n.cyber-settings-card[data-active=\"true\"] > header {\n  border-bottom: 1px solid #00ff9d;\n  box-shadow: 0 4px 10px -5px rgba(0, 255, 157, 0.4);\n  transition: border-color 0.25s ease, box-shadow 0.25s ease;\n}\n.cyber-settings-title>.os-icon-glyph{width:40px;height:40px;}\n";
+const SETTINGS_STYLES_V4 = "/* Restored settings window, sharing the existing neon OS frame. */\n.cyber-settings-window {position:fixed;left:16px;top:12px;width:min(1024px,calc(100vw - 32px));height:min(680px,calc(100dvh - 76px));max-width:calc(100vw - 16px);max-height:calc(100dvh - 66px);min-width:min(340px,calc(100vw - 16px));min-height:min(300px,calc(100dvh - 66px));pointer-events:auto;z-index:60;}\n.cyber-settings-shell {height:100%;display:flex;flex-direction:column;padding:8px;min-height:0;overflow:hidden;background:#11091c;color:#ead8f6;border:1px solid #b16be0;border-radius:9px;--frame-accent:#e5a2ff;--frame-secondary:#80e5ee;}\n.cyber-settings-titlebar {display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative;z-index:40;flex-shrink:0;}\n.cyber-settings-title {display:flex;align-items:center;gap:9px;min-width:0;color:var(--frame-accent);}\n.cyber-settings-window-controls {display:flex;align-items:center;gap:6px;flex-shrink:0;position:relative;z-index:48;}\n.cyber-settings-window-controls .cyber-window-control {display:flex;align-items:center;justify-content:center;}\n.cyber-settings-body {display:flex;flex:1;min-height:0;gap:10px;margin-top:10px;position:relative;z-index:1;container-type:inline-size;}\n.cyber-settings-navigation {width:148px;flex-shrink:0;display:flex;flex-direction:column;border-right:1px solid #b085cd33;padding:10px 10px 0 2px;gap:15px;}\n.cyber-settings-navigation>span {color:#9d80b3;font:8px monospace;letter-spacing:.1em;}\n.cyber-settings-navigation nav {display:flex;flex-direction:column;gap:6px;}\n.cyber-settings-navigation nav button {display:flex;align-items:center;gap:8px;border:1px solid #b085cd33;border-radius:7px 2px;background:#1b1027;color:#cbb4da;padding:10px 8px;font-size:11px;text-align:left;cursor:pointer;}\n.cyber-settings-navigation nav button:hover,.cyber-settings-navigation nav button[aria-current] {border-color:#e5a2ff;color:#f7d9ff;background:#3c1f4d;}\n.cyber-settings-navigation>small {margin-top:auto;color:#90729f;font:8px/1.8 monospace;padding:12px 0;}\n.cyber-settings-content {flex:1;min-width:0;min-height:0;overflow-y:auto;padding:2px 8px 8px 2px;scroll-behavior:auto;}\n.cyber-settings-card {border:1px solid #b085cd55;border-radius:9px 3px;background:#140d20;padding:14px;margin-bottom:12px;scroll-margin-top:4px;color:#e4d4ee;}\n.cyber-settings-card>header {display:flex;align-items:center;gap:8px;border-bottom:1px solid #b085cd33;padding-bottom:9px;margin-bottom:10px;color:#e5a2ff;}\n.cyber-settings-card h3 {font-size:13px;font-weight:700;}\n.cyber-settings-card>header small {margin-left:auto;font:8px monospace;color:#a28bb4;}\n.cyber-settings-card>p {font-size:11px;line-height:1.8;color:#b39bc6;margin:9px 0;}\n.cyber-settings-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;}\n.cyber-settings-actions button {display:flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 9px;border:1px solid #b085cd66;border-radius:5px;background:#241532;color:#ecd6f5;font-size:11px;cursor:pointer;overflow-wrap:anywhere;}\n.cyber-settings-actions button:hover {background:#3c224e;border-color:#e5a2ff;}\n.cyber-settings-actions button:disabled {opacity:.4;cursor:default;}\n.cyber-settings-actions .cyber-settings-primary {background:#50305e;border-color:#e5a2ff;color:#fff0ff;}\n.cyber-settings-motion-row {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:12px;border:1px solid #b085cd4d;border-radius:6px;background:#0e0917;}\n.cyber-settings-motion-copy {display:flex;align-items:flex-start;gap:9px;min-width:0;}\n.cyber-settings-motion-copy svg {color:#80e5ee;flex-shrink:0;margin-top:2px;}\n.cyber-settings-motion-copy strong {display:block;font-size:12px;font-weight:700;color:#f4e3ff;}\n.cyber-settings-motion-copy span {display:block;margin-top:2px;font-size:10.5px;line-height:1.45;color:#a990bc;}\n.cyber-settings-switch {display:inline-flex;align-items:center;gap:8px;flex-shrink:0;padding:4px 8px 4px 10px;border:1px solid #b085cd66;border-radius:999px;background:#221330;color:#d6bfe6;font:700 10px/1 'JetBrains Mono',monospace;letter-spacing:.06em;cursor:pointer;transition:border-color .18s ease,background-color .18s ease,box-shadow .18s ease,color .18s ease;}\n.cyber-settings-switch:hover {border-color:#e5a2ff;}\n.cyber-settings-switch[aria-checked=\"true\"] {border-color:#80e5ee;background:linear-gradient(120deg,#1a3b47,#3d1f57);color:#dffcff;box-shadow:0 0 12px rgba(128,229,238,0.28);}\n.cyber-settings-switch-track {position:relative;width:30px;height:16px;border-radius:999px;background:#3a274c;border:1px solid #9672b366;display:inline-flex;align-items:center;transition:background-color .18s ease,border-color .18s ease;}\n.cyber-settings-switch[aria-checked=\"true\"] .cyber-settings-switch-track {background:#237589;border-color:#80e5ee;}\n.cyber-settings-switch-thumb {width:12px;height:12px;border-radius:50%;background:#c9b1dc;transform:translateX(1px);transition:transform .18s ease,background-color .18s ease,box-shadow .18s ease;}\n.cyber-settings-switch[aria-checked=\"true\"] .cyber-settings-switch-thumb {background:#ffffff;transform:translateX(15px);box-shadow:0 0 8px #80e5ee;}\n.cyber-settings-notice {position:relative;z-index:2;padding:9px 11px;margin-bottom:10px;border:1px solid #80e5ee70;border-radius:5px;background:#172532;color:#b8ecf1;font-size:11px;line-height:1.7;white-space:pre-wrap;}\n.cyber-settings-image-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}\n.cyber-settings-image-grid article {min-width:0;border:1px solid #b085cd33;padding:8px;border-radius:5px;background:#0e0917;}\n.cyber-settings-image-grid h4 {display:flex;justify-content:space-between;gap:5px;font-size:11px;margin-bottom:7px;}\n.cyber-settings-image-grid h4 small {font-size:9px;color:#9a82ae;}\n.cyber-settings-image-preview {height:110px;display:flex;align-items:center;justify-content:center;border:1px solid #b085cd33;border-radius:4px;overflow:hidden;background:#090610;color:#997ea9;font-size:10px;margin-bottom:8px;}\n.cyber-settings-image-preview img,.cyber-settings-image-preview video {width:100%;height:100%;object-fit:cover;}\n.cyber-settings-image-grid .cyber-settings-actions {grid-template-columns:minmax(0,1fr);}\n.cyber-settings-content .ai-api-panel {width:100%;max-width:none;border:0;padding:0;background:transparent;}\n.cyber-settings-content .ai-api-panel>header {display:none;}\n.cyber-settings-version-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px;}\n.cyber-settings-version-item {border:1px solid #b085cd33;border-radius:5px;background:#0e0917;padding:8px 10px;display:flex;flex-direction:column;gap:3px;min-width:0;}\n.cyber-settings-version-item span {font-size:10px;color:#9c84b2;}\n.cyber-settings-version-item strong {font-size:12px;color:#f5e9ff;font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n.cyber-settings-update-status {margin-top:9px;padding:8px 10px;border:1px solid #80e5ee55;border-radius:5px;background:#101c2a;color:#c3f2f8;font-size:11px;line-height:1.55;}\n.cyber-settings-content-footer {font:8px monospace;color:#987aab;text-align:center;padding:8px;}\n.cyber-settings-window :focus-visible {outline:2px solid #80e5ee;outline-offset:2px;}\n@container (max-width:600px) {\n .cyber-settings-navigation {width:98px;padding-right:7px;}\n .cyber-settings-navigation nav button {font-size:10px;padding:9px 5px;gap:4px;}\n .cyber-settings-navigation>span {font-size:7px;}\n .cyber-settings-image-grid,.cyber-settings-version-grid {grid-template-columns:minmax(0,1fr);}\n .cyber-settings-card {padding:10px;}\n .cyber-settings-card>header small {display:none;}\n .cyber-settings-motion-row {flex-direction:column;align-items:flex-start;}\n}\n@container (max-width:400px) {\n .cyber-settings-body {gap:6px;}\n .cyber-settings-actions {grid-template-columns:minmax(0,1fr);}\n .cyber-settings-navigation {width:86px;}\n}\n.cyber-settings-card[data-active=\"true\"] > header {\n  border-bottom: 1px solid #00ff9d;\n  box-shadow: 0 4px 10px -5px rgba(0, 255, 157, 0.4);\n  transition: all 0.3s ease;\n}\n.cyber-settings-title>.os-icon-glyph{width:40px;height:40px;}\n";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -63,48 +57,42 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   const returnFocusRef = useRef<'integrations' | null>(null);
   const [page, setPage] = useState<'integrations' | null>(null);
   const showIntegrations = page === 'integrations';
+  const pendingSectionRef = useRef<string | null>(null);
   const [selected, setSelected] = useState<string>('images');
   const [localNotice, setLocalNotice] = useState(props.settingsNotice || '');
   useEffect(() => { setLocalNotice(props.settingsNotice || ''); }, [props.settingsNotice]);
 
-  const isVisible = props.isOpen && !windows.settings?.isMinimized;
-
   useEffect(() => {
-    if (!isVisible) return;
     if (page) {
       backButtonRef.current?.focus({preventScroll: true});
     } else if (returnFocusRef.current) {
       settingsMenuRef.current?.querySelector<HTMLButtonElement>(`[data-settings-menu="${returnFocusRef.current}"]`)?.focus({preventScroll: true});
       returnFocusRef.current = null;
     }
-  }, [page, isVisible]);
+  }, [page, props.isOpen, windows.settings?.isMinimized]);
 
   useEffect(() => {
-    if (!isVisible || page) return;
-    const scrollRoot = contentRef.current;
-    if (!scrollRoot) return;
+    if (page) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
+        entries.forEach((entry) => {
           if (entry.isIntersecting) {
-            const nextSection = entry.target.getAttribute('data-settings-section') || '';
-            if (nextSection) setSelected(nextSection);
-            break;
+            setSelected(entry.target.getAttribute('data-settings-section') || '');
           }
-        }
+        });
       },
       {
-        root: scrollRoot,
-        rootMargin: '-12% 0px -55% 0px',
+        root: null,
+        rootMargin: '-20% 0px -50% 0px',
         threshold: 0,
       }
     );
 
-    const sections = scrollRoot.querySelectorAll('[data-settings-section]');
-    sections.forEach((section) => observer.observe(section));
+    const sections = contentRef.current?.querySelectorAll('[data-settings-section]');
+    sections?.forEach((section) => observer.observe(section));
 
     return () => observer.disconnect();
-  }, [isVisible, page]);
+  }, [props.isOpen, windows.settings?.isMinimized, page]);
 
   useEffect(() => {
     let scrollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -121,36 +109,41 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
         }
         const root = isIntegration ? integrationsRef.current : contentRef.current;
         root?.querySelector(`[data-settings-section="${sectionId}"]`)
-          ?.scrollIntoView?.({behavior: 'auto', block: 'start'});
+          ?.scrollIntoView?.({behavior: 'smooth', block: 'start'});
       }, 60);
     };
 
     const handleOpenSection = (event: Event) => {
-      const section = extractSettingsSectionFromDetail((event as CustomEvent<unknown>).detail);
+      const detail = (event as CustomEvent<unknown>).detail;
+      const section =
+        typeof detail === 'string'
+          ? detail
+          : detail && typeof detail === 'object' && typeof (detail as {section?: unknown}).section === 'string'
+          ? (detail as {section: string}).section
+          : '';
       if (!section) return;
-      if (isVisible) {
-        consumePendingSettingsSection();
+      if (props.isOpen && !windows.settings?.isMinimized) {
+        pendingSectionRef.current = null;
         scrollToSection(section);
       } else {
-        setPendingSettingsSection(section);
+        pendingSectionRef.current = section;
       }
     };
 
-    window.addEventListener(CYBER_OPEN_SETTINGS_SECTION_EVENT, handleOpenSection);
-    if (isVisible) {
-      const pending = consumePendingSettingsSection();
-      if (pending) {
-        scrollToSection(pending);
-      }
+    window.addEventListener('cyber-open-settings-section', handleOpenSection);
+    if (props.isOpen && !windows.settings?.isMinimized && pendingSectionRef.current) {
+      const target = pendingSectionRef.current;
+      pendingSectionRef.current = null;
+      scrollToSection(target);
     }
 
     return () => {
-      window.removeEventListener(CYBER_OPEN_SETTINGS_SECTION_EVENT, handleOpenSection);
+      window.removeEventListener('cyber-open-settings-section', handleOpenSection);
       if (scrollTimer) clearTimeout(scrollTimer);
     };
-  }, [isVisible]);
+  }, [props.isOpen, windows.settings?.isMinimized]);
 
-  if (!isVisible) return null;
+  if (!props.isOpen || windows.settings?.isMinimized) return null;
 
   const jump = (id: string) => {
     if (id === 'integrations') {
@@ -162,7 +155,7 @@ export function CyberRabbitSettingsModal(props: SettingsModalProps) {
   };
   const windowStyle: React.CSSProperties = {
     ...props.windowStyle,
-    ...(props.isMaximized ? {position: 'fixed', left: 6, top: 6, right: 6, bottom: 'calc(58px + env(safe-area-inset-bottom, 0px))', width: 'auto', height: 'auto', maxWidth: 'none', maxHeight: 'none'} : {}),
+    ...(props.isMaximized ? {position: 'fixed', left: 6, top: 6, right: 6, bottom: 'calc(56px + env(safe-area-inset-bottom, 0px))', width: 'auto', height: 'auto', maxWidth: 'none', maxHeight: 'none'} : {}),
   };
   return <div ref={props.windowRef} data-window-id="settings" data-feature-version="1116-FIX06" className="cyber-settings-window" style={windowStyle} onPointerDownCapture={props.bringToFront} aria-label="환경설정 창">
     <style data-cyber-feature-style="settings-v4">{SETTINGS_STYLES_V4}</style>

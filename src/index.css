@@ -1582,7 +1582,7 @@ button:active {
 }
 
 /* Restored settings window, sharing the existing neon OS frame. */
-.cyber-settings-window {position:fixed;max-width:calc(100vw - 12px);max-height:calc(100dvh - 64px);min-width:min(340px,calc(100vw - 12px));min-height:min(300px,calc(100dvh - 64px));pointer-events:auto;z-index:60;}
+.cyber-settings-window {position:fixed;left:16px;top:12px;width:min(1024px,calc(100vw - 32px));height:min(680px,calc(100dvh - 76px));max-width:calc(100vw - 16px);max-height:calc(100dvh - 66px);min-width:min(340px,calc(100vw - 16px));min-height:min(300px,calc(100dvh - 66px));pointer-events:auto;z-index:60;}
 .cyber-settings-shell {height:100%;display:flex;flex-direction:column;padding:8px;min-height:0;overflow:hidden;background:#11091c;color:#ead8f6;border:1px solid #b16be0;border-radius:9px;--frame-accent:#e5a2ff;--frame-secondary:#80e5ee;}
 .cyber-settings-titlebar {display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative;z-index:40;flex-shrink:0;}
 .cyber-settings-title {display:flex;align-items:center;gap:9px;min-width:0;color:var(--frame-accent);}
@@ -1745,16 +1745,6 @@ button:active {
   height: 40px;
 }
 
-
-/* Main OS left HUD panel: auto-scale bunny centerpiece cleanly on compact window heights without clipping */
-.main-os-hud-panel {
-  container-type: size;
-}
-.main-os-hud-bunny {
-  width: clamp(64px, min(88cqw, 36cqh), 192px);
-  height: clamp(64px, min(88cqw, 36cqh), 192px);
-  aspect-ratio: 1 / 1;
-}
 
 /* Perf: pause all neon animations (ECG, logo rotation, etc.) in main dashboard and windows while interacting */
 .cyber-window-interacting *,

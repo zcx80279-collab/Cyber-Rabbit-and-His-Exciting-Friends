@@ -10,13 +10,7 @@ const CyberRabbitSettingsModal = React.lazy(() =>
   import('./components/SettingsWindowV4').then((m) => ({ default: m.CyberRabbitSettingsModal }))
 );
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
-import {DesktopIcon, DesktopIconLayer} from './components/DesktopTools';
-import { WindowContentBoundary } from './components/WindowContentBoundary';
-import {
-  dispatchOpenSettingsSection,
-  extractSettingsSectionFromDetail,
-  setPendingSettingsSection,
-} from './utils/settingsNavigation';
+import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
 import { CyberFrameMark, CyberWindowControls } from './components/CyberWindowFrame';
 import { OSIcon, getFolderIconKind } from './components/OSIconV4';
@@ -1147,11 +1141,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const handleOpenSettingsSection = (event: Event) => {
-      const section = extractSettingsSectionFromDetail((event as CustomEvent<unknown>).detail);
-      if (section) {
-        setPendingSettingsSection(section);
-      }
+    const handleOpenSettingsSection = () => {
       openWindow('settings');
     };
     window.addEventListener('cyber-open-settings-section', handleOpenSettingsSection);
@@ -1929,14 +1919,14 @@ export default function App() {
           }`} />
         </div>
 
-        <DesktopIconLayer className="desktop-icon-layer absolute inset-0 z-10 pointer-events-none [&>button]:pointer-events-auto">
+        <div className="desktop-icon-layer absolute inset-0 z-10 pointer-events-none [&>button]:pointer-events-auto">
           <DesktopIcon id="desktop-icon-main-os" title="사이버토끼OS" defaultPosition={{x:18,y:18}} onOpen={()=>openWindow('main_os')}>
             <span className="desktop-icon-frame"><OSIcon kind="main"/></span>
           </DesktopIcon>
           <DesktopIcon id="desktop-icon-settings" title="환경설정" defaultPosition={{x:112,y:18}} onOpen={()=>openWindow('settings')}>
             <span className="desktop-icon-frame"><OSIcon kind="settings"/></span>
           </DesktopIcon>
-        </DesktopIconLayer>
+        </div>
 
         <div
           ref={mainOsWindowRef}
@@ -2112,8 +2102,8 @@ export default function App() {
           {/* 메인 대시보드 3단 본문: [왼쪽: OMNIS_CORE 패널] + [중앙: 시리아나 메인 일러스트] + [오른쪽: 6개 세로 폴더 아이콘] */}
           <div className="main-os-body relative flex-1 min-h-0 flex flex-row items-stretch gap-2 sm:gap-3 md:gap-3.5 overflow-visible px-1 pb-1">
             {/* 1. 왼쪽: OMNIS_CORE 시스템 패널 (장식용 HUD 패널) */}
-            <aside className="w-[104px] sm:w-[185px] md:w-[220px] lg:w-[250px] xl:w-[270px] shrink-0 h-full min-h-0 relative flex flex-col">
-              <div className="main-os-hud-panel relative flex-1 w-full h-full min-h-0 bg-[#0d061a]/95 border-2 border-[#e879f9] cyber-panel-chamfer shadow-[0_0_22px_rgba(217,70,239,0.35),inset_0_0_24px_rgba(168,85,247,0.22)] flex flex-col items-center justify-between py-2 sm:py-4 px-1.5 sm:px-4 overflow-hidden">
+            <aside className="w-[116px] sm:w-[185px] md:w-[220px] lg:w-[250px] xl:w-[270px] shrink-0 h-full relative flex flex-col">
+              <div className="relative flex-1 w-full h-full bg-[#0d061a]/95 border-2 border-[#e879f9] cyber-panel-chamfer shadow-[0_0_22px_rgba(217,70,239,0.35),inset_0_0_24px_rgba(168,85,247,0.22)] flex flex-col items-center justify-between py-3 sm:py-5 px-2 sm:px-4 overflow-hidden">
                 {/* 내부 이중 네온 챔퍼 테두리 장식 */}
                 <div className="pointer-events-none absolute inset-1.5 border border-[#a855f7]/45 cyber-panel-chamfer" />
 
@@ -2158,8 +2148,8 @@ export default function App() {
                 </div>
 
                 {/* 중앙 네온 토끼 로고 & 원형 사이버펑크 HUD 타겟 링 */}
-                <div className="main-os-hud-bunny relative flex items-center justify-center z-10 my-0.5 shrink-0">
-                  <NeonBunnyHudCenter className="w-full h-full" />
+                <div className="relative flex items-center justify-center z-10 my-0.5">
+                  <NeonBunnyHudCenter className="w-24 h-24 sm:w-36 sm:h-36 md:w-44 md:h-44 lg:w-48 lg:h-48" />
                 </div>
 
                 {/* 하단 사선 스트라이프 바 & HUD 브래킷 장식 (순차 점등 게이지 애니메이션 적용) */}
@@ -2538,74 +2528,62 @@ export default function App() {
 
         {/* Cyber Rabbit OS Settings Modal (멀티 윈도우 지원) */}
         {windows.settings.isOpen && (
-          <WindowContentBoundary windowLabel="환경설정" onClose={() => closeWindow('settings')}>
-            <React.Suspense fallback={null}>
-              <CyberRabbitSettingsModal
-                isOpen={windows.settings.isOpen}
-                isFocused={isWindowFocused('settings')}
-                onClose={() => {
-                  closeWindow('settings');
-                  setSettingsNotice(null);
-                }}
-                windowRef={settingsWindowRef}
-                titleBarProps={settingsTitleBarProps}
-                windowStyle={settingsWindowStyle}
-                resizeHandles={!windows.settings.isPinned && !windows.settings.isMaximized && settingsResizeHandles}
-                mainDisplayImage={mainDisplayImage}
-                zoneImages={zoneImages}
-                triggerZoneUpload={triggerZoneUpload}
-                clearZoneImage={clearZoneImage}
-                settingsNotice={settingsNotice}
-                isMaximized={windows.settings.isMaximized}
-                bringToFront={() => bringToFront('settings')}
-                appVersion={appVersion}
-                updatePlatform={updatePlatform}
-                updateChecking={updateChecking}
-                updateStatusText={updateStatusText}
-                availableUpdate={availableUpdate}
-                onCheckUpdate={() => runUpdateCheck(true)}
-                onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
-                animationsEnabled={animationsEnabled}
-                onToggleAnimations={(nextEnabled) => {
-                  setAnimationsEnabled(nextEnabled);
-                  playCyberBlip(nextEnabled ? 740 : 420, 0.06);
-                }}
-              />
-            </React.Suspense>
-          </WindowContentBoundary>
-        )}
-        {windows.convenience?.isOpen && (
-          <WindowContentBoundary windowLabel="다이어리" onClose={() => closeWindow('convenience')}>
-            <React.Suspense fallback={null}>
-            <ConvenienceWindow
-              onOpenShortcut={openConvenienceShortcut}
-              folders={folders}
-              onOpenFolder={(folderId) => {
-                const matched = folders.find((f) => f.id === folderId);
-                if (!matched) return;
-                setCurrentFolderId(matched.id);
-                setActiveFolder(matched.name);
-                openWindow(matched.id);
+          <React.Suspense fallback={null}>
+            <CyberRabbitSettingsModal
+              isOpen={windows.settings.isOpen}
+              isFocused={isWindowFocused('settings')}
+              onClose={() => {
+                closeWindow('settings');
+                setSettingsNotice(null);
+              }}
+              windowRef={settingsWindowRef}
+              titleBarProps={settingsTitleBarProps}
+              windowStyle={settingsWindowStyle}
+              resizeHandles={!windows.settings.isPinned && settingsResizeHandles}
+              mainDisplayImage={mainDisplayImage}
+              zoneImages={zoneImages}
+              triggerZoneUpload={triggerZoneUpload}
+              clearZoneImage={clearZoneImage}
+              settingsNotice={settingsNotice}
+              isMaximized={windows.settings.isMaximized}
+              bringToFront={() => bringToFront('settings')}
+              appVersion={appVersion}
+              updatePlatform={updatePlatform}
+              updateChecking={updateChecking}
+              updateStatusText={updateStatusText}
+              availableUpdate={availableUpdate}
+              onCheckUpdate={() => runUpdateCheck(true)}
+              onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+              animationsEnabled={animationsEnabled}
+              onToggleAnimations={(nextEnabled) => {
+                setAnimationsEnabled(nextEnabled);
+                playCyberBlip(nextEnabled ? 740 : 420, 0.06);
               }}
             />
-            </React.Suspense>
-          </WindowContentBoundary>
+          </React.Suspense>
+        )}
+        {windows.convenience?.isOpen && (
+          <React.Suspense fallback={null}>
+          <ConvenienceWindow
+            onOpenShortcut={openConvenienceShortcut}
+            folders={folders}
+            onOpenFolder={(folderId) => {
+              const matched = folders.find((f) => f.id === folderId);
+              if (!matched) return;
+              setCurrentFolderId(matched.id);
+              setActiveFolder(matched.name);
+              openWindow(matched.id);
+            }}
+          />
+          </React.Suspense>
         )}
         {/* 창작 AI는 서드파티로 분리됨 (백업: D:\ai용 파일\백업\두근두근데이터\토끼 OS) */}
         {windows.control_center?.isOpen && (
-          <WindowContentBoundary windowLabel="AI 중앙통제실" onClose={() => closeWindow('control_center')}>
-            <React.Suspense fallback={null}>
-              <ControlCenterWindow />
-            </React.Suspense>
-          </WindowContentBoundary>
+          <React.Suspense fallback={null}>
+            <ControlCenterWindow />
+          </React.Suspense>
         )}
-        {windows.stream_deck?.isOpen && (
-          <WindowContentBoundary windowLabel="매크로 스트림덱" onClose={() => closeWindow('stream_deck')}>
-            <React.Suspense fallback={null}>
-              <CyberRabbitDeckWindow />
-            </React.Suspense>
-          </WindowContentBoundary>
-        )}
+        {windows.stream_deck?.isOpen && <React.Suspense fallback={null}><CyberRabbitDeckWindow /></React.Suspense>}
         {/* 다중 창(Multi-Window) 동시 렌더링: openWindows 배열을 순회하며 각 폴더/아카이브 창을 독립적으로 표시 */}
         {openWindows
           .filter(
@@ -2627,9 +2605,8 @@ export default function App() {
             if (!matchedFolder) return null;
 
             return (
-              <WindowContentBoundary key={winId} windowLabel={matchedFolder.name} onClose={() => closeWindow(winId)}>
-                <React.Suspense fallback={null}>
-                  <FolderWindowModal
+              <React.Suspense key={winId} fallback={null}>
+                <FolderWindowModal
                   windowId={winId}
                 folder={matchedFolder}
                 editingFolderId={editingFolderSource === 'window' ? editingFolderId : null}
@@ -2697,8 +2674,7 @@ export default function App() {
                 onSelectSlideInterval={(sec: number) => setSlideInterval(sec)}
                 mediaSlides={mediaSlides}
                 />
-                </React.Suspense>
-              </WindowContentBoundary>
+              </React.Suspense>
             );
           })}
 
@@ -2719,11 +2695,9 @@ export default function App() {
 
       {/* 사진첩 전용 사이버 메카닉 이미지 뷰어 모달 */}
       {windows.image_viewer?.isOpen && (
-        <WindowContentBoundary windowLabel="사진첩" onClose={() => closeWindow('image_viewer')}>
-          <React.Suspense fallback={null}>
-            <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
-          </React.Suspense>
-        </WindowContentBoundary>
+        <React.Suspense fallback={null}>
+          <MechanicalImageViewerModal onPlaySound={playCyberBlip} />
+        </React.Suspense>
       )}
 
       {/* 로컬 스토리지 & 메모리 정리 실시간 알림 토스트 */}
@@ -2731,18 +2705,16 @@ export default function App() {
 
       {/* 바탕화면 '데이터 저장소 관리' 요약 오버레이 */}
       {isStorageSummaryOpen && (
-        <WindowContentBoundary windowLabel="데이터 저장소 관리" onClose={() => setIsStorageSummaryOpen(false)}>
-          <React.Suspense fallback={null}>
-            <StorageSummaryOverlay
-              isOpen={isStorageSummaryOpen}
-              onClose={() => setIsStorageSummaryOpen(false)}
-              onOpenSettingsSection={(section) => {
-                dispatchOpenSettingsSection(section);
-                openWindow('settings');
-              }}
-            />
-          </React.Suspense>
-        </WindowContentBoundary>
+        <React.Suspense fallback={null}>
+          <StorageSummaryOverlay
+            isOpen={isStorageSummaryOpen}
+            onClose={() => setIsStorageSummaryOpen(false)}
+            onOpenSettingsSection={(section) => {
+              openWindow('settings');
+              window.dispatchEvent(new CustomEvent('cyber-open-settings-section', { detail: section }));
+            }}
+          />
+        </React.Suspense>
       )}
 
       {/* 바탕화면 우클릭 컨텍스트 메뉴 */}

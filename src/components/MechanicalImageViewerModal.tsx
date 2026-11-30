@@ -226,7 +226,7 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
       }}
       style={windowStyle}
       className={`fixed pointer-events-auto select-none transform ${
-        isDragging || isResizing ? '' : 'transition-opacity duration-150 ease-out'
+        isDragging || isResizing ? '' : 'transition-all duration-200 ease-out'
       } ${
         windowState.isOpen && !windowState.isMinimized
           ? 'opacity-100 scale-100'
@@ -234,9 +234,9 @@ export const MechanicalImageViewerModal: React.FC<MechanicalImageViewerModalProp
       } ${
         windowState.isMaximized
           ? ''
-          : dragWindowStyle.left !== undefined || dragWindowStyle.top !== undefined
-          ? 'max-w-[calc(100vw-12px)] max-h-[calc(100dvh-64px)]'
-          : 'top-4 sm:top-6 left-1.5 right-1.5 sm:left-3 sm:right-3 md:left-3 md:right-3 lg:left-4 lg:right-4 w-full max-w-[calc(100vw-12px)] sm:max-w-7xl mx-auto'
+          : !dragWindowStyle.left && !dragWindowStyle.top
+          ? 'top-4 sm:top-6 left-1.5 right-1.5 sm:left-3 sm:right-3 md:left-3 md:right-3 lg:left-4 lg:right-4 w-full max-w-[calc(100vw-12px)] sm:max-w-7xl mx-auto'
+          : 'max-w-[calc(100vw-12px)]'
       }`}
     >
       {/* 윈도우 리사이즈 핸들 (Aspect Ratio Lock 지원) */}

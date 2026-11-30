@@ -1818,33 +1818,6 @@ export function CyberRabbitDeckSettingsModal({
                   />
                 </label>
 
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-[#bfe7f5] mb-1">
-                    <span>폴더 크기 맞춤 아이콘 자동 조절</span>
-                    <span className="font-mono text-[10px] text-[#80e5ee]">
-                      {currentPage.custom?.autoFitIconSize !== false ? 'AUTO' : 'FIXED'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateCurrentPageCustom((c) => ({
-                        ...c,
-                        autoFitIconSize: c.autoFitIconSize === false ? true : false,
-                      }))
-                    }
-                    className={`w-full px-2.5 py-1.5 rounded border text-[11px] font-semibold cursor-pointer ${
-                      currentPage.custom?.autoFitIconSize !== false
-                        ? 'border-[#00f3ff] bg-[#143448] text-white'
-                        : 'border-[#b085cd44] bg-[#141028] text-[#cbb4da]'
-                    }`}
-                  >
-                    {currentPage.custom?.autoFitIconSize !== false
-                      ? '자동 조절 ON (각 폴더 크기에 맞춰 비례)'
-                      : '자동 조절 OFF (고정 아이콘 크기)'}
-                  </button>
-                </div>
-
                 <label className="block text-[11px] text-[#bfe7f5] tabular-nums">
                   아이콘 크기 배율 ({currentPage.custom?.iconScale ?? 100}%)
                   <input

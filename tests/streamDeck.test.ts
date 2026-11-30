@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createRequire} from 'node:module';
 import {activateStreamDeckPage, addCustomPage, createDefaultStreamDeckState, deleteCustomPage, executeMacroActions, getActiveInternalPage, getActiveInternalPageIndex, getCustomPageInternalPages, loadStreamDeckState, MAX_CUSTOM_PAGES, MAX_INTERNAL_PAGES, MIN_CUSTOM_PAGES, MIN_INTERNAL_PAGES, resizeInternalPagesForCustomPage, resizeStreamDeckPages, saveStreamDeckState, setCustomPageInternalIndex, STREAM_DECK_STORAGE_KEY, updateCustomPageButton, validateMacroAction, type MacroActionItem} from '../src/utils/streamDeckState';
-import {getSlotContentBox, STREAM_DECK_OFFICIAL_LAYOUTS, STREAM_DECK_THEME_LAYOUTS, STREAM_DECK_WINDOW_CONTROL_LAYOUTS} from '../src/utils/streamDeckLayouts';
+import {STREAM_DECK_OFFICIAL_LAYOUTS, STREAM_DECK_WINDOW_CONTROL_LAYOUTS} from '../src/utils/streamDeckLayouts';
 const {createDesktopStreamDeck} = createRequire(import.meta.url)('../desktop/streamDeck.cjs');
 
 const action = (type: MacroActionItem['type'], config: Record<string,string>): MacroActionItem => ({id:type,type,label:type,summary:'',config});
@@ -149,28 +149,3 @@ test('custom pages (max 3) and independent per-page internal macro pages are dec
     assert.equal(getCustomPageInternalPages(resizeInternalPagesForCustomPage(page0, 99)).length, MAX_INTERNAL_PAGES);
   } finally { (globalThis as any).localStorage = prior; }
 });
-
-test('folder contentBox bounds stay within each folder frame and autoFitIconSize persists', () => {
-  for (const themeId of ['theme1', 'theme2', 'theme3'] as const) {
-    for (const slotLayout of STREAM_DECK_THEME_LAYOUTS[themeId]) {
-      const box = getSlotContentBox(themeId, slotLayout.slot);
-      assert.ok(box.x >= 0 && box.x + box.w <= 100);
-      assert.ok(box.y >= 0 && box.y + box.h <= 100);
-      assert.ok(box.w >= 70 && box.h >= 70);
-    }
-  }
-  assert.ok(getSlotContentBox('theme2', 'browser').y >= 16);
-  assert.equal(getSlotContentBox('theme1', 'power').x, 12);
-
-  const prior = (globalThis as any).localStorage;
-  const values = new Map<string, string>();
-  (globalThis as any).localStorage = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => values.set(k, v) };
-  try {
-    const state = createDefaultStreamDeckState();
-    state.pages[0].custom = { ...state.pages[0].custom, autoFitIconSize: false };
-    saveStreamDeckState(state);
-    const reloaded = loadStreamDeckState();
-    assert.equal(reloaded.pages[0].custom?.autoFitIconSize, false);
-  } finally { (globalThis as any).localStorage = prior; }
-});
-

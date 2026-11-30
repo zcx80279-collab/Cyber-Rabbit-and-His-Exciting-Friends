@@ -457,64 +457,58 @@
 }
 
 .cyber-deck-folder-content {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  container-type: size;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 0 2%;
+  width: 84%;
+  padding-top: 7%;
   pointer-events: none;
 }
 
-.cyber-deck-folder-content[data-auto-fit='true'] {
-  gap: max(1px, 4cqh);
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='browser'] .cyber-deck-folder-content {
+  padding-top: 11%;
 }
 
-.cyber-deck-folder-content[data-auto-fit='true'][data-has-label='true'] .cyber-deck-key-icon {
-  width: clamp(14px, min(54cqh, 46cqw), 96px);
-  height: clamp(14px, min(54cqh, 46cqw), 96px);
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-folder-content,
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-folder-content {
+  width: 88%;
+  padding-top: 5%;
+  gap: 2px;
 }
 
-.cyber-deck-folder-content[data-auto-fit='true'][data-has-label='false'] .cyber-deck-key-icon {
-  width: clamp(16px, min(68cqh, 58cqw), 112px);
-  height: clamp(16px, min(68cqh, 58cqw), 112px);
-}
-
-.cyber-deck-folder-content[data-auto-fit='true'] .cyber-deck-key-label {
-  font-size: calc(clamp(8.5px, min(17cqh, 13cqw), 15px) * var(--deck-icon-scale, 1));
-  line-height: 1.1;
-}
-
-.cyber-deck-shell--theme2 .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-icon {
-  width: 30px;
-  height: 30px;
-}
-
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-icon,
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-icon {
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-key-icon,
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-key-icon {
   width: 24px;
   height: 24px;
 }
 
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-label,
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-label {
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-key-label,
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-key-label {
   font-size: 9.5px;
   letter-spacing: 0.03em;
 }
 
-.cyber-deck-shell--theme3 .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-icon {
+.cyber-deck-shell--theme3 .cyber-deck-folder-content {
+  padding-top: 9%;
+  gap: 2.5px;
+}
+
+.cyber-deck-shell--theme3 .cyber-deck-key-icon {
   width: 28px;
   height: 28px;
 }
 
-.cyber-deck-shell--theme3 .cyber-deck-folder-content[data-auto-fit='false'] .cyber-deck-key-label {
+.cyber-deck-shell--theme3 .cyber-deck-key-label {
   font-size: 10.5px;
 }
 
 .cyber-deck-folder-btn--circle .cyber-deck-folder-content {
+  width: 78%;
+  padding-top: 0;
   gap: 2px;
 }
 
@@ -522,7 +516,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
   width: 30px;
   height: 30px;
   color: #ffffff;
