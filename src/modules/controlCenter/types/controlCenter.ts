@@ -504,6 +504,7 @@ export type TaskWorkerItemStatus = 'WAITING' | 'WORKING' | 'DONE' | 'FAILED';
 export interface TaskWorkerItem {
   agentId: AIServiceId;
   instruction: string;
+  model?: string;
   status: TaskWorkerItemStatus;
   output?: string;
   updatedAt?: string;

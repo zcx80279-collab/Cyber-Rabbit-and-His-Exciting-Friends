@@ -431,11 +431,19 @@ function createDesktopLocalBackup({
     try {
       const parentDir = path.dirname(resolvedPath);
       fsModule.mkdirSync(parentDir, { recursive: true });
-      fsModule.accessSync(parentDir, fsModule.constants.W_OK);
+      try {
+        fsModule.accessSync(parentDir, fsModule.constants.W_OK);
+      } catch {
+        // Google Drive(G:\) 등 가상 드라이브에서는 accessSync(W_OK)가 오탐할 수 있으므로
+        // 실제 쓰기 가능 여부만 존재 확인으로 완화
+        if (!fsModule.existsSync(parentDir)) {
+          throw new Error('지정한 폴더가 존재하지 않습니다.');
+        }
+      }
 
       if (mode === 'open') {
         const stat = fsModule.statSync(resolvedPath);
-        if (!stat.isFile()) {
+        if (stat.isDirectory()) {
           return {
             canceled: false,
             configured: false,
@@ -443,37 +451,15 @@ function createDesktopLocalBackup({
             error: '선택한 항목이 파일이 아니에요.',
           };
         }
-        fsModule.accessSync(resolvedPath, fsModule.constants.R_OK | fsModule.constants.W_OK);
       } else if (fsModule.existsSync(resolvedPath)) {
         const stat = fsModule.statSync(resolvedPath);
-        if (!stat.isFile()) {
+        if (stat.isDirectory()) {
           return {
             canceled: false,
             configured: false,
             accessible: false,
             error: '선택한 경로가 폴더이거나 일반 파일이 아니에요.',
           };
-        }
-        fsModule.accessSync(resolvedPath, fsModule.constants.W_OK);
-      } else if (
-        typeof fsModule.openSync === 'function' &&
-        typeof fsModule.closeSync === 'function' &&
-        typeof fsModule.rmSync === 'function'
-      ) {
-        // Probe real file creation permission in target folder (catches Windows ACL / Controlled Folder Access blocks)
-        const probePath = path.join(
-          parentDir,
-          `.cyberrabbit-probe.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
-        );
-        try {
-          const probeFd = fsModule.openSync(probePath, 'wx');
-          fsModule.closeSync(probeFd);
-        } finally {
-          try {
-            if (fsModule.existsSync(probePath)) {
-              fsModule.rmSync(probePath, { force: true });
-            }
-          } catch {}
         }
       }
     } catch (err) {

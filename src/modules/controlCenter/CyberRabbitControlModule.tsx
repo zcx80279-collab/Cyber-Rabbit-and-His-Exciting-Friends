@@ -1127,7 +1127,7 @@ export function CyberRabbitControlModule({
   const handleCreateManualTask = useCallback(
     async (params: {
       title: string;
-      workerItems: Array<{ agentId: AIServiceId; instruction: string }>;
+      workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
     }) => {
       const engine = engineRef.current;
       if (!engine) return;

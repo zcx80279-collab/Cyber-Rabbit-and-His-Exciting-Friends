@@ -101,7 +101,7 @@ interface RightOperationsPanelProps {
   onBackupWorkArchive: () => void;
   onCreateManualTask?: (params: {
     title: string;
-    workerItems: Array<{ agentId: AIServiceId; instruction: string }>;
+    workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
   }) => Promise<void>;
   onExecuteManualTask?: (taskId: string) => void;
   onCollapseRight?: () => void;
@@ -159,6 +159,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   const [composerTitle, setComposerTitle] = useState('');
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<AIServiceId[]>([]);
   const [workerInstructions, setWorkerInstructions] = useState<
+    Partial<Record<AIServiceId, string>>
+  >({});
+  const [workerModels, setWorkerModels] = useState<
     Partial<Record<AIServiceId, string>>
   >({});
   const [composerBusy, setComposerBusy] = useState(false);
@@ -354,12 +357,35 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 <div className="space-y-1.5 max-h-44 overflow-y-auto cc-scroll pr-0.5">
                   {selectedWorkerIds.map((workerId, idx) => {
                     const worker = agents.find((a) => a.id === workerId);
+                    const models = worker?.probe?.modelCatalog?.models ?? [];
                     return (
-                      <div key={workerId} className="space-y-0.5">
-                        <div className="text-[10px] font-semibold text-cyan-200">
-                          {selectedWorkerIds.length > 1
-                            ? `${idx + 1}순위 · ${worker?.name ?? workerId} 업무 내용`
-                            : `${worker?.name ?? workerId} 업무 내용`}
+                      <div key={workerId} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[10px] font-semibold text-cyan-200">
+                            {selectedWorkerIds.length > 1
+                              ? `${idx + 1}순위 · ${worker?.name ?? workerId} 업무 내용`
+                              : `${worker?.name ?? workerId} 업무 내용`}
+                          </div>
+                          {models.length > 0 && (
+                            <select
+                              aria-label={`${worker?.name ?? workerId} 모델 선택`}
+                              value={workerModels[workerId] ?? ''}
+                              onChange={(e) =>
+                                setWorkerModels((prev) => ({
+                                  ...prev,
+                                  [workerId]: e.target.value,
+                                }))
+                              }
+                              className="rounded border border-purple-400/35 bg-[#0c091a] px-1.5 py-0.5 text-[10px] text-purple-100 focus:border-purple-400 focus:outline-none"
+                            >
+                              <option value="">기본 모델</option>
+                              {models.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
                         <textarea
                           rows={2}
@@ -405,12 +431,14 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                           .map((id) => ({
                             agentId: id,
                             instruction: (workerInstructions[id] ?? '').trim(),
+                            model: workerModels[id] || undefined,
                           }))
                           .filter((w) => w.instruction.length > 0),
                       });
                       setComposerTitle('');
                       setSelectedWorkerIds([]);
                       setWorkerInstructions({});
+                      setWorkerModels({});
                       setShowComposer(false);
                     } finally {
                       setComposerBusy(false);

@@ -2040,6 +2040,7 @@ export class CentralControlEngine {
     prompt: string;
     systemInstruction: string;
     userApprovedExecution: boolean;
+    modelOverride?: string;
     contextMessages?: Array<{ from: string; content: string }>;
     signal: AbortSignal;
   }): Promise<{
@@ -2085,10 +2086,9 @@ export class CentralControlEngine {
     await this.setAgentBusy(agent.id, true);
     try {
       const connector = AI_CONNECTORS[agent.id];
-      const preferredModel = resolveAgentSelectedModel(
-        agent,
-        this.store.selectedModelsByAgent
-      );
+      const preferredModel =
+        params.modelOverride?.trim() ||
+        resolveAgentSelectedModel(agent, this.store.selectedModelsByAgent);
       const enrichedSystemInstruction =
         await this.buildReferenceAwareSystemInstruction(
           params.systemInstruction,
@@ -3765,7 +3765,7 @@ export class CentralControlEngine {
    */
   public async createManualTask(params: {
     title: string;
-    workerItems: Array<{ agentId: AIServiceId; instruction: string }>;
+    workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
   }): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 업무 지시서';
@@ -3774,6 +3774,7 @@ export class CentralControlEngine {
       .map((w) => ({
         agentId: w.agentId,
         instruction: w.instruction.trim(),
+        model: w.model?.trim() || undefined,
         status: 'WAITING' as const,
         updatedAt: now,
       }));
@@ -3949,6 +3950,7 @@ export class CentralControlEngine {
           prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${item.instruction}`,
           systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요.`,
           userApprovedExecution,
+          modelOverride: 'model' in item ? item.model : undefined,
           signal,
         });
 
