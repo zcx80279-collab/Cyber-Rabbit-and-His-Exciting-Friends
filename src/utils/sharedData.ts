@@ -210,17 +210,10 @@ async function saveArchive(
   const isStartup = Boolean(options?.startup);
   const osTarget = (await readSharedFolders(sharedAccount())).os;
   if (!osTarget) {
-    if (!automatic) emitOsBackupToast('환경설정 > 공동 저장소에서 OS 공동 저장 위치를 먼저 지정해 주세요.', 'info');
     return null;
   }
   const target = await archiveTarget();
   if (!target) {
-    if (!automatic) {
-      emitOsBackupToast(
-        '지정한 파일이 있는 폴더에 누적 저장 권한이 없어요. 공동 저장 폴더를 지정해 주세요.',
-        'error'
-      );
-    }
     return null;
   }
   const {account, folder, key} = target;
@@ -554,9 +547,6 @@ async function loadExternal(
   const hasOsTarget = includeOs && Boolean(folders.os);
 
   if (!hasOsTarget && !externalTargets.length) {
-    if (!automatic) {
-      emitOsBackupToast('환경설정 > 공동 저장소에서 공동 저장 위치를 먼저 지정해 주세요.', 'info');
-    }
     return;
   }
 

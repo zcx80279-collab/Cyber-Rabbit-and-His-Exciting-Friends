@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
 import type {
   AIModelOption,
   ConnectorProbeResult,
@@ -10,9 +14,76 @@ import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts'
 const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 let sessionCallCount = 0;
 let lastUpdatedAt: string | null = null;
+let autoStartPromise: Promise<boolean> | null = null;
 
 function getOllamaBaseUrl(): string {
   return (process.env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_BASE_URL).trim().replace(/\/+$/, '');
+}
+
+function findOllamaBinary(): string | null {
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const candidate = localAppData
+      ? path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe')
+      : '';
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return 'ollama';
+}
+
+async function isOllamaReachable(baseUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${baseUrl}/api/tags`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureOllamaRunning(): Promise<boolean> {
+  const baseUrl = getOllamaBaseUrl();
+  if (await isOllamaReachable(baseUrl)) {
+    return true;
+  }
+  if (autoStartPromise) {
+    return autoStartPromise;
+  }
+  autoStartPromise = (async () => {
+    try {
+      const bin = findOllamaBinary();
+      if (!bin) return false;
+      const defaultModelsDir = path.join(os.homedir(), '.ollama', 'models');
+      const env = { ...process.env };
+      if (!env.OLLAMA_MODELS || /^D:\\OllamaModels$/i.test(env.OLLAMA_MODELS)) {
+        env.OLLAMA_MODELS = defaultModelsDir;
+      }
+      const child = spawn(bin, ['serve'], {
+        env,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+
+      for (let i = 0; i < 8; i += 1) {
+        await new Promise((r) => setTimeout(r, 400));
+        if (await isOllamaReachable(baseUrl)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (err) {
+      safeServerLog('ollamaAdapter/autoStart', err);
+      return false;
+    } finally {
+      autoStartPromise = null;
+    }
+  })();
+  return autoStartPromise;
 }
 
 function buildOllamaQuota(): QuotaInfo {
@@ -30,6 +101,7 @@ function buildOllamaQuota(): QuotaInfo {
 export async function probeOllamaConnector(): Promise<ConnectorProbeResult> {
   const baseUrl = getOllamaBaseUrl();
   const now = new Date().toISOString();
+  await ensureOllamaRunning();
   try {
     const res = await fetch(`${baseUrl}/api/tags`, {
       signal: AbortSignal.timeout(2500),
@@ -116,7 +188,8 @@ export async function executeOllamaConnector(
 ): Promise<ExecuteConnectorResponse> {
   const now = new Date().toISOString();
   const baseUrl = getOllamaBaseUrl();
-  const model = req.model?.trim() || 'gemma3';
+  const model = req.model?.trim() || 'gemma3:4b';
+  await ensureOllamaRunning();
 
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
   if (req.systemInstruction) {

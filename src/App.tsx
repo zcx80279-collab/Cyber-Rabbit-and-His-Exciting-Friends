@@ -1362,6 +1362,13 @@ export default function App() {
 
   const { resizeHandles: settingsResizeHandles } = useResizableWindow('settings', settingsWindowRef);
 
+  const isSubMonitorOpen = Boolean(windows['folder-3']?.isOpen);
+  useEffect(() => {
+    if (!isSubMonitorOpen && isPlaying) {
+      setIsPlaying(false);
+    }
+  }, [isSubMonitorOpen, isPlaying]);
+
   // Playback timer & synth audio loop for presets
   useEffect(() => {
     if (!isPlaying) {
