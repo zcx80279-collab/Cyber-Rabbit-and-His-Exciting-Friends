@@ -23,7 +23,6 @@ import {
 } from '../modules/controlCenter/engine/controlCenterDataReference';
 import type { RuntimeBridge } from '../modules/controlCenter/runtime/runtimeBridge';
 import type { SharedStorageProvider } from '../modules/controlCenter/storage/sharedRepository';
-import { detectAppPlatform } from '../utils/crossPlatformStorage';
 
 const CONTROL_CENTER_WINDOW_ID = 'control_center';
 
@@ -103,9 +102,8 @@ export const ControlCenterWindow: React.FC<ControlCenterWindowProps> = ({
   storageProvider,
   onDataReferenceChange,
 } = {}) => {
-  const { windows, bringToFront, closeWindow, getZIndex, isWindowFocused } =
+  const { windows, bringToFront, getZIndex, isWindowFocused } =
     useWindowManager();
-  const isAndroid = detectAppPlatform() === 'android';
   const win =
     windows[CONTROL_CENTER_WINDOW_ID] ??
     createDefaultFolderWindowState(CONTROL_CENTER_WINDOW_ID, 'AI 중앙통제실');

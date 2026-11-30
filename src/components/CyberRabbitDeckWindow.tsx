@@ -3,38 +3,34 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
-  Minus,
   Pencil,
   Plus,
   Settings,
-  Square,
-  X,
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
 import {
-  createDefaultPage,
+  addCustomPage,
   executeMacroActions,
+  getActiveInternalPageIndex,
+  getCustomPageInternalPages,
   loadStreamDeckState,
-  MAX_STREAM_DECK_PAGES,
+  MAX_CUSTOM_PAGES,
   saveStreamDeckState,
+  setCustomPageInternalIndex,
   STREAM_DECK_OPEN_PAGE_EVENT,
   type DeckThemeId,
   type StreamDeckState,
 } from '../utils/streamDeckState';
-import { STREAM_DECK_THEME_LAYOUTS } from '../utils/streamDeckLayouts';
+import {
+  STREAM_DECK_THEME_LAYOUTS,
+  STREAM_DECK_WINDOW_CONTROL_LAYOUTS,
+} from '../utils/streamDeckLayouts';
 import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
-import { RabbitDeckLogoSvg, StreamDeckButtonIcon } from './StreamDeckIcons';
+import { StreamDeckButtonIcon } from './StreamDeckIcons';
 import { detectAppPlatform } from '../utils/crossPlatformStorage';
 import './streamDeck.css';
-
-const THEME_SUBTITLES: Record<DeckThemeId, string> = {
-  theme1: 'DIGITAL GARDEN',
-  theme2: 'DIGITAL GARDEN INTERFACE',
-  theme3: 'STREAM DECK',
-};
 
 export function CyberRabbitDeckWindow() {
   const {
@@ -59,7 +55,14 @@ export function CyberRabbitDeckWindow() {
   const [editingPageIdx, setEditingPageIdx] = useState<number | null>(null);
   const [editingPageName, setEditingPageName] = useState('');
   const [transitionDir, setTransitionDir] = useState<'none' | 'standard' | 'slide-next' | 'slide-prev'>('none');
-  const prevPageIndexRef = useRef<number>(deckState.activePageIndex);
+  const currentCustomForRef = deckState.pages[deckState.activePageIndex] || deckState.pages[0];
+  const activeInternalForRef = currentCustomForRef
+    ? getActiveInternalPageIndex(currentCustomForRef)
+    : 0;
+  const prevNavRef = useRef<{ custom: number; internal: number }>({
+    custom: deckState.activePageIndex,
+    internal: activeInternalForRef,
+  });
   const pointerStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -76,16 +79,23 @@ export function CyberRabbitDeckWindow() {
   }, []);
 
   useEffect(() => {
-    const prevIdx = prevPageIndexRef.current;
-    if (prevIdx !== deckState.activePageIndex) {
+    const prev = prevNavRef.current;
+    if (prev.custom !== deckState.activePageIndex) {
       if (deckState.settings.pageTransitionMode === 'slide') {
-        setTransitionDir(deckState.activePageIndex > prevIdx ? 'slide-next' : 'slide-prev');
+        setTransitionDir(deckState.activePageIndex > prev.custom ? 'slide-next' : 'slide-prev');
       } else {
         setTransitionDir('standard');
       }
-      prevPageIndexRef.current = deckState.activePageIndex;
+      prevNavRef.current = { custom: deckState.activePageIndex, internal: activeInternalForRef };
+    } else if (prev.internal !== activeInternalForRef) {
+      if (deckState.settings.pageTransitionMode === 'slide') {
+        setTransitionDir(activeInternalForRef > prev.internal ? 'slide-next' : 'slide-prev');
+      } else {
+        setTransitionDir('standard');
+      }
+      prevNavRef.current = { custom: deckState.activePageIndex, internal: activeInternalForRef };
     }
-  }, [deckState.activePageIndex, deckState.settings.pageTransitionMode]);
+  }, [deckState.activePageIndex, activeInternalForRef, deckState.settings.pageTransitionMode]);
 
   const { titleBarProps } = useDraggableWindow('stream_deck', windowRef);
 
@@ -132,19 +142,23 @@ export function CyberRabbitDeckWindow() {
 
   const currentPage =
     deckState.pages[deckState.activePageIndex] || deckState.pages[0];
+  const internalPages = getCustomPageInternalPages(currentPage);
+  const activeInternalIndex = getActiveInternalPageIndex(currentPage);
+  const currentInternalPage = internalPages[activeInternalIndex] || internalPages[0];
   const { lightingMode, staticColor, brightness, speed, pageTransitionMode } =
     deckState.settings;
   const pageCustom = currentPage.custom;
   const activeTheme: DeckThemeId =
     pageCustom?.themeOverride ?? deckState.settings.theme ?? 'theme1';
   const themeLayouts = STREAM_DECK_THEME_LAYOUTS[activeTheme];
+  const windowControlsLayout = STREAM_DECK_WINDOW_CONTROL_LAYOUTS[activeTheme];
   const effectiveOpacity =
     typeof pageCustom?.cardOpacity === 'number'
       ? Math.max(0.4, Math.min(1, pageCustom.cardOpacity / 100))
       : brightness / 100;
   const effectiveIconScale =
     typeof pageCustom?.iconScale === 'number'
-      ? Math.max(0.8, Math.min(1.3, pageCustom.iconScale / 100))
+      ? Math.max(0.8, Math.min(2.0, pageCustom.iconScale / 100))
       : 1;
   const showButtonLabels = pageCustom?.showLabels !== false;
 
@@ -172,26 +186,37 @@ export function CyberRabbitDeckWindow() {
     });
   };
 
-  const goPage = (delta: -1 | 1) => {
-    selectPage(deckState.activePageIndex + delta);
+  const selectInternalPage = (nextInternalIdx: number) => {
+    persistState((prev) => {
+      const targetCustomIdx = prev.activePageIndex;
+      const targetCustom = prev.pages[targetCustomIdx];
+      if (!targetCustom) return prev;
+      const list = getCustomPageInternalPages(targetCustom);
+      const clamped = Math.max(0, Math.min(list.length - 1, nextInternalIdx));
+      if (clamped === getActiveInternalPageIndex(targetCustom)) return prev;
+      return {
+        ...prev,
+        pages: prev.pages.map((p, idx) =>
+          idx === targetCustomIdx ? setCustomPageInternalIndex(p, clamped) : p
+        ),
+      };
+    });
+  };
+
+  const goInternalPage = (delta: -1 | 1) => {
+    selectInternalPage(activeInternalIndex + delta);
   };
 
   const handleAddPage = () => {
-    if (deckState.pages.length >= MAX_STREAM_DECK_PAGES) return;
+    if (deckState.pages.length >= MAX_CUSTOM_PAGES) return;
     persistState((prev) => {
-      if (prev.pages.length >= MAX_STREAM_DECK_PAGES) return prev;
-      const nextPages = [
-        ...prev.pages,
-        createDefaultPage(prev.pages.length + 1, false),
-      ];
+      if (prev.pages.length >= MAX_CUSTOM_PAGES) return prev;
+      const nextPages = addCustomPage(prev.pages);
+      if (nextPages === prev.pages) return prev;
       return {
         ...prev,
         pages: nextPages,
         activePageIndex: nextPages.length - 1,
-        settings: {
-          ...prev.settings,
-          pageCount: nextPages.length,
-        },
       };
     });
   };
@@ -217,16 +242,6 @@ export function CyberRabbitDeckWindow() {
     setEditingPageName('');
   };
 
-  const selectTheme = (theme: DeckThemeId) => {
-    persistState((prev) => {
-      if ((prev.settings.theme ?? 'theme1') === theme) return prev;
-      return {
-        ...prev,
-        settings: { ...prev.settings, theme },
-      };
-    });
-  };
-
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (pageTransitionMode !== 'slide') return;
     pointerStartXRef.current = e.clientX;
@@ -240,8 +255,8 @@ export function CyberRabbitDeckWindow() {
 
   const handlePointerEnd = () => {
     if (pageTransitionMode !== 'slide' || pointerStartXRef.current === null) return;
-    if (slideOffset <= -45) goPage(1);
-    else if (slideOffset >= 45) goPage(-1);
+    if (slideOffset <= -45) goInternalPage(1);
+    else if (slideOffset >= 45) goInternalPage(-1);
     pointerStartXRef.current = null;
     setSlideOffset(0);
   };
@@ -322,53 +337,70 @@ export function CyberRabbitDeckWindow() {
             backgroundImage: shellBackgroundUrl,
           }}
         >
-          {/* Top Title Bar (drag handle + window controls only) */}
+          {/* Top Title Bar (drag handle + standalone Settings button) */}
           <div {...titleBarProps} className="cyber-deck-titlebar">
             <div className="cyber-deck-win-controls">
               <button
                 type="button"
                 aria-label="CYBER RABBIT DECK 설정"
                 title="CYBER RABBIT DECK 설정"
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => setIsSettingsOpen(true)}
                 className="cyber-deck-win-btn"
               >
                 <Settings className="w-3.5 h-3.5" />
               </button>
-
-              <button
-                type="button"
-                aria-label="CYBER RABBIT DECK 최소화"
-                title="최소화"
-                onClick={() => minimizeWindow('stream_deck')}
-                className="cyber-deck-win-btn"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                aria-label={winState.isMaximized ? 'CYBER RABBIT DECK 복원' : 'CYBER RABBIT DECK 최대화'}
-                title={winState.isMaximized ? '복원' : '최대화'}
-                onClick={() => toggleMaximizeWindow('stream_deck')}
-                className="cyber-deck-win-btn"
-              >
-                {winState.isMaximized ? (
-                  <Copy className="w-3 h-3" />
-                ) : (
-                  <Square className="w-3 h-3" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                aria-label="CYBER RABBIT DECK 닫기"
-                title="닫기"
-                onClick={() => closeWindow('stream_deck')}
-                className="cyber-deck-win-btn cyber-deck-win-btn--close"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
             </div>
+          </div>
+
+          {/* Transparent Artwork-Matched Window Controls (- □ ×) */}
+          <div className="cyber-deck-window-controls-overlay">
+            <button
+              type="button"
+              aria-label="CYBER RABBIT DECK 최소화"
+              title="최소화"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => minimizeWindow('stream_deck')}
+              className="cyber-deck-bg-win-btn"
+              style={{
+                left: `${windowControlsLayout.minimize.x}%`,
+                top: `${windowControlsLayout.minimize.y}%`,
+                width: `${windowControlsLayout.minimize.w}%`,
+                height: `${windowControlsLayout.minimize.h}%`,
+              }}
+            />
+            <button
+              type="button"
+              aria-label={winState.isMaximized ? 'CYBER RABBIT DECK 복원' : 'CYBER RABBIT DECK 최대화'}
+              title={winState.isMaximized ? '복원' : '최대화'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => toggleMaximizeWindow('stream_deck')}
+              className="cyber-deck-bg-win-btn"
+              style={{
+                left: `${windowControlsLayout.maximize.x}%`,
+                top: `${windowControlsLayout.maximize.y}%`,
+                width: `${windowControlsLayout.maximize.w}%`,
+                height: `${windowControlsLayout.maximize.h}%`,
+              }}
+            />
+            <button
+              type="button"
+              aria-label="CYBER RABBIT DECK 닫기"
+              title="닫기"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => closeWindow('stream_deck')}
+              className="cyber-deck-bg-win-btn cyber-deck-bg-win-btn--close"
+              style={{
+                left: `${windowControlsLayout.close.x}%`,
+                top: `${windowControlsLayout.close.y}%`,
+                width: `${windowControlsLayout.close.w}%`,
+                height: `${windowControlsLayout.close.h}%`,
+              }}
+            />
           </div>
 
           {/* Left Sidebar: 5 Pages Navigation & Inline Rename */}
@@ -436,12 +468,12 @@ export function CyberRabbitDeckWindow() {
                 );
               })}
 
-              {deckState.pages.length < MAX_STREAM_DECK_PAGES && (
+              {deckState.pages.length < MAX_CUSTOM_PAGES && (
                 <button
                   type="button"
                   onClick={handleAddPage}
                   className="cyber-deck-sidebar-add"
-                  title="새 페이지 추가"
+                  title="새 커스텀 페이지 추가 (최대 3개)"
                 >
                   <Plus className="w-3 h-3" />
                   <span>ADD PAGE</span>
@@ -452,9 +484,9 @@ export function CyberRabbitDeckWindow() {
             <div className="cyber-deck-sidebar-pager">
               <button
                 type="button"
-                aria-label="이전 페이지"
-                disabled={deckState.activePageIndex === 0}
-                onClick={() => goPage(-1)}
+                aria-label="이전 내부 페이지"
+                disabled={activeInternalIndex === 0}
+                onClick={() => goInternalPage(-1)}
                 className="cyber-deck-page-btn"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -470,15 +502,15 @@ export function CyberRabbitDeckWindow() {
                     setIsSettingsOpen(true);
                   }
                 }}
-                title={`현재 ${deckState.activePageIndex + 1} / 총 ${deckState.pages.length}페이지 (클릭하여 설정에서 페이지 장수 변경)`}
+                title={`${currentPage.name} 내부 페이지 ${activeInternalIndex + 1} / ${internalPages.length} (클릭하여 설정에서 내부 페이지 장수 변경)`}
               >
-                {deckState.activePageIndex + 1}/{deckState.pages.length}
+                {activeInternalIndex + 1}/{internalPages.length}
               </span>
               <button
                 type="button"
-                aria-label="다음 페이지"
-                disabled={deckState.activePageIndex >= deckState.pages.length - 1}
-                onClick={() => goPage(1)}
+                aria-label="다음 내부 페이지"
+                disabled={activeInternalIndex >= internalPages.length - 1}
+                onClick={() => goInternalPage(1)}
                 className="cyber-deck-page-btn"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -488,7 +520,7 @@ export function CyberRabbitDeckWindow() {
 
           {/* 15-Slot Folder-Style Macro Buttons Canvas */}
           <div
-            key={currentPage.id}
+            key={`${currentPage.id}-${currentInternalPage.id}`}
             data-lighting={lightingMode}
             data-transition={pageTransitionMode}
             className={`cyber-deck-canvas ${
@@ -500,7 +532,7 @@ export function CyberRabbitDeckWindow() {
             onPointerUp={handlePointerEnd}
             onPointerCancel={handlePointerEnd}
           >
-            {currentPage.buttons.slice(0, 15).map((btn, idx) => {
+            {currentInternalPage.buttons.slice(0, 15).map((btn, idx) => {
               const layout = themeLayouts[idx] ?? themeLayouts[0];
               const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=4`;
               const isTooltipTarget = idx === 2;
@@ -591,21 +623,23 @@ export function CyberRabbitDeckWindow() {
         {!winState.isMaximized && resizeHandles}
       </div>
 
-      <CyberRabbitDeckSettingsModal
-        isOpen={isSettingsOpen}
-        state={deckState}
-        onClose={() => setIsSettingsOpen(false)}
-        onApply={(nextState) => {
-          try {
-            saveStreamDeckState(nextState);
-            setDeckState(nextState);
-            setIsSettingsOpen(false);
-            return null;
-          } catch (error) {
-            return error instanceof Error ? error.message : String(error);
-          }
-        }}
-      />
+      {isSettingsOpen && (
+        <CyberRabbitDeckSettingsModal
+          isOpen={isSettingsOpen}
+          state={deckState}
+          onClose={() => setIsSettingsOpen(false)}
+          onApply={(nextState) => {
+            try {
+              saveStreamDeckState(nextState);
+              setDeckState(nextState);
+              setIsSettingsOpen(false);
+              return null;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+        />
+      )}
     </>
   );
 }

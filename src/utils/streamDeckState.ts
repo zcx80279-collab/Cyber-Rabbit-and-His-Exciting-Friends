@@ -58,10 +58,18 @@ export interface StreamDeckPageCustomConfig {
   showLabels?: boolean;
 }
 
+export interface StreamDeckInternalPageConfig {
+  id: string;
+  name?: string;
+  buttons: StreamDeckButtonConfig[];
+}
+
 export interface StreamDeckPageConfig {
   id: string;
   name: string;
   buttons: StreamDeckButtonConfig[];
+  internalPages?: StreamDeckInternalPageConfig[];
+  activeInternalPageIndex?: number;
   custom?: StreamDeckPageCustomConfig;
 }
 
@@ -76,7 +84,7 @@ export interface StreamDeckSettingsConfig {
   speed: number; // 1..10
   pageTransitionMode: DeckPageTransitionMode;
   theme?: DeckThemeId;
-  pageCount?: number; // 1..10
+  pageCount?: number;
 }
 
 export interface StreamDeckState {
@@ -86,9 +94,15 @@ export interface StreamDeckState {
 }
 
 export const STREAM_DECK_STORAGE_KEY = 'cyberrabbit_stream_deck_ui_v1';
-export const MIN_STREAM_DECK_PAGES = 1;
-export const DEFAULT_STREAM_DECK_PAGES = 3;
-export const MAX_STREAM_DECK_PAGES = 10;
+export const MIN_CUSTOM_PAGES = 1;
+export const DEFAULT_CUSTOM_PAGES = 3;
+export const MAX_CUSTOM_PAGES = 3;
+export const MIN_INTERNAL_PAGES = 1;
+export const DEFAULT_INTERNAL_PAGES = 1;
+export const MAX_INTERNAL_PAGES = 10;
+export const MIN_STREAM_DECK_PAGES = MIN_INTERNAL_PAGES;
+export const DEFAULT_STREAM_DECK_PAGES = DEFAULT_CUSTOM_PAGES;
+export const MAX_STREAM_DECK_PAGES = MAX_INTERNAL_PAGES;
 export const BUTTONS_PER_PAGE = 15;
 
 export const DEFAULT_BUTTON_PRESETS: ReadonlyArray<{
@@ -221,9 +235,8 @@ function createUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function createDefaultPage(pageNumber: number, seedSampleMacros = false): StreamDeckPageConfig {
-  const pageId = createUid(`page${pageNumber}`);
-  const buttons: StreamDeckButtonConfig[] = DEFAULT_BUTTON_PRESETS.map((preset, slotIndex) => {
+function createDefaultButtons(ownerId: string, seedSampleMacros = false): StreamDeckButtonConfig[] {
+  return DEFAULT_BUTTON_PRESETS.map((preset, slotIndex) => {
     const sampleMacros: MacroActionItem[] =
       seedSampleMacros && slotIndex === 0
         ? [
@@ -251,17 +264,70 @@ export function createDefaultPage(pageNumber: number, seedSampleMacros = false):
           ]
         : [];
     return {
-      id: `${pageId}-btn-${slotIndex}`,
+      id: `${ownerId}-btn-${slotIndex}`,
       slotIndex,
       name: preset.name,
       iconId: preset.iconId,
       macros: sampleMacros,
     };
   });
+}
+
+function migrateLegacyButtonPresets(buttons: StreamDeckButtonConfig[]): StreamDeckButtonConfig[] {
+  if (!Array.isArray(buttons) || buttons.length !== BUTTONS_PER_PAGE) {
+    return Array.isArray(buttons) ? buttons : createDefaultButtons(createUid('rec'), false);
+  }
+  const legacyMatchCount = buttons.reduce((count, btn, idx) => {
+    const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
+    return legacy &&
+      !btn.customIconDataUrl &&
+      btn.iconId === legacy.iconId &&
+      btn.name === legacy.name
+      ? count + 1
+      : count;
+  }, 0);
+  if (legacyMatchCount < 10) return buttons;
+  return buttons.map((btn, idx) => {
+    const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
+    const nextPreset = DEFAULT_BUTTON_PRESETS[idx];
+    if (
+      legacy &&
+      nextPreset &&
+      !btn.customIconDataUrl &&
+      btn.iconId === legacy.iconId &&
+      btn.name === legacy.name
+    ) {
+      return { ...btn, iconId: nextPreset.iconId, name: nextPreset.name };
+    }
+    return btn;
+  });
+}
+
+export function createDefaultInternalPage(
+  internalNumber = 1,
+  seedSampleMacros = false
+): StreamDeckInternalPageConfig {
+  const internalId = createUid(`ipage${internalNumber}`);
+  return {
+    id: internalId,
+    name: `내부 ${internalNumber}`,
+    buttons: createDefaultButtons(internalId, seedSampleMacros),
+  };
+}
+
+export function createDefaultPage(pageNumber: number, seedSampleMacros = false): StreamDeckPageConfig {
+  const pageId = createUid(`page${pageNumber}`);
+  const firstInternal: StreamDeckInternalPageConfig = {
+    id: `${pageId}-ip1`,
+    name: '내부 1',
+    buttons: createDefaultButtons(pageId, seedSampleMacros),
+  };
   return {
     id: pageId,
     name: `PAGE ${pageNumber}`,
-    buttons,
+    buttons: firstInternal.buttons,
+    internalPages: [firstInternal],
+    activeInternalPageIndex: 0,
     ...(pageNumber === 2
       ? { custom: { themeOverride: 'theme2' as DeckThemeId } }
       : pageNumber === 3
@@ -270,13 +336,152 @@ export function createDefaultPage(pageNumber: number, seedSampleMacros = false):
   };
 }
 
+export function getCustomPageInternalPages(page: StreamDeckPageConfig): StreamDeckInternalPageConfig[] {
+  if (Array.isArray(page.internalPages) && page.internalPages.length > 0) {
+    return page.internalPages;
+  }
+  return [
+    {
+      id: `${page.id}-ip1`,
+      name: '내부 1',
+      buttons: Array.isArray(page.buttons) && page.buttons.length > 0
+        ? page.buttons
+        : createDefaultButtons(page.id, false),
+    },
+  ];
+}
+
+export function getActiveInternalPageIndex(page: StreamDeckPageConfig): number {
+  const list = getCustomPageInternalPages(page);
+  const raw = typeof page.activeInternalPageIndex === 'number' ? page.activeInternalPageIndex : 0;
+  return Math.max(0, Math.min(list.length - 1, raw));
+}
+
+export function getActiveInternalPage(page: StreamDeckPageConfig): StreamDeckInternalPageConfig {
+  const list = getCustomPageInternalPages(page);
+  const idx = getActiveInternalPageIndex(page);
+  return list[idx] || list[0];
+}
+
+export function normalizeCustomPage(page: StreamDeckPageConfig): StreamDeckPageConfig {
+  const rawList = getCustomPageInternalPages(page).slice(0, MAX_INTERNAL_PAGES);
+  const internalPages = rawList.map((ip, idx) => ({
+    id: ip.id || `${page.id}-ip${idx + 1}`,
+    name: ip.name || `내부 ${idx + 1}`,
+    buttons: migrateLegacyButtonPresets(ip.buttons),
+  }));
+  const activeInternalPageIndex = Math.max(
+    0,
+    Math.min(internalPages.length - 1, Number(page.activeInternalPageIndex) || 0)
+  );
+  return {
+    ...page,
+    internalPages,
+    activeInternalPageIndex,
+    buttons: internalPages[activeInternalPageIndex].buttons,
+  };
+}
+
+export function setCustomPageInternalIndex(
+  page: StreamDeckPageConfig,
+  nextInternalIndex: number
+): StreamDeckPageConfig {
+  const normalized = normalizeCustomPage(page);
+  const list = normalized.internalPages!;
+  const safeIdx = Math.max(0, Math.min(list.length - 1, nextInternalIndex));
+  return {
+    ...normalized,
+    activeInternalPageIndex: safeIdx,
+    buttons: list[safeIdx].buttons,
+  };
+}
+
+export function resizeInternalPagesForCustomPage(
+  page: StreamDeckPageConfig,
+  targetCount: number
+): StreamDeckPageConfig {
+  const normalized = normalizeCustomPage(page);
+  const clamped = Math.max(
+    MIN_INTERNAL_PAGES,
+    Math.min(MAX_INTERNAL_PAGES, Math.round(targetCount))
+  );
+  const nextInternal = normalized.internalPages!.slice(0, clamped);
+  while (nextInternal.length < clamped) {
+    nextInternal.push(createDefaultInternalPage(nextInternal.length + 1, false));
+  }
+  const safeIdx = Math.max(
+    0,
+    Math.min(nextInternal.length - 1, normalized.activeInternalPageIndex ?? 0)
+  );
+  return {
+    ...normalized,
+    internalPages: nextInternal,
+    activeInternalPageIndex: safeIdx,
+    buttons: nextInternal[safeIdx].buttons,
+  };
+}
+
+export function updateCustomPageButton(
+  page: StreamDeckPageConfig,
+  slotIndex: number,
+  updater: (btn: StreamDeckButtonConfig) => StreamDeckButtonConfig,
+  targetInternalIndex?: number
+): StreamDeckPageConfig {
+  const normalized = normalizeCustomPage(page);
+  const list = normalized.internalPages!;
+  const activeIdx = normalized.activeInternalPageIndex!;
+  const editIdx =
+    typeof targetInternalIndex === 'number'
+      ? Math.max(0, Math.min(list.length - 1, targetInternalIndex))
+      : activeIdx;
+  const nextInternal = list.map((ip, idx) =>
+    idx === editIdx
+      ? {
+          ...ip,
+          buttons: ip.buttons.map((b, bIdx) => (bIdx === slotIndex ? updater(b) : b)),
+        }
+      : ip
+  );
+  return {
+    ...normalized,
+    internalPages: nextInternal,
+    buttons: nextInternal[activeIdx].buttons,
+  };
+}
+
+export function addCustomPage(pages: StreamDeckPageConfig[]): StreamDeckPageConfig[] {
+  if (pages.length >= MAX_CUSTOM_PAGES) return pages;
+  const existingNums = new Set(
+    pages
+      .map((p) => {
+        const m = p.name.match(/^PAGE\s+(\d+)$/i);
+        return m ? Number(m[1]) : 0;
+      })
+      .filter((n) => n > 0)
+  );
+  let nextNum = pages.length + 1;
+  while (existingNums.has(nextNum) && nextNum <= MAX_CUSTOM_PAGES) {
+    nextNum += 1;
+  }
+  const safeNum = Math.min(MAX_CUSTOM_PAGES, nextNum);
+  return [...pages, createDefaultPage(safeNum, false)];
+}
+
+export function deleteCustomPage(
+  pages: StreamDeckPageConfig[],
+  deleteIndex: number
+): StreamDeckPageConfig[] {
+  if (pages.length <= MIN_CUSTOM_PAGES) return pages;
+  return pages.filter((_, idx) => idx !== deleteIndex);
+}
+
 export function resizeStreamDeckPages(
   pages: StreamDeckPageConfig[],
   targetCount: number
 ): StreamDeckPageConfig[] {
   const clamped = Math.max(
-    MIN_STREAM_DECK_PAGES,
-    Math.min(MAX_STREAM_DECK_PAGES, Math.round(targetCount))
+    MIN_CUSTOM_PAGES,
+    Math.min(MAX_CUSTOM_PAGES, Math.round(targetCount))
   );
   const nextPages = pages.slice(0, clamped);
   while (nextPages.length < clamped) {
@@ -296,7 +501,6 @@ export function createDefaultStreamDeckState(): StreamDeckState {
       speed: 5,
       pageTransitionMode: 'standard',
       theme: 'theme1',
-      pageCount: DEFAULT_STREAM_DECK_PAGES,
     },
   };
 }
@@ -312,39 +516,14 @@ export function loadStreamDeckState(): StreamDeckState {
     if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) {
       return createDefaultStreamDeckState();
     }
-    const normalizedPages = parsed.pages.slice(0, MAX_STREAM_DECK_PAGES).map((page, pageIdx) => {
-      let nextPage = page;
-      if (Array.isArray(page.buttons) && page.buttons.length === BUTTONS_PER_PAGE) {
-        const legacyMatchCount = page.buttons.reduce((count, btn, idx) => {
-          const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
-          return legacy &&
-            !btn.customIconDataUrl &&
-            btn.iconId === legacy.iconId &&
-            btn.name === legacy.name
-            ? count + 1
-            : count;
-        }, 0);
-        if (legacyMatchCount >= 10) {
-          nextPage = {
-            ...nextPage,
-            buttons: nextPage.buttons.map((btn, idx) => {
-              const legacy = LEGACY_DEFAULT_BUTTON_PRESETS[idx];
-              const nextPreset = DEFAULT_BUTTON_PRESETS[idx];
-              if (
-                legacy &&
-                nextPreset &&
-                !btn.customIconDataUrl &&
-                btn.iconId === legacy.iconId &&
-                btn.name === legacy.name
-              ) {
-                return { ...btn, iconId: nextPreset.iconId, name: nextPreset.name };
-              }
-              return btn;
-            }),
-          };
-        }
-      }
-      if (pageIdx === 1 && !nextPage.custom?.themeOverride && !nextPage.custom?.customBgDataUrl) {
+    const pages = parsed.pages.slice(0, MAX_CUSTOM_PAGES).map((rawPage, pageIdx) => {
+      let nextPage = normalizeCustomPage(rawPage);
+      if (
+        pageIdx === 1 &&
+        !nextPage.custom?.themeOverride &&
+        !nextPage.custom?.customBgDataUrl &&
+        (!rawPage.internalPages || /^PAGE\s*2$/i.test(nextPage.name))
+      ) {
         nextPage = {
           ...nextPage,
           custom: {
@@ -353,7 +532,12 @@ export function loadStreamDeckState(): StreamDeckState {
           },
         };
       }
-      if (pageIdx === 2 && !nextPage.custom?.themeOverride && !nextPage.custom?.customBgDataUrl) {
+      if (
+        pageIdx === 2 &&
+        !nextPage.custom?.themeOverride &&
+        !nextPage.custom?.customBgDataUrl &&
+        (!rawPage.internalPages || /^PAGE\s*3$/i.test(nextPage.name))
+      ) {
         nextPage = {
           ...nextPage,
           custom: {
@@ -364,11 +548,6 @@ export function loadStreamDeckState(): StreamDeckState {
       }
       return nextPage;
     });
-    const configuredCount =
-      typeof parsed.settings?.pageCount === 'number' && Number.isFinite(parsed.settings.pageCount)
-        ? Math.max(MIN_STREAM_DECK_PAGES, Math.min(MAX_STREAM_DECK_PAGES, Math.round(parsed.settings.pageCount)))
-        : Math.max(DEFAULT_STREAM_DECK_PAGES, Math.min(MAX_STREAM_DECK_PAGES, normalizedPages.length));
-    const pages = resizeStreamDeckPages(normalizedPages, configuredCount);
     const activePageIndex = Math.max(
       0,
       Math.min(pages.length - 1, Number(parsed.activePageIndex) || 0)
@@ -400,7 +579,6 @@ export function loadStreamDeckState(): StreamDeckState {
           parsed.settings?.theme === 'theme2' || parsed.settings?.theme === 'theme3'
             ? parsed.settings.theme
             : 'theme1',
-        pageCount: pages.length,
       },
     };
   } catch {
@@ -418,7 +596,7 @@ export const STREAM_DECK_OPEN_PAGE_EVENT = 'cyberrabbit:open-stream-deck-page';
 export function activateStreamDeckPage(pageIndex: number, applyOfficialCustomTheme = false): StreamDeckState {
   const current = loadStreamDeckState();
   const pages = [...current.pages];
-  while (pages.length <= pageIndex && pages.length < MAX_STREAM_DECK_PAGES) {
+  while (pages.length <= pageIndex && pages.length < MAX_CUSTOM_PAGES) {
     pages.push(createDefaultPage(pages.length + 1, false));
   }
   const safeIdx = Math.max(0, Math.min(pages.length - 1, pageIndex));
@@ -437,10 +615,6 @@ export function activateStreamDeckPage(pageIndex: number, applyOfficialCustomThe
     ...current,
     pages,
     activePageIndex: safeIdx,
-    settings: {
-      ...current.settings,
-      pageCount: pages.length,
-    },
   };
   try {
     saveStreamDeckState(next);

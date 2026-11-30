@@ -126,7 +126,6 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   const renderSelectedAgentDetail = (agent: AIAgentConfig) => {
     const connTone = getConnectionTone(agent.connectionStatus);
     const workTone = getWorkStatusTone(agent.workStatus);
-    const callCount = agent.probe?.quota.sessionCallCount ?? 0;
     const displayRank = normalizeRank(agent.rank);
     const hasCmdAuth = resolveCommandAuthority(agent);
     const isActiveCoder =

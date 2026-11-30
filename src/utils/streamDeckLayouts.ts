@@ -8,6 +8,40 @@ export interface StreamDeckSlotLayout {
   h: number;
 }
 
+export interface StreamDeckWindowControlBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface StreamDeckWindowControlsLayout {
+  minimize: StreamDeckWindowControlBox;
+  maximize: StreamDeckWindowControlBox;
+  close: StreamDeckWindowControlBox;
+}
+
+export const STREAM_DECK_WINDOW_CONTROL_LAYOUTS: Record<DeckThemeId, StreamDeckWindowControlsLayout> = {
+  // theme1_approx.png (824x447): glyphs centered at y=6.38%, x=88.96% / 92.66% / 96.42%
+  theme1: {
+    minimize: { x: 87.32, y: 3.36, w: 3.28, h: 6.04 },
+    maximize: { x: 91.02, y: 3.36, w: 3.28, h: 6.04 },
+    close: { x: 94.78, y: 3.36, w: 3.28, h: 6.04 },
+  },
+  // theme2_approx.png (820x447): glyphs centered at y=7.27%, x=90.91% / 94.45% / 97.93%
+  theme2: {
+    minimize: { x: 89.33, y: 4.36, w: 3.17, h: 5.82 },
+    maximize: { x: 92.87, y: 4.36, w: 3.17, h: 5.82 },
+    close: { x: 96.34, y: 4.36, w: 3.17, h: 5.82 },
+  },
+  // theme3_approx.png (902x470): glyphs centered at y=7.90%, x=91.19% / 94.51% / 97.73%
+  theme3: {
+    minimize: { x: 89.69, y: 5.03, w: 3.0, h: 5.74 },
+    maximize: { x: 93.01, y: 5.03, w: 3.0, h: 5.74 },
+    close: { x: 96.23, y: 5.03, w: 3.0, h: 5.74 },
+  },
+};
+
 export interface OfficialCustomPageLayout {
   id: 'custom-page-1' | 'custom-page-2' | 'custom-page-3';
   themeId: DeckThemeId;

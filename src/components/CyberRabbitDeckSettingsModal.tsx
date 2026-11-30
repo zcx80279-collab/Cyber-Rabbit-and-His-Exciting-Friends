@@ -20,15 +20,23 @@ import {
   X,
 } from 'lucide-react';
 import {
+  addCustomPage,
   createDefaultPage,
   createMacroAction,
+  deleteCustomPage,
   executeMacroActions,
-  resizeStreamDeckPages,
+  getActiveInternalPageIndex,
+  getCustomPageInternalPages,
+  resizeInternalPagesForCustomPage,
+  setCustomPageInternalIndex,
+  updateCustomPageButton,
   validateMacroAction,
   DEFAULT_BUTTON_PRESETS,
   MACRO_ACTION_CATALOG,
-  MAX_STREAM_DECK_PAGES,
-  MIN_STREAM_DECK_PAGES,
+  MAX_CUSTOM_PAGES,
+  MAX_INTERNAL_PAGES,
+  MIN_CUSTOM_PAGES,
+  MIN_INTERNAL_PAGES,
   type DeckThemeId,
   type MacroActionItem,
   type MacroActionType,
@@ -58,6 +66,10 @@ export function CyberRabbitDeckSettingsModal({
 }: CyberRabbitDeckSettingsModalProps) {
   const [draft, setDraft] = useState<StreamDeckState>(() => structuredClone(state));
   const [pageIndex, setPageIndex] = useState(state.activePageIndex);
+  const [internalPageIndex, setInternalPageIndex] = useState(() => {
+    const initialCustom = state.pages[state.activePageIndex] || state.pages[0];
+    return initialCustom ? getActiveInternalPageIndex(initialCustom) : 0;
+  });
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [showExtraPrefs, setShowExtraPrefs] = useState(false);
@@ -72,8 +84,12 @@ export function CyberRabbitDeckSettingsModal({
 
   useEffect(() => {
     if (isOpen) {
-      setDraft(structuredClone(state));
-      setPageIndex(Math.max(0, Math.min(state.pages.length - 1, state.activePageIndex)));
+      const cloned = structuredClone(state);
+      const safeCustomIdx = Math.max(0, Math.min(cloned.pages.length - 1, cloned.activePageIndex));
+      const initialCustom = cloned.pages[safeCustomIdx] || cloned.pages[0];
+      setDraft(cloned);
+      setPageIndex(safeCustomIdx);
+      setInternalPageIndex(initialCustom ? getActiveInternalPageIndex(initialCustom) : 0);
       setSelectedSlot(0);
       setShowIconPicker(false);
       setShowExtraPrefs(false);
@@ -87,24 +103,46 @@ export function CyberRabbitDeckSettingsModal({
   useEffect(() => {
     setActiveActionType(null);
     setEditingMacroId(null);
-  }, [pageIndex, selectedSlot]);
+  }, [pageIndex, internalPageIndex, selectedSlot]);
 
   if (!isOpen) return null;
 
   const currentPage = draft.pages[pageIndex] || draft.pages[0];
-  const selectedButton = currentPage.buttons[selectedSlot] || currentPage.buttons[0];
+  const internalPages = getCustomPageInternalPages(currentPage);
+  const safeInternalIndex = Math.max(0, Math.min(internalPages.length - 1, internalPageIndex));
+  const currentInternalPage = internalPages[safeInternalIndex] || internalPages[0];
+  const selectedButton =
+    currentInternalPage.buttons[selectedSlot] || currentInternalPage.buttons[0];
+
+  const selectCustomPage = (nextIdx: number, sourcePages = draft.pages) => {
+    const clamped = Math.max(0, Math.min(sourcePages.length - 1, nextIdx));
+    const target = sourcePages[clamped];
+    setPageIndex(clamped);
+    setInternalPageIndex(target ? getActiveInternalPageIndex(target) : 0);
+    setSelectedSlot(0);
+  };
+
+  const selectInternalPage = (nextInternalIdx: number) => {
+    const clamped = Math.max(0, Math.min(internalPages.length - 1, nextInternalIdx));
+    setInternalPageIndex(clamped);
+    setSelectedSlot(0);
+    setDraft((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p, idx) =>
+        idx === pageIndex ? setCustomPageInternalIndex(p, clamped) : p
+      ),
+    }));
+  };
 
   const updateSelectedButton = (
     updater: (btn: typeof selectedButton) => typeof selectedButton
   ) => {
     setDraft((prev) => {
-      const pages = prev.pages.map((p, idx) => {
-        if (idx !== pageIndex) return p;
-        return {
-          ...p,
-          buttons: p.buttons.map((b, bIdx) => (bIdx === selectedSlot ? updater(b) : b)),
-        };
-      });
+      const pages = prev.pages.map((p, idx) =>
+        idx === pageIndex
+          ? updateCustomPageButton(p, selectedSlot, updater, safeInternalIndex)
+          : p
+      );
       return { ...prev, pages };
     });
   };
@@ -149,62 +187,84 @@ export function CyberRabbitDeckSettingsModal({
     e.target.value = '';
   };
 
-  const handleSetPageCount = (rawCount: number, focusLastAdded = false) => {
+  const handleSetInternalPageCount = (rawCount: number, focusLastAdded = false) => {
     const nextCount = Math.max(
-      MIN_STREAM_DECK_PAGES,
-      Math.min(MAX_STREAM_DECK_PAGES, Math.round(rawCount))
+      MIN_INTERNAL_PAGES,
+      Math.min(MAX_INTERNAL_PAGES, Math.round(rawCount))
     );
-    const prevCount = draft.pages.length;
-    setDraft((prev) => {
-      const nextPages = resizeStreamDeckPages(prev.pages, nextCount);
-      const nextActive = Math.min(prev.activePageIndex, nextPages.length - 1);
-      return {
-        ...prev,
-        pages: nextPages,
-        activePageIndex: nextActive,
-        settings: {
-          ...prev.settings,
-          pageCount: nextPages.length,
-        },
-      };
-    });
-    if (focusLastAdded && nextCount > prevCount) {
-      setPageIndex(nextCount - 1);
-    } else {
-      setPageIndex((prev) => Math.min(prev, nextCount - 1));
-    }
+    const prevCount = internalPages.length;
+    const targetInternalIdx =
+      focusLastAdded && nextCount > prevCount
+        ? nextCount - 1
+        : Math.min(safeInternalIndex, nextCount - 1);
+    setDraft((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p, idx) => {
+        if (idx !== pageIndex) return p;
+        const resized = resizeInternalPagesForCustomPage(p, nextCount);
+        return setCustomPageInternalIndex(resized, targetInternalIdx);
+      }),
+    }));
+    setInternalPageIndex(targetInternalIdx);
     setSelectedSlot(0);
-    setUiFeedback(`페이지 장수를 ${nextCount}장으로 설정했습니다.`);
+    setUiFeedback(`${currentPage.name} 내부 페이지를 ${nextCount}장으로 설정했습니다.`);
   };
 
-  const handleAddPage = () => {
-    if (draft.pages.length >= MAX_STREAM_DECK_PAGES) {
-      setUiFeedback(`최대 ${MAX_STREAM_DECK_PAGES}페이지까지 설정할 수 있습니다.`);
+  const handleAddInternalPage = () => {
+    if (internalPages.length >= MAX_INTERNAL_PAGES) {
+      setUiFeedback(`내부 페이지는 최대 ${MAX_INTERNAL_PAGES}장까지 설정할 수 있습니다.`);
       return;
     }
-    handleSetPageCount(draft.pages.length + 1, true);
+    handleSetInternalPageCount(internalPages.length + 1, true);
   };
 
-  const handleDeletePage = () => {
-    if (draft.pages.length <= MIN_STREAM_DECK_PAGES) {
-      setUiFeedback('최소 1개 페이지는 유지해야 합니다.');
+  const handleDeleteCurrentInternalPage = () => {
+    if (internalPages.length <= MIN_INTERNAL_PAGES) {
+      setUiFeedback('최소 1장의 내부 페이지는 유지해야 합니다.');
       return;
     }
-    setDraft((prev) => {
-      const nextPages = prev.pages.filter((_, idx) => idx !== pageIndex);
-      return {
-        ...prev,
-        pages: nextPages,
-        activePageIndex: Math.min(prev.activePageIndex, nextPages.length - 1),
-        settings: {
-          ...prev.settings,
-          pageCount: nextPages.length,
-        },
-      };
-    });
-    setPageIndex((prev) => Math.max(0, prev - 1));
+    const nextInternalIdx = Math.max(0, safeInternalIndex - 1);
+    setDraft((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p, idx) => {
+        if (idx !== pageIndex) return p;
+        const list = getCustomPageInternalPages(p).filter((_, i) => i !== safeInternalIndex);
+        return setCustomPageInternalIndex({ ...p, internalPages: list }, nextInternalIdx);
+      }),
+    }));
+    setInternalPageIndex(nextInternalIdx);
     setSelectedSlot(0);
-    setUiFeedback('선택한 페이지를 삭제했습니다.');
+    setUiFeedback(`${currentPage.name}의 내부 페이지를 삭제했습니다.`);
+  };
+
+  const handleAddCustomPage = () => {
+    if (draft.pages.length >= MAX_CUSTOM_PAGES) {
+      setUiFeedback(`커스텀 페이지는 최대 ${MAX_CUSTOM_PAGES}개까지 생성할 수 있습니다.`);
+      return;
+    }
+    const nextPages = addCustomPage(draft.pages);
+    setDraft((prev) => ({
+      ...prev,
+      pages: nextPages,
+    }));
+    selectCustomPage(nextPages.length - 1, nextPages);
+    setUiFeedback(`새 커스텀 페이지(${nextPages[nextPages.length - 1].name})를 추가했습니다.`);
+  };
+
+  const handleDeleteCustomPage = () => {
+    if (draft.pages.length <= MIN_CUSTOM_PAGES) {
+      setUiFeedback('최소 1개의 커스텀 페이지는 유지해야 합니다.');
+      return;
+    }
+    const nextPages = deleteCustomPage(draft.pages, pageIndex);
+    const nextCustomIdx = Math.max(0, Math.min(nextPages.length - 1, pageIndex - 1));
+    setDraft((prev) => ({
+      ...prev,
+      pages: nextPages,
+      activePageIndex: Math.min(prev.activePageIndex, nextPages.length - 1),
+    }));
+    selectCustomPage(nextCustomIdx, nextPages);
+    setUiFeedback('선택한 커스텀 페이지를 삭제했습니다.');
   };
 
   const handleCustomPngUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -531,17 +591,17 @@ export function CyberRabbitDeckSettingsModal({
 
             <div className="col-span-1 md:col-span-2 mt-1">
               <div className="flex items-center justify-between text-[11px] text-[#80e5ee] mb-1">
-                <span>페이지 장수 설정 (1~{MAX_STREAM_DECK_PAGES}장)</span>
+                <span>{currentPage.name} 내부 페이지 장수 (1~{MAX_INTERNAL_PAGES}장)</span>
                 <span className="font-mono font-bold text-[#effbff] tabular-nums">
-                  총 {draft.pages.length}장
+                  {internalPages.length}장
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  aria-label="페이지 장수 줄이기"
-                  disabled={draft.pages.length <= MIN_STREAM_DECK_PAGES}
-                  onClick={() => handleSetPageCount(draft.pages.length - 1)}
+                  aria-label="내부 페이지 장수 줄이기"
+                  disabled={internalPages.length <= MIN_INTERNAL_PAGES}
+                  onClick={() => handleSetInternalPageCount(internalPages.length - 1)}
                   className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
                 >
                   <Minus className="w-3 h-3" />
@@ -551,9 +611,9 @@ export function CyberRabbitDeckSettingsModal({
                     <button
                       key={count}
                       type="button"
-                      onClick={() => handleSetPageCount(count)}
+                      onClick={() => handleSetInternalPageCount(count)}
                       className={`flex-1 py-1 rounded border font-mono text-[10.5px] font-bold tabular-nums cursor-pointer transition-colors ${
-                        draft.pages.length === count
+                        internalPages.length === count
                           ? 'border-[#00f3ff] bg-[#143448] text-white'
                           : 'border-[#80e5ee33] bg-[#131026] text-[#b4a7d6] hover:border-[#80e5ee88]'
                       }`}
@@ -564,9 +624,9 @@ export function CyberRabbitDeckSettingsModal({
                 </div>
                 <button
                   type="button"
-                  aria-label="페이지 장수 늘리기"
-                  disabled={draft.pages.length >= MAX_STREAM_DECK_PAGES}
-                  onClick={() => handleSetPageCount(draft.pages.length + 1, true)}
+                  aria-label="내부 페이지 장수 늘리기"
+                  disabled={internalPages.length >= MAX_INTERNAL_PAGES}
+                  onClick={() => handleSetInternalPageCount(internalPages.length + 1, true)}
                   className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
                 >
                   <Plus className="w-3 h-3" />
@@ -578,16 +638,16 @@ export function CyberRabbitDeckSettingsModal({
 
         {showPageCustom ? (
           <div className="cyber-deck-settings-body">
-            {/* Left 50%: Page Target & Background / Theme Customization */}
+            {/* Left 50%: Custom Page Target & Independent Internal Page Count */}
             <div className="cyber-deck-settings-left">
               <section className="cyber-deck-panel">
                 <div className="flex items-start justify-between gap-2 shrink-0">
                   <div>
                     <div className="cyber-deck-panel-title">
-                      <span className="text-[#e5a2ff] font-mono">//</span> 페이지 커스텀 · 대상 페이지
+                      <span className="text-[#e5a2ff] font-mono">//</span> 페이지 커스텀 · 커스텀 페이지
                     </div>
                     <div className="cyber-deck-panel-sub">
-                      페이지별로 이름, 테마 스킨, 배경 이미지를 자유롭게 설정하세요.
+                      최대 {MAX_CUSTOM_PAGES}개 커스텀 페이지와 각 페이지의 내부 장수를 독립 관리합니다.
                     </div>
                   </div>
                   <button
@@ -599,30 +659,68 @@ export function CyberRabbitDeckSettingsModal({
                   </button>
                 </div>
 
-                {/* Page Count Selector & Page Tabs */}
-                <div className="mt-2.5 flex items-center justify-between gap-2 rounded border border-[#80e5ee33] bg-[#0e1124] px-2.5 py-1.5 shrink-0">
+                {/* Top Custom Page Tabs (max 3) */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {draft.pages.map((p, idx) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => selectCustomPage(idx)}
+                        className={`px-2.5 py-1 rounded border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                          idx === pageIndex
+                            ? 'border-[#00f3ff] bg-[#143448] text-white shadow-[0_0_10px_rgba(0,243,255,0.28)]'
+                            : 'border-[#80e5ee33] bg-[#110f24] text-[#b4a7d6] hover:border-[#80e5ee88]'
+                        }`}
+                      >
+                        {p.name || `PAGE ${idx + 1}`}
+                      </button>
+                    ))}
+                    {draft.pages.length < MAX_CUSTOM_PAGES && (
+                      <button
+                        type="button"
+                        onClick={handleAddCustomPage}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-dashed border-[#80e5ee55] text-[10.5px] text-[#80e5ee] hover:border-[#00f3ff] cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" /> ADD PAGE
+                      </button>
+                    )}
+                  </div>
+                  {draft.pages.length > MIN_CUSTOM_PAGES && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteCustomPage}
+                      className="inline-flex items-center gap-1 rounded border border-[#e5a2ff55] bg-[#241335] px-2 py-1 text-[10.5px] font-semibold text-[#f0ccff] hover:border-[#e5a2ff] whitespace-nowrap cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" /> 커스텀 삭제
+                    </button>
+                  )}
+                </div>
+
+                {/* Independent Internal Page Count for Selected Custom Page */}
+                <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[#80e5ee33] bg-[#0e1124] px-2.5 py-1.5 shrink-0">
                   <span className="text-[11px] font-semibold text-[#bfe7f5] whitespace-nowrap">
-                    페이지 장수
+                    {currentPage.name} 내부 페이지 장수
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label="페이지 장수 감소"
-                      disabled={draft.pages.length <= MIN_STREAM_DECK_PAGES}
-                      onClick={() => handleSetPageCount(draft.pages.length - 1)}
+                      aria-label="내부 페이지 장수 감소"
+                      disabled={internalPages.length <= MIN_INTERNAL_PAGES}
+                      onClick={() => handleSetInternalPageCount(internalPages.length - 1)}
                       className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
                     >
                       <Minus className="w-3 h-3" />
                     </button>
                     <select
-                      aria-label="페이지 장수 선택"
-                      value={draft.pages.length}
-                      onChange={(e) => handleSetPageCount(Number(e.target.value))}
+                      aria-label="선택한 커스텀 페이지의 내부 페이지 장수"
+                      value={internalPages.length}
+                      onChange={(e) => handleSetInternalPageCount(Number(e.target.value))}
                       className="h-6 rounded border border-[#80e5ee55] bg-[#110e24] px-2 font-mono text-[11px] font-bold text-[#effbff] tabular-nums focus:border-[#00f3ff] focus:outline-none cursor-pointer"
                     >
                       {Array.from(
-                        { length: MAX_STREAM_DECK_PAGES - MIN_STREAM_DECK_PAGES + 1 },
-                        (_, idx) => MIN_STREAM_DECK_PAGES + idx
+                        { length: MAX_INTERNAL_PAGES - MIN_INTERNAL_PAGES + 1 },
+                        (_, idx) => MIN_INTERNAL_PAGES + idx
                       ).map((count) => (
                         <option key={count} value={count}>
                           {count}장
@@ -631,9 +729,9 @@ export function CyberRabbitDeckSettingsModal({
                     </select>
                     <button
                       type="button"
-                      aria-label="페이지 장수 증가"
-                      disabled={draft.pages.length >= MAX_STREAM_DECK_PAGES}
-                      onClick={() => handleSetPageCount(draft.pages.length + 1, true)}
+                      aria-label="내부 페이지 장수 증가"
+                      disabled={internalPages.length >= MAX_INTERNAL_PAGES}
+                      onClick={() => handleSetInternalPageCount(internalPages.length + 1, true)}
                       className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
                     >
                       <Plus className="w-3 h-3" />
@@ -641,39 +739,10 @@ export function CyberRabbitDeckSettingsModal({
                   </div>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 shrink-0">
-                  {draft.pages.map((p, idx) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        setPageIndex(idx);
-                        setSelectedSlot(0);
-                      }}
-                      className={`px-2.5 py-1 rounded border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                        idx === pageIndex
-                          ? 'border-[#00f3ff] bg-[#143448] text-white shadow-[0_0_10px_rgba(0,243,255,0.28)]'
-                          : 'border-[#80e5ee33] bg-[#110f24] text-[#b4a7d6] hover:border-[#80e5ee88]'
-                      }`}
-                    >
-                      {p.name || `PAGE ${idx + 1}`}
-                    </button>
-                  ))}
-                  {draft.pages.length < MAX_STREAM_DECK_PAGES && (
-                    <button
-                      type="button"
-                      onClick={handleAddPage}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-dashed border-[#80e5ee55] text-[10.5px] text-[#80e5ee] hover:border-[#00f3ff] cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" /> 추가
-                    </button>
-                  )}
-                </div>
-
                 {/* Page Name + Per-Page Theme Override */}
                 <div className="mt-3 space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
                   <label className="block text-[11px] text-[#bfe7f5]">
-                    페이지 이름
+                    커스텀 페이지 이름
                     <input
                       type="text"
                       maxLength={16}
@@ -718,27 +787,23 @@ export function CyberRabbitDeckSettingsModal({
                         type="button"
                         onClick={() => {
                           const official2 = STREAM_DECK_OFFICIAL_LAYOUTS['custom-page-2'];
-                          setDraft((prev) => {
-                            const pages = [...prev.pages];
-                            while (pages.length < 2 && pages.length < MAX_STREAM_DECK_PAGES) {
-                              pages.push(createDefaultPage(pages.length + 1, false));
-                            }
-                            pages[1] = {
-                              ...pages[1],
-                              custom: {
-                                ...pages[1].custom,
-                                themeOverride: official2.themeId,
-                                customBgDataUrl: undefined,
-                              },
-                            };
-                            return {
-                              ...prev,
-                              pages,
-                              settings: { ...prev.settings, pageCount: pages.length },
-                            };
-                          });
-                          setPageIndex(1);
-                          setSelectedSlot(0);
+                          const nextPages = [...draft.pages];
+                          while (nextPages.length < 2 && nextPages.length < MAX_CUSTOM_PAGES) {
+                            nextPages.push(createDefaultPage(nextPages.length + 1, false));
+                          }
+                          nextPages[1] = {
+                            ...nextPages[1],
+                            custom: {
+                              ...nextPages[1].custom,
+                              themeOverride: official2.themeId,
+                              customBgDataUrl: undefined,
+                            },
+                          };
+                          setDraft((prev) => ({
+                            ...prev,
+                            pages: nextPages,
+                          }));
+                          selectCustomPage(1, nextPages);
                           setUiFeedback(`${official2.label} 레이아웃을 페이지 2에 적용했습니다.`);
                         }}
                         className="w-full inline-flex items-center justify-center gap-1.5 rounded border border-[#00f3ff66] bg-[#10283b] py-1.5 text-[11px] font-bold text-[#c7f5ff] hover:border-[#00f3ff] hover:bg-[#163852] cursor-pointer transition-colors"
@@ -750,27 +815,23 @@ export function CyberRabbitDeckSettingsModal({
                         type="button"
                         onClick={() => {
                           const official3 = STREAM_DECK_OFFICIAL_LAYOUTS['custom-page-3'];
-                          setDraft((prev) => {
-                            const pages = [...prev.pages];
-                            while (pages.length < 3 && pages.length < MAX_STREAM_DECK_PAGES) {
-                              pages.push(createDefaultPage(pages.length + 1, false));
-                            }
-                            pages[2] = {
-                              ...pages[2],
-                              custom: {
-                                ...pages[2].custom,
-                                themeOverride: official3.themeId,
-                                customBgDataUrl: undefined,
-                              },
-                            };
-                            return {
-                              ...prev,
-                              pages,
-                              settings: { ...prev.settings, pageCount: pages.length },
-                            };
-                          });
-                          setPageIndex(2);
-                          setSelectedSlot(0);
+                          const nextPages = [...draft.pages];
+                          while (nextPages.length < 3 && nextPages.length < MAX_CUSTOM_PAGES) {
+                            nextPages.push(createDefaultPage(nextPages.length + 1, false));
+                          }
+                          nextPages[2] = {
+                            ...nextPages[2],
+                            custom: {
+                              ...nextPages[2].custom,
+                              themeOverride: official3.themeId,
+                              customBgDataUrl: undefined,
+                            },
+                          };
+                          setDraft((prev) => ({
+                            ...prev,
+                            pages: nextPages,
+                          }));
+                          selectCustomPage(2, nextPages);
                           setUiFeedback(`${official3.label} 레이아웃을 페이지 3에 적용했습니다.`);
                         }}
                         className="w-full inline-flex items-center justify-center gap-1.5 rounded border border-[#e5a2ff66] bg-[#241338] py-1.5 text-[11px] font-bold text-[#f4d9ff] hover:border-[#e5a2ff] hover:bg-[#321b4d] cursor-pointer transition-colors"
@@ -864,7 +925,7 @@ export function CyberRabbitDeckSettingsModal({
                   }}
                 >
                   <div className="grid grid-cols-5 gap-1.5">
-                    {currentPage.buttons.slice(0, 5).map((btn) => (
+                    {currentInternalPage.buttons.slice(0, 5).map((btn) => (
                       <div
                         key={btn.id}
                         className="rounded-md border border-white/60 bg-[#3a6c8e]/75 px-1 py-1.5 flex flex-col items-center justify-center gap-0.5"
@@ -926,7 +987,7 @@ export function CyberRabbitDeckSettingsModal({
                   <input
                     type="range"
                     min={80}
-                    max={130}
+                    max={200}
                     value={currentPage.custom?.iconScale ?? 100}
                     onChange={(e) =>
                       updateCurrentPageCustom((c) => ({
@@ -988,10 +1049,6 @@ export function CyberRabbitDeckSettingsModal({
                     const error = onApply({
                       ...draft,
                       activePageIndex: Math.min(pageIndex, draft.pages.length - 1),
-                      settings: {
-                        ...draft.settings,
-                        pageCount: draft.pages.length,
-                      },
                     });
                     if (error) setUiFeedback(`저장 실패: ${error}`);
                   }}
@@ -1014,7 +1071,7 @@ export function CyberRabbitDeckSettingsModal({
                     <span className="text-[#80e5ee] font-mono">//</span> 버튼 선택 및 아이콘 설정
                   </div>
                   <div className="cyber-deck-panel-sub">
-                    설정할 버튼을 선택하고 아이콘과 이름을 지정하세요.
+                    커스텀 페이지와 내부 매크로 페이지를 독립 관리합니다.
                   </div>
                 </div>
                 {uiFeedback && (
@@ -1024,63 +1081,98 @@ export function CyberRabbitDeckSettingsModal({
                 )}
               </div>
 
-              <div className="mt-2 flex-1 min-h-0 grid grid-cols-[1.45fr_1fr] gap-3 items-stretch">
+              {/* Independent Custom Page Selector (Max 3) */}
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 rounded border border-[#80e5ee22] bg-[#0d1022] px-2 py-1 shrink-0">
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className="text-[9.5px] font-semibold text-[#80e5ee] whitespace-nowrap mr-0.5">
+                    커스텀
+                  </span>
+                  {draft.pages.map((p, idx) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => selectCustomPage(idx)}
+                      className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                        idx === pageIndex
+                          ? 'border-[#00f3ff] bg-[#143448] text-white'
+                          : 'border-[#80e5ee33] bg-[#110f24] text-[#b4a7d6] hover:border-[#80e5ee88]'
+                      }`}
+                    >
+                      {p.name || `PAGE ${idx + 1}`}
+                    </button>
+                  ))}
+                  {draft.pages.length < MAX_CUSTOM_PAGES && (
+                    <button
+                      type="button"
+                      onClick={handleAddCustomPage}
+                      title="커스텀 페이지 추가 (최대 3개)"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-dashed border-[#80e5ee55] text-[9.5px] font-semibold text-[#80e5ee] hover:border-[#00f3ff] cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5" /> ADD
+                    </button>
+                  )}
+                </div>
+                {draft.pages.length > MIN_CUSTOM_PAGES && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteCustomPage}
+                    title="선택한 커스텀 페이지 삭제"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[#e5a2ff44] bg-[#241335] text-[9.5px] font-semibold text-[#f0ccff] hover:border-[#e5a2ff] cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" /> 삭제
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-2 flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1.4fr_1fr] gap-2.5 items-stretch overflow-hidden">
                 {/* 5x3 Responsive Grid System with High Readability */}
-                <div className="flex items-center justify-center min-h-0 overflow-y-auto pr-1">
-                  <div className="grid grid-cols-5 gap-2 w-full">
-                    {currentPage.buttons.map((btn, idx) => {
+                <div className="min-h-0 overflow-y-auto pr-0.5 flex items-center">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 w-full content-start">
+                    {currentInternalPage.buttons.map((btn, idx) => {
                       const isSelected = idx === selectedSlot;
                       return (
                         <button
                           key={btn.id}
                           type="button"
                           onClick={() => setSelectedSlot(idx)}
-                          className={`relative aspect-[4/3] sm:aspect-square rounded-lg border flex flex-col items-center justify-center p-1.5 cursor-pointer transition-all ${
+                          className={`relative min-h-[46px] rounded-md border flex flex-col items-center justify-center pt-3 pb-1 px-1 cursor-pointer transition-all ${
                             isSelected
-                              ? 'border-[#00f3ff] bg-[#163448] shadow-[0_0_14px_rgba(0,243,255,0.45)] text-white scale-[1.03] z-10'
+                              ? 'border-[#00f3ff] bg-[#163448] shadow-[0_0_12px_rgba(0,243,255,0.42)] text-white z-10'
                               : 'border-[#80e5ee33] bg-[#100d22] text-[#cbb8e6] hover:border-[#00f3ff88] hover:bg-[#151230]'
                           }`}
                           title={`슬롯 ${idx + 1}: ${btn.name}`}
                         >
-                          <span className="absolute top-1 left-1.5 font-mono text-[9px] font-bold text-[#80e5ee] tabular-nums leading-none">
+                          <span className="absolute top-0.5 left-1 font-mono text-[8px] font-bold text-[#80e5ee]/90 tabular-nums leading-none pointer-events-none">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
-                          <div className="flex flex-col items-center justify-center gap-1 mt-1">
-                            <StreamDeckButtonIcon
-                              iconId={btn.iconId}
-                              customIconDataUrl={btn.customIconDataUrl}
-                              className="w-5 h-5 sm:w-6 sm:h-6 text-[#d5f6ff]"
-                            />
-                            <span className="text-[9px] font-bold tracking-tight text-[#f0eeff] truncate max-w-full px-0.5">
-                              {btn.name}
-                            </span>
-                          </div>
+                          <StreamDeckButtonIcon
+                            iconId={btn.iconId}
+                            customIconDataUrl={btn.customIconDataUrl}
+                            className="w-4 h-4 text-[#d5f6ff] shrink-0"
+                          />
+                          <span className="mt-0.5 text-[8.5px] font-bold tracking-tight text-[#f0eeff] truncate max-w-full leading-tight">
+                            {btn.name}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                {/* Selected Button Inspector */}
-                <div className="flex flex-col justify-between min-h-0 border-l border-[#80e5ee22] pl-3">
-                  <div className="flex flex-col items-center">
-                    <span className="text-[10.5px] font-medium text-[#b9addb] mb-1.5 whitespace-nowrap">
-                      선택된 버튼
-                    </span>
-                    <div className="w-20 h-20 rounded-xl border-2 border-[#e5a2ff]/85 bg-[#141028] flex flex-col items-center justify-center shadow-[0_0_16px_rgba(229,162,255,0.28)]">
+                {/* Selected Button Inspector (Compact Non-Overlapping Layout) */}
+                <div className="flex flex-col justify-between gap-2 min-h-0 overflow-y-auto border-t md:border-t-0 md:border-l border-[#80e5ee22] pt-2 md:pt-0 md:pl-2.5">
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="w-12 h-12 shrink-0 rounded-lg border-2 border-[#e5a2ff]/85 bg-[#141028] flex flex-col items-center justify-center shadow-[0_0_12px_rgba(229,162,255,0.25)]">
                       <StreamDeckButtonIcon
                         iconId={selectedButton.iconId}
                         customIconDataUrl={selectedButton.customIconDataUrl}
-                        className="w-11 h-11 text-[#d9f7ff]"
+                        className="w-6 h-6 text-[#d9f7ff]"
                       />
-                      <span className="text-[10px] font-mono tabular-nums text-[#e9d8ff] mt-0.5 leading-none">
+                      <span className="text-[8.5px] font-mono tabular-nums text-[#e9d8ff] leading-none mt-0.5">
                         {String(selectedSlot + 1).padStart(2, '0')}
                       </span>
                     </div>
-                  </div>
-
-                  <div className="space-y-1.5 mt-1.5">
-                    <label className="block text-[10px] text-[#b4a7d6]">
+                    <label className="block flex-1 min-w-0 text-[10px] text-[#b4a7d6]">
                       버튼 이름
                       <input
                         type="text"
@@ -1092,93 +1184,87 @@ export function CyberRabbitDeckSettingsModal({
                         className="mt-1 w-full rounded border border-[#80e5ee55] bg-[#0e0b1f] px-2 py-1 text-xs text-white focus:border-[#00f3ff] focus:outline-none"
                       />
                     </label>
+                  </div>
 
-                    <div>
-                      <div className="text-[10px] text-[#b4a7d6] mb-1">아이콘</div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          title="사용자 지정 PNG 아이콘 선택"
-                          className="inline-flex items-center justify-center gap-1 rounded border border-[#80e5ee55] bg-[#141d33] py-1 text-[10px] font-semibold text-[#d5f6ff] hover:border-[#00f3ff] whitespace-nowrap cursor-pointer"
-                        >
-                          <ImagePlus className="w-3.5 h-3.5 shrink-0" /> PNG
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowIconPicker((v) => !v)}
-                          title="기본 아이콘 선택"
-                          className="inline-flex items-center justify-center gap-1 rounded border border-[#e5a2ff55] bg-[#211333] py-1 text-[10px] font-semibold text-[#f0d3ff] hover:border-[#e5a2ff] whitespace-nowrap cursor-pointer"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5 shrink-0" /> 기본
-                        </button>
-                      </div>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/*"
-                        className="hidden"
-                        onChange={handleCustomPngUpload}
-                      />
+                  <div className="shrink-0">
+                    <div className="text-[10px] text-[#b4a7d6] mb-1">아이콘 변경</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        title="사용자 지정 PNG 아이콘 선택"
+                        className="inline-flex items-center justify-center gap-1 rounded border border-[#80e5ee55] bg-[#141d33] py-1.5 text-[10.5px] font-semibold text-[#d5f6ff] hover:border-[#00f3ff] whitespace-nowrap cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 shrink-0" /> PNG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowIconPicker((v) => !v)}
+                        title="기본 아이콘 선택"
+                        className="inline-flex items-center justify-center gap-1 rounded border border-[#e5a2ff55] bg-[#211333] py-1.5 text-[10.5px] font-semibold text-[#f0d3ff] hover:border-[#e5a2ff] whitespace-nowrap cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 shrink-0" /> 기본
+                      </button>
                     </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/*"
+                      className="hidden"
+                      onChange={handleCustomPngUpload}
+                    />
                   </div>
                 </div>
               </div>
 
-              {/* Full-Width Single-Line Page Controls Bar */}
-              <div className="mt-2 pt-2 border-t border-[#80e5ee22] flex items-center justify-between gap-2 flex-nowrap shrink-0">
-                <div className="flex items-center gap-1.5 shrink-0">
+              {/* Full-Width Compact Internal Page Controls Bar (per Custom Page) */}
+              <div className="mt-2 pt-2 border-t border-[#80e5ee22] flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    disabled={pageIndex === 0}
-                    onClick={() => {
-                      setPageIndex((p) => Math.max(0, p - 1));
-                      setSelectedSlot(0);
-                    }}
-                    aria-label="이전 페이지"
-                    className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
+                    disabled={safeInternalIndex === 0}
+                    onClick={() => selectInternalPage(safeInternalIndex - 1)}
+                    aria-label="이전 내부 페이지"
+                    className="cyber-deck-page-btn !w-5 !h-5 shrink-0"
                   >
-                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <ChevronLeft className="w-3 h-3" />
                   </button>
-                  <span className="px-2 py-0.5 rounded border border-[#80e5ee44] bg-[#110e24] font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap shrink-0">
-                    PAGE {pageIndex + 1} / {draft.pages.length}
+                  <span className="px-1.5 py-0.5 rounded border border-[#80e5ee44] bg-[#110e24] font-mono text-[10px] font-bold tabular-nums whitespace-nowrap shrink-0">
+                    내부 {safeInternalIndex + 1} / {internalPages.length}
                   </span>
                   <button
                     type="button"
-                    disabled={pageIndex >= draft.pages.length - 1}
-                    onClick={() => {
-                      setPageIndex((p) => Math.min(draft.pages.length - 1, p + 1));
-                      setSelectedSlot(0);
-                    }}
-                    aria-label="다음 페이지"
-                    className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
+                    disabled={safeInternalIndex >= internalPages.length - 1}
+                    onClick={() => selectInternalPage(safeInternalIndex + 1)}
+                    aria-label="다음 내부 페이지"
+                    className="cyber-deck-page-btn !w-5 !h-5 shrink-0"
                   >
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <ChevronRight className="w-3 h-3" />
                   </button>
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  <span className="text-[10px] font-semibold text-[#9ed9eb] whitespace-nowrap mr-0.5">
-                    장수
+                  <span className="text-[10px] font-semibold text-[#9ed9eb] whitespace-nowrap">
+                    내부 장수
                   </span>
                   <button
                     type="button"
-                    aria-label="페이지 장수 줄이기"
-                    disabled={draft.pages.length <= MIN_STREAM_DECK_PAGES}
-                    onClick={() => handleSetPageCount(draft.pages.length - 1)}
-                    className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
+                    aria-label="내부 페이지 장수 줄이기"
+                    disabled={internalPages.length <= MIN_INTERNAL_PAGES}
+                    onClick={() => handleSetInternalPageCount(internalPages.length - 1)}
+                    className="cyber-deck-page-btn !w-5 !h-5 shrink-0"
                   >
-                    <Minus className="w-3 h-3" />
+                    <Minus className="w-2.5 h-2.5" />
                   </button>
                   <select
-                    aria-label="스트림덱 페이지 장수"
-                    value={draft.pages.length}
-                    onChange={(e) => handleSetPageCount(Number(e.target.value))}
-                    className="h-6 rounded border border-[#80e5ee55] bg-[#110e24] px-1.5 font-mono text-[10.5px] font-bold text-[#effbff] tabular-nums focus:border-[#00f3ff] focus:outline-none cursor-pointer"
+                    aria-label="현재 커스텀 페이지 내부 장수"
+                    value={internalPages.length}
+                    onChange={(e) => handleSetInternalPageCount(Number(e.target.value))}
+                    className="h-5 rounded border border-[#80e5ee55] bg-[#110e24] px-1 font-mono text-[10px] font-bold text-[#effbff] tabular-nums focus:border-[#00f3ff] focus:outline-none cursor-pointer"
                   >
                     {Array.from(
-                      { length: MAX_STREAM_DECK_PAGES - MIN_STREAM_DECK_PAGES + 1 },
-                      (_, idx) => MIN_STREAM_DECK_PAGES + idx
+                      { length: MAX_INTERNAL_PAGES - MIN_INTERNAL_PAGES + 1 },
+                      (_, idx) => MIN_INTERNAL_PAGES + idx
                     ).map((count) => (
                       <option key={count} value={count}>
                         {count}장
@@ -1187,22 +1273,22 @@ export function CyberRabbitDeckSettingsModal({
                   </select>
                   <button
                     type="button"
-                    aria-label="페이지 장수 늘리기"
-                    disabled={draft.pages.length >= MAX_STREAM_DECK_PAGES}
-                    onClick={handleAddPage}
-                    className="cyber-deck-page-btn !w-6 !h-6 shrink-0"
+                    aria-label="내부 페이지 장수 늘리기"
+                    disabled={internalPages.length >= MAX_INTERNAL_PAGES}
+                    onClick={handleAddInternalPage}
+                    className="cyber-deck-page-btn !w-5 !h-5 shrink-0"
                   >
-                    <Plus className="w-3 h-3" />
+                    <Plus className="w-2.5 h-2.5" />
                   </button>
                   <button
                     type="button"
-                    disabled={draft.pages.length <= MIN_STREAM_DECK_PAGES}
-                    onClick={handleDeletePage}
-                    title="현재 페이지 삭제"
-                    aria-label="현재 페이지 삭제"
-                    className="inline-flex items-center gap-1 rounded border border-[#e5a2ff55] bg-[#241335] px-2 py-1 text-[10.5px] font-semibold text-[#f0ccff] hover:border-[#e5a2ff] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer ml-0.5"
+                    disabled={internalPages.length <= MIN_INTERNAL_PAGES}
+                    onClick={handleDeleteCurrentInternalPage}
+                    title="현재 내부 페이지 삭제"
+                    aria-label="현재 내부 페이지 삭제"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#e5a2ff55] bg-[#241335] px-1.5 py-0.5 text-[10px] font-semibold text-[#f0ccff] hover:border-[#e5a2ff] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Trash2 className="w-3 h-3 shrink-0" /> 삭제
+                    <Trash2 className="w-2.5 h-2.5 shrink-0" /> 삭제
                   </button>
                 </div>
               </div>
@@ -1421,10 +1507,6 @@ export function CyberRabbitDeckSettingsModal({
                   const error = onApply({
                     ...draft,
                     activePageIndex: Math.min(pageIndex, draft.pages.length - 1),
-                    settings: {
-                      ...draft.settings,
-                      pageCount: draft.pages.length,
-                    },
                   });
                   if (error) setUiFeedback(`저장 실패: ${error}`);
                 }}

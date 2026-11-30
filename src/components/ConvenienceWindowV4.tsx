@@ -79,7 +79,6 @@ import {
 import {
   getAccessToken,
   googleSignIn,
-  initAuth,
   subscribeGoogleDriveAuth,
   type GoogleDriveAuthStateSnapshot,
 } from '../utils/googleDriveAuth';

@@ -1,7 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { X, UserCog, SlidersHorizontal, Shield, Send, Save, Lock, Unlock, Layers, Gauge, FolderOpen, ExternalLink, CheckCircle2, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
+import { X, UserCog, SlidersHorizontal, Shield, Save, Lock, Unlock, Layers, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
 import { emitSystemStateNotification } from '../../../utils/trayQuickBackup';
-import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
 import {
   AI_ASSIGNABLE_RANKS,
   EXTERNAL_ACCESS_DESCRIPTORS,
@@ -394,29 +393,8 @@ export const ControlCenterSettingsModal = memo(
       return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isOpen, onClose]);
 
-    const paidAgents = useMemo(
-      () =>
-        agents.filter(
-          (a) =>
-            a.id !== 'gpt' &&
-            (isAgentPaidConnected(a) ||
-              a.probe?.accountTier === 'paid' ||
-              a.id === 'gemini' ||
-              a.id === 'gemini_work')
-        ),
-      [agents]
-    );
-
     const [agentCallBudgets, setAgentCallBudgets] = useState<AgentCallBudgetMap>(
-    () => readAgentCallBudgets()
-  );
-
-  const usageLimitsList = useMemo(
-      () =>
-        Object.values(usageLimits ?? {}).filter(
-          (item): item is NonNullable<typeof item> => Boolean(item)
-        ),
-      [usageLimits]
+      () => readAgentCallBudgets()
     );
 
     const referenceIndex = useMemo(
