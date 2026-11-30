@@ -10,7 +10,6 @@ import type {
   QuotaInfo,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
-import { executeOllamaConnector, probeOllamaConnector } from './ollamaAdapter.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -127,36 +126,23 @@ export async function probeGeminiConnector(resolvedApiKey?: string): Promise<Con
   const effectiveKey = (resolvedApiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
   const hasApiKey = effectiveKey.length > 0 && effectiveKey !== 'MY_GEMINI_API_KEY';
   const cli = await findGeminiCli();
-  const ollamaProbe = await probeOllamaConnector();
-  const hasOllama = ollamaProbe.connectionStatus === '연결됨';
-  const ollamaModels = (ollamaProbe.modelCatalog?.models ?? []).map((m) => ({
-    id: `ollama:${m.id}`,
-    label: `Ollama · ${m.label}`,
-  }));
   const now = new Date().toISOString();
 
-  const connected = Boolean(cli) || hasApiKey || hasOllama;
-  const activeChannel = hasOllama
-    ? ollamaProbe.activeChannel
-    : cli
-      ? `Gemini CLI (${cli})`
-      : hasApiKey
-        ? '@google/genai SDK (GEMINI_API_KEY)'
-        : null;
-
-  const isPaidApiChannel = !cli && !hasOllama && hasApiKey;
-  const cliCatalog =
-    cli || hasOllama
-      ? {
-          source: 'configured' as const,
-          models: [...ollamaModels, ...(cli ? GEMINI_CLI_MODELS : [])],
-          defaultModelId: ollamaModels[0]?.id ?? 'auto',
-          supportsRuntimeSelection: true,
-          note: hasOllama
-            ? `로컬 Ollama(${ollamaModels.length}개 모델) 및 Gemini 경로를 사용할 수 있습니다.`
-            : 'Gemini CLI 모델 선택입니다. 계정에서 이용할 수 없는 모델은 실행 시 오류가 표시됩니다.',
-        }
+  const connected = Boolean(cli) || hasApiKey;
+  const activeChannel = cli
+    ? `Gemini CLI (${cli})`
+    : hasApiKey
+      ? '@google/genai SDK (GEMINI_API_KEY)'
       : null;
+
+  const isPaidApiChannel = !cli && hasApiKey;
+  const cliCatalog = cli ? {
+    source: 'configured' as const,
+    models: GEMINI_CLI_MODELS,
+    defaultModelId: 'auto',
+    supportsRuntimeSelection: true,
+    note: 'Gemini CLI 모델 선택입니다. 계정에서 이용할 수 없는 모델은 실행 시 오류가 표시됩니다.',
+  } : null;
 
   return {
     serviceId: 'gemini',
@@ -294,14 +280,6 @@ export async function executeGeminiConnector(
     ? `[시스템 지시]\n${req.systemInstruction}\n\n${contextHeader}${req.prompt}`
     : `${contextHeader}${req.prompt}`;
 
-  const requestedModel = req.model?.trim() || '';
-  if (requestedModel.startsWith('ollama:')) {
-    return executeOllamaConnector({
-      ...req,
-      model: requestedModel.slice('ollama:'.length),
-    });
-  }
-
   // 1. Use Gemini CLI for the Gemini agent (subscription quota first, no GEMINI_API_KEY passed)
   const cli = await findGeminiCli();
   if (cli) {
@@ -369,14 +347,7 @@ export async function executeGeminiConnector(
           'Gemini 구독 한도(429)에 도달해 추가 호출을 자동 차단했습니다.'
         );
       }
-      // CLI 실행 실패(예: 개인용 Gemini CLI 지원 종료) 시 Ollama 또는 GEMINI_API_KEY로 자동 폴백
-      const ollamaFallback = await probeOllamaConnector();
-      if (ollamaFallback.connectionStatus === '연결됨' && ollamaFallback.modelCatalog?.defaultModelId) {
-        return executeOllamaConnector({
-          ...req,
-          model: ollamaFallback.modelCatalog.defaultModelId,
-        });
-      }
+      // CLI 실행 실패(예: 개인용 Gemini CLI 지원 종료) 시 GEMINI_API_KEY가 있으면 SDK로 자동 폴백
       const fallbackKey = (resolvedApiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
       if (!fallbackKey || fallbackKey === 'MY_GEMINI_API_KEY') {
         const isDeprecatedClient = /no longer supported|migrate to the antigravity/i.test(rawMsg);

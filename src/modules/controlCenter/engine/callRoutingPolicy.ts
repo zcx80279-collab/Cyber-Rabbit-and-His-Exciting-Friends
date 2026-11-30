@@ -38,6 +38,10 @@ const MENTION_ALIAS_RULES: ReadonlyArray<MentionAliasRule> = [
     pattern: /(?:^|[\s(])@(gemini[_\s-]?work(?:\s*(?:신입사원|신입))?|제미니\s*워크)/gi,
   },
   {
+    agentId: 'ollama',
+    pattern: /(?:^|[\s(])@(미니미니(?:\s*(?:신입사원|신입))?|ollama(?:\s*(?:신입사원|신입))?|올라마)/gi,
+  },
+  {
     agentId: 'antigravity',
     pattern: /(?:^|[\s(])@(antigravity(?:\s*(?:신입사원|신입))?|안티그래비티)/gi,
   },
@@ -152,6 +156,7 @@ export function filterMentionCandidates(
     codex: ['codex', 'codex팀장', '코덱스', '팀장'],
     antigravity: ['antigravity', 'antigravity신입사원', '안티그래비티', '신입'],
     gemini_work: ['geminiwork', 'gemini_work', '제미니워크', '통합팀', '멀티'],
+    ollama: ['미니미니', 'ollama', '올라마', '젬마'],
   };
 
   return agents.filter((agent) => {

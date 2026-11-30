@@ -30,6 +30,10 @@ import {
   signOutGpt,
 } from './adapters/gptAdapter.ts';
 import {
+  executeOllamaConnector,
+  probeOllamaConnector,
+} from './adapters/ollamaAdapter.ts';
+import {
   safeServerLog,
   sanitizeUserError,
 } from './security/errorSanitizer.ts';
@@ -78,15 +82,16 @@ export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/connectors/status', async (req, res) => {
     try {
       const geminiKey = getGeminiKey(req);
-      const [gpt, gemini, codex, antigravity, gemini_work] = await Promise.all([
+      const [gpt, gemini, codex, antigravity, gemini_work, ollama] = await Promise.all([
         probeGptConnector(),
         probeGeminiConnector(geminiKey),
         probeCodexConnector(),
         probeAntigravityConnector(),
         probeGeminiWorkConnector(),
+        probeOllamaConnector(),
       ]);
       res.json({
-        connectors: { gpt, gemini, codex, antigravity, gemini_work },
+        connectors: { gpt, gemini, codex, antigravity, gemini_work, ollama },
         probedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
@@ -145,6 +150,9 @@ export function installControlCenterRoutes(app: Express): void {
           break;
         case 'gemini_work':
           result = await executeGeminiWorkConnector(enrichedPayload);
+          break;
+        case 'ollama':
+          result = await executeOllamaConnector(enrichedPayload);
           break;
       }
       res.json(result);

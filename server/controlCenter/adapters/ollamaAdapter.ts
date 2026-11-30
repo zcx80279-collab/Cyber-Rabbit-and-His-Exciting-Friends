@@ -48,7 +48,7 @@ export async function probeOllamaConnector(): Promise<ConnectorProbeResult> {
       .filter((m): m is AIModelOption => Boolean(m));
 
     return {
-      serviceId: 'gemini',
+      serviceId: 'ollama',
       connectionStatus: '연결됨',
       activeChannel: `Ollama (${baseUrl})`,
       accountTier: 'free',
@@ -81,7 +81,7 @@ export async function probeOllamaConnector(): Promise<ConnectorProbeResult> {
     };
   } catch {
     return {
-      serviceId: 'gemini',
+      serviceId: 'ollama',
       connectionStatus: '미연결',
       activeChannel: null,
       accountTier: 'unknown',

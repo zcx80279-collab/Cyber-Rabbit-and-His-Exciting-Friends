@@ -127,6 +127,20 @@ export function createInitialAgents(): AIAgentConfig[] {
       responsibilities: DEPARTMENTS.shared_support.responsibilities,
       probe: null,
     },
+    {
+      id: 'ollama',
+      name: '미니미니',
+      department: 'shared_support',
+      jobTrack: 'multi',
+      rank: '신입사원',
+      hasCommandAuthority: false,
+      assignableBy: '관리자 및 GPT 부장',
+      isCentralLead: false,
+      workStatus: '미연결',
+      connectionStatus: '미연결',
+      responsibilities: DEPARTMENTS.shared_support.responsibilities,
+      probe: null,
+    },
   ];
 }
 
