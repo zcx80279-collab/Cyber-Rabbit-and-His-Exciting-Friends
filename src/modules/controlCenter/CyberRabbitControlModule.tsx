@@ -59,6 +59,9 @@ import {
 } from './engine/governancePolicy.ts';
 import {
   defaultRuntimeBridge,
+  getRemotePcBaseUrl,
+  isAndroidRuntime,
+  setRemotePcBaseUrl,
   type RuntimeBridge,
 } from './runtime/runtimeBridge.ts';
 import {
@@ -1022,7 +1025,12 @@ export function CyberRabbitControlModule({
   }, []);
 
   const handleSaveWorkPlan = useCallback(
-    async (params: { id?: string; title: string; content: string }) => {
+    async (params: {
+      id?: string;
+      title: string;
+      content: string;
+      assigneeIds?: AIServiceId[];
+    }) => {
       const engine = engineRef.current;
       if (!engine) {
         throw new Error('엔진이 초기화되지 않았습니다.');
@@ -1031,6 +1039,7 @@ export function CyberRabbitControlModule({
         id: params.id,
         title: params.title,
         content: params.content,
+        assigneeIds: params.assigneeIds,
         status: 'SAVED',
       });
       setActiveWorkPlanId(saved.id);
@@ -1040,13 +1049,19 @@ export function CyberRabbitControlModule({
   );
 
   const handleApproveWorkPlan = useCallback(
-    async (params: { id?: string; title: string; content: string }) => {
+    async (params: {
+      id?: string;
+      title: string;
+      content: string;
+      assigneeIds?: AIServiceId[];
+    }) => {
       const engine = engineRef.current;
       if (!engine) return null;
       const saved = await engine.upsertWorkPlan({
         id: params.id,
         title: params.title,
         content: params.content,
+        assigneeIds: params.assigneeIds,
         status: 'APPROVED',
       });
       setActiveWorkPlanId(saved.id);
@@ -1070,6 +1085,72 @@ export function CyberRabbitControlModule({
     []
   );
 
+  const handleRequestWorkPlanReview = useCallback(
+    (params: {
+      reviewerId: 'gpt' | 'gemini';
+      title: string;
+      content: string;
+      assigneeIds: AIServiceId[];
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const assigneeNames = params.assigneeIds
+        .map((id) => storeRef.current.agents.find((a) => a.id === id)?.name ?? id)
+        .join(', ');
+      const reviewPrompt = `[작업 계획서 검수 요청]\n제목: ${params.title}${
+        assigneeNames ? `\n지정 담당자: ${assigneeNames}` : ''
+      }\n\n[계획서 초안]\n${params.content}\n\n위 계획서를 검수해서 부족한 단계나 잘못된 부분을 바로잡고, 더 세세하게 보완된 계획서 초안을 작성해 주세요.`;
+      setSelection({ scope: 'agent', agentId: params.reviewerId });
+      setIsRunning(true);
+      void engine
+        .dispatchCommand({
+          commandText: reviewPrompt,
+          targetMode: 'individual',
+          targetAiId: params.reviewerId,
+          chatMode: 'chat',
+          maxHops: 2,
+          userApprovedExecution: true,
+          explicitTargetAgentIds: [params.reviewerId],
+          participantAgentIds: [params.reviewerId],
+          conversationOwnerId: params.reviewerId,
+        })
+        .catch((err: unknown) => {
+          setUiNotice(err instanceof Error ? err.message : '검수 요청 오류');
+        })
+        .finally(() => {
+          setIsRunning(false);
+        });
+    },
+    []
+  );
+
+  const handleCreateManualTask = useCallback(
+    async (params: {
+      title: string;
+      workerItems: Array<{ agentId: AIServiceId; instruction: string }>;
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      await engine.createManualTask(params);
+      setUiNotice('업무 지시서가 예약(대기) 상태로 등록되었습니다. [실행] 버튼을 누르면 시작됩니다.');
+    },
+    []
+  );
+
+  const handleExecuteManualTask = useCallback((taskId: string) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    void engine
+      .enqueueAndExecuteTask(taskId, true)
+      .then((res) => {
+        if (res.queued) {
+          setUiNotice('이전 업무 지시서가 진행 중이므로 대기열에 등록되었습니다. 완료 후 자동 실행됩니다.');
+        }
+      })
+      .catch((err: unknown) => {
+        setUiNotice(err instanceof Error ? err.message : '업무 실행 오류');
+      });
+  }, []);
   const handleDiscardWorkPlan = useCallback(async (planId: string) => {
     await engineRef.current?.discardWorkPlan(planId);
   }, []);
@@ -1499,6 +1580,95 @@ export function CyberRabbitControlModule({
     [effectiveLeftWidth, effectiveRightWidth]
   );
 
+  const isAndroid = isAndroidRuntime();
+  const [remotePcUrlInput, setRemotePcUrlInput] = useState<string>(() =>
+    getRemotePcBaseUrl()
+  );
+  const [remotePcStatus, setRemotePcStatus] = useState<
+    'checking' | 'connected' | 'offline'
+  >(isAndroid ? 'checking' : 'connected');
+  const [remotePcError, setRemotePcError] = useState<string | null>(null);
+
+  const checkRemotePcConnection = useCallback(async (overrideUrl?: string) => {
+    if (!isAndroidRuntime()) {
+      setRemotePcStatus('connected');
+      return;
+    }
+    const targetUrl =
+      overrideUrl !== undefined
+        ? setRemotePcBaseUrl(overrideUrl)
+        : getRemotePcBaseUrl();
+    if (!targetUrl) {
+      setRemotePcStatus('offline');
+      setRemotePcError('PC 사이버토끼 OS 서버 주소를 입력해 주세요. (예: http://192.168.0.10:3000)');
+      return;
+    }
+    setRemotePcStatus('checking');
+    setRemotePcError(null);
+    try {
+      await defaultRuntimeBridge.getRuntimeInfo();
+      setRemotePcStatus('connected');
+    } catch (err: unknown) {
+      setRemotePcStatus('offline');
+      setRemotePcError(
+        err instanceof Error
+          ? `PC에 연결할 수 없습니다: ${err.message}`
+          : 'PC 사이버토끼 OS가 꺼져 있거나 연결할 수 없습니다.'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAndroid) {
+      void checkRemotePcConnection();
+    }
+  }, [isAndroid, checkRemotePcConnection]);
+
+  if (isAndroid && remotePcStatus !== 'connected') {
+    return (
+      <div className="cc-root flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-purple-400/35 bg-[#151029] p-5 text-slate-100 shadow-2xl space-y-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-purple-100">
+              PC 중앙통제실 원격 연결
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              안드로이드 중앙통제실은 독자 실행되지 않고, <strong>컴퓨터가 켜져 있을 때만 PC 사이버토끼 OS를 원격 조정</strong>하는 방식으로 동작합니다.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-semibold text-purple-200">
+              PC 서버 주소
+            </label>
+            <input
+              type="url"
+              value={remotePcUrlInput}
+              onChange={(e) => setRemotePcUrlInput(e.target.value)}
+              placeholder="http://192.168.0.10:3000"
+              className="w-full rounded-lg border border-purple-400/35 bg-[#0e0a1c] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+          </div>
+
+          {remotePcError && (
+            <div className="rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[11px] text-rose-200">
+              {remotePcError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={remotePcStatus === 'checking'}
+            onClick={() => void checkRemotePcConnection(remotePcUrlInput)}
+            className="w-full rounded-lg border border-purple-400 bg-purple-600/80 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50 cursor-pointer"
+          >
+            {remotePcStatus === 'checking' ? 'PC 연결 확인 중...' : 'PC 원격 연결'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`cc-root${dragWidths ? ' cc-resizing' : ''}`}>
       {/* Compact Multi-Monitor Header */}
@@ -1758,6 +1928,8 @@ export function CyberRabbitControlModule({
             onDeleteTask={handleDeleteTask}
             onDeleteSavedDeliverable={handleDeleteSavedDeliverable}
             onBackupWorkArchive={handleBackupWorkArchive}
+            onCreateManualTask={handleCreateManualTask}
+            onExecuteManualTask={handleExecuteManualTask}
             onCollapseRight={handleToggleRightPanel}
             referenceProjects={referenceLibrary}
             defaultReportProjectId={store.defaultReportProjectId ?? null}
@@ -1833,6 +2005,7 @@ export function CyberRabbitControlModule({
       {/* Work Plan Detail / Editor Modal */}
       <WorkPlanModal
         isOpen={activeModal === 'work_plan'}
+        agents={store.agents}
         plan={
           activeWorkPlanId
             ? (store.workPlans ?? EMPTY_WORK_PLANS).find(
@@ -1848,6 +2021,7 @@ export function CyberRabbitControlModule({
         onRequestRevision={handleRequestWorkPlanRevision}
         onDiscardPlan={handleDiscardWorkPlan}
         onDeletePlan={handleDeleteWorkPlan}
+        onRequestReview={handleRequestWorkPlanReview}
       />
 
       {/* Execution Approval Modal */}

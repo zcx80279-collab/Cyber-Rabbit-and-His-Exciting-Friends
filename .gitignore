@@ -24,3 +24,5 @@ gpg-passphrase.txt
 ANDROID_KEYSTORE_BASE64.txt
 KEYSTORE_CREDENTIALS.txt
 release-artifacts/
+
+data/

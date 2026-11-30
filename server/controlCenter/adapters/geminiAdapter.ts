@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { GoogleGenAI } from '@google/genai';
 import type {
@@ -96,7 +96,9 @@ async function resolveCliBinary(candidates: string[]): Promise<string | null> {
 
 async function findGeminiCli(): Promise<string | null> {
   const appData = process.env.APPDATA || '';
+  const envPath = (process.env.GEMINI_CLI_PATH || '').trim();
   return resolveCliBinary([
+    envPath,
     appData ? path.join(appData, 'npm', 'gemini.cmd') : '',
     'gemini',
   ]);
@@ -289,12 +291,39 @@ export async function executeGeminiConnector(
       if (model && !/^(?:auto|gemini-[a-z0-9][a-z0-9.-]*)$/i.test(model)) {
         return fail('EXECUTION_FAILED', '선택한 Gemini 모델 ID가 올바르지 않습니다.');
       }
-      const args = ['-p', finalPrompt, ...(model ? ['--model', model] : [])];
-      const { stdout } = await execFileAsync(cli, args, {
-        env: cleanEnv,
-        timeout: 45000,
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
+      const args = model && model !== 'auto' ? ['--model', model] : [];
+      const stdout = await new Promise<string>((resolve, reject) => {
+        const child = spawn(cli, args, {
+          env: cleanEnv,
+          shell: process.platform === 'win32',
+          windowsHide: true,
+        });
+        let out = '';
+        let errOut = '';
+        const timer = setTimeout(() => {
+          child.kill();
+          reject(new Error('Gemini CLI 실행 시간 초과 (45초)'));
+        }, 45000);
+        child.stdout.on('data', (chunk: Buffer | string) => {
+          out += chunk.toString();
+        });
+        child.stderr.on('data', (chunk: Buffer | string) => {
+          errOut += chunk.toString();
+        });
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          if (code === 0) {
+            resolve(out);
+          } else {
+            reject(new Error(errOut.trim() || `Gemini CLI 종료 코드 ${code}`));
+          }
+        });
+        child.stdin.write(finalPrompt);
+        child.stdin.end();
       });
       const text = stdout.trim();
       sessionCallCount += 1;

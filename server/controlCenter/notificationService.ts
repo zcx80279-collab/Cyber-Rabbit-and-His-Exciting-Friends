@@ -31,38 +31,31 @@ const DEFAULT_SETTINGS: NotificationSettings = {
     lastTestedAt: null,
   },
   events: {
-    PLAN_APPROVAL_REQUEST: true,
-    TASK_HANDOFF: true,
+    PLAN_APPROVAL_REQUEST: false,
+    TASK_HANDOFF: false,
     TASK_ALL_COMPLETED: true,
-    ADHOC_APPROVAL_REQUEST: true,
+    ADHOC_APPROVAL_REQUEST: false,
     ANOMALY_OR_ERROR: true,
     TASK_PAUSED: false,
-    SYSTEM_SHUTDOWN: true,
+    SYSTEM_SHUTDOWN: false,
   },
   dedupeWindowMs: 30_000,
   updatedAt: new Date().toISOString(),
 };
 
 /**
- * Channel routing policy (Section 9):
- * - Telegram: admin approvals, handoff, plan changes, external results
- * - Gotify: system status, completion, errors, backup failure, shutdown
- * - Windows: all enabled events on PC
+ * Channel routing policy (Fixed to 2 core events: Error & Completion):
+ * - ANOMALY_OR_ERROR: 진행 중 오류 상황
+ * - TASK_ALL_COMPLETED: 업무 완료
  */
 const TELEGRAM_EVENTS = new Set<NotificationEventType>([
-  'PLAN_APPROVAL_REQUEST',
-  'TASK_HANDOFF',
-  'ADHOC_APPROVAL_REQUEST',
   'TASK_ALL_COMPLETED',
   'ANOMALY_OR_ERROR',
 ]);
 
 const GOTIFY_EVENTS = new Set<NotificationEventType>([
   'TASK_ALL_COMPLETED',
-  'TASK_HANDOFF',
   'ANOMALY_OR_ERROR',
-  'TASK_PAUSED',
-  'SYSTEM_SHUTDOWN',
 ]);
 
 const recentDedupeMap = new Map<string, number>();

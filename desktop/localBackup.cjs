@@ -184,7 +184,7 @@ function createTargetStore(userDataDir, fsModule = fs) {
       };
       writeFileAtomicallySameDir(
         configPath,
-        JSON.stringify(normalized, null, 2) + '\n',
+        JSON.stringify(normalized) + '\n',
         fsModule,
         'utf8'
       );

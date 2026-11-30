@@ -148,6 +148,7 @@ export interface WorkPlanRecord {
   title: string;
   content: string;
   status: WorkPlanStatus;
+  assigneeIds?: AIServiceId[];
   createdAt: string;
   updatedAt: string;
   approvedAt?: string | null;
@@ -498,6 +499,16 @@ export interface CommandRecord {
   createdAt: string;
 }
 
+export type TaskWorkerItemStatus = 'WAITING' | 'WORKING' | 'DONE' | 'FAILED';
+
+export interface TaskWorkerItem {
+  agentId: AIServiceId;
+  instruction: string;
+  status: TaskWorkerItemStatus;
+  output?: string;
+  updatedAt?: string;
+}
+
 export interface TaskRecord {
   id: string;
   title?: string;
@@ -505,6 +516,8 @@ export interface TaskRecord {
   targetMode: CommandTargetMode;
   targetAiId?: AIServiceId;
   assignedAgentIds?: AIServiceId[];
+  /** 작업자별 개별 지시 및 순차 실행 상태 */
+  workerItems?: TaskWorkerItem[];
   chatMode?: ChatMode;
   dedupeKey?: string;
   centralLeadAtCreation: AIServiceId;

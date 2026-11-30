@@ -414,7 +414,7 @@ export class LocalBackupManager {
             appVersion: this.appVersion,
             adapter: this.storageAdapter,
           });
-          const serialized = JSON.stringify(payload, null, 2);
+          const serialized = JSON.stringify(payload);
           const result = await this.driver.writeAutoSave({
             content: serialized,
             requireExisting: nextRequireExisting,
@@ -633,7 +633,7 @@ export class LocalBackupManager {
         appVersion: this.appVersion,
         adapter: this.storageAdapter,
       });
-      const content = JSON.stringify(payload, null, 2);
+      const content = JSON.stringify(payload);
       const result = await this.driver.manualBackupSave({
         content,
         defaultFileName: formatBackupFileName(),

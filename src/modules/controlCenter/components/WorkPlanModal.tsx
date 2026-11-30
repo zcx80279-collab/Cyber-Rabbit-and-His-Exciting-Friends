@@ -13,6 +13,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AIAgentConfig,
+  AIServiceId,
   WorkPlanRecord,
   WorkPlanRevisionResult,
 } from '../types/controlCenter.ts';
@@ -22,6 +24,7 @@ import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 export interface WorkPlanModalProps {
   isOpen: boolean;
   plan: WorkPlanRecord | null;
+  agents?: AIAgentConfig[];
   sessionKey: number;
   onClose: () => void;
   onStartNewPlan: () => void;
@@ -29,11 +32,13 @@ export interface WorkPlanModalProps {
     id?: string;
     title: string;
     content: string;
+    assigneeIds?: AIServiceId[];
   }) => Promise<WorkPlanRecord>;
   onApprovePlan: (params: {
     id?: string;
     title: string;
     content: string;
+    assigneeIds?: AIServiceId[];
   }) => Promise<WorkPlanRecord | null>;
   onRequestRevision: (params: {
     planId: string;
@@ -41,11 +46,18 @@ export interface WorkPlanModalProps {
   }) => Promise<WorkPlanRevisionResult>;
   onDiscardPlan: (planId: string) => Promise<void>;
   onDeletePlan: (planId: string) => Promise<void>;
+  onRequestReview?: (params: {
+    reviewerId: 'gpt' | 'gemini';
+    title: string;
+    content: string;
+    assigneeIds: AIServiceId[];
+  }) => void;
 }
 
 export const WorkPlanModal = memo(function WorkPlanModal({
   isOpen,
   plan,
+  agents = [],
   sessionKey,
   onClose,
   onStartNewPlan,
@@ -54,6 +66,7 @@ export const WorkPlanModal = memo(function WorkPlanModal({
   onRequestRevision,
   onDiscardPlan,
   onDeletePlan,
+  onRequestReview,
 }: WorkPlanModalProps) {
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -61,6 +74,7 @@ export const WorkPlanModal = memo(function WorkPlanModal({
   const [isRevisionPromptOpen, setIsRevisionPromptOpen] = useState(false);
   const [revisionRequestDraft, setRevisionRequestDraft] = useState('');
   const [isRevising, setIsRevising] = useState(false);
+  const [assigneeIdsDraft, setAssigneeIdsDraft] = useState<AIServiceId[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,10 +85,12 @@ export const WorkPlanModal = memo(function WorkPlanModal({
       setIsCreatingNew(true);
       setTitleDraft('');
       setContentDraft('');
+      setAssigneeIdsDraft([]);
     } else {
       setIsCreatingNew(false);
       setTitleDraft(plan.title);
       setContentDraft(plan.content);
+      setAssigneeIdsDraft(plan.assigneeIds ?? []);
     }
     setIsRevisionPromptOpen(false);
     setRevisionRequestDraft('');
@@ -203,6 +219,7 @@ export const WorkPlanModal = memo(function WorkPlanModal({
         id: plan?.id,
         title: cleanTitle,
         content: contentDraft,
+        assigneeIds: assigneeIdsDraft,
       });
       setTitleDraft(saved.title);
       setContentDraft(saved.content);
@@ -238,6 +255,7 @@ export const WorkPlanModal = memo(function WorkPlanModal({
         id: plan?.id,
         title: cleanTitle,
         content: isCreatingNew ? contentDraft : plan?.content ?? contentDraft,
+        assigneeIds: assigneeIdsDraft,
       });
       if (approved) {
         setTitleDraft(approved.title);
@@ -394,6 +412,41 @@ export const WorkPlanModal = memo(function WorkPlanModal({
             )}
           </div>
 
+          {/* 담당자 지정 */}
+          {agents.length > 0 && (
+            <div className="space-y-1 shrink-0">
+              <div className="text-[11px] font-semibold text-purple-200">
+                담당자 지정 (선택)
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {agents.map((agent) => {
+                  const selected = assigneeIdsDraft.includes(agent.id);
+                  return (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      disabled={plan?.status === 'APPROVED'}
+                      onClick={() =>
+                        setAssigneeIdsDraft((prev) =>
+                          prev.includes(agent.id)
+                            ? prev.filter((id) => id !== agent.id)
+                            : [...prev, agent.id]
+                        )
+                      }
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        selected
+                          ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100'
+                          : 'border-purple-400/25 bg-[#0e0a1c]/80 text-slate-300'
+                      } ${plan?.status === 'APPROVED' ? 'opacity-80 cursor-default' : 'cursor-pointer hover:border-cyan-400/50'}`}
+                    >
+                      {agent.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-1 min-h-0 flex-col space-y-1">
             <div className="flex items-center justify-between gap-2 shrink-0">
               <label
@@ -539,6 +592,55 @@ export const WorkPlanModal = memo(function WorkPlanModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onRequestReview && (
+              <>
+                <button
+                  type="button"
+                  disabled={
+                    busy ||
+                    !(isCreatingNew ? contentDraft : plan?.content ?? contentDraft).trim()
+                  }
+                  onClick={() => {
+                    const revTitle = (isCreatingNew ? titleDraft : plan?.title ?? titleDraft).trim() || '제목 없는 계획서';
+                    const revContent = isCreatingNew ? contentDraft : plan?.content ?? contentDraft;
+                    onRequestReview({
+                      reviewerId: 'gpt',
+                      title: revTitle,
+                      content: revContent,
+                      assigneeIds: assigneeIdsDraft,
+                    });
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/55 bg-indigo-600/30 px-2.5 py-1.5 text-xs font-semibold text-indigo-100 hover:bg-indigo-500/45 disabled:opacity-40 cursor-pointer"
+                  title="채팅창에서 GPT에게 계획서 검수 요청"
+                >
+                  <span>GPT 검수</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    busy ||
+                    !(isCreatingNew ? contentDraft : plan?.content ?? contentDraft).trim()
+                  }
+                  onClick={() => {
+                    const revTitle = (isCreatingNew ? titleDraft : plan?.title ?? titleDraft).trim() || '제목 없는 계획서';
+                    const revContent = isCreatingNew ? contentDraft : plan?.content ?? contentDraft;
+                    onRequestReview({
+                      reviewerId: 'gemini',
+                      title: revTitle,
+                      content: revContent,
+                      assigneeIds: assigneeIdsDraft,
+                    });
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-400/55 bg-sky-600/30 px-2.5 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/45 disabled:opacity-40 cursor-pointer"
+                  title="채팅창에서 Gemini에게 계획서 검수 요청"
+                >
+                  <span>Gemini 검수</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               disabled={busy || isRevising || (!isCreatingNew && Boolean(plan))}

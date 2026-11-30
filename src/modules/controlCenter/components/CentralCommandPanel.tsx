@@ -67,7 +67,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
 }: CentralCommandPanelProps) {
   const [commandText, setCommandText] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
-  const [chatMode, setChatMode] = useState<ChatMode>(DEFAULT_CHAT_MODE);
+  const chatMode = 'chat' as ChatMode;
   const [maxHops, setMaxHops] = useState<number>(4);
   const [highlightMentionIndex, setHighlightMentionIndex] = useState(0);
   const [dismissedMentionAt, setDismissedMentionAt] = useState<number | null>(
@@ -198,43 +198,11 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
       aria-label="관리자 채팅 및 업무 지시 입력"
     >
       <form onSubmit={handleSubmit} className="space-y-2">
-        {/* Chat Mode Selector Strip (일반 대화 / 회의 / 업무 지시) */}
+        {/* Unified Chat Header Strip */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-purple-400/15 pb-1.5">
-          <div
-            className="inline-flex items-center gap-1 rounded-lg border border-purple-400/25 bg-[#120d24] p-0.5"
-            role="radiogroup"
-            aria-label="채팅 모드 선택"
-          >
-            {CHAT_MODE_OPTIONS.map((opt) => {
-              const active = chatMode === opt.mode;
-              const activeClass =
-                opt.mode === 'work_order'
-                  ? 'border-purple-400/80 bg-purple-600/35 text-white'
-                  : opt.mode === 'meeting'
-                    ? 'border-cyan-400/65 bg-cyan-500/20 text-cyan-100'
-                    : 'border-purple-400/45 bg-purple-500/20 text-white';
-              return (
-                <button
-                  key={opt.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onMouseDown={(e) => {
-                    // Prevent blurring the textarea when switching modes mid-composition
-                    e.preventDefault();
-                  }}
-                  onClick={() => setChatMode(opt.mode)}
-                  className={`rounded-md border px-2.5 py-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    active
-                      ? activeClass
-                      : 'border-transparent text-slate-300 hover:border-purple-400/25 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <span className="text-[10.5px] font-semibold text-purple-200/90">
+            통합 채팅
+          </span>
 
           {/* Existing Limit & Session Approval Controls */}
           <div className="flex items-center gap-2 text-[10.5px] text-slate-300">
