@@ -277,21 +277,17 @@ export function CyberRabbitDeckWindow() {
     }
   };
 
-  const workWidth =
-    typeof window !== 'undefined'
-      ? Math.min(window.innerWidth, window.screen?.availWidth || window.innerWidth)
-      : 824;
-  const workHeight =
-    typeof window !== 'undefined'
-      ? Math.min(window.innerHeight, window.screen?.availHeight || window.innerHeight)
-      : 447;
-
   const windowStyle: React.CSSProperties = winState.isMaximized
     ? {
-        left: 0,
-        top: 0,
-        width: workWidth,
-        height: workHeight,
+        position: 'fixed',
+        left: 4,
+        top: 4,
+        right: 4,
+        bottom: 'calc(56px + env(safe-area-inset-bottom, 0px))',
+        width: 'auto',
+        height: 'auto',
+        maxWidth: 'none',
+        maxHeight: 'none',
         zIndex: getZIndex('stream_deck'),
       }
     : {
@@ -299,6 +295,8 @@ export function CyberRabbitDeckWindow() {
         top: winState.position.y,
         width: winState.size.width,
         height: winState.size.height,
+        maxWidth: 'calc(100vw - 8px)',
+        maxHeight: 'calc(100dvh - 60px - env(safe-area-inset-bottom, 0px))',
         zIndex: getZIndex('stream_deck'),
       };
 
