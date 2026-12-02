@@ -1005,12 +1005,12 @@ export function CyberRabbitControlModule({
 
   // Settings modal governance & reference library storage handlers
   const handleSaveUnifiedGuidelines = useCallback((content: string) => {
-    void engineRef.current?.saveUnifiedGuidelines(content);
+    return engineRef.current?.saveUnifiedGuidelines(content) ?? Promise.reject(new Error('Control center unavailable'));
   }, []);
 
   const handleSaveTeamPrompt = useCallback(
     (teamId: TeamPromptId, content: string) => {
-      void engineRef.current?.saveTeamPrompt(teamId, content);
+      return engineRef.current?.saveTeamPrompt(teamId, content) ?? Promise.reject(new Error('Control center unavailable'));
     },
     []
   );
