@@ -896,7 +896,6 @@
 
 /* Semantic wrappers whose children position directly against .cyber-stream-shell */
 .cyber-stream-url-form,
-.cyber-stream-right-strip,
 .cyber-stream-right,
 .cyber-stream-chat-form {
   display: contents;
@@ -1141,40 +1140,55 @@
   color: #fecdd3;
 }
 
-/* Right Feature Icon Strip (3 transparent buttons matched directly to PNG) */
+/* Top Feature Icon Strip (3 moved buttons sized to fit the upper water space) */
+.cyber-stream-right-strip {
+  position: absolute;
+  left: 14.8%;
+  top: 1.1%;
+  height: 8.3%;
+  max-width: 68%;
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(8px, 1.05cqw, 16px);
+  z-index: 16;
+}
+
 .cyber-stream-back-btn,
 .cyber-stream-icon-btn {
-  position: absolute;
-  left: 68.36%;
-  width: 3.71%;
+  height: 100%;
+  width: auto;
+  aspect-ratio: 1.45 / 1;
+  min-width: 38px;
+  max-width: 21cqw;
   padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: transparent;
+  border-radius: clamp(8px, 1.05cqw, 14px);
+  border: 1.5px solid rgba(103, 232, 249, 0.68);
+  background: linear-gradient(180deg, rgba(10, 56, 72, 0.86) 0%, rgba(5, 32, 44, 0.9) 100%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #ecfeff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(2, 16, 22, 0.5), inset 0 0 8px rgba(94, 234, 212, 0.22);
   cursor: pointer;
-  z-index: 5;
-  transition: background-color 120ms ease, transform 100ms ease;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms ease, box-shadow 120ms ease;
 }
 
-.cyber-stream-back-btn {
-  top: 19.23%;
-  height: 6.59%;
-}
-
-.cyber-stream-icon-btn--back {
-  top: 27.74%;
-  height: 6.27%;
-}
-
-.cyber-stream-icon-btn--reload {
-  top: 35.81%;
-  height: 6.16%;
+.cyber-stream-nav-svg {
+  height: 56%;
+  width: auto;
+  aspect-ratio: 1 / 1;
+  display: block;
 }
 
 .cyber-stream-back-btn:hover,
 .cyber-stream-icon-btn:hover {
-  background: rgba(103, 232, 249, 0.16);
+  background: linear-gradient(180deg, rgba(16, 86, 104, 0.94) 0%, rgba(10, 52, 66, 0.96) 100%);
+  border-color: rgba(165, 243, 252, 0.95);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(94, 234, 212, 0.42), inset 0 0 8px rgba(103, 232, 249, 0.26);
 }
 
 .cyber-stream-back-btn:active,
@@ -1186,6 +1200,57 @@
 .cyber-stream-icon-btn:focus-visible {
   outline: 1.5px solid #5eead4;
   outline-offset: 1px;
+}
+
+/* Water patch masking the baked-in old icon art in the middle channel */
+.cyber-stream-old-icons-mask {
+  position: absolute;
+  left: 68.02%;
+  top: 18.70%;
+  width: 4.34%;
+  height: 24.15%;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #042b38 0%, #063240 50%, #07303f 100%);
+  box-shadow: 0 0 8px 3px #052c39;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Top-right Window Controls (Minimize / Maximize-Restore / Close) */
+.cyber-stream-win-controls {
+  position: absolute;
+  top: 2.0%;
+  right: 2.0%;
+  gap: clamp(4px, 0.45cqw, 6px);
+  z-index: 16;
+}
+
+.cyber-stream-win-controls .cyber-window-control,
+.cyber-stream-win-controls .cyber-window-control.cyber-window-close {
+  width: clamp(26px, 2.6cqw, 32px);
+  height: clamp(24px, 2.4cqw, 30px);
+  border-radius: 6px;
+  border: 1px solid rgba(103, 232, 249, 0.58);
+  background: rgba(6, 36, 48, 0.82);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #d9fbf6;
+  box-shadow: 0 2px 8px rgba(2, 16, 22, 0.45), inset 0 0 6px rgba(94, 234, 212, 0.14);
+}
+
+.cyber-stream-win-controls .cyber-window-control:hover,
+.cyber-stream-win-controls .cyber-window-control[aria-pressed="true"] {
+  background: rgba(13, 72, 86, 0.92);
+  border-color: rgba(165, 243, 252, 0.95);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(94, 234, 212, 0.4), inset 0 0 8px rgba(103, 232, 249, 0.22);
+}
+
+.cyber-stream-win-controls .cyber-window-control.cyber-window-close:hover {
+  background: rgba(154, 40, 88, 0.86);
+  border-color: #ff8fb5;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 143, 181, 0.5), inset 0 0 7px rgba(255, 143, 181, 0.25);
 }
 
 /* Right Area: Rookie AI (Ollama) Chat Messages & Input aligned over PNG */

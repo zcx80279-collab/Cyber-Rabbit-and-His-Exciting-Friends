@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bookmark,
+  Home,
+  RotateCw,
   Sparkles,
   Star,
   X,
 } from 'lucide-react';
+import { useWindowManager } from '../context/WindowManagerContext';
 import { defaultRuntimeBridge } from '../modules/controlCenter/runtime/runtimeBridge';
 import type { AgentPersonalGuideline } from '../modules/controlCenter/types/controlCenter';
+import { CyberWindowControls } from './CyberWindowFrame';
 import lakeStreamTopFill from '../assets/images/lake_stream_filled_1796231905013.jpg';
 
 interface CyberRabbitStreamingViewProps {
@@ -84,6 +89,7 @@ export function CyberRabbitStreamingView({
   isFocused,
   onBack,
 }: CyberRabbitStreamingViewProps) {
+  const { closeWindow } = useWindowManager();
   const videoAreaRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatAbortRef = useRef<AbortController | null>(null);
@@ -213,6 +219,13 @@ export function CyberRabbitStreamingView({
     closeWebView();
     onBack();
   }, [closeWebView, onBack]);
+
+  const handleCloseStreamWindow = useCallback(() => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    closeWebView();
+    closeWindow('stream_deck');
+  }, [closeWebView, closeWindow]);
 
   const handleWebBack = useCallback(() => {
     void window.cyberRabbitDesktop?.streamDeck?.webView?.navigate('back');
@@ -487,8 +500,15 @@ export function CyberRabbitStreamingView({
         )}
       </div>
 
-      {/* Right Feature Icon Strip aligned over PNG buttons */}
-      <div className="cyber-stream-right-strip" aria-label="기능 아이콘 영역">
+      {/* Top Feature Icon Strip (moved into the upper water band) */}
+      <div
+        className="cyber-stream-right-strip"
+        aria-label="기능 아이콘 영역"
+        data-no-drag="true"
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
           onClick={handleBackToMacro}
@@ -496,7 +516,7 @@ export function CyberRabbitStreamingView({
           title="매크로 페이지로 복귀"
           aria-label="매크로 페이지 복귀"
         >
-          <span className="sr-only">매크로 페이지 복귀</span>
+          <Home className="cyber-stream-nav-svg" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -505,7 +525,7 @@ export function CyberRabbitStreamingView({
           title="웹페이지 뒤로 가기"
           aria-label="웹페이지 뒤로 가기"
         >
-          <span className="sr-only">웹페이지 뒤로 가기</span>
+          <ArrowLeft className="cyber-stream-nav-svg" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -514,9 +534,20 @@ export function CyberRabbitStreamingView({
           title="웹페이지 새로고침"
           aria-label="웹페이지 새로고침"
         >
-          <span className="sr-only">웹페이지 새로고침</span>
+          <RotateCw className="cyber-stream-nav-svg" aria-hidden="true" />
         </button>
       </div>
+
+      {/* Subtle water mask over the old baked-in middle-channel icon art */}
+      <div className="cyber-stream-old-icons-mask" aria-hidden="true" />
+
+      {/* Top-right Window Controls (Minimize / Maximize-Restore / Close) */}
+      <CyberWindowControls
+        windowId="stream_deck"
+        windowLabel="CYBER RABBIT DECK"
+        onClose={handleCloseStreamWindow}
+        className="cyber-stream-win-controls"
+      />
 
       {/* Right Area: Rookie AI (Ollama) Chat aligned over PNG */}
       <aside className="cyber-stream-right" aria-label="신입 AI 채팅 영역">
