@@ -173,8 +173,6 @@ const SETTINGS_TABS: ReadonlyArray<{
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
   { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
   { id: 'library', label: '통합 자료실', icon: FolderOpen },
-  { id: 'agent_settings', label: '직원 설정 · 개인 지침', icon: UserCog },
-  { id: 'organization', label: '조직 · 팀 운영 규칙', icon: Layers },
 ];
 
 const TEAM_PROMPT_EDITORS: ReadonlyArray<{
@@ -187,27 +185,21 @@ const TEAM_PROMPT_EDITORS: ReadonlyArray<{
 }> = [
   {
     id: 'general',
-    title: '일반팀 프롬프트',
-    badge: '일반팀',
+    title: '일반 프롬프트',
+    badge: '일반 · 성격부여',
     badgeClassName: 'border-sky-400/40 bg-sky-500/12 text-sky-200',
-    description: '일반팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
-    placeholder: '일반팀 프롬프트 내용을 입력하세요...',
+    description:
+      '1번 일반 에이전트 채팅방 공통 프롬프트입니다. (허용 권한 고정: 이미지 생성 · 검색 · D드라이브 · Google Drive / 코딩·터미널 불가)',
+    placeholder: '일반팀 공통 프롬프트 내용을 입력하세요...',
   },
   {
     id: 'coding',
-    title: '코딩팀 프롬프트',
-    badge: '코딩팀',
+    title: '개발 프롬프트',
+    badge: '개발 · 전체허용',
     badgeClassName: 'border-emerald-400/40 bg-emerald-500/12 text-emerald-200',
-    description: '코딩팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
-    placeholder: '코딩팀 프롬프트 내용을 입력하세요...',
-  },
-  {
-    id: 'unified',
-    title: '통합팀 프롬프트',
-    badge: '통합팀',
-    badgeClassName: 'border-fuchsia-400/40 bg-fuchsia-500/12 text-fuchsia-200',
-    description: '통합팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
-    placeholder: '통합팀 프롬프트 내용을 입력하세요...',
+    description:
+      '2번 개발 · 작업방 공통 프롬프트입니다. (허용 권한 고정: 파일 수정 · 터미널/CLI · GitHub 워크플로우 등 전체 허용)',
+    placeholder: '개발팀 공통 프롬프트 내용을 입력하세요...',
   },
 ];
 

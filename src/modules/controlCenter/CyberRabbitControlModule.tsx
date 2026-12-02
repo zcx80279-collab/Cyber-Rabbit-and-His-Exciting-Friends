@@ -1806,7 +1806,11 @@ export function CyberRabbitControlModule({
           }`}
         >
           <DepartmentRosterPanel
-            agents={store.agents}
+            agents={store.agents.filter((a) =>
+              activeChatRoom === 'general'
+                ? ['gpt', 'gemini', 'ollama'].includes(a.id)
+                : !['gpt', 'gemini', 'ollama'].includes(a.id)
+            )}
             selection={selection}
             codingTeamLock={store.codingTeamLock}
             usageLimits={usageLimits}

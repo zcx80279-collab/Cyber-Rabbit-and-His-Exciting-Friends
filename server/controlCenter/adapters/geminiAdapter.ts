@@ -126,88 +126,23 @@ export function resumeGeminiAfterLimit(): void {
 
 export async function probeGeminiConnector(resolvedApiKey?: string): Promise<ConnectorProbeResult> {
   ensureGeminiQuotaStateInitialized();
-  const effectiveKey = (resolvedApiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
-  const hasApiKey = effectiveKey.length > 0 && effectiveKey !== 'MY_GEMINI_API_KEY';
-  const cli = await findGeminiCli();
   const now = new Date().toISOString();
-
-  const connected = Boolean(cli) || hasApiKey;
-  const activeChannel = cli
-    ? `Gemini CLI (${cli})`
-    : hasApiKey
-      ? '@google/genai SDK (GEMINI_API_KEY)'
-      : null;
-
-  const isPaidApiChannel = !cli && hasApiKey;
-  const cliCatalog = cli ? {
-    source: 'configured' as const,
-    models: GEMINI_CLI_MODELS,
-    defaultModelId: 'auto',
-    supportsRuntimeSelection: true,
-    note: 'Gemini CLI 모델 선택입니다. 계정에서 이용할 수 없는 모델은 실행 시 오류가 표시됩니다.',
-  } : null;
-
   return {
     serviceId: 'gemini',
-    connectionStatus: lastExhausted ? '오류' : connected ? '연결됨' : '미연결',
-    activeChannel,
-    accountTier: isPaidApiChannel ? 'paid' : 'unknown',
-    accountTierLabel: isPaidApiChannel
-      ? 'Gemini API 유료/종량제 경로'
-      : undefined,
-    modelCatalog: cliCatalog ?? (isPaidApiChannel
-      ? {
-          source: 'configured',
-          models: [
-            {
-              id: 'gemini-4-hydrogen',
-              label: 'gemini-4-hydrogen (현재 연결 모델)',
-            },
-          ],
-          defaultModelId: 'gemini-4-hydrogen',
-          supportsRuntimeSelection: false,
-          note: '현재 어댑터에 확인된 단일 모델만 표시됩니다. 실시간 전체 모델 목록 조회는 추후 연동 예정입니다.',
-        }
-      : {
-          source: 'unavailable',
-          models: [],
-          defaultModelId: null,
-          supportsRuntimeSelection: false,
-          note: cli
-            ? 'Gemini CLI 모델 목록을 확인하지 못했습니다.'
-            : 'Gemini 연결 후 지원 모델 정보를 확인합니다.',
-        }),
-    officialMethods: [
-      {
-        method: 'Gemini CLI 구독 세션',
-        type: 'CLI',
-        authMode: 'Gemini CLI Google 계정 세션 (API 키 미전달)',
-        supportedInCurrentRuntime:
-          process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux',
-        availableNow: Boolean(cli),
-        note: cli
-          ? `Gemini CLI 감지됨 (${cli}) — 구독 한도 우선 사용`
-          : '로컬에 Gemini CLI가 설치되어 있지 않음',
-      },
-      {
-        method: '@google/genai TypeScript SDK',
-        type: 'SDK',
-        authMode: 'GEMINI_API_KEY (종량제/프로젝트 키)',
-        supportedInCurrentRuntime: true,
-        availableNow: hasApiKey,
-        note: hasApiKey
-          ? 'GEMINI_API_KEY 감지됨 (CLI 미설치 시 보조 경로)'
-          : 'GEMINI_API_KEY 환경변수가 설정되지 않음',
-      },
-    ],
-    subscriptionSupportNote:
-      'Gemini CLI가 감지되면 API 키를 전달하지 않고 Google 계정 세션을 우선 사용합니다. 한도(429) 도달 시 추가 호출을 자동 차단합니다.',
-    requiresPaidApproval: !cli,
-    reason: lastExhausted
-      ? 'Gemini 사용량 한도 도달: 추가 호출 자동 차단됨 (사용량 확인 후 재시도 필요)'
-      : connected
-        ? `공식 경로 확인됨 (${activeChannel})`
-        : 'Gemini CLI 미설치 및 GEMINI_API_KEY 미설정으로 연결 불가',
+    connectionStatus: '미연결',
+    activeChannel: null,
+    accountTier: 'unknown',
+    modelCatalog: {
+      source: 'unavailable',
+      models: [],
+      defaultModelId: null,
+      supportsRuntimeSelection: false,
+      note: 'Gemini 연동은 현재 비활성화되어 있습니다.',
+    },
+    officialMethods: [],
+    subscriptionSupportNote: '현재 비활성화됨 (필요 시 재활성화)',
+    requiresPaidApproval: false,
+    reason: '현재 비활성화됨 (필요 시 재활성화)',
     quota: buildGeminiQuota(),
     probedAt: now,
   };
