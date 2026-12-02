@@ -1752,3 +1752,21 @@ button:active {
 .cyber-window-interacting *::after {
   animation-play-state: paused !important;
 }
+
+/* Cyber Power Saving Mode */
+html.cyber-power-saving-active {
+  filter: brightness(0.82) contrast(0.95);
+}
+html.cyber-power-saving-active * {
+  animation: none !important;
+  transition: none !important;
+}
+html.cyber-power-saving-active::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  z-index: 99999;
+}
+

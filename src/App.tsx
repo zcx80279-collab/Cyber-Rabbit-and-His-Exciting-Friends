@@ -134,6 +134,29 @@ export default function App() {
     }
   }, [animationsEnabled]);
 
+  const [isPowerSaving, setIsPowerSaving] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cyberrabbit_power_saving') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('cyber-power-saving-active', isPowerSaving);
+    try {
+      localStorage.setItem('cyberrabbit_power_saving', String(isPowerSaving));
+    } catch {}
+    if (isPowerSaving) {
+      setAnimationsEnabled(false);
+      setGlobalSoundMuted(true);
+    }
+  }, [isPowerSaving]);
+
+  const togglePowerSaving = useCallback(() => {
+    setIsPowerSaving((prev) => !prev);
+  }, []);
+
   useEffect(() => {
     const syncVisibility = () => {
       const isHidden = document.visibilityState === 'hidden' || document.hidden;
@@ -3198,6 +3221,8 @@ export default function App() {
         entries={sharedStartEntries}
         folders={folders}
         onPlaySound={playCyberBlip}
+        isPowerSaving={isPowerSaving}
+        onTogglePowerSaving={togglePowerSaving}
       />
       <AppUpdateModal
         isOpen={isUpdateModalOpen}
