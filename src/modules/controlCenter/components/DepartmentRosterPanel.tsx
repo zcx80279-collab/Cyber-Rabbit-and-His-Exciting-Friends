@@ -42,6 +42,7 @@ interface DepartmentRosterPanelProps {
     nextStatus: '근무 중' | '퇴근'
   ) => void;
   onCollapseLeft?: () => void;
+  onOpenPersonality?: (agentId: AIServiceId) => void;
 }
 
 const AGENT_TILE_ACCENT: Record<
@@ -114,6 +115,7 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   onSelect,
   onToggleManualWorkStatus,
   onCollapseLeft,
+  onOpenPersonality,
 }: DepartmentRosterPanelProps) {
   const [expandedLimitByAgent, setExpandedLimitByAgent] = useState<
     Partial<Record<AIServiceId, boolean>>
@@ -200,6 +202,16 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                   </span>
                 </span>
                 <span className="text-slate-400">· {agent.connectionStatus}</span>
+                {onOpenPersonality && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPersonality(agent.id)}
+                    className="rounded border border-purple-400/40 bg-purple-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-purple-200 hover:bg-purple-500/35 cursor-pointer"
+                    title="개인 성격 설정 (프롬프트 관리)"
+                  >
+                    성격 설정
+                  </button>
+                )}
                 {isActiveCoder && (
                   <span className="inline-flex items-center gap-0.5 rounded border border-cyan-400/50 bg-cyan-500/15 px-1 py-0.2 text-[9px] font-semibold text-cyan-200 whitespace-nowrap">
                     <Lock className="h-2.5 w-2.5" />

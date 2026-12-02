@@ -1817,6 +1817,10 @@ export function CyberRabbitControlModule({
             onSelect={handleRosterSelect}
             onToggleManualWorkStatus={handleToggleManualWorkStatus}
             onCollapseLeft={handleToggleLeftPanel}
+            onOpenPersonality={() => {
+              setSettingsTab('guidelines');
+              setActiveModal('settings');
+            }}
           />
           <WorkPlanPanel
             workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
@@ -1879,7 +1883,14 @@ export function CyberRabbitControlModule({
           </div>
           <MessageFlowLogPanel
             agents={store.agents}
-            messages={store.messages}
+            messages={store.messages.filter((m) => {
+              const generalIds = new Set(['gpt', 'gemini', 'ollama', 'GENERAL_CHAT']);
+              const devIds = new Set(['codex', 'antigravity', 'gemini_work', 'DEVELOPMENT']);
+              if (activeChatRoom === 'general') {
+                return m.chatMode !== 'work_order' && !devIds.has(m.fromId) && !devIds.has(m.toId);
+              }
+              return m.chatMode === 'work_order' || devIds.has(m.fromId) || devIds.has(m.toId) || (!generalIds.has(m.fromId) && !generalIds.has(m.toId));
+            })}
             selection={selection}
             primaryTargetAgent={primaryTargetAgent}
             chiefAgentId={chiefAgent?.id}

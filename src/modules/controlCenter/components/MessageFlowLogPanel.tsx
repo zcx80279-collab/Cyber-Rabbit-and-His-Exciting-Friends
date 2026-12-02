@@ -517,48 +517,6 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Quick Scope Switcher */}
-          <div className="flex items-center gap-1 rounded-lg border border-purple-400/20 bg-[#120e24] p-0.5 text-[10.5px]">
-            <button
-              type="button"
-              onClick={() => onSelect({ scope: 'all' })}
-              className={`rounded-md px-2 py-0.5 font-medium whitespace-nowrap cursor-pointer ${
-                selection.scope === 'all'
-                  ? 'bg-purple-500/30 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              전체
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onSelect({ scope: 'department', department: 'general_chat' })
-              }
-              className={`rounded-md px-2 py-0.5 font-medium whitespace-nowrap cursor-pointer ${
-                selection.scope === 'department' &&
-                selection.department === 'general_chat'
-                  ? 'bg-purple-500/30 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              일반팀
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onSelect({ scope: 'department', department: 'development' })
-              }
-              className={`rounded-md px-2 py-0.5 font-medium whitespace-nowrap cursor-pointer ${
-                selection.scope === 'department' &&
-                selection.department === 'development'
-                  ? 'bg-purple-500/30 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              코딩팀
-            </button>
-          </div>
 
           {onInviteParticipant && (
             <div ref={invitePopoverRef} className="relative">
