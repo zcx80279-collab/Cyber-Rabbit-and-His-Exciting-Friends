@@ -546,22 +546,18 @@ export function CyberRabbitDeckWindow() {
             {currentInternalPage.buttons.slice(0, 15).map((btn, idx) => {
               const layout = themeLayouts[idx] ?? themeLayouts[0];
               const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=4`;
-              const isTooltipTarget = idx === 2;
               const isPowerSlot =
                 (activeTheme === 'theme1' || activeTheme === 'theme2') &&
                 layout.slot === 'power';
-              const tooltipDesc = isTooltipTarget
-                ? btn.macros.length > 0
-                  ? btn.macros.map((m) => `${m.label}: ${m.summary}`).join(' → ')
-                  : '매크로 스트림덱 단축 실행 (앱 런처 · 단축키)'
-                : undefined;
-              const tooltipText = isTooltipTarget
-                ? `${btn.name || '3D'} · ${tooltipDesc}`
-                : undefined;
+              const tooltipDesc =
+                btn.macros.length > 0
+                  ? btn.macros.map((m) => `${m.label || m.type}: ${m.summary || m.config?.command || m.config?.path || m.config?.keys || ''}`).filter(Boolean).join(' → ')
+                  : '설정된 매크로 동작 없음 (클릭하여 실행)';
+              const tooltipTitle = btn.name || `버튼 ${idx + 1}`;
               const btnClass = [
                 'cyber-deck-folder-btn',
                 isPowerSlot ? 'cyber-deck-folder-btn--circle' : '',
-                isTooltipTarget ? 'cyber-deck-folder-btn--with-tooltip' : '',
+                'cyber-deck-folder-btn--with-tooltip',
               ]
                 .filter(Boolean)
                 .join(' ');
@@ -580,7 +576,6 @@ export function CyberRabbitDeckWindow() {
                       '--slot-index': idx,
                     } as React.CSSProperties
                   }
-                  title={tooltipText}
                   aria-label={btn.name || `버튼 ${idx + 1}`}
                   onClick={() => void runButton(btn.macros)}
                   disabled={isExecuting}
@@ -608,14 +603,12 @@ export function CyberRabbitDeckWindow() {
                       />
                     </span>
                   </div>
-                  {isTooltipTarget && (
-                    <span className="cyber-deck-btn-tooltip" role="tooltip">
-                      <span className="cyber-deck-btn-tooltip-title">
-                        매크로 스트림덱 · {btn.name || '버튼 3'}
-                      </span>
-                      <span className="cyber-deck-btn-tooltip-desc">{tooltipDesc}</span>
+                  <span className="cyber-deck-btn-tooltip" role="tooltip">
+                    <span className="cyber-deck-btn-tooltip-title">
+                      {tooltipTitle}
                     </span>
-                  )}
+                    <span className="cyber-deck-btn-tooltip-desc">{tooltipDesc}</span>
+                  </span>
                 </button>
               );
             })}

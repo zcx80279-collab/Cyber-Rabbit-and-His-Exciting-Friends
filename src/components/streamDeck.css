@@ -434,8 +434,10 @@
 }
 
 .cyber-deck-folder-btn:hover:not(:disabled) {
-  transform: translateY(-1.5px) scale(1.015);
-  filter: brightness(1.1) drop-shadow(0 0 8px rgba(125, 234, 255, 0.45));
+  transform: translateY(-1px);
+  box-shadow: 0 0 12px rgba(0, 243, 255, 0.45);
+  border-radius: 6px;
+  filter: brightness(1.08);
 }
 
 .cyber-deck-folder-btn:active:not(:disabled) {
@@ -562,7 +564,8 @@
   align-items: flex-start;
   gap: 2px;
   text-align: left;
-  transition: opacity 150ms ease, transform 150ms ease;
+  transition: opacity 150ms ease 0s, transform 150ms ease 0s;
+  transition-delay: 0s;
 }
 
 .cyber-deck-btn-tooltip::before {
@@ -582,6 +585,7 @@
 .cyber-deck-folder-btn--with-tooltip:focus-visible .cyber-deck-btn-tooltip {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
+  transition-delay: 500ms;
 }
 
 .cyber-deck-btn-tooltip-title {
