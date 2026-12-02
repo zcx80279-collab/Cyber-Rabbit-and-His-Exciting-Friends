@@ -75,6 +75,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
   );
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [isDirectiveModalOpen, setIsDirectiveModalOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -611,6 +612,15 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              title="지시문 크게 보기 (팝업)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setIsDirectiveModalOpen(true)}
+              className="rounded-lg border border-purple-400/30 bg-purple-500/15 px-2.5 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/25"
+            >
+              확대
+            </button>
+            <button
+              type="button"
               title="사진 또는 파일 첨부"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => fileInputRef.current?.click()}
@@ -710,6 +720,74 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           </div>
         )}
       </form>
+
+      {isDirectiveModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setIsDirectiveModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-purple-400/40 bg-[#120e24] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-purple-100">
+                지시문 크게 작성하기 ({displayTargetAgent?.name ?? 'GPT'})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsDirectiveModalOpen(false)}
+                className="rounded-lg border border-purple-400/30 px-2.5 py-1 text-xs text-slate-300 hover:bg-purple-500/20"
+              >
+                닫기
+              </button>
+            </div>
+            <textarea
+              rows={14}
+              lang="ko"
+              autoFocus
+              value={commandText}
+              onChange={(e) => setCommandText(e.target.value)}
+              placeholder={`${displayTargetAgent?.name ?? 'GPT'}에게 전달할 지시 내용을 자세히 작성하세요...`}
+              className="w-full resize-y rounded-xl border border-purple-400/30 bg-[#0b0817] p-3 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsDirectiveModalOpen(false)}
+                className="rounded-lg border border-purple-400/30 bg-[#1b1533] px-3.5 py-2 text-xs text-slate-200 hover:bg-[#241c44]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !commandText.trim() && attachments.length === 0
+                }
+                onClick={() => {
+                  const enriched = buildPromptWithAttachments(
+                    commandText.trim(),
+                    attachments
+                  );
+                  if (!enriched) return;
+                  onDispatch({
+                    commandText: enriched,
+                    chatMode,
+                    linkedTaskId: linkedTask?.id ?? null,
+                    maxHops,
+                  });
+                  setCommandText('');
+                  setAttachments([]);
+                  setIsDirectiveModalOpen(false);
+                }}
+                className="rounded-lg border border-purple-400 bg-purple-600/90 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40"
+              >
+                지시 전송
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 });

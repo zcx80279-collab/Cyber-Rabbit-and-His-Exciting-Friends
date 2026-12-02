@@ -2729,7 +2729,7 @@ export class CentralControlEngine {
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
-            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 실무 작업 결과와 확인이 필요한 사항을 정확히 보고하세요.${workPlanHint}${participantContextNote}`,
+            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 말로만 완료라고 답하지 말고, 지시된 코딩·명령·워크플로우 작업을 실제로 수행한 뒤 [수행한 작업], [수정된 파일/경로], [실행 및 검증 결과]를 구체적으로 적어 보고하세요.${workPlanHint}${participantContextNote}`,
             userApprovedExecution: params.userApprovedExecution,
             contextMessages:
               taskContextMessages.length > 0 ? taskContextMessages : undefined,

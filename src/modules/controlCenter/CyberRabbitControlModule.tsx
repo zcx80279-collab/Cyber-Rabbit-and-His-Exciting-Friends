@@ -141,6 +141,7 @@ export function CyberRabbitControlModule({
   const [pendingApproval, setPendingApproval] =
     useState<PendingApprovalAction | null>(null);
   const [uiNotice, setUiNotice] = useState<string | null>(null);
+  const [activeChatRoom, setActiveChatRoom] = useState<'general' | 'dev'>('general');
   const [selection, setSelection] = useState<ControlCenterSelection>({
     scope: 'all',
   });
@@ -1843,6 +1844,35 @@ export function CyberRabbitControlModule({
 
         {/* Center Chat + Composer Column (always mounted & centered for stability) */}
         <div className="cc-center-column">
+          <div className="flex items-center gap-2 border-b border-purple-400/20 bg-[#120e24] px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setActiveChatRoom('general')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeChatRoom === 'general'
+                  ? 'bg-purple-600 text-white shadow'
+                  : 'border border-purple-400/25 bg-[#1b1533] text-slate-300 hover:bg-[#241c44]'
+              }`}
+            >
+              1. 일반 에이전트 채팅방
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveChatRoom('dev')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeChatRoom === 'dev'
+                  ? 'bg-cyan-600 text-white shadow'
+                  : 'border border-purple-400/25 bg-[#1b1533] text-slate-300 hover:bg-[#241c44]'
+              }`}
+            >
+              2. 개발 · 작업방
+            </button>
+            <span className="ml-auto text-[11px] text-slate-400">
+              {activeChatRoom === 'general'
+                ? '단체 채팅 기본 · 좌측 아이콘 클릭 시 단독 대화'
+                : '실제 코딩 · 워크플로우 작업 전용'}
+            </span>
+          </div>
           <MessageFlowLogPanel
             agents={store.agents}
             messages={store.messages}
@@ -1881,7 +1911,7 @@ export function CyberRabbitControlModule({
         </div>
 
         {/* Center-Right Resize Handle */}
-        {!layoutPrefs.rightCollapsed && (
+        {activeChatRoom === 'dev' && !layoutPrefs.rightCollapsed && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -1899,6 +1929,7 @@ export function CyberRabbitControlModule({
         )}
 
         {/* Right Operations Pane (Work Orders + Work Archive) */}
+        {activeChatRoom === 'dev' && (
         <div
           className={`cc-right-pane${
             layoutPrefs.rightCollapsed ? ' cc-pane-collapsed' : ''
@@ -1937,6 +1968,7 @@ export function CyberRabbitControlModule({
             referenceReportFormat={store.referenceReportFormat ?? 'md'}
           />
         </div>
+        )}
       </main>
 
       {/* Independent Control Center Settings Modal (6 Tabs) */}

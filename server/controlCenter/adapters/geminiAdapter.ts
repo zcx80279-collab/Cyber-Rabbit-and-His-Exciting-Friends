@@ -84,7 +84,10 @@ async function resolveCliBinary(candidates: string[]): Promise<string | null> {
     }
     const cmd = process.platform === 'win32' ? 'where' : 'which';
     try {
-      const { stdout } = await execFileAsync(cmd, [candidate], { timeout: 2000 });
+      const { stdout } = await execFileAsync(cmd, [candidate], {
+        timeout: 2000,
+        windowsHide: true,
+      });
       const firstLine = stdout.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim();
       if (firstLine) return firstLine;
     } catch {
@@ -286,12 +289,17 @@ export async function executeGeminiConnector(
     const cleanEnv = { ...process.env };
     delete cleanEnv.GEMINI_API_KEY;
     delete cleanEnv.GOOGLE_API_KEY;
+    cleanEnv.GEMINI_CLI_TRUST_WORKSPACE = 'true';
     try {
       const model = req.model?.trim();
       if (model && !/^(?:auto|gemini-[a-z0-9][a-z0-9.-]*)$/i.test(model)) {
         return fail('EXECUTION_FAILED', '선택한 Gemini 모델 ID가 올바르지 않습니다.');
       }
-      const args = model && model !== 'auto' ? ['--model', model] : [];
+      const args = [
+        '--skip-trust',
+        ...(model && model !== 'auto' ? ['--model', model] : []),
+        ...(req.userApprovedExecution ? ['--yolo'] : []),
+      ];
       const stdout = await new Promise<string>((resolve, reject) => {
         const child = spawn(cli, args, {
           env: cleanEnv,
@@ -302,8 +310,8 @@ export async function executeGeminiConnector(
         let errOut = '';
         const timer = setTimeout(() => {
           child.kill();
-          reject(new Error('Gemini CLI 실행 시간 초과 (45초)'));
-        }, 45000);
+          reject(new Error('Gemini CLI 실행 시간 초과 (180초)'));
+        }, 180000);
         child.stdout.on('data', (chunk: Buffer | string) => {
           out += chunk.toString();
         });
@@ -326,13 +334,16 @@ export async function executeGeminiConnector(
         child.stdin.end();
       });
       const text = stdout.trim();
+      if (!text) {
+        return fail('EXECUTION_FAILED', 'Gemini CLI가 빈 응답을 반환했습니다.');
+      }
       sessionCallCount += 1;
       lastUpdatedAt = new Date().toISOString();
       return {
         ok: true,
         serviceId: 'gemini',
         channelUsed: 'Gemini CLI (Google 계정 세션)',
-        text: text || '(빈 응답)',
+        text,
         modelUsed: model || undefined,
         quotaUpdate: buildGeminiQuota(),
         executedAt: now,
