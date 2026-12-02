@@ -144,6 +144,7 @@ export function CyberRabbitControlModule({
   const [activeChatRoom, setActiveChatRoom] = useState<'general' | 'dev'>('general');
   const [personalityAgentId, setPersonalityAgentId] = useState<AIServiceId | null>(null);
   const [personalityDraft, setPersonalityDraft] = useState<string>('');
+  const [personalitySaving, setPersonalitySaving] = useState(false);
   const [selection, setSelection] = useState<ControlCenterSelection>({
     scope: 'all',
   });
@@ -1493,7 +1494,8 @@ export function CyberRabbitControlModule({
       settings?: Partial<AgentDetailedSettings>;
       personalGuideline?: Partial<AgentPersonalGuideline>;
     }) => {
-      void engineRef.current?.updateAgentDetailedConfig(params);
+      return engineRef.current?.updateAgentDetailedConfig(params) ??
+        Promise.reject(new Error('중앙통제실 저장소를 사용할 수 없습니다.'));
     },
     []
   );
@@ -2032,18 +2034,27 @@ export function CyberRabbitControlModule({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const targetId = personalityAgentId;
-                  void handleUpdateAgentSettings({
-                    agentId: targetId,
-                    personalGuideline: { content: personalityDraft },
-                  });
-                  setPersonalityAgentId(null);
-                  setUiNotice('개별 성격 프롬프트가 저장되었습니다.');
+                  if (!targetId || personalitySaving) return;
+                  setPersonalitySaving(true);
+                  try {
+                    await handleUpdateAgentDetailedConfig({
+                      agentId: targetId,
+                      personalGuideline: { content: personalityDraft },
+                    });
+                    setPersonalityAgentId(null);
+                    setUiNotice('개별 성격 프롬프트가 저장되었습니다.');
+                  } catch (error) {
+                    setUiNotice(error instanceof Error ? error.message : '개별 성격 프롬프트 저장에 실패했습니다.');
+                  } finally {
+                    setPersonalitySaving(false);
+                  }
                 }}
+                disabled={personalitySaving}
                 className="rounded-lg border border-purple-400 bg-purple-600/90 px-4 py-1.5 text-xs font-semibold text-white hover:bg-purple-500"
               >
-                저장
+                {personalitySaving ? '저장 중...' : '저장'}
               </button>
             </div>
           </div>
