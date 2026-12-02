@@ -224,6 +224,12 @@ interface CyberRabbitDesktopBridge {
     execute: (action: import('./utils/streamDeckState').MacroActionItem) => Promise<boolean>;
     pick: (kind: 'program' | 'file') => Promise<string | null>;
     pickZip?: () => Promise<{ fileName: string; base64: string } | null>;
+    listWindows?: () => Promise<Array<{
+      id: string;
+      name: string;
+      thumbnailDataUrl: string;
+      appIconDataUrl: string;
+    }>>;
   };
   isDesktop: boolean;
   platform: string;

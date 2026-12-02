@@ -6,7 +6,36 @@ const runFile = promisify(execFile);
 
 const MAX_ZIP_FILE_BYTES = 50 * 1024 * 1024;
 
-function createDesktopStreamDeck({ipcMain, shell, dialog, getWindow, isAuthorized, platform = process.platform}) {
+function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, getWindow, isAuthorized, platform = process.platform}) {
+  ipcMain.handle('magicrabbit-deck-list-windows', async (event) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    if (!desktopCapturer) return {ok:false,error:'화면 캡처 기능을 사용할 수 없습니다.'};
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: 160, height: 90 },
+        fetchWindowIcons: true,
+      });
+      const currentWin = typeof getWindow === 'function' ? getWindow() : null;
+      const selfTitle = currentWin && !currentWin.isDestroyed() ? String(currentWin.getTitle() || '').trim() : '';
+      const list = sources
+        .filter((source) => {
+          const name = String(source?.name || '').trim();
+          if (!name) return false;
+          if (selfTitle && name === selfTitle) return false;
+          return true;
+        })
+        .map((source) => ({
+          id: source.id,
+          name: source.name,
+          thumbnailDataUrl: source.thumbnail && !source.thumbnail.isEmpty() ? source.thumbnail.toDataURL() : '',
+          appIconDataUrl: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : '',
+        }));
+      return {ok:true,value:list};
+    } catch (error) {
+      return {ok:false,error:error?.message || '열려 있는 창 목록을 불러오지 못했습니다.'};
+    }
+  });
   ipcMain.handle('magicrabbit-deck-pick', async (event, kind) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     if (kind !== 'program' && kind !== 'file') return {ok:false,error:'지원하지 않는 선택 종류입니다.'};

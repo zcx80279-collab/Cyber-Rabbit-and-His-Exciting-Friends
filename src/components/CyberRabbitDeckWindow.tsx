@@ -3,6 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  MonitorPlay,
   Pencil,
   Plus,
   Settings,
@@ -29,6 +30,7 @@ import {
   STREAM_DECK_WINDOW_CONTROL_LAYOUTS,
 } from '../utils/streamDeckLayouts';
 import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
+import { CyberRabbitStreamingView } from './CyberRabbitStreamingView';
 import { StreamDeckButtonIcon } from './StreamDeckIcons';
 import { detectAppPlatform } from '../utils/crossPlatformStorage';
 import './streamDeck.css';
@@ -49,6 +51,7 @@ export function CyberRabbitDeckWindow() {
   const windowRef = useRef<HTMLDivElement>(null);
 
   const [deckState, setDeckState] = useState<StreamDeckState>(() => loadStreamDeckState());
+  const [viewMode, setViewMode] = useState<'macro' | 'streaming'>('macro');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [slideOffset, setSlideOffset] = useState(0);
   const [executionStatus, setExecutionStatus] = useState('');
@@ -338,6 +341,13 @@ export function CyberRabbitDeckWindow() {
         onPointerDownCapture={() => bringToFront('stream_deck')}
         aria-label="CYBER RABBIT OS STREAM DECK"
       >
+        {viewMode === 'streaming' ? (
+          <CyberRabbitStreamingView
+            titleBarProps={titleBarProps}
+            isFocused={isWindowFocused('stream_deck')}
+            onBack={() => setViewMode('macro')}
+          />
+        ) : (
         <div
           className={`cyber-deck-shell cyber-deck-shell--${activeTheme}`}
           data-theme={activeTheme}
@@ -490,6 +500,16 @@ export function CyberRabbitDeckWindow() {
                   <span>ADD PAGE</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setViewMode('streaming')}
+                className="cyber-deck-sidebar-stream"
+                title="영상 감상용 스트리밍 페이지로 이동"
+              >
+                <MonitorPlay className="w-3 h-3" />
+                <span>STREAM</span>
+              </button>
             </div>
 
             <div className="cyber-deck-sidebar-pager">
@@ -621,6 +641,7 @@ export function CyberRabbitDeckWindow() {
             </div>
           )}
         </div>
+        )}
         {!winState.isMaximized && resizeHandles}
       </div>
 

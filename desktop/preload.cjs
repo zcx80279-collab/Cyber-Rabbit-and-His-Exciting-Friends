@@ -20,6 +20,11 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       if (!result.ok) throw new Error(result.error);
       return result.value;
     },
+    listWindows: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-deck-list-windows');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
   }),
   checkRelease: async () => {
     const result = await ipcRenderer.invoke('magicrabbit-app-check-release');
