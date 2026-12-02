@@ -383,6 +383,7 @@ export function createDefaultPersonalGuideline(
     assignedWork: agent.responsibilities.join(', '),
     personalRole: '',
     workRules: '',
+    content: '',
     updatedAt: new Date().toISOString(),
   };
 }
@@ -869,4 +870,3 @@ export const HANDOFF_PROCEDURE_STEPS: ReadonlyArray<{
     detail: '다음 담당자가 인계 내용을 확인한 뒤 작업을 시작합니다.',
   },
 ];
-
