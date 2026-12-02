@@ -114,6 +114,7 @@ export interface AgentPersonalGuideline {
   assignedWork: string;
   personalRole: string;
   workRules: string;
+  content?: string;
   updatedAt: string;
 }
 
