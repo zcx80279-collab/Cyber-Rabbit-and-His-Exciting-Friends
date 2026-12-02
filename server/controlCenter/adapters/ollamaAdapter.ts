@@ -66,7 +66,24 @@ async function ensureOllamaRunning(): Promise<boolean> {
         stdio: 'ignore',
         windowsHide: true,
       });
-      child.unref();
+      const spawned = await new Promise<boolean>((resolve) => {
+        child.once('spawn', () => resolve(true));
+        child.once('error', (err) => {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== 'ENOENT') {
+            safeServerLog('ollamaAdapter/autoStart', err);
+          }
+          resolve(false);
+        });
+      });
+      if (!spawned) {
+        return false;
+      }
+      try {
+        child.unref();
+      } catch {
+        // Ignore unref failures
+      }
 
       for (let i = 0; i < 8; i += 1) {
         await new Promise((r) => setTimeout(r, 400));

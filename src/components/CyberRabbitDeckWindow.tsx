@@ -607,9 +607,6 @@ export function CyberRabbitDeckWindow() {
                         }
                       />
                     </span>
-                    {showButtonLabels && (
-                      <span className="cyber-deck-key-label">{btn.name}</span>
-                    )}
                   </div>
                   {isTooltipTarget && (
                     <span className="cyber-deck-btn-tooltip" role="tooltip">

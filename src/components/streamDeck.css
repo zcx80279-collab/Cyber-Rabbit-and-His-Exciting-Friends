@@ -460,64 +460,32 @@
   position: relative;
   z-index: 2;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  width: 84%;
-  padding-top: 7%;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
   pointer-events: none;
 }
 
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='browser'] .cyber-deck-folder-content {
-  padding-top: 11%;
-}
-
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='browser'] .cyber-deck-folder-content,
 .cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-folder-content,
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-folder-content {
-  width: 88%;
-  padding-top: 5%;
-  gap: 2px;
-}
-
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-key-icon,
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-key-icon {
-  width: 24px;
-  height: 24px;
-}
-
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='setting'] .cyber-deck-key-label,
-.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-key-label {
-  font-size: 9.5px;
-  letter-spacing: 0.03em;
-}
-
-.cyber-deck-shell--theme3 .cyber-deck-folder-content {
-  padding-top: 9%;
-  gap: 2.5px;
-}
-
-.cyber-deck-shell--theme3 .cyber-deck-key-icon {
-  width: 28px;
-  height: 28px;
-}
-
-.cyber-deck-shell--theme3 .cyber-deck-key-label {
-  font-size: 10.5px;
-}
-
+.cyber-deck-shell--theme2 .cyber-deck-folder-btn[data-slot='download'] .cyber-deck-folder-content,
+.cyber-deck-shell--theme3 .cyber-deck-folder-content,
 .cyber-deck-folder-btn--circle .cyber-deck-folder-content {
-  width: 78%;
-  padding-top: 0;
-  gap: 2px;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .cyber-deck-key-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   color: #ffffff;
   transform: scale(var(--deck-icon-scale, 1));
   transition: transform 120ms ease-out;

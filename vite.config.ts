@@ -89,8 +89,11 @@ export default defineConfig(({command}) => {
     ],
     define: {
       __APP_VERSION__: JSON.stringify(meta.version),
-      __APP_BUILD_ID__: JSON.stringify(meta.buildId),
-      __APP_BUILD_TIMESTAMP__: JSON.stringify(meta.builtAt),
+      // Keep dev `define` deterministic so Vite's optimizeDeps `configHash`/`browserHash`
+      // does not change across dev server restarts (prevents duplicate React instances in lazy chunks).
+      // Runtime `appUpdater.ts` falls back to `<meta name="cyberrabbit-build-*">` tags in dev.
+      __APP_BUILD_ID__: JSON.stringify(isServe ? '' : meta.buildId),
+      __APP_BUILD_TIMESTAMP__: JSON.stringify(isServe ? '' : meta.builtAt),
     },
     resolve: {
       dedupe: ['react', 'react-dom'],
@@ -99,6 +102,7 @@ export default defineConfig(({command}) => {
       },
     },
     optimizeDeps: {
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',

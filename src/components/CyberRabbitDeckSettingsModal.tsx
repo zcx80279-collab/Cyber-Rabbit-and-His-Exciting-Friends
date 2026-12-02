@@ -1788,14 +1788,6 @@ export function CyberRabbitDeckSettingsModal({
                             }
                           />
                         </span>
-                        {currentPage.custom?.showLabels !== false && (
-                          <span
-                            className="text-[8.5px] font-bold truncate max-w-full"
-                            style={{ color: currentPage.custom?.labelColor || '#ffffff' }}
-                          >
-                            {btn.name}
-                          </span>
-                        )}
                       </div>
                     ))}
                   </div>
