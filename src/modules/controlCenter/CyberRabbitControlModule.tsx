@@ -142,6 +142,8 @@ export function CyberRabbitControlModule({
     useState<PendingApprovalAction | null>(null);
   const [uiNotice, setUiNotice] = useState<string | null>(null);
   const [activeChatRoom, setActiveChatRoom] = useState<'general' | 'dev'>('general');
+  const [personalityAgentId, setPersonalityAgentId] = useState<AIServiceId | null>(null);
+  const [personalityDraft, setPersonalityDraft] = useState<string>('');
   const [selection, setSelection] = useState<ControlCenterSelection>({
     scope: 'all',
   });
@@ -1817,9 +1819,11 @@ export function CyberRabbitControlModule({
             onSelect={handleRosterSelect}
             onToggleManualWorkStatus={handleToggleManualWorkStatus}
             onCollapseLeft={handleToggleLeftPanel}
-            onOpenPersonality={() => {
-              setSettingsTab('guidelines');
-              setActiveModal('settings');
+            onOpenPersonality={(agentId) => {
+              setPersonalityAgentId(agentId);
+              setPersonalityDraft(
+                store.personalGuidelinesById?.[agentId]?.content ?? ''
+              );
             }}
           />
           <WorkPlanPanel
@@ -1985,6 +1989,65 @@ export function CyberRabbitControlModule({
         </div>
         )}
       </main>
+
+      {personalityAgentId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setPersonalityAgentId(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-purple-400/40 bg-[#120e24] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-purple-100">
+                개별 성격 프롬프트 —{' '}
+                {store.agents.find((a) => a.id === personalityAgentId)?.name ??
+                  personalityAgentId}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPersonalityAgentId(null)}
+                className="rounded-lg border border-purple-400/30 px-2.5 py-1 text-xs text-slate-300 hover:bg-purple-500/20"
+              >
+                닫기
+              </button>
+            </div>
+            <textarea
+              rows={8}
+              lang="ko"
+              autoFocus
+              value={personalityDraft}
+              onChange={(e) => setPersonalityDraft(e.target.value)}
+              placeholder="이 AI만의 말투, 성격, 역할, 응대 스타일을 개별 프롬프트로 입력하세요..."
+              className="w-full resize-y rounded-xl border border-purple-400/30 bg-[#0b0817] p-3 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPersonalityAgentId(null)}
+                className="rounded-lg border border-purple-400/30 bg-[#1b1533] px-3.5 py-1.5 text-xs text-slate-200 hover:bg-[#241c44]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = personalityAgentId;
+                  void handleUpdateAgentSettings(targetId, {
+                    personalGuideline: { content: personalityDraft },
+                  });
+                  setPersonalityAgentId(null);
+                  setUiNotice('개별 성격 프롬프트가 저장되었습니다.');
+                }}
+                className="rounded-lg border border-purple-400 bg-purple-600/90 px-4 py-1.5 text-xs font-semibold text-white hover:bg-purple-500"
+              >
+                저장
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Independent Control Center Settings Modal (6 Tabs) */}
       <ControlCenterSettingsModal
