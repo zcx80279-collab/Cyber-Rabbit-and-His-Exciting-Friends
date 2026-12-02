@@ -1413,7 +1413,7 @@ export class CentralControlEngine {
     personalGuideline?: Partial<AgentPersonalGuideline>;
   }): Promise<void> {
     const now = new Date().toISOString();
-    await this.commit((prev) => {
+    const result = await this.commitStrict((prev) => {
       const target = prev.agents.find((a) => a.id === params.agentId);
       if (!target) return prev;
 
@@ -1465,6 +1465,8 @@ export class CentralControlEngine {
               params.personalGuideline.personalRole ?? prevGuideline.personalRole,
             workRules:
               params.personalGuideline.workRules ?? prevGuideline.workRules,
+            content:
+              params.personalGuideline.content ?? prevGuideline.content,
             updatedAt: now,
           }
         : prevGuideline;
@@ -1496,6 +1498,7 @@ export class CentralControlEngine {
         },
       };
     });
+    if (!result.ok) throw new Error(result.error);
   }
 
   public async updateGeneralTeamPolicy(
