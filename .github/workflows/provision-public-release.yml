@@ -34,7 +34,7 @@ jobs:
         id: keystore_sync
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ secrets.KEYSTORE_APP_ID }}
+          client-id: ${{ secrets.KEYSTORE_APP_ID }}
           private-key: ${{ secrets.KEYSTORE_APP_PRIVATE_KEY }}
           owner: zcx80279-collab
           repositories: Cyber-Rabbit-and-His-Exciting-Friends
