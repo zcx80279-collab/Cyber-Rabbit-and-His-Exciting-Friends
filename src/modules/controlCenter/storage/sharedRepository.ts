@@ -182,6 +182,7 @@ function hydratePersonalGuidelinesMap(
           assignedWork: saved.assignedWork ?? defaults.assignedWork,
           personalRole: saved.personalRole ?? defaults.personalRole,
           workRules: saved.workRules ?? defaults.workRules,
+          content: saved.content ?? defaults.content,
           updatedAt: saved.updatedAt ?? defaults.updatedAt,
         }
       : defaults;
