@@ -155,7 +155,7 @@ async function start() {
     details.requestHeaders['X-Magic-Rabbit-Desktop'] = token;
     callback({ requestHeaders: details.requestHeaders });
   });
-  const allowedPermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'fileSystem', 'media']);
+  const allowedPermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'fileSystem', 'media', 'display-capture']);
   ses.setPermissionCheckHandler((contents, permission, origin) => !!contents && isLocal(origin) && allowedPermissions.has(permission));
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(isLocal(details.requestingUrl || contents.getURL()) && allowedPermissions.has(permission));
