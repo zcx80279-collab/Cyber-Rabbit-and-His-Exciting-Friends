@@ -831,6 +831,18 @@
   border-color: rgba(103, 232, 249, 0.88);
 }
 
+.cyber-stream-top-fill {
+  position: absolute;
+  inset: 0;
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 9.2%, transparent 11.4%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 9.2%, transparent 11.4%);
+}
+
 .cyber-stream-drag-strip {
   position: absolute;
   top: 0;

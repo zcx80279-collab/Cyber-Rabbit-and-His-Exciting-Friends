@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { defaultRuntimeBridge } from '../modules/controlCenter/runtime/runtimeBridge';
 import type { AgentPersonalGuideline } from '../modules/controlCenter/types/controlCenter';
+import lakeStreamTopFill from '../assets/images/lake_stream_filled_1796231905013.jpg';
 
 interface CyberRabbitStreamingViewProps {
   titleBarProps: React.HTMLAttributes<HTMLDivElement>;
@@ -362,6 +363,15 @@ export function CyberRabbitStreamingView({
         backgroundImage: `url('${STREAM_PNG_BACKGROUND_URL}')`,
       }}
     >
+      {/* Seamless lake water top-band extension connecting naturally into the frame below */}
+      <div
+        className="cyber-stream-top-fill"
+        aria-hidden="true"
+        style={{
+          backgroundImage: `url('${lakeStreamTopFill}')`,
+        }}
+      />
+
       {/* Top drag handle so the window remains draggable */}
       <div {...titleBarProps} className="cyber-stream-drag-strip" />
 
