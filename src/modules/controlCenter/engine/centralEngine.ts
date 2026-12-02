@@ -392,7 +392,7 @@ export class CentralControlEngine {
   }
 
   public async saveUnifiedGuidelines(content: string): Promise<void> {
-    await this.commit((prev) => {
+    const result = await this.commitStrict((prev) => {
       const current = prev.unifiedGuidelines ?? createDefaultUnifiedGuidelines();
       if (current.content === content) {
         return prev;
@@ -407,13 +407,14 @@ export class CentralControlEngine {
         },
       };
     });
+    if (!result.ok) throw new Error(result.error);
   }
 
   public async saveTeamPrompt(
     teamId: TeamPromptId,
     content: string
   ): Promise<void> {
-    await this.commit((prev) => {
+    const result = await this.commitStrict((prev) => {
       const currentMap = hydrateTeamPromptsMap(prev.teamPrompts);
       const current = currentMap[teamId];
       if (current.content === content) {
@@ -432,6 +433,7 @@ export class CentralControlEngine {
         },
       };
     });
+    if (!result.ok) throw new Error(result.error);
   }
 
   public async upsertWorkPlan(params: {
@@ -2020,7 +2022,9 @@ export class CentralControlEngine {
     if (!extraBlocks) return baseInstruction;
 
     const combined = `${baseInstruction}\n\n${extraBlocks}`;
-    return combined.length <= 9600 ? combined : combined.slice(0, 9600);
+    return combined.length <= 9600
+      ? combined
+      : `${baseInstruction}\n\n${extraBlocks.slice(0, Math.max(0, 9600 - baseInstruction.length - 2))}`;
   }
 
   /**
@@ -2042,6 +2046,7 @@ export class CentralControlEngine {
     agent: AIAgentConfig;
     prompt: string;
     systemInstruction: string;
+    generalChatPrompt?: boolean;
     userApprovedExecution: boolean;
     modelOverride?: string;
     contextMessages?: Array<{ from: string; content: string }>;
@@ -2092,9 +2097,27 @@ export class CentralControlEngine {
       const preferredModel =
         params.modelOverride?.trim() ||
         resolveAgentSelectedModel(agent, this.store.selectedModelsByAgent);
+      // Read the live store for every request, including existing chat sessions.
+      const personal = this.store.personalGuidelinesById?.[agent.id];
+      const promptBlocks = params.generalChatPrompt
+        ? [
+            ['Central guidelines', this.store.unifiedGuidelines?.content],
+            ['Shared team prompt', this.store.teamPrompts?.unified?.content],
+            ['General chat prompt', this.store.teamPrompts?.general?.content],
+            ['Assigned work', personal?.assignedWork],
+            ['Personal role', personal?.personalRole],
+            ['Work rules', personal?.workRules],
+            ['Personal prompt', personal?.content],
+          ]
+            .filter((block): block is [string, string] => Boolean(block[1]?.trim()))
+            .map(([label, content]) => `[${label}]\n${content.trim()}`)
+        : [];
+      const activeInstruction = [...promptBlocks, params.systemInstruction]
+        .filter(Boolean)
+        .join('\n\n');
       const enrichedSystemInstruction =
         await this.buildReferenceAwareSystemInstruction(
-          params.systemInstruction,
+          activeInstruction,
           params.prompt
         );
       const res = await connector.execute(
@@ -2538,6 +2561,7 @@ export class CentralControlEngine {
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
             systemInstruction,
+            generalChatPrompt: true,
             userApprovedExecution: params.userApprovedExecution,
             contextMessages: recentContext,
             signal,
