@@ -102,6 +102,25 @@ function createPromptTestHarness(seedStore?: SharedControlStore) {
   return { engine, storage, bridge, executedRequests };
 }
 
+test('개별 성격 프롬프트를 저장하고 다시 불러오면 직원별 본문이 유지된다', async () => {
+  const { engine, storage } = createPromptTestHarness();
+  await engine.updateAgentDetailedConfig({
+    agentId: 'gpt',
+    personalGuideline: { content: '차차에게 친근하고 명료하게 답한다.' },
+  });
+  await engine.updateAgentDetailedConfig({
+    agentId: 'gemini',
+    personalGuideline: { content: '차분하게 답한다.' },
+  });
+  assert.equal(engine.getStore().personalGuidelinesById?.gpt?.content, '차차에게 친근하고 명료하게 답한다.');
+  const reloaded = await storage.load();
+  assert.equal(reloaded.personalGuidelinesById?.gpt?.content, '차차에게 친근하고 명료하게 답한다.');
+  assert.equal(reloaded.personalGuidelinesById?.gemini?.content, '차분하게 답한다.');
+  await engine.updateAgentDetailedConfig({ agentId: 'gpt', personalGuideline: { content: '' } });
+  assert.equal((await storage.load()).personalGuidelinesById?.gpt?.content, '');
+});
+
+
 test('Prompt Management [1]: 중앙·일반팀·코딩팀·통합팀 프롬프트 독립 저장 및 상호 비간섭', async () => {
   const { engine, storage } = createPromptTestHarness();
 
