@@ -63,7 +63,6 @@ async function ensureOllamaRunning(): Promise<boolean> {
       }
       const child = spawn(bin, ['serve'], {
         env,
-        detached: true,
         stdio: 'ignore',
         windowsHide: true,
       });

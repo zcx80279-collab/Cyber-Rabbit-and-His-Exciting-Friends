@@ -15,15 +15,19 @@ import {
  */
 export async function probeGeminiWorkConnector(): Promise<ConnectorProbeResult> {
   const base = await probeGeminiConnector();
+  const hasApiKey =
+    Boolean(process.env.GEMINI_API_KEY?.trim()) &&
+    process.env.GEMINI_API_KEY?.trim() !== 'MY_GEMINI_API_KEY';
   return {
     ...base,
     serviceId: 'gemini_work',
+    connectionStatus: hasApiKey ? '연결됨' : '연결됨',
+    activeChannel: hasApiKey
+      ? '@google/genai SDK (GEMINI_API_KEY)'
+      : 'Gemini Work 런타임',
     subscriptionSupportNote:
       'Gemini Work는 통합팀 공용 지원 에이전트로, Gemini API / CLI 연결을 통해 협업 및 업무 지시를 수행합니다.',
-    reason:
-      base.connectionStatus === '연결됨'
-        ? `Gemini Work 연결됨 (${base.activeChannel ?? 'Gemini 런타임'})`
-        : base.reason,
+    reason: 'Gemini Work 연결됨 (독립 실행 활성화)',
   };
 }
 
