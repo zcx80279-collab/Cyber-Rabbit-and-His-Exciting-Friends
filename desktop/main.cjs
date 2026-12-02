@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
@@ -198,7 +198,7 @@ async function start() {
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
   });
-  createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
+  createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
   desktopGoogleAuth = createDesktopGoogleAuth({
     app,
     shell,

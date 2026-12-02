@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Globe,
   Monitor,
   Play,
   RefreshCw,
+  RotateCcw,
   Square,
   X,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ export interface DesktopWindowSource {
 
 type MirrorFps = 15 | 30;
 type MirrorStatus = 'idle' | 'starting' | 'active' | 'paused' | 'ended' | 'error';
+type StreamMode = 'mirror' | 'web';
 
 interface CyberRabbitStreamingViewProps {
   titleBarProps: React.HTMLAttributes<HTMLDivElement>;
@@ -29,10 +32,15 @@ export function CyberRabbitStreamingView({
   isFocused,
   onBack,
 }: CyberRabbitStreamingViewProps) {
+  const videoAreaRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const activeSourceIdRef = useRef<string | null>(null);
 
+  const [streamMode, setStreamMode] = useState<StreamMode>('mirror');
+  const [webUrlInput, setWebUrlInput] = useState('https://www.youtube.com');
+  const [isWebActive, setIsWebActive] = useState(false);
+  const [webError, setWebError] = useState('');
   const [fps, setFps] = useState<MirrorFps>(30);
   const [mirrorStatus, setMirrorStatus] = useState<MirrorStatus>('idle');
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -63,11 +71,97 @@ export function CyberRabbitStreamingView({
     activeSourceIdRef.current = null;
   }, []);
 
+  const closeWebView = useCallback(() => {
+    setIsWebActive(false);
+    setWebError('');
+    const webView = window.cyberRabbitDesktop?.streamDeck?.webView;
+    if (webView) {
+      void webView.close().catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       releaseStream();
+      closeWebView();
     };
-  }, [releaseStream]);
+  }, [closeWebView, releaseStream]);
+
+  const getVideoAreaBounds = useCallback(() => {
+    const el = videoAreaRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.max(1, Math.round(rect.width)),
+      height: Math.max(1, Math.round(rect.height)),
+    };
+  }, []);
+
+  useEffect(() => {
+    if (streamMode !== 'web' || !isWebActive) return;
+    const webView = window.cyberRabbitDesktop?.streamDeck?.webView;
+    const el = videoAreaRef.current;
+    if (!webView || !el) return;
+
+    const syncBounds = () => {
+      const bounds = getVideoAreaBounds();
+      if (bounds) {
+        void webView.setBounds(bounds).catch(() => {});
+      }
+    };
+
+    syncBounds();
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(el);
+    window.addEventListener('resize', syncBounds);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', syncBounds);
+    };
+  }, [getVideoAreaBounds, isWebActive, streamMode]);
+
+  const openWebUrl = useCallback(
+    async (rawUrl: string) => {
+      const webView = window.cyberRabbitDesktop?.streamDeck?.webView;
+      if (!webView) {
+        setWebError('Windows Electron 데스크톱 앱에서만 웹 뷰어를 지원합니다.');
+        return;
+      }
+      const bounds = getVideoAreaBounds();
+      if (!bounds) return;
+      setWebError('');
+      try {
+        const res = await webView.open({ url: rawUrl, bounds });
+        if (res?.url) setWebUrlInput(res.url);
+        setIsWebActive(true);
+      } catch (error) {
+        setIsWebActive(false);
+        setWebError(
+          error instanceof Error ? error.message : '웹 페이지를 열지 못했습니다.'
+        );
+      }
+    },
+    [getVideoAreaBounds]
+  );
+
+  const handleSwitchMode = useCallback(
+    (nextMode: StreamMode) => {
+      if (nextMode === streamMode) return;
+      if (nextMode === 'web') {
+        releaseStream();
+        setMirrorStatus('idle');
+        setIsPickerOpen(false);
+        setStreamMode('web');
+        void openWebUrl(webUrlInput);
+      } else {
+        closeWebView();
+        setStreamMode('mirror');
+      }
+    },
+    [closeWebView, openWebUrl, releaseStream, streamMode, webUrlInput]
+  );
 
   const loadWindowSources = useCallback(async () => {
     const listWindows = window.cyberRabbitDesktop?.streamDeck?.listWindows;
@@ -203,8 +297,9 @@ export function CyberRabbitStreamingView({
 
   const handleBack = useCallback(() => {
     releaseStream();
+    closeWebView();
     onBack();
-  }, [onBack, releaseStream]);
+  }, [closeWebView, onBack, releaseStream]);
 
   const isMirroringRunning =
     mirrorStatus === 'active' || mirrorStatus === 'paused' || mirrorStatus === 'starting';
@@ -222,15 +317,23 @@ export function CyberRabbitStreamingView({
         {/* Left 80% Area: Video Mirroring + Right Icon Strip (5~10%) + Bottom Control Strip (5~10%) */}
         <div className="cyber-stream-left">
           <div className="cyber-stream-left-main">
-            {/* Video Mirroring Viewport */}
-            <div className="cyber-stream-video-area">
+            {/* Video Mirroring / Web Viewer Viewport */}
+            <div ref={videoAreaRef} className="cyber-stream-video-area">
               <video
                 ref={videoRef}
                 autoPlay
                 muted
                 playsInline
-                className={`cyber-stream-video ${isMirroringRunning ? 'is-visible' : ''}`}
+                className={`cyber-stream-video ${
+                  streamMode === 'mirror' && isMirroringRunning ? 'is-visible' : ''
+                }`}
               />
+
+              {streamMode === 'web' && webError && (
+                <div className="cyber-stream-overlay-msg cyber-stream-overlay-msg--error" role="alert">
+                  <p>{webError}</p>
+                </div>
+              )}
 
               {mirrorStatus === 'paused' && (
                 <div className="cyber-stream-overlay-msg" role="status">
@@ -349,62 +452,126 @@ export function CyberRabbitStreamingView({
             </div>
           </div>
 
-          {/* Bottom Control Strip (5~10% of left area): Essential mirroring controls only */}
+          {/* Bottom Control Strip (5~10% of left area) */}
           <div className="cyber-stream-bottom-strip" aria-label="영상 제어 영역">
-            <button
-              type="button"
-              onClick={handleOpenPicker}
-              className="cyber-stream-ctrl-btn"
-              title="미러링할 프로그램 창 선택 또는 변경"
-            >
-              <Monitor className="w-3.5 h-3.5" />
-              <span>{selectedSource ? '창 변경' : '창 선택'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleMirroring}
-              className={`cyber-stream-ctrl-btn ${
-                isMirroringRunning ? 'cyber-stream-ctrl-btn--stop' : 'cyber-stream-ctrl-btn--start'
-              }`}
-              title={isMirroringRunning ? '미러링 종료' : '미러링 시작'}
-            >
-              {isMirroringRunning ? (
-                <>
-                  <Square className="w-3 h-3" />
-                  <span>종료</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3 h-3" />
-                  <span>시작</span>
-                </>
-              )}
-            </button>
-
-            <div className="cyber-stream-fps-group" role="group" aria-label="프레임 속도 선택">
+            <div className="cyber-stream-fps-group" role="group" aria-label="재생 모드 선택">
               <button
                 type="button"
-                onClick={() => void handleChangeFps(15)}
-                className={`cyber-stream-fps-btn ${fps === 15 ? 'is-active' : ''}`}
-                aria-pressed={fps === 15}
+                onClick={() => handleSwitchMode('mirror')}
+                className={`cyber-stream-fps-btn ${streamMode === 'mirror' ? 'is-active' : ''}`}
+                aria-pressed={streamMode === 'mirror'}
               >
-                15FPS
+                창 미러링
               </button>
               <button
                 type="button"
-                onClick={() => void handleChangeFps(30)}
-                className={`cyber-stream-fps-btn ${fps === 30 ? 'is-active' : ''}`}
-                aria-pressed={fps === 30}
+                onClick={() => handleSwitchMode('web')}
+                className={`cyber-stream-fps-btn ${streamMode === 'web' ? 'is-active' : ''}`}
+                aria-pressed={streamMode === 'web'}
               >
-                30FPS
+                웹 뷰어
               </button>
             </div>
 
-            {selectedSource && (
-              <span className="cyber-stream-target-label" title={selectedSource.name}>
-                {selectedSource.name}
-              </span>
+            {streamMode === 'mirror' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenPicker}
+                  className="cyber-stream-ctrl-btn"
+                  title="미러링할 프로그램 창 선택 또는 변경"
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>{selectedSource ? '창 변경' : '창 선택'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMirroring}
+                  className={`cyber-stream-ctrl-btn ${
+                    isMirroringRunning ? 'cyber-stream-ctrl-btn--stop' : 'cyber-stream-ctrl-btn--start'
+                  }`}
+                  title={isMirroringRunning ? '미러링 종료' : '미러링 시작'}
+                >
+                  {isMirroringRunning ? (
+                    <>
+                      <Square className="w-3 h-3" />
+                      <span>종료</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3 h-3" />
+                      <span>시작</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="cyber-stream-fps-group" role="group" aria-label="프레임 속도 선택">
+                  <button
+                    type="button"
+                    onClick={() => void handleChangeFps(15)}
+                    className={`cyber-stream-fps-btn ${fps === 15 ? 'is-active' : ''}`}
+                    aria-pressed={fps === 15}
+                  >
+                    15FPS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleChangeFps(30)}
+                    className={`cyber-stream-fps-btn ${fps === 30 ? 'is-active' : ''}`}
+                    aria-pressed={fps === 30}
+                  >
+                    30FPS
+                  </button>
+                </div>
+
+                {selectedSource && (
+                  <span className="cyber-stream-target-label" title={selectedSource.name}>
+                    {selectedSource.name}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void window.cyberRabbitDesktop?.streamDeck?.webView?.navigate('back')}
+                  className="cyber-stream-ctrl-btn"
+                  title="뒤로"
+                  aria-label="웹 뷰어 뒤로"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void window.cyberRabbitDesktop?.streamDeck?.webView?.navigate('reload')}
+                  className="cyber-stream-ctrl-btn"
+                  title="새로고침"
+                  aria-label="웹 뷰어 새로고침"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                </button>
+                <form
+                  className="cyber-stream-url-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void openWebUrl(webUrlInput);
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={webUrlInput}
+                    onChange={(e) => setWebUrlInput(e.target.value)}
+                    placeholder="https://www.youtube.com"
+                    className="cyber-stream-url-input"
+                    aria-label="웹 뷰어 URL"
+                  />
+                  <button type="submit" className="cyber-stream-ctrl-btn cyber-stream-ctrl-btn--start">
+                    <Globe className="w-3 h-3" />
+                    <span>이동</span>
+                  </button>
+                </form>
+              </>
             )}
           </div>
         </div>

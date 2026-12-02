@@ -1213,3 +1213,29 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.cyber-stream-url-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  max-width: 340px;
+}
+
+.cyber-stream-url-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(10, 15, 34, 0.9);
+  color: #e0f2fe;
+  font-size: 11px;
+  outline: none;
+}
+
+.cyber-stream-url-input:focus {
+  border-color: rgba(167, 139, 250, 0.95);
+}

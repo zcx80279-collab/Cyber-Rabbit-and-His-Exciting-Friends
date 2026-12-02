@@ -230,6 +230,15 @@ interface CyberRabbitDesktopBridge {
       thumbnailDataUrl: string;
       appIconDataUrl: string;
     }>>;
+    webView?: {
+      open: (payload: {
+        url: string;
+        bounds: { x: number; y: number; width: number; height: number };
+      }) => Promise<{ url: string }>;
+      setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+      navigate: (action: 'back' | 'reload') => Promise<boolean>;
+      close: () => Promise<boolean>;
+    };
   };
   isDesktop: boolean;
   platform: string;

@@ -6,7 +6,114 @@ const runFile = promisify(execFile);
 
 const MAX_ZIP_FILE_BYTES = 50 * 1024 * 1024;
 
-function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, getWindow, isAuthorized, platform = process.platform}) {
+function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow, isAuthorized, platform = process.platform}) {
+  let streamWebView = null;
+
+  const sanitizeBounds = (raw) => {
+    const x = Math.max(0, Math.round(Number(raw?.x) || 0));
+    const y = Math.max(0, Math.round(Number(raw?.y) || 0));
+    const width = Math.max(1, Math.round(Number(raw?.width) || 1));
+    const height = Math.max(1, Math.round(Number(raw?.height) || 1));
+    return { x, y, width, height };
+  };
+
+  const normalizeWebUrl = (raw) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return 'https://www.youtube.com';
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    if (!['https:', 'http:'].includes(parsed.protocol)) {
+      throw new Error('http 또는 https 주소만 열 수 있습니다.');
+    }
+    return parsed.href;
+  };
+
+  const destroyStreamWebView = () => {
+    if (!streamWebView) return;
+    try {
+      const win = typeof getWindow === 'function' ? getWindow() : null;
+      if (win && !win.isDestroyed() && win.contentView) {
+        win.contentView.removeChildView(streamWebView);
+      }
+      if (streamWebView.webContents && !streamWebView.webContents.isDestroyed()) {
+        streamWebView.webContents.close();
+      }
+    } catch {
+      // ignore cleanup errors
+    } finally {
+      streamWebView = null;
+    }
+  };
+
+  ipcMain.handle('magicrabbit-stream-webview-open', async (event, payload) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    if (!WebContentsView) return {ok:false,error:'웹 뷰어 기능을 사용할 수 없습니다.'};
+    const win = typeof getWindow === 'function' ? getWindow() : null;
+    if (!win || win.isDestroyed()) return {ok:false,error:'메인 창을 찾을 수 없습니다.'};
+    try {
+      const targetUrl = normalizeWebUrl(payload?.url);
+      const bounds = sanitizeBounds(payload?.bounds);
+      if (!streamWebView) {
+        streamWebView = new WebContentsView({
+          webPreferences: {
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            webSecurity: true,
+          },
+        });
+        streamWebView.setBackgroundColor('#070b18');
+        streamWebView.webContents.setWindowOpenHandler(({ url }) => {
+          try {
+            const parsed = new URL(url);
+            if (['https:', 'http:'].includes(parsed.protocol)) {
+              void streamWebView?.webContents.loadURL(parsed.href);
+            }
+          } catch {}
+          return { action: 'deny' };
+        });
+        win.contentView.addChildView(streamWebView);
+        win.once('closed', destroyStreamWebView);
+      }
+      streamWebView.setBounds(bounds);
+      await streamWebView.webContents.loadURL(targetUrl);
+      return {ok:true,value:{url:targetUrl}};
+    } catch (error) {
+      return {ok:false,error:error?.message || '웹 페이지를 열지 못했습니다.'};
+    }
+  });
+
+  ipcMain.handle('magicrabbit-stream-webview-bounds', async (event, bounds) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    if (!streamWebView) return {ok:true,value:false};
+    try {
+      streamWebView.setBounds(sanitizeBounds(bounds));
+      return {ok:true,value:true};
+    } catch (error) {
+      return {ok:false,error:error?.message || String(error)};
+    }
+  });
+
+  ipcMain.handle('magicrabbit-stream-webview-nav', async (event, action) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    if (!streamWebView || streamWebView.webContents.isDestroyed()) return {ok:true,value:false};
+    try {
+      if (action === 'back' && streamWebView.webContents.canGoBack()) {
+        streamWebView.webContents.goBack();
+      } else if (action === 'reload') {
+        streamWebView.webContents.reload();
+      }
+      return {ok:true,value:true};
+    } catch (error) {
+      return {ok:false,error:error?.message || String(error)};
+    }
+  });
+
+  ipcMain.handle('magicrabbit-stream-webview-close', async (event) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    destroyStreamWebView();
+    return {ok:true,value:true};
+  });
   ipcMain.handle('magicrabbit-deck-list-windows', async (event) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     if (!desktopCapturer) return {ok:false,error:'화면 캡처 기능을 사용할 수 없습니다.'};
