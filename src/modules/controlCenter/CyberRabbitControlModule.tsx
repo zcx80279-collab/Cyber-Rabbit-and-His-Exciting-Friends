@@ -2034,7 +2034,8 @@ export function CyberRabbitControlModule({
                 type="button"
                 onClick={() => {
                   const targetId = personalityAgentId;
-                  void handleUpdateAgentSettings(targetId, {
+                  void handleUpdateAgentSettings({
+                    agentId: targetId,
                     personalGuideline: { content: personalityDraft },
                   });
                   setPersonalityAgentId(null);
