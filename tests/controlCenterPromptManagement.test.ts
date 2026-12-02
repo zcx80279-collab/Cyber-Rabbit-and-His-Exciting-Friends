@@ -47,6 +47,7 @@ function createPromptTestHarness(seedStore?: SharedControlStore) {
     codex: makeProbe('codex'),
     antigravity: makeProbe('antigravity'),
     gemini_work: makeProbe('gemini_work'),
+    ollama: makeProbe('ollama'),
   };
 
   const bridge: RuntimeBridge = {
@@ -119,7 +120,6 @@ test('개별 성격 프롬프트를 저장하고 다시 불러오면 직원별 �
   await engine.updateAgentDetailedConfig({ agentId: 'gpt', personalGuideline: { content: '' } });
   assert.equal((await storage.load()).personalGuidelinesById?.gpt?.content, '');
 });
-
 
 test('Prompt Management [1]: 중앙·일반팀·코딩팀·통합팀 프롬프트 독립 저장 및 상호 비간섭', async () => {
   const { engine, storage } = createPromptTestHarness();
@@ -201,28 +201,70 @@ test('Prompt Management [3]: 기록 초기화(resetAllRecords) 시 4개 프롬�
   assert.equal(afterReset.teamPrompts?.unified?.content, '보존될 통합팀 프롬프트');
 });
 
-test('Prompt Management [4]: 팀 프롬프트 저장 후에도 AI 실행 시 자동 전달 및 조합을 수행하지 않음', async () => {
-  const { engine, executedRequests } = createPromptTestHarness();
+test('Prompt Management [4]: general chat forwards saved prompts to GPT, Gemini and Ollama, including edits in the same session', async () => {
+  const { engine, executedRequests, storage } = createPromptTestHarness();
   await engine.refreshConnectorProbes();
+  await engine.saveUnifiedGuidelines('CENTRAL_V1');
+  await engine.saveTeamPrompt('unified', 'SHARED_V1');
+  await engine.saveTeamPrompt('general', 'GENERAL_V1');
+  await engine.saveTeamPrompt('coding', 'CODING_ONLY');
+  for (const id of ['gpt', 'gemini', 'ollama'] as AIServiceId[]) {
+    await engine.updateAgentDetailedConfig({
+      agentId: id,
+      personalGuideline: {
+        assignedWork: `ASSIGNED_${id}`,
+        personalRole: `ROLE_${id}`,
+        workRules: `RULES_${id}`,
+        content: `PERSONAL_${id}`,
+      },
+    });
+    await engine.dispatchCommand({
+      commandText: `message_${id}`,
+      chatMode: 'chat',
+      targetMode: 'individual',
+      targetAiId: id,
+      userApprovedExecution: true,
+    });
+  }
+  assert.equal(executedRequests.length, 3);
+  for (const request of executedRequests) {
+    const instruction = request.systemInstruction ?? '';
+    const agent = engine.getStore().agents.find((a) => a.id === request.serviceId);
+    for (const marker of [
+      'CENTRAL_V1', 'SHARED_V1', 'GENERAL_V1',
+      `ASSIGNED_${request.serviceId}`,
+      `ROLE_${request.serviceId}`,
+      `RULES_${request.serviceId}`,
+      `PERSONAL_${request.serviceId}`,
+      agent?.rank ?? '',
+    ]) {
+      assert.ok(instruction.includes(marker), `${request.serviceId} missing ${marker}`);
+    }
+    assert.equal(instruction.includes('CODING_ONLY'), false);
+  }
+  const saved = await storage.load();
+  assert.equal(saved.teamPrompts?.general?.content, 'GENERAL_V1');
 
-  await engine.saveUnifiedGuidelines('CENTRAL_SECRET_MARKER');
-  await engine.saveTeamPrompt('general', 'GENERAL_TEAM_SECRET_MARKER');
-  await engine.saveTeamPrompt('coding', 'CODING_TEAM_SECRET_MARKER');
-  await engine.saveTeamPrompt('unified', 'UNIFIED_TEAM_SECRET_MARKER');
-
+  await engine.saveTeamPrompt('general', 'GENERAL_V2');
+  await engine.saveUnifiedGuidelines('CENTRAL_V2');
   await engine.dispatchCommand({
-    commandText: '안녕하세요',
+    commandText: 'message_after_edit',
     chatMode: 'chat',
     targetMode: 'individual',
     targetAiId: 'gpt',
     userApprovedExecution: true,
   });
+  const latest = executedRequests.at(-1)?.systemInstruction ?? '';
+  assert.ok(latest.includes('GENERAL_V2'));
+  assert.ok(latest.includes('CENTRAL_V2'));
+  assert.ok(latest.includes('PERSONAL_gpt'));
+  assert.equal(latest.includes('GENERAL_V1'), false);
+  assert.equal(latest.includes('CENTRAL_V1'), false);
+});
 
-  assert.equal(executedRequests.length, 1);
-  const sent = executedRequests[0];
-  const combinedText = `${sent.prompt}\n${sent.systemInstruction ?? ''}`;
-  assert.equal(combinedText.includes('CENTRAL_SECRET_MARKER'), false);
-  assert.equal(combinedText.includes('GENERAL_TEAM_SECRET_MARKER'), false);
-  assert.equal(combinedText.includes('CODING_TEAM_SECRET_MARKER'), false);
-  assert.equal(combinedText.includes('UNIFIED_TEAM_SECRET_MARKER'), false);
+test('Prompt Management [5]: a failed disk save cannot report a saved general prompt', async () => {
+  const { engine, bridge } = createPromptTestHarness();
+  bridge.saveStore = async () => { throw new Error('disk unavailable'); };
+  await assert.rejects(engine.saveTeamPrompt('general', 'UNSAVED_GENERAL'), /disk unavailable/);
+  assert.equal(engine.getStore().teamPrompts?.general?.content, '');
 });
