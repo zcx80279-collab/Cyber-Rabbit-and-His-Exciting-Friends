@@ -96,8 +96,8 @@ export interface ControlCenterSettingsModalProps {
   onClose: () => void;
   onRefreshProbe: () => void;
   onOpenHandoffVerifyModal: () => void;
-  onSaveUnifiedGuidelines: (content: string) => void;
-  onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => void;
+  onSaveUnifiedGuidelines: (content: string) => Promise<void>;
+  onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => Promise<void>;
   onPickLocalFolder?: (title: string) => Promise<PickLocalFolderResult>;
   onSaveStorageVaults?: (
     updates: Array<{
@@ -259,6 +259,7 @@ export const ControlCenterSettingsModal = memo(
     const [activeTab, setActiveTab] =
       useState<ControlCenterSettingsTab>(initialTab);
     const [feedback, setFeedback] = useState<string | null>(null);
+    const [savingPrompt, setSavingPrompt] = useState(false);
 
     // Central prompt (existing unifiedGuidelines) & Team prompts local drafts
     const currentGuidelines =
@@ -450,19 +451,33 @@ export const ControlCenterSettingsModal = memo(
 
     if (!isOpen) return null;
 
-    const handleSaveGuidelinesClick = () => {
-      onSaveUnifiedGuidelines(guidelineDraft);
-      setFeedback('중앙 프롬프트가 저장되었습니다. (관리자 전용)');
+    const handleSaveGuidelinesClick = async () => {
+      setSavingPrompt(true);
+      try {
+        await onSaveUnifiedGuidelines(guidelineDraft);
+        setFeedback('중앙 프롬프트가 저장되었습니다. (관리자 전용)');
+      } catch (error) {
+        setFeedback('저장 실패: ' + (error instanceof Error ? error.message : String(error)));
+      } finally {
+        setSavingPrompt(false);
+      }
     };
 
-    const handleSaveTeamPromptClick = (teamId: TeamPromptId) => {
+    const handleSaveTeamPromptClick = async (teamId: TeamPromptId) => {
+      if (!onSaveTeamPrompt) return;
       const label =
         TEAM_PROMPT_EDITORS.find((item) => item.id === teamId)?.title ??
         teamId;
-      onSaveTeamPrompt?.(teamId, teamPromptDrafts[teamId]);
-      setFeedback(`${label}가 저장되었습니다.`);
+      setSavingPrompt(true);
+      try {
+        await onSaveTeamPrompt(teamId, teamPromptDrafts[teamId]);
+        setFeedback(`${label}가 저장되었습니다.`);
+      } catch (error) {
+        setFeedback('저장 실패: ' + (error instanceof Error ? error.message : String(error)));
+      } finally {
+        setSavingPrompt(false);
+      }
     };
-
     const handleSaveAgentSettings = (e: React.FormEvent) => {
       e.preventDefault();
       if (!selectedAgent) return;
@@ -1067,7 +1082,7 @@ export const ControlCenterSettingsModal = memo(
                           </span>
                           <button
                             type="button"
-                            disabled={!isDirty || !onSaveTeamPrompt}
+                            disabled={!isDirty || !onSaveTeamPrompt || savingPrompt}
                             onClick={() => handleSaveTeamPromptClick(editor.id)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400 bg-purple-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer shrink-0"
                           >
