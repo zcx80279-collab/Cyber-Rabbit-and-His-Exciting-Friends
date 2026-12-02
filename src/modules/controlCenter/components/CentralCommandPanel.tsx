@@ -12,8 +12,6 @@ import {
   parseAgentMentions,
 } from '../engine/callRoutingPolicy.ts';
 import {
-  CHAT_MODE_OPTIONS,
-  DEFAULT_CHAT_MODE,
   getChatModeMeta,
   resolveAgentSelectedModel,
   shouldSubmitOnEnterKeyDown,

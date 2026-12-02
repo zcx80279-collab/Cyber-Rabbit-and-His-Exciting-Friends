@@ -107,14 +107,6 @@ async function findGeminiCli(): Promise<string | null> {
   ]);
 }
 
-const GEMINI_CLI_MODELS = [
-  { id: 'auto', label: '자동 선택 (Gemini CLI)' },
-  { id: 'gemini-3-pro-preview', label: 'Gemini 3 Pro' },
-  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
-];
 
 function isQuotaExceededError(message: string): boolean {
   return /429|resource_exhausted|quota|spending cap|rate limit|limit exceeded/i.test(message);

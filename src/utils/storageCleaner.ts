@@ -382,17 +382,19 @@ export async function collectAllActiveMediaRefs(
   }
 
   try {
-    const appState = await loadAppState().catch(() => null);
-    if (appState) {
-      collectMediaRefsFromUnknown(appState.zoneImages, refs);
-      collectMediaRefsFromUnknown(appState.loreImage, refs);
-      collectMediaRefsFromUnknown(appState.bannerImage, refs);
-      collectMediaRefsFromUnknown(appState.tracks, refs);
-      collectMediaRefsFromUnknown(appState.mediaSlides, refs);
-      collectMediaRefsFromUnknown(appState.mediaDashboard, refs);
-      collectMediaRefsFromUnknown(appState.galleryImages, refs);
-      collectMediaRefsFromUnknown(appState.loreEntries, refs);
-      collectMediaRefsFromUnknown(appState.diaryEntries, refs);
+    if (typeof indexedDB !== 'undefined') {
+      const appState = await loadAppState().catch(() => null);
+      if (appState) {
+        collectMediaRefsFromUnknown(appState.zoneImages, refs);
+        collectMediaRefsFromUnknown(appState.loreImage, refs);
+        collectMediaRefsFromUnknown(appState.bannerImage, refs);
+        collectMediaRefsFromUnknown(appState.tracks, refs);
+        collectMediaRefsFromUnknown(appState.mediaSlides, refs);
+        collectMediaRefsFromUnknown(appState.mediaDashboard, refs);
+        collectMediaRefsFromUnknown(appState.galleryImages, refs);
+        collectMediaRefsFromUnknown(appState.loreEntries, refs);
+        collectMediaRefsFromUnknown(appState.diaryEntries, refs);
+      }
     }
   } catch {}
 

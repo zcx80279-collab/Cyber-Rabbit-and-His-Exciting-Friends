@@ -105,13 +105,7 @@ import {
 } from './utils/keyboardShortcuts';
 
 export default function App() {
-  const [showStartupVideo, setShowStartupVideo] = useState(() => {
-    try {
-      return !sessionStorage.getItem(POST_RESTORE_NOTICE_SESSION_KEY);
-    } catch {
-      return true;
-    }
-  });
+  const [showStartupVideo, setShowStartupVideo] = useState(false);
   const appSaveCacheRef = useRef<Record<string, unknown>>({});
   const localWriteCacheRef = useRef<Record<string, unknown>>({});
   const legacyLoreDepsRef = useRef<unknown[]>([]);
@@ -141,6 +135,10 @@ export default function App() {
       return false;
     }
   });
+  const prePowerSavingStateRef = useRef<{ animationsEnabled: boolean; isMuted: boolean }>({
+    animationsEnabled: true,
+    isMuted: false,
+  });
 
   useEffect(() => {
     document.documentElement.classList.toggle('cyber-power-saving-active', isPowerSaving);
@@ -152,10 +150,6 @@ export default function App() {
       setGlobalSoundMuted(true);
     }
   }, [isPowerSaving]);
-
-  const togglePowerSaving = useCallback(() => {
-    setIsPowerSaving((prev) => !prev);
-  }, []);
 
   useEffect(() => {
     const syncVisibility = () => {
@@ -343,10 +337,30 @@ export default function App() {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
 
-  // OS 음소거 상태와 전역 UI 클릭 효과음 연동
+  // OS 음소거 및 절전 모드 상태와 전역 UI 클릭 효과음 연동
   useEffect(() => {
-    setGlobalSoundMuted(isMuted);
-  }, [isMuted]);
+    setGlobalSoundMuted(isMuted || isPowerSaving);
+  }, [isMuted, isPowerSaving]);
+
+  const togglePowerSaving = useCallback(() => {
+    setIsPowerSaving((prev) => {
+      const next = !prev;
+      if (next) {
+        prePowerSavingStateRef.current = { animationsEnabled, isMuted };
+        setAnimationsEnabled(false);
+        setIsMuted(true);
+        setIsPlaying(false);
+        setGlobalSoundMuted(true);
+      } else {
+        const restoreAnim = prePowerSavingStateRef.current.animationsEnabled;
+        const restoreMuted = prePowerSavingStateRef.current.isMuted;
+        setAnimationsEnabled(restoreAnim);
+        setIsMuted(restoreMuted);
+        setGlobalSoundMuted(restoreMuted);
+      }
+      return next;
+    });
+  }, [animationsEnabled, isMuted]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const synthTimerRef = useRef<any>(null);

@@ -174,7 +174,6 @@ export function CyberRabbitDeckWindow() {
     typeof pageCustom?.iconScale === 'number'
       ? Math.max(0.8, Math.min(2.0, pageCustom.iconScale / 100))
       : 1;
-  const showButtonLabels = pageCustom?.showLabels !== false;
 
   const persistState = (updater: (prev: StreamDeckState) => StreamDeckState) => {
     setDeckState((prev) => {
@@ -569,15 +568,29 @@ export function CyberRabbitDeckWindow() {
               const isPowerSlot =
                 (activeTheme === 'theme1' || activeTheme === 'theme2') &&
                 layout.slot === 'power';
-              const tooltipDesc =
-                btn.macros.length > 0
-                  ? btn.macros.map((m) => `${m.label || m.type}: ${m.summary || m.config?.command || m.config?.path || m.config?.keys || ''}`).filter(Boolean).join(' → ')
-                  : '설정된 매크로 동작 없음 (클릭하여 실행)';
+              const isBottomRow = idx >= 10;
+              const isRightEdge = idx % 5 === 4;
+              const macroSummaries = btn.macros
+                .map((m) => {
+                  const label = m.label || m.type;
+                  const detail =
+                    m.summary ||
+                    m.config?.command ||
+                    m.config?.path ||
+                    m.config?.target ||
+                    m.config?.url ||
+                    m.config?.keys ||
+                    '';
+                  return detail ? `${label}: ${detail}` : label;
+                })
+                .filter(Boolean);
               const tooltipTitle = btn.name || `버튼 ${idx + 1}`;
               const btnClass = [
                 'cyber-deck-folder-btn',
                 isPowerSlot ? 'cyber-deck-folder-btn--circle' : '',
                 'cyber-deck-folder-btn--with-tooltip',
+                isBottomRow ? 'cyber-deck-folder-btn--tooltip-top' : '',
+                isRightEdge ? 'cyber-deck-folder-btn--tooltip-right' : '',
               ]
                 .filter(Boolean)
                 .join(' ');
@@ -626,8 +639,25 @@ export function CyberRabbitDeckWindow() {
                   <span className="cyber-deck-btn-tooltip" role="tooltip">
                     <span className="cyber-deck-btn-tooltip-title">
                       {tooltipTitle}
+                      {macroSummaries.length > 1 ? ` (${macroSummaries.length}개 매크로)` : ''}
                     </span>
-                    <span className="cyber-deck-btn-tooltip-desc">{tooltipDesc}</span>
+                    {macroSummaries.length === 0 ? (
+                      <span className="cyber-deck-btn-tooltip-desc">
+                        설정된 매크로 동작 없음
+                      </span>
+                    ) : macroSummaries.length === 1 ? (
+                      <span className="cyber-deck-btn-tooltip-desc">
+                        {macroSummaries[0]}
+                      </span>
+                    ) : (
+                      <span className="cyber-deck-btn-tooltip-list">
+                        {macroSummaries.map((item, mIdx) => (
+                          <span key={mIdx} className="cyber-deck-btn-tooltip-item">
+                            {mIdx + 1}. {item}
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </span>
                 </button>
               );

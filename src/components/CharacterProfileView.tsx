@@ -221,7 +221,7 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
     const saved = localStorage.getItem(`omnis_subtabs_${characterId}`);
     return saved ? JSON.parse(saved) : {
       APPEARANCE: DEFAULT_SIRIANA_SUBTABS.APPEARANCE.map((i, idx) => ({...i, id: `app-${idx}`})),
-      EQUIPMENT: config.equipmentData.map((i, idx) => ({...i, id: `eq-${idx}`})),
+      EQUIPMENT: DEFAULT_SIRIANA_SUBTABS.EQUIPMENT.map((i, idx) => ({...i, id: `eq-${idx}`})),
       LORE: [],
       RELATIONS: DEFAULT_SIRIANA_SUBTABS.RELATIONS.map((i, idx) => ({...i, id: `rel-${idx}`})),
       GALLERY: []
@@ -332,7 +332,7 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
             )}
           </div>
         )}
-        {activeTab === 'LORE' && <div className="profile-document-list"><article><h3>스토리 및 비하인드</h3>{editableText('lore-1', charRecord?.description || DEFAULT_SIRIANA_SUBTABS.LORE.paragraph1)}{editableText('lore-2', charRecord?.description ? '' : DEFAULT_SIRIANA_SUBTABS.LORE.paragraph2)}</article></div>}
+        {activeTab === 'LORE' && <div className="profile-document-list"><article><h3>스토리 및 비하인드</h3>{editableText('lore-1', charRecord?.description || DEFAULT_SIRIANA_SUBTABS.LORE[0]?.desc || '스토리 비하인드')}{editableText('lore-2', DEFAULT_SIRIANA_SUBTABS.LORE[1]?.desc || '')}</article></div>}
         {activeTab === 'GALLERY' && <div className="profile-image-preview"><img src={displayImage} alt={`${charName} 이미지`} /><button type="button" className="interior-button" onClick={() => fileInputRef.current?.click()}><Upload size={14} />이미지 변경</button></div>}
       </div>
     </section>

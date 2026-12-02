@@ -1754,10 +1754,9 @@ button:active {
 }
 
 /* Cyber Power Saving Mode */
-html.cyber-power-saving-active {
-  filter: brightness(0.82) contrast(0.95);
-}
-html.cyber-power-saving-active * {
+html.cyber-power-saving-active *,
+html.cyber-power-saving-active *::before,
+html.cyber-power-saving-active *::after {
   animation: none !important;
   transition: none !important;
 }
@@ -1765,7 +1764,7 @@ html.cyber-power-saving-active::after {
   content: '';
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(5, 4, 14, 0.28);
   pointer-events: none;
   z-index: 99999;
 }

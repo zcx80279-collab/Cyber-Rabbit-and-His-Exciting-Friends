@@ -69,16 +69,6 @@ function parseListInput(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
-const MANUAL_STATUS_CHOICES: ReadonlyArray<{
-  status: TaskStatus;
-  label: string;
-}> = [
-  { status: 'QUEUED', label: '대기' },
-  { status: 'IN_PROGRESS', label: '작업 중' },
-  { status: 'NEEDS_USER_CONFIRMATION', label: '사용자 확인 필요' },
-  { status: 'HANDOFF_WAITING', label: '인수인계 대기' },
-  { status: 'STOPPED', label: '중단 및 오류' },
-];
 
 export interface WorkOrderDetailModalProps {
   task: TaskRecord | null;

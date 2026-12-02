@@ -68,6 +68,9 @@ async function loadSoundBuffer() {
  */
 export function setGlobalSoundMuted(muted: boolean) {
   isMuted = muted;
+  if (muted && audioContext && audioContext.state === 'running') {
+    audioContext.suspend().catch(() => {});
+  }
 }
 
 /**

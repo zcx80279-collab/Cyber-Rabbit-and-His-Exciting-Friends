@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { X, UserCog, SlidersHorizontal, Shield, Save, Lock, Unlock, Layers, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
+import { X, SlidersHorizontal, Shield, Save, Lock, Unlock, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
 import { emitSystemStateNotification } from '../../../utils/trayQuickBackup';
 import {
   AI_ASSIGNABLE_RANKS,
@@ -13,7 +13,6 @@ import {
   createDefaultCodingTeamLock,
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
-  createDefaultUnifiedGuidelines,
   hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
@@ -261,12 +260,7 @@ export const ControlCenterSettingsModal = memo(
     const [feedback, setFeedback] = useState<string | null>(null);
     const [savingPrompt, setSavingPrompt] = useState(false);
 
-    // Central prompt (existing unifiedGuidelines) & Team prompts local drafts
-    const currentGuidelines =
-      unifiedGuidelines ?? createDefaultUnifiedGuidelines();
-    const [guidelineDraft, setGuidelineDraft] = useState(
-      currentGuidelines.content
-    );
+    // Team prompts local drafts
     const currentTeamPrompts = useMemo(
       () => hydrateTeamPromptsMap(teamPrompts),
       [teamPrompts]
@@ -317,12 +311,7 @@ export const ControlCenterSettingsModal = memo(
       }
     }, [isOpen, initialTab]);
 
-    // Sync central prompt draft when opening or saved externally
-    useEffect(() => {
-      if (isOpen) {
-        setGuidelineDraft(currentGuidelines.content);
-      }
-    }, [isOpen, currentGuidelines.content]);
+
 
     // Sync each team prompt draft independently so saving one preserves unsaved edits in others
     useEffect(() => {
@@ -450,18 +439,6 @@ export const ControlCenterSettingsModal = memo(
     }, [isOpen, activeTab]);
 
     if (!isOpen) return null;
-
-    const handleSaveGuidelinesClick = async () => {
-      setSavingPrompt(true);
-      try {
-        await onSaveUnifiedGuidelines(guidelineDraft);
-        setFeedback('중앙 프롬프트가 저장되었습니다. (관리자 전용)');
-      } catch (error) {
-        setFeedback('저장 실패: ' + (error instanceof Error ? error.message : String(error)));
-      } finally {
-        setSavingPrompt(false);
-      }
-    };
 
     const handleSaveTeamPromptClick = async (teamId: TeamPromptId) => {
       if (!onSaveTeamPrompt) return;
