@@ -19,7 +19,13 @@ export function clearRetiredBrowserStorage(): void {
   for (const storage of [localStorage, sessionStorage]) {
     for (const key of Object.keys(storage)) if (isRetiredStorageKey(key)) storage.removeItem(key);
   }
-  const request = indexedDB.deleteDatabase('omnis_aitalk_db');
-  request.onerror = () => console.warn('사용 종료된 메신저 저장소 정리를 완료하지 못했어요.');
-  request.onblocked = () => console.warn('이전 버전의 다른 탭을 닫으면 메신저 저장소 정리가 완료돼요.');
+  for (const dbName of ['omnis_aitalk_db', 'CyberRabbitSharedStorage']) {
+    try {
+      const request = indexedDB.deleteDatabase(dbName);
+      request.onerror = () => console.warn(`사용 종료된 저장소(${dbName}) 정리를 완료하지 못했어요.`);
+      request.onblocked = () => console.warn(`이전 버전의 다른 탭을 닫으면 저장소(${dbName}) 정리가 완료돼요.`);
+    } catch {
+      // Ignore environments without IndexedDB
+    }
+  }
 }

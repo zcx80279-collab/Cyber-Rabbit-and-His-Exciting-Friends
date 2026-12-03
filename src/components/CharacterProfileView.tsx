@@ -1,4 +1,3 @@
-import {withoutSharedArchiveNotification} from '../utils/sharedData';
 import React, { useState, useEffect, useRef } from 'react';
 import { InteriorNav } from './CyberInterior';
 import { BookOpen, ContactRound, Image as ImageIcon, Package, Users, Pencil, Check, Plus, X as XIcon } from 'lucide-react';
@@ -228,12 +227,8 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
     };
   });
 
-  const previousSubTabs = useRef(subTabItems);
   useEffect(() => {
-    const save = () => localStorage.setItem(`omnis_subtabs_${characterId}`, JSON.stringify(subTabItems));
-    if (previousSubTabs.current === subTabItems) withoutSharedArchiveNotification(save);
-    else save();
-    previousSubTabs.current = subTabItems;
+    localStorage.setItem(`omnis_subtabs_${characterId}`, JSON.stringify(subTabItems));
   }, [subTabItems, characterId]);
 
   const updateItem = (tab: LoreSubTab, id: string, field: 'title' | 'desc', value: string) => {

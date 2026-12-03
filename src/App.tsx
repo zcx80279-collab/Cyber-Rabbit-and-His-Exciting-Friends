@@ -1492,19 +1492,13 @@ export default function App() {
   useEffect(() => {
     if (!isHydrated) return;
     let cancelled = false;
-    let stopShared: (() => void) | undefined;
     let stopCalendar: (() => void) | undefined;
-    void Promise.all([
-      import('./utils/sharedData'),
-      import('./utils/calendarBidirectionalSync'),
-    ]).then(([{ startSharedData }, { startCalendarBidirectionalSync }]) => {
+    void import('./utils/calendarBidirectionalSync').then(({ startCalendarBidirectionalSync }) => {
       if (cancelled) return;
-      stopShared = startSharedData();
       stopCalendar = startCalendarBidirectionalSync();
     });
     return () => {
       cancelled = true;
-      stopShared?.();
       stopCalendar?.();
     };
   }, [isHydrated]);

@@ -19,7 +19,6 @@ import {
   type DriveStorageSortKey,
   type RawDriveRecordFolder,
 } from '../utils/driveStorageStats';
-import {SHARED_FOLDERS_CHANGED, readSharedFolders, type SharedFolders} from '../utils/sharedStorageConfig';
 import {withGoogleDriveTokenRetry} from '../utils/googleDriveAuth';
 
 interface DriveStorageManagerModalProps {
@@ -39,7 +38,6 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rawFolders, setRawFolders] = useState<RawDriveRecordFolder[]>([]);
-  const [configuredFolders, setConfiguredFolders] = useState<SharedFolders>({});
   const [period, setPeriod] = useState<DriveStoragePeriodFilter>('all');
   const [sortKey, setSortKey] = useState<DriveStorageSortKey>('size');
   const [sortDir, setSortDir] = useState<DriveStorageSortDirection>('desc');
@@ -50,9 +48,6 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
     setLoading(true);
     setError(null);
     try {
-      const conf = await readSharedFolders(account);
-      setConfiguredFolders(conf);
-
       const raw = await withGoogleDriveTokenRetry(
         {
           interactive,
@@ -62,7 +57,6 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
           return fetchDriveRecordFolderStats({
             token,
             account,
-            configuredFolders: conf,
           });
         }
       );
@@ -85,21 +79,10 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
     }
   }, [isOpen, account, loadData]);
 
-  // Listen to shared folders changes
-  useEffect(() => {
-    const handleChanged = () => {
-      if (isOpen && account) {
-        void loadData(false);
-      }
-    };
-    window.addEventListener(SHARED_FOLDERS_CHANGED, handleChanged);
-    return () => window.removeEventListener(SHARED_FOLDERS_CHANGED, handleChanged);
-  }, [isOpen, account, loadData]);
-
   // Compute analytics
   const {stats, summary} = useMemo(() => {
-    return computeFolderStatsForPeriod(rawFolders, configuredFolders, period);
-  }, [rawFolders, configuredFolders, period]);
+    return computeFolderStatsForPeriod(rawFolders, period);
+  }, [rawFolders, period]);
 
   const sortedStats = useMemo(() => {
     return sortDriveFolderStats(stats, sortKey, sortDir);

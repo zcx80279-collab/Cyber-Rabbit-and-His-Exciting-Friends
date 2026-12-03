@@ -1,7 +1,7 @@
-import {ARCHIVE_MANUSCRIPT_KEY, finishArchiveManuscriptDraft, rememberArchiveManuscriptDraft} from '../utils/sharedArchiveSnapshots';
-import {withoutSharedArchiveNotification} from '../utils/sharedData';
 import {readStoredList, persistStoredList} from '../utils/storedList';
 import React, { useState, useEffect, useRef } from 'react';
+
+const ARCHIVE_MANUSCRIPT_KEY = 'omnis_story_writing_chapters';
 import {
   Feather,
   BookOpen,
@@ -195,16 +195,9 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
   const [loaded] = useState(() => ({chapters: storyReaders.chapters(), notes: storyReaders.notes(), library: storyReaders.library()}));
   const issues = useRef<Record<string, string>>({'omnis_story_writing_chapters': loaded.chapters.issue, 'omnis_story_setting_notes': loaded.notes.issue, 'omnis_story_library_items': loaded.library.issue});
   const [storageIssue, setStorageIssue] = useState(Object.values(issues.current).filter(Boolean).join(' · '));
-  const saveStoryList = (key: string, data: unknown, draft = false) => {
+  const saveStoryList = (key: string, data: unknown) => {
     try {
-      const write = () => persistStoredList(key, data, issues.current[key]);
-      if (draft) {
-        rememberArchiveManuscriptDraft();
-        withoutSharedArchiveNotification(write);
-      } else {
-        write();
-        if (key === ARCHIVE_MANUSCRIPT_KEY) finishArchiveManuscriptDraft();
-      }
+      persistStoredList(key, data, issues.current[key]);
       setStorageIssue(Object.values(issues.current).filter(Boolean).join(' · '));
     }
     catch (error) {setStorageIssue(error instanceof Error ? error.message : '원고 저장에 실패했어요.'); throw error;}
@@ -299,7 +292,7 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
     const v = pendingDraft.current;
     if (!v.isAutoSave || v.chapters.find(c => c.id === v.currentChapterId)?.content === v.text) return;
     const next = v.chapters.map(c => c.id === v.currentChapterId ? {...c, content: v.text, wordCount: v.text.trim().length} : c);
-    try {rememberArchiveManuscriptDraft(); withoutSharedArchiveNotification(() => persistStoredList(ARCHIVE_MANUSCRIPT_KEY, next, issues.current[ARCHIVE_MANUSCRIPT_KEY]));}
+    try {persistStoredList(ARCHIVE_MANUSCRIPT_KEY, next, issues.current[ARCHIVE_MANUSCRIPT_KEY]);}
     catch (error) {window.dispatchEvent(new CustomEvent('omnis-save-error', {detail: error instanceof Error ? error.message : '원고 저장 실패'}));}
   }, []);
   useEffect(() => {
@@ -307,7 +300,7 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
     const timer = setTimeout(() => {
       const now = new Date().toLocaleTimeString('ko-KR', {hour12: false});
       const next = chapters.map(c => c.id === currentChapterId ? {...c, content: text, wordCount: text.trim().length, lastSaved: now} : c);
-      try {saveStoryList(ARCHIVE_MANUSCRIPT_KEY, next, true); setChapters(next); setLastSavedTime(now);} catch {}
+      try {saveStoryList(ARCHIVE_MANUSCRIPT_KEY, next); setChapters(next); setLastSavedTime(now);} catch {}
     }, 1500);
     return () => clearTimeout(timer);
   }, [text, isAutoSave, currentChapterId, chapters]);
@@ -1018,11 +1011,10 @@ export const StoryWritingStudioView: React.FC<StoryWritingStudioViewProps> = ({
                     const next = chapters.map(chapter => chapter.id === currentChapterId
                       ? {...chapter, content: text, wordCount: text.trim().length, lastSaved: now} : chapter);
                     try {
-                      withoutSharedArchiveNotification(() => saveStoryList(ARCHIVE_MANUSCRIPT_KEY, next));
+                      saveStoryList(ARCHIVE_MANUSCRIPT_KEY, next);
                       setChapters(next);
                       setLastSavedTime(now);
                       manuscriptEdited.current = false;
-                      window.dispatchEvent(new Event('cyberrabbit-archive-record-committed'));
                     } catch {}
                   }}
                   placeholder="여기에 이야기를 작성하세요..."

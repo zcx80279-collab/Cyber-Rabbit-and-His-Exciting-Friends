@@ -4,14 +4,6 @@ import { getGoogleProgramLinkV2Manager } from './googleProgramLinkV2';
 import { loadAppState } from './idbStorage';
 import { inspectImageStorageStats, type ImageStorageStats } from './imageStorage';
 import {
-  readSharedFolders,
-  readSharedState,
-  resolveSharedStorageFolderId,
-  SHARED_PROGRAMS,
-  type SharedFolders,
-  type SharedProgram,
-} from './sharedStorageConfig';
-import {
   collectAllActiveMediaRefs,
   formatBytes,
   formatMegabytes,
@@ -21,7 +13,7 @@ import {
 } from './storageCleaner';
 
 export interface IndexedDbStoreSummary {
-  id: 'omnis_lore_db' | 'omnis_image_db' | 'cyberrabbit_shared_storage';
+  id: 'omnis_lore_db' | 'omnis_image_db';
   name: string;
   description: string;
   recordCount: number;
@@ -29,21 +21,6 @@ export interface IndexedDbStoreSummary {
   sizeFormatted: string;
   sizeMbFormatted: string;
   details: string[];
-}
-
-export interface SharedArchiveSyncStatus {
-  accountEmail: string;
-  osFolderId: string | null;
-  osFolderName: string | null;
-  revision: number;
-  syncedRevision: number;
-  hasPendingUpload: boolean;
-  configuredTargets: Array<{
-    program: SharedProgram;
-    label: string;
-    targetName: string;
-    updatedAt?: string;
-  }>;
 }
 
 export interface GoogleDriveSyncSummary {
@@ -62,7 +39,6 @@ export interface GoogleDriveSyncSummary {
   lastBackupSizeBytes: number | null;
   backupFileCount: number;
   lastError: string | null;
-  sharedArchive: SharedArchiveSyncStatus;
   programLink: {
     registeredCount: number;
     linkedSlotsCount: number;
@@ -146,37 +122,6 @@ export async function collectStorageSummarySnapshot(): Promise<StorageSummarySna
     authState.account?.email?.trim() ||
     backupState.userEmail?.trim() ||
     null;
-  const normalizedAccount = accountEmail ? accountEmail.toLowerCase() : '';
-
-  let sharedFolders: SharedFolders = {};
-  let sharedSyncState: {
-    revision?: number;
-    syncedRevision?: number;
-    pending?: unknown;
-  } | null = null;
-
-  if (normalizedAccount) {
-    sharedFolders = await readSharedFolders(normalizedAccount).catch(() => ({}));
-    const osTarget = sharedFolders.os;
-    const osFolderId = resolveSharedStorageFolderId(osTarget);
-    if (osFolderId) {
-      sharedSyncState = await readSharedState<{
-        revision?: number;
-        syncedRevision?: number;
-        pending?: unknown;
-      }>(`archive:${normalizedAccount}:${osFolderId}`).catch(() => null);
-    }
-  }
-
-  const sharedBytes = estimateJsonUtf8Bytes({ sharedFolders, sharedSyncState });
-  const sharedConfiguredTargets = (Object.entries(sharedFolders) as Array<[SharedProgram, NonNullable<SharedFolders[SharedProgram]>]>)
-    .filter(([, target]) => Boolean(target?.id))
-    .map(([program, target]) => ({
-      program,
-      label: SHARED_PROGRAMS[program],
-      targetName: target.name || target.id,
-      updatedAt: target.updatedAt,
-    }));
 
   const indexedDbStores: IndexedDbStoreSummary[] = [
     {
@@ -206,19 +151,6 @@ export async function collectStorageSummarySnapshot(): Promise<StorageSummarySna
         `보관 미디어 ${imageStats.totalCount}개`,
         `중복 캐시 ${imageStats.duplicateCount}개`,
         `임시·미참조 ${imageStats.tempCacheCount + imageStats.orphanCount}개`,
-      ],
-    },
-    {
-      id: 'cyberrabbit_shared_storage',
-      name: 'CyberRabbitSharedStorage',
-      description: '공동 저장소 폴더 매핑 및 동기화 리비전',
-      recordCount: sharedConfiguredTargets.length,
-      sizeBytes: sharedBytes,
-      sizeFormatted: formatBytes(sharedBytes),
-      sizeMbFormatted: formatMegabytes(sharedBytes),
-      details: [
-        `공동 대상 ${sharedConfiguredTargets.length}개`,
-        sharedSyncState ? `리비전 r${sharedSyncState.revision ?? 0}` : '리비전 기록 없음',
       ],
     },
   ];
@@ -279,9 +211,6 @@ export async function collectStorageSummarySnapshot(): Promise<StorageSummarySna
       ? 'connected'
       : 'disconnected';
 
-  const osTarget = sharedFolders.os;
-  const osFolderId = resolveSharedStorageFolderId(osTarget);
-
   return {
     capturedAt: Date.now(),
     browserQuota,
@@ -309,15 +238,6 @@ export async function collectStorageSummarySnapshot(): Promise<StorageSummarySna
       lastBackupSizeBytes: backupState.lastBackupSize,
       backupFileCount: backupState.backupFiles.length,
       lastError: backupState.lastError || authState.lastError || null,
-      sharedArchive: {
-        accountEmail: normalizedAccount,
-        osFolderId,
-        osFolderName: osTarget?.name || osTarget?.path || null,
-        revision: Number(sharedSyncState?.revision ?? 0),
-        syncedRevision: Number(sharedSyncState?.syncedRevision ?? 0),
-        hasPendingUpload: Boolean(sharedSyncState?.pending),
-        configuredTargets: sharedConfiguredTargets,
-      },
       programLink: {
         registeredCount: registeredPrograms.length,
         linkedSlotsCount: Object.values(linkedTargets).filter(Boolean).length,
