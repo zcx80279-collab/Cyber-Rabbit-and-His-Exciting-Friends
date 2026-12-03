@@ -70,10 +70,13 @@ export function CyberRabbitDeckWindow() {
   const activeInternalForRef = currentCustomForRef
     ? getActiveInternalPageIndex(currentCustomForRef)
     : 0;
-  const prevNavRef = useRef<{ custom: number; internal: number }>({
-    custom: deckState.activePageIndex,
-    internal: activeInternalForRef,
-  });
+  const prevNavRef = useRef<{ custom: number; internal: number } | null>(null);
+  if (prevNavRef.current === null) {
+    prevNavRef.current = {
+      custom: deckState.activePageIndex,
+      internal: activeInternalForRef,
+    };
+  }
   const pointerStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -101,6 +104,7 @@ export function CyberRabbitDeckWindow() {
 
   useEffect(() => {
     const prev = prevNavRef.current;
+    if (!prev) return;
     if (prev.custom !== deckState.activePageIndex) {
       if (deckState.settings.pageTransitionMode === 'slide') {
         setTransitionDir(deckState.activePageIndex > prev.custom ? 'slide-next' : 'slide-prev');

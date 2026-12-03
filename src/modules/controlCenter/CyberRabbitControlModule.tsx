@@ -2090,7 +2090,7 @@ export function CyberRabbitControlModule({
             lastSavedAt: new Date().toISOString(),
           };
           setStore(nextStore);
-          await storageProvider.saveStore(nextStore);
+          await storageProvider?.save?.(nextStore);
         }}
         usageLimits={usageLimits}
         usageActionPendingById={usageActionPendingById}

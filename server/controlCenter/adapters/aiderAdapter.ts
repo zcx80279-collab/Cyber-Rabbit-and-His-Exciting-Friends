@@ -100,8 +100,12 @@ export async function probeAiderConnector(): Promise<ConnectorProbeResult> {
       remainingQuotaLabel: '연결된 API 키/로컬 모델 한도에 따름',
       resetTimeLabel: '확인 불가',
       isExhausted: false,
+      isApproachingLimit: false,
+      source: 'cli_status',
+      sessionCallCount: 0,
+      lastUpdatedAt: now,
     },
-    lastCheckedAt: now,
+    probedAt: now,
   };
 }
 

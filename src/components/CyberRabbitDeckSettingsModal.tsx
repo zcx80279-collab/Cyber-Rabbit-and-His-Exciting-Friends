@@ -64,6 +64,7 @@ import {
   deleteIconTheme,
   importZipIconPackage,
   loadIconThemes,
+  registerStreamDeckIconFile,
   renameIconTheme,
   STREAM_DECK_THEMES_CHANGED_EVENT,
   type StreamDeckIconTheme,
@@ -102,6 +103,7 @@ export function CyberRabbitDeckSettingsModal({
   const [iconThemes, setIconThemes] = useState<StreamDeckIconTheme[]>(() => loadIconThemes());
   const [selectedLibraryThemeFilter, setSelectedLibraryThemeFilter] = useState<string>('all');
   const [isImportingZip, setIsImportingZip] = useState(false);
+  const [isConvertingIcon, setIsConvertingIcon] = useState(false);
   const [isDragOverZip, setIsDragOverZip] = useState(false);
   const [zipError, setZipError] = useState<string>('');
   const [zipWarnings, setZipWarnings] = useState<string[]>([]);
@@ -329,21 +331,31 @@ export function CyberRabbitDeckSettingsModal({
     setUiFeedback('선택한 커스텀 페이지를 삭제했습니다.');
   };
 
-  const handleCustomPngUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCustomIconUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateSelectedButton((btn) => ({
-          ...btn,
-          customIconDataUrl: reader.result as string,
-        }));
-        setUiFeedback('사용자 지정 PNG 아이콘을 적용했습니다.');
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    setIsConvertingIcon(true);
+    try {
+      const registered = await registerStreamDeckIconFile(file);
+      updateSelectedButton((btn) => ({
+        ...btn,
+        customIconDataUrl: registered.imageRef,
+      }));
+      setUiFeedback(
+        registered.convertedFromPng
+          ? 'PNG 아이콘을 WebP로 자동 변환하여 적용했습니다.'
+          : registered.mimeType === 'image/webp'
+            ? 'WebP 아이콘을 적용했습니다.'
+            : '사용자 지정 이미지 아이콘을 적용했습니다.'
+      );
+    } catch (error) {
+      setUiFeedback(
+        error instanceof Error ? error.message : '아이콘 이미지를 변환·등록하지 못했습니다.'
+      );
+    } finally {
+      setIsConvertingIcon(false);
+    }
   };
 
   const applyImportResultToState = (
@@ -354,7 +366,9 @@ export function CyberRabbitDeckSettingsModal({
     renamedCount: number,
     skippedCount: number,
     totalIconsStored: number,
-    matchedIconsCount: number
+    matchedIconsCount: number,
+    convertedPngToWebpCount: number,
+    failedConversionCount: number
   ) => {
     setIconThemes(allThemes);
     if (overwrittenCount > 0) {
@@ -369,14 +383,24 @@ export function CyberRabbitDeckSettingsModal({
         }),
       }));
     }
+    if (failedConversionCount > 0) {
+      setZipWarnings((prev) => [
+        ...prev,
+        `WebP로 변환하지 못한 PNG 항목 ${failedConversionCount}개를 건너뛰었습니다.`,
+      ]);
+    }
     const parts: string[] = [];
     if (addedCount > 0) parts.push(`신규 ${addedCount}개`);
     if (overwrittenCount > 0) parts.push(`덮어쓰기 ${overwrittenCount}개`);
     if (renamedCount > 0) parts.push(`이름변경 ${renamedCount}개`);
     if (skippedCount > 0) parts.push(`건너뜀 ${skippedCount}개`);
     const summaryText = parts.length > 0 ? parts.join(' · ') : '변경 없음';
+    const convertNotice =
+      convertedPngToWebpCount > 0
+        ? ` · PNG→WebP ${convertedPngToWebpCount}개 자동 변환`
+        : '';
     setUiFeedback(
-      `ZIP 등록 완료 (${summaryText}, PNG ${totalIconsStored}개 저장 · ${matchedIconsCount}개 자동 매칭)`
+      `ZIP 등록 완료 (${summaryText}, WebP ${totalIconsStored}개 저장${convertNotice} · ${matchedIconsCount}개 자동 매칭)`
     );
   };
 
@@ -392,7 +416,7 @@ export function CyberRabbitDeckSettingsModal({
         notices.push(`지원하지 않는 형식 또는 암호화 파일 ${parsed.skippedUnsupportedCount}개를 건너뛰었습니다.`);
       }
       if (parsed.skippedInvalidCount > 0) {
-        notices.push(`손상되었거나 유효하지 않은 PNG 항목 ${parsed.skippedInvalidCount}개를 건너뛰었습니다.`);
+        notices.push(`손상되었거나 유효하지 않은 이미지 항목 ${parsed.skippedInvalidCount}개를 건너뛰었습니다.`);
       }
       if (notices.length > 0) {
         setZipWarnings(notices);
@@ -415,7 +439,9 @@ export function CyberRabbitDeckSettingsModal({
         res.renamedCount,
         res.skippedCount,
         res.totalIconsStored,
-        res.matchedIconsCount
+        res.matchedIconsCount,
+        res.convertedPngToWebpCount,
+        res.failedConversionCount
       );
     } catch (error) {
       const message =
@@ -443,7 +469,9 @@ export function CyberRabbitDeckSettingsModal({
           res.renamedCount,
           res.skippedCount,
           res.totalIconsStored,
-          res.matchedIconsCount
+          res.matchedIconsCount,
+          res.convertedPngToWebpCount,
+          res.failedConversionCount
         );
       }
     } catch (error) {
@@ -937,7 +965,7 @@ export function CyberRabbitDeckSettingsModal({
                       아이콘 라이브러리 · ZIP 패키지
                     </div>
                     <div className="cyber-deck-panel-sub">
-                      ZIP 내부 폴더별로 아이콘 테마를 자동 등록하고 PNG 파일명으로 매크로에 매칭합니다.
+                      ZIP 내부 폴더별로 아이콘 테마를 자동 등록하며, PNG는 WebP로 자동 변환 후 파일명으로 매크로에 매칭합니다.
                     </div>
                   </div>
                   <button
@@ -969,7 +997,7 @@ export function CyberRabbitDeckSettingsModal({
                         ZIP 아이콘 패키지 일괄 등록
                       </div>
                       <div className="text-[10px] text-[#9ec7d8] mt-0.5">
-                        폴더명 = 테마 프리셋 이름 · 등록 시 1회만 압축 해제 후 PNG 저장
+                        폴더명 = 테마 프리셋 이름 · 등록 시 압축 해제 후 PNG → WebP 자동 변환 저장
                       </div>
                     </div>
                     <button
@@ -979,7 +1007,7 @@ export function CyberRabbitDeckSettingsModal({
                       className="inline-flex items-center gap-1.5 rounded border border-[#00f3ff88] bg-[#143448] px-3 py-1.5 text-[11px] font-bold text-white hover:border-[#00f3ff] hover:bg-[#19445e] disabled:opacity-50 whitespace-nowrap cursor-pointer shrink-0"
                     >
                       <PackagePlus className="w-3.5 h-3.5 text-[#00f3ff]" />
-                      {isImportingZip ? '압축 해제 중…' : 'ZIP 파일 선택 및 불러오기'}
+                      {isImportingZip ? '압축 해제 · WebP 변환 중…' : 'ZIP 파일 선택 및 불러오기'}
                     </button>
                   </div>
                   <input
@@ -1143,7 +1171,7 @@ export function CyberRabbitDeckSettingsModal({
                                   )}
                                 </div>
                                 <div className="text-[10px] text-[#9eb5cc] mt-0.5">
-                                  PNG {theme.icons.length}개 · 매크로 자동 매칭 {matchedCount}개
+                                  WebP 아이콘 {theme.icons.length}개 · 매크로 자동 매칭 {matchedCount}개
                                 </div>
                               </div>
                             )}
@@ -1237,7 +1265,7 @@ export function CyberRabbitDeckSettingsModal({
                     개별 아이콘 선택 · 버튼 {String(selectedSlot + 1).padStart(2, '0')} ({selectedButton.name})
                   </div>
                   <div className="cyber-deck-panel-sub">
-                    등록된 모든 PNG 아이콘 중 원하는 아이콘을 버튼에 자유롭게 지정하거나 개별 PNG를 업로드하세요.
+                    등록된 아이콘 중 원하는 아이콘을 버튼에 지정하거나 개별 이미지를 업로드하세요 (PNG → WebP 자동 변환).
                   </div>
                 </div>
                 {uiFeedback && (
@@ -1247,7 +1275,7 @@ export function CyberRabbitDeckSettingsModal({
                 )}
               </div>
 
-              {/* Target Button Quick Selector + Individual PNG Upload */}
+              {/* Target Button Quick Selector + Individual Image Upload (PNG -> WebP) */}
               <div className="mt-2 rounded border border-[#80e5ee33] bg-[#0e1124] p-2 space-y-2 shrink-0">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -1265,10 +1293,12 @@ export function CyberRabbitDeckSettingsModal({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      disabled={isConvertingIcon}
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 rounded border border-[#80e5ee66] bg-[#142238] px-2.5 py-1 text-[10.5px] font-semibold text-[#d9f7ff] hover:border-[#00f3ff] cursor-pointer"
+                      title="PNG 선택 시 WebP로 자동 변환하여 등록합니다"
+                      className="inline-flex items-center gap-1 rounded border border-[#80e5ee66] bg-[#142238] px-2.5 py-1 text-[10.5px] font-semibold text-[#d9f7ff] hover:border-[#00f3ff] disabled:opacity-50 cursor-pointer"
                     >
-                      <Upload className="w-3 h-3" /> 개별 PNG 업로드
+                      <Upload className="w-3 h-3" /> {isConvertingIcon ? '변환 중…' : '개별 이미지 (WebP)'}
                     </button>
                     {selectedButton.customIconDataUrl && (
                       <button
@@ -1352,7 +1382,7 @@ export function CyberRabbitDeckSettingsModal({
                   if (visibleIcons.length === 0) {
                     return (
                       <div className="h-full min-h-[120px] flex items-center justify-center rounded border border-dashed border-[#80e5ee33] text-[11px] text-[#8e82b5]">
-                        표시할 등록 아이콘이 없습니다. 왼쪽에서 ZIP 패키지를 등록하거나 개별 PNG를 업로드하세요.
+                        표시할 등록 아이콘이 없습니다. 왼쪽에서 ZIP 패키지를 등록하거나 개별 이미지를 업로드하세요.
                       </div>
                     );
                   }
@@ -1664,7 +1694,7 @@ export function CyberRabbitDeckSettingsModal({
                             key={theme.id}
                             type="button"
                             onClick={() => handleApplyThemePresetToPage(theme)}
-                            title={`${theme.name} (${theme.icons.length}개 PNG)`}
+                            title={`${theme.name} (${theme.icons.length}개 아이콘)`}
                             className={`px-2.5 py-1.5 rounded border text-[11px] font-semibold text-left truncate cursor-pointer transition-colors ${
                               isSelected
                                 ? 'border-[#00f3ff] bg-[#143448] text-white'
@@ -2019,11 +2049,12 @@ export function CyberRabbitDeckSettingsModal({
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
+                        disabled={isConvertingIcon}
                         onClick={() => fileInputRef.current?.click()}
-                        title="사용자 지정 PNG 아이콘 선택"
-                        className="inline-flex items-center justify-center gap-1 rounded border border-[#80e5ee55] bg-[#141d33] py-1.5 text-[10.5px] font-semibold text-[#d5f6ff] hover:border-[#00f3ff] whitespace-nowrap cursor-pointer"
+                        title="PNG 선택 시 WebP로 자동 변환하여 등록합니다"
+                        className="inline-flex items-center justify-center gap-1 rounded border border-[#80e5ee55] bg-[#141d33] py-1.5 text-[10.5px] font-semibold text-[#d5f6ff] hover:border-[#00f3ff] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                       >
-                        <ImagePlus className="w-3.5 h-3.5 shrink-0" /> PNG
+                        <ImagePlus className="w-3.5 h-3.5 shrink-0" /> {isConvertingIcon ? '변환 중…' : '이미지'}
                       </button>
                       <button
                         type="button"
@@ -2353,9 +2384,9 @@ export function CyberRabbitDeckSettingsModal({
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/png,image/*"
+          accept="image/png,image/webp,image/*"
           className="hidden"
-          onChange={handleCustomPngUpload}
+          onChange={(e) => void handleCustomIconUpload(e)}
         />
       </div>
     </div>

@@ -2757,11 +2757,11 @@ export class CentralControlEngine {
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
             systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 말로만 완료라고 답하지 말고, 지시된 코딩·명령·워크플로우 작업을 실제로 수행한 뒤 [수행한 작업], [수정된 파일/경로], [실행 및 검증 결과]를 구체적으로 적어 보고하세요.${workPlanHint}${participantContextNote}${
-              store.workspaceRepoLinks &&
-              (store.workspaceRepoLinks.diaryPrivateUrl ||
-                store.workspaceRepoLinks.loveyDoveyTalkPublicUrl ||
-                store.workspaceRepoLinks.cyberFriendsPublicUrl)
-                ? `\n\n[작업 저장소 참고 링크 (작업 대상을 모를 때 참고)]\n- 다이어리(비공개): ${store.workspaceRepoLinks.diaryPrivateUrl || '미설정'}\n- 러비러비톡(공개): ${store.workspaceRepoLinks.loveyDoveyTalkPublicUrl || '미설정'}\n- 사이버친구들(공개): ${store.workspaceRepoLinks.cyberFriendsPublicUrl || '미설정'}`
+              this.store.workspaceRepoLinks &&
+              (this.store.workspaceRepoLinks.diaryPrivateUrl ||
+                this.store.workspaceRepoLinks.loveyDoveyTalkPublicUrl ||
+                this.store.workspaceRepoLinks.cyberFriendsPublicUrl)
+                ? `\n\n[작업 저장소 참고 링크 (작업 대상을 모를 때 참고)]\n- 다이어리(비공개): ${this.store.workspaceRepoLinks.diaryPrivateUrl || '미설정'}\n- 러비러비톡(공개): ${this.store.workspaceRepoLinks.loveyDoveyTalkPublicUrl || '미설정'}\n- 사이버친구들(공개): ${this.store.workspaceRepoLinks.cyberFriendsPublicUrl || '미설정'}`
                 : ''
             }`,
             userApprovedExecution: params.userApprovedExecution,

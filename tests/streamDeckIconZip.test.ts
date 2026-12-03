@@ -2,21 +2,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { createRequire } from 'node:module';
 import { deflateRawSync } from 'node:zlib';
+import sharp from 'sharp';
 
 import {
   isValidPngBytes,
+  isValidWebpBytes,
   matchMacroSlotFromFilename,
   parseStreamDeckIconZip,
 } from '../src/utils/streamDeckIconZip';
 import {
+  convertPngBytesToWebp,
+  setPngToWebpConverterForTesting,
+} from '../src/utils/streamDeckImageConvert';
+import {
   applyIconThemeToPage,
+  base64ToUint8Array,
   clearIconThemeFromPage,
   deleteIconTheme,
   importZipIconPackage,
   loadIconThemes,
+  registerStreamDeckIconFile,
   renameIconTheme,
   STREAM_DECK_ICON_THEMES_STORAGE_KEY,
 } from '../src/utils/streamDeckIconLibrary';
@@ -42,6 +50,22 @@ const VALID_PNG_BYTES = new Uint8Array([
   0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
   0x42, 0x60, 0x82,
 ]);
+
+let VALID_WEBP_BYTES: Uint8Array;
+
+before(async () => {
+  setPngToWebpConverterForTesting(async (pngBytes, quality) => {
+    const out = await sharp(Buffer.from(pngBytes))
+      .webp({ quality: Math.round(quality * 100) })
+      .toBuffer();
+    return new Uint8Array(out);
+  });
+  VALID_WEBP_BYTES = await convertPngBytesToWebp(VALID_PNG_BYTES);
+});
+
+after(() => {
+  setPngToWebpConverterForTesting(null);
+});
 
 function crc32(buf: Uint8Array): number {
   let crc = 0xffffffff;
@@ -153,41 +177,91 @@ function withMockLocalStorage<T>(fn: (store: Map<string, string>) => Promise<T> 
   });
 }
 
-test('filename macro slot auto-matching supports English, Korean, numeric prefixes, and slot numbers', () => {
+test('filename macro slot auto-matching supports English, Korean, numeric prefixes, slot numbers, PNG and WebP', () => {
   assert.equal(matchMacroSlotFromFilename('browser.png').matchedSlotIndex, 0);
+  assert.equal(matchMacroSlotFromFilename('browser.webp').matchedSlotIndex, 0);
   assert.equal(matchMacroSlotFromFilename('03_3d.png').matchedSlotIndex, 2);
   assert.equal(matchMacroSlotFromFilename('설정.png').matchedSlotIndex, 4);
+  assert.equal(matchMacroSlotFromFilename('설정.webp').matchedSlotIndex, 4);
   assert.equal(matchMacroSlotFromFilename('slot15.png').matchedSlotIndex, 14);
-  assert.equal(matchMacroSlotFromFilename('06-오디오.png').matchedSlotIndex, 5);
+  assert.equal(matchMacroSlotFromFilename('06-오디오.webp').matchedSlotIndex, 5);
   assert.equal(matchMacroSlotFromFilename('custom_rabbit_badge.png').matchedSlotIndex, undefined);
 });
 
-test('parseStreamDeckIconZip groups folders into independent themes and filters unsupported or invalid files', async () => {
+test('registerStreamDeckIconFile auto-converts PNG files to WebP and preserves direct WebP uploads', async () => {
+  const pngFile = {
+    name: 'my_browser.png',
+    type: 'image/png',
+    size: VALID_PNG_BYTES.byteLength,
+    arrayBuffer: async () => VALID_PNG_BYTES.slice().buffer,
+  };
+  const registeredPng = await registerStreamDeckIconFile(pngFile);
+  assert.equal(registeredPng.convertedFromPng, true);
+  assert.equal(registeredPng.mimeType, 'image/webp');
+  assert.equal(registeredPng.fileName, 'my_browser.webp');
+  assert.ok(registeredPng.imageRef.startsWith('data:image/webp;base64,'));
+  const decodedWebp = base64ToUint8Array(
+    registeredPng.imageRef.slice('data:image/webp;base64,'.length)
+  );
+  assert.equal(isValidWebpBytes(decodedWebp), true);
+
+  const webpFile = {
+    name: 'direct_icon.webp',
+    type: 'image/webp',
+    size: VALID_WEBP_BYTES.byteLength,
+    arrayBuffer: async () => VALID_WEBP_BYTES.slice().buffer,
+  };
+  const registeredWebp = await registerStreamDeckIconFile(webpFile);
+  assert.equal(registeredWebp.convertedFromPng, false);
+  assert.equal(registeredWebp.mimeType, 'image/webp');
+  assert.equal(registeredWebp.fileName, 'direct_icon.webp');
+  assert.ok(registeredWebp.imageRef.startsWith('data:image/webp;base64,'));
+
+  const fakePngBytes = new TextEncoder().encode('not-a-valid-png');
+  await assert.rejects(
+    registerStreamDeckIconFile({
+      name: 'broken.png',
+      type: 'image/png',
+      size: fakePngBytes.byteLength,
+      arrayBuffer: async () => fakePngBytes.slice().buffer,
+    }),
+    /유효한 PNG/
+  );
+});
+
+test('parseStreamDeckIconZip groups folders into independent themes, supports PNG and WebP, and filters invalid files', async () => {
   assert.equal(isValidPngBytes(VALID_PNG_BYTES), true);
   assert.equal(isValidPngBytes(new TextEncoder().encode('not-a-png')), false);
+  assert.equal(isValidWebpBytes(VALID_WEBP_BYTES), true);
+  assert.equal(isValidWebpBytes(VALID_PNG_BYTES), false);
 
   const zipBytes = buildZipBuffer([
     { name: 'CyberNeon/browser.png', data: VALID_PNG_BYTES, method: 8 },
-    { name: 'CyberNeon/05_setting.png', data: VALID_PNG_BYTES, method: 0 },
+    { name: 'CyberNeon/05_setting.webp', data: VALID_WEBP_BYTES, method: 0 },
     { name: '네온 토끼 팩/설정.png', data: VALID_PNG_BYTES, method: 8 },
     { name: '네온 토끼 팩/custom_icon.png', data: VALID_PNG_BYTES, method: 8 },
     { name: '__MACOSX/CyberNeon/._browser.png', data: VALID_PNG_BYTES, method: 0 },
     { name: 'CyberNeon/readme.txt', data: new TextEncoder().encode('hello'), method: 8 },
     { name: 'CyberNeon/fake.png', data: new TextEncoder().encode('not actually a png header'), method: 0 },
+    { name: 'CyberNeon/fake.webp', data: new TextEncoder().encode('not actually a webp header'), method: 0 },
     { name: '../traversal/evil.png', data: VALID_PNG_BYTES, method: 0 },
   ]);
 
   const parsed = await parseStreamDeckIconZip(zipBytes, 'pack.zip');
   assert.equal(parsed.themes.length, 2);
-  assert.equal(parsed.totalPngCount, 4);
+  assert.equal(parsed.totalPngCount, 3);
+  assert.equal(parsed.totalWebpCount, 1);
+  assert.equal(parsed.totalIconCount, 4);
   assert.equal(parsed.skippedUnsupportedCount, 1); // readme.txt
-  assert.equal(parsed.skippedInvalidCount, 2); // fake.png + ../traversal/evil.png
+  assert.equal(parsed.skippedInvalidCount, 3); // fake.png + fake.webp + ../traversal/evil.png
 
   const cyber = parsed.themes.find((t) => t.themeName === 'CyberNeon')!;
   assert.ok(cyber);
   assert.equal(cyber.icons.length, 2);
   assert.equal(cyber.icons[0].matchedSlotIndex, 0);
+  assert.equal(cyber.icons[0].format, 'png');
   assert.equal(cyber.icons[1].matchedSlotIndex, 4);
+  assert.equal(cyber.icons[1].format, 'webp');
 
   const korean = parsed.themes.find((t) => t.themeName === '네온 토끼 팩')!;
   assert.ok(korean);
@@ -205,22 +279,28 @@ test('parseStreamDeckIconZip safely rejects corrupted or empty ZIP files', async
   const noPngZip = buildZipBuffer([
     { name: 'OnlyText/notes.txt', data: new TextEncoder().encode('text only'), method: 8 },
   ]);
-  await assert.rejects(parseStreamDeckIconZip(noPngZip, 'nopng.zip'), /PNG 아이콘을 찾지 못했습니다/);
+  await assert.rejects(parseStreamDeckIconZip(noPngZip, 'nopng.zip'), /PNG\/WebP 아이콘을 찾지 못했습니다/);
 });
 
 test('theme import handles duplicates (ask, overwrite, rename, skip), rename, delete, and page preset application without altering macros', async () => {
   await withMockLocalStorage(async (store) => {
     const zipBytes = buildZipBuffer([
       { name: 'RetroPack/browser.png', data: VALID_PNG_BYTES, method: 8 },
-      { name: 'RetroPack/game.png', data: VALID_PNG_BYTES, method: 8 },
+      { name: 'RetroPack/game.webp', data: VALID_WEBP_BYTES, method: 8 },
     ]);
     const parsed = await parseStreamDeckIconZip(zipBytes, 'retro.zip');
 
-    // Initial import
+    // Initial import auto-converts PNG -> WebP and keeps WebP as WebP
     const first = await importZipIconPackage(parsed, 'ask');
     assert.equal(first.status, 'imported');
     assert.equal(first.themes.length, 1);
     assert.equal(first.themes[0].name, 'RetroPack');
+    assert.equal(first.totalIconsStored, 2);
+    assert.equal(first.convertedPngToWebpCount, 1);
+    assert.equal(first.failedConversionCount, 0);
+    assert.equal(first.themes[0].icons[0].fileName, 'browser.webp');
+    assert.equal(first.themes[0].icons[0].baseName, 'browser');
+    assert.equal(first.themes[0].icons[1].fileName, 'game.webp');
     assert.ok(store.has(STREAM_DECK_ICON_THEMES_STORAGE_KEY));
 
     // Duplicate check returns conflict when policy is 'ask'
@@ -271,8 +351,12 @@ test('theme import handles duplicates (ask, overwrite, rename, skip), rename, de
     assert.equal(applied.page.custom?.customBgDataUrl, 'data:image/png;base64,BGDATA');
     assert.equal(applied.page.name, 'MAIN DECK');
     assert.equal(applied.page.buttons[0].macros[0].id, 'm1');
-    assert.ok(applied.page.buttons[0].customIconDataUrl?.startsWith('data:image/png;base64,'));
-    assert.ok(applied.page.buttons[6].customIconDataUrl?.startsWith('data:image/png;base64,'));
+    assert.ok(applied.page.buttons[0].customIconDataUrl?.startsWith('data:image/webp;base64,'));
+    assert.ok(applied.page.buttons[6].customIconDataUrl?.startsWith('data:image/webp;base64,'));
+    const decodedBtn0 = base64ToUint8Array(
+      applied.page.buttons[0].customIconDataUrl!.slice('data:image/webp;base64,'.length)
+    );
+    assert.equal(isValidWebpBytes(decodedBtn0), true);
 
     // Persist and verify reload
     state.pages[0] = applied.page;

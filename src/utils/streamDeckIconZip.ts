@@ -3,13 +3,14 @@ import {
   type StreamDeckButtonConfig,
   type StreamDeckIconId,
 } from './streamDeckState';
+import { isValidPngBytes, isValidWebpBytes } from './streamDeckImageConvert';
+
+export { isValidPngBytes, isValidWebpBytes };
 
 export const MAX_ZIP_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
 export const MAX_ZIP_ENTRIES = 2000;
-export const MAX_ICON_FILE_BYTES = 5 * 1024 * 1024; // 5 MB per PNG
+export const MAX_ICON_FILE_BYTES = 5 * 1024 * 1024; // 5 MB per icon
 export const MAX_TOTAL_UNCOMPRESSED_BYTES = 80 * 1024 * 1024; // 80 MB
-
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -29,14 +30,6 @@ function computeCrc32(bytes: Uint8Array): number {
     crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
-}
-
-export function isValidPngBytes(bytes: Uint8Array): boolean {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 24) return false;
-  for (let i = 0; i < PNG_SIGNATURE.length; i++) {
-    if (bytes[i] !== PNG_SIGNATURE[i]) return false;
-  }
-  return true;
 }
 
 export function isValidZipBytes(bytes: Uint8Array): boolean {
@@ -94,7 +87,7 @@ async function inflateDeflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
         total += value.byteLength;
         if (total > MAX_ICON_FILE_BYTES) {
           await reader.cancel().catch(() => {});
-          throw new Error('압축 해제된 PNG 크기가 허용 제한(5MB)을 초과했습니다.');
+          throw new Error('압축 해제된 아이콘 크기가 허용 제한(5MB)을 초과했습니다.');
         }
         chunks.push(value);
       }
@@ -204,11 +197,15 @@ export function stripPngExtension(fileName: string): string {
   return fileName.replace(/\.png$/i, '').trim();
 }
 
+export function stripIconExtension(fileName: string): string {
+  return fileName.replace(/\.(?:png|webp)$/i, '').trim();
+}
+
 export function matchMacroSlotFromFilename(
   fileName: string,
   pageButtons?: ReadonlyArray<Pick<StreamDeckButtonConfig, 'slotIndex' | 'iconId' | 'name'>>
 ): MacroSlotMatchResult {
-  const baseName = stripPngExtension(fileName).toLowerCase();
+  const baseName = stripIconExtension(fileName).toLowerCase();
   if (!baseName) return {};
 
   // Strip common leading ordering prefixes like "01_", "01-", "01.", "01 "
@@ -292,9 +289,12 @@ export function matchMacroSlotFromFilename(
   return {};
 }
 
+export type ZipIconFormat = 'png' | 'webp';
+
 export interface ExtractedZipIconFile {
   fileName: string;
   baseName: string;
+  format: ZipIconFormat;
   bytes: Uint8Array;
   matchedSlotIndex?: number;
   matchedIconId?: StreamDeckIconId;
@@ -308,6 +308,8 @@ export interface ExtractedZipThemeFolder {
 export interface ParsedZipIconPackage {
   themes: ExtractedZipThemeFolder[];
   totalPngCount: number;
+  totalWebpCount: number;
+  totalIconCount: number;
   skippedUnsupportedCount: number;
   skippedInvalidCount: number;
 }
@@ -373,6 +375,7 @@ export async function parseStreamDeckIconZip(
 
   const themeMap = new Map<string, ExtractedZipIconFile[]>();
   let totalPngCount = 0;
+  let totalWebpCount = 0;
   let skippedUnsupportedCount = 0;
   let skippedInvalidCount = 0;
   let totalUncompressedBytes = 0;
@@ -436,7 +439,9 @@ export async function parseStreamDeckIconZip(
       continue;
     }
 
-    if (!/\.png$/i.test(fileName)) {
+    const isPngFile = /\.png$/i.test(fileName);
+    const isWebpFile = /\.webp$/i.test(fileName);
+    if (!isPngFile && !isWebpFile) {
       skippedUnsupportedCount++;
       continue;
     }
@@ -492,7 +497,7 @@ export async function parseStreamDeckIconZip(
       continue;
     }
 
-    if (!isValidPngBytes(fileBytes)) {
+    if (isPngFile ? !isValidPngBytes(fileBytes) : !isValidWebpBytes(fileBytes)) {
       skippedInvalidCount++;
       continue;
     }
@@ -508,7 +513,8 @@ export async function parseStreamDeckIconZip(
     const match = matchMacroSlotFromFilename(fileName);
     const iconEntry: ExtractedZipIconFile = {
       fileName,
-      baseName: stripPngExtension(fileName),
+      baseName: stripIconExtension(fileName),
+      format: isPngFile ? 'png' : 'webp',
       bytes: fileBytes,
       matchedSlotIndex: match.matchedSlotIndex,
       matchedIconId: match.matchedIconId,
@@ -517,12 +523,17 @@ export async function parseStreamDeckIconZip(
     const existingList = themeMap.get(themeName) || [];
     existingList.push(iconEntry);
     themeMap.set(themeName, existingList);
-    totalPngCount++;
+    if (isPngFile) {
+      totalPngCount++;
+    } else {
+      totalWebpCount++;
+    }
   }
 
-  if (totalPngCount === 0) {
+  const totalIconCount = totalPngCount + totalWebpCount;
+  if (totalIconCount === 0) {
     throw new Error(
-      'ZIP 파일에서 등록 가능한 PNG 아이콘을 찾지 못했습니다. 폴더 내부에 유효한 .png 파일이 있는지 확인해 주세요.'
+      'ZIP 파일에서 등록 가능한 PNG/WebP 아이콘을 찾지 못했습니다. 폴더 내부에 유효한 .png 또는 .webp 파일이 있는지 확인해 주세요.'
     );
   }
 
@@ -541,6 +552,8 @@ export async function parseStreamDeckIconZip(
   return {
     themes,
     totalPngCount,
+    totalWebpCount,
+    totalIconCount,
     skippedUnsupportedCount,
     skippedInvalidCount,
   };

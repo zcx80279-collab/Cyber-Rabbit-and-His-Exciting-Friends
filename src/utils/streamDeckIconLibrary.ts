@@ -11,10 +11,20 @@ import {
   type StreamDeckState,
 } from './streamDeckState';
 import {
+  MAX_ICON_FILE_BYTES,
   matchMacroSlotFromFilename,
   type ExtractedZipThemeFolder,
   type ParsedZipIconPackage,
 } from './streamDeckIconZip';
+import {
+  bytesToDataUrl,
+  convertPngBytesToWebp,
+  detectIconImageFormat,
+  isValidPngBytes,
+  isValidWebpBytes,
+  replacePngExtensionWithWebp,
+  type PngToWebpOptions,
+} from './streamDeckImageConvert';
 
 export const STREAM_DECK_ICON_THEMES_STORAGE_KEY = 'cyberrabbit_stream_deck_icon_themes_v1';
 export const STREAM_DECK_THEMES_CHANGED_EVENT = 'cyberrabbit:stream-deck-themes-changed';
@@ -24,7 +34,7 @@ export interface StreamDeckImportedIcon {
   id: string;
   fileName: string;
   baseName: string;
-  imageRef: string; // 'idb://sd_icon_...' or 'data:image/png;base64,...'
+  imageRef: string; // 'idb://sd_icon_...' or 'data:image/webp;base64,...'
   matchedSlotIndex?: number;
   matchedIconId?: StreamDeckIconId;
 }
@@ -54,7 +64,16 @@ export type ImportZipThemesResult =
       skippedCount: number;
       totalIconsStored: number;
       matchedIconsCount: number;
+      convertedPngToWebpCount: number;
+      failedConversionCount: number;
     };
+
+export interface RegisteredStreamDeckIconResult {
+  imageRef: string;
+  mimeType: string;
+  fileName: string;
+  convertedFromPng: boolean;
+}
 
 function createUid(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -122,14 +141,11 @@ export async function loadStoredIconUrl(imageRef: string): Promise<string | null
 }
 
 export function bytesToPngDataUrl(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const sub = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...sub);
-  }
-  const base64 = btoa(binary);
-  return `data:image/png;base64,${base64}`;
+  return bytesToDataUrl(bytes, 'image/png');
+}
+
+export function bytesToWebpDataUrl(bytes: Uint8Array): string {
+  return bytesToDataUrl(bytes, 'image/webp');
 }
 
 export function base64ToUint8Array(base64: string): Uint8Array {
@@ -141,13 +157,17 @@ export function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
-export async function storeIconPngBytes(bytes: Uint8Array): Promise<string> {
-  const idbKey = `${STREAM_DECK_ICON_IDB_PREFIX}${createUid('png')}`;
+export async function storeIconBytes(
+  bytes: Uint8Array,
+  mimeType: string = 'image/webp'
+): Promise<string> {
+  const keyTag = mimeType === 'image/webp' ? 'webp' : 'img';
+  const idbKey = `${STREAM_DECK_ICON_IDB_PREFIX}${createUid(keyTag)}`;
   if (typeof indexedDB !== 'undefined' && typeof Blob !== 'undefined') {
     try {
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
-      const blob = new Blob([copy], { type: 'image/png' });
+      const blob = new Blob([copy], { type: mimeType });
       await saveImage(idbKey, blob);
       const imageRef = `idb://${idbKey}`;
       if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -158,7 +178,98 @@ export async function storeIconPngBytes(bytes: Uint8Array): Promise<string> {
       // Fallback to data URL when IDB is unavailable
     }
   }
-  return bytesToPngDataUrl(bytes);
+  return bytesToDataUrl(bytes, mimeType);
+}
+
+export async function storeIconPngBytes(
+  bytes: Uint8Array,
+  options?: PngToWebpOptions
+): Promise<string> {
+  const webpBytes = await convertPngBytesToWebp(bytes, options);
+  return await storeIconBytes(webpBytes, 'image/webp');
+}
+
+export async function storeIconImageAutoWebp(
+  input: {
+    bytes: Uint8Array;
+    fileName?: string;
+    mimeType?: string;
+  },
+  options?: PngToWebpOptions
+): Promise<RegisteredStreamDeckIconResult> {
+  const { bytes } = input;
+  const originalFileName = (input.fileName || '').trim();
+  const originalMime = (input.mimeType || '').trim().toLowerCase();
+
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
+    throw new Error('빈 이미지 파일입니다.');
+  }
+  if (bytes.byteLength > MAX_ICON_FILE_BYTES) {
+    throw new Error('아이콘 이미지 크기가 허용 제한(5MB)을 초과했습니다.');
+  }
+
+  const detectedFormat = detectIconImageFormat(bytes);
+  const expectsPng = originalMime === 'image/png' || /\.png$/i.test(originalFileName);
+  const expectsWebp = originalMime === 'image/webp' || /\.webp$/i.test(originalFileName);
+
+  if (detectedFormat === 'png') {
+    const webpBytes = await convertPngBytesToWebp(bytes, options);
+    const imageRef = await storeIconBytes(webpBytes, 'image/webp');
+    return {
+      imageRef,
+      mimeType: 'image/webp',
+      fileName: replacePngExtensionWithWebp(originalFileName || 'icon.png'),
+      convertedFromPng: true,
+    };
+  }
+
+  if (expectsPng) {
+    throw new Error('유효한 PNG 이미지 파일이 아닙니다.');
+  }
+
+  if (detectedFormat === 'webp') {
+    const imageRef = await storeIconBytes(bytes, 'image/webp');
+    return {
+      imageRef,
+      mimeType: 'image/webp',
+      fileName: originalFileName || 'icon.webp',
+      convertedFromPng: false,
+    };
+  }
+
+  if (expectsWebp && !isValidWebpBytes(bytes)) {
+    throw new Error('유효한 WebP 이미지 파일이 아닙니다.');
+  }
+
+  const safeMime = originalMime.startsWith('image/') ? originalMime : 'image/png';
+  const imageRef = await storeIconBytes(bytes, safeMime);
+  return {
+    imageRef,
+    mimeType: safeMime,
+    fileName: originalFileName || 'icon',
+    convertedFromPng: false,
+  };
+}
+
+export async function registerStreamDeckIconFile(
+  file: Pick<File, 'name' | 'type' | 'size' | 'arrayBuffer'>,
+  options?: PngToWebpOptions
+): Promise<RegisteredStreamDeckIconResult> {
+  if (file.size === 0) {
+    throw new Error('빈 이미지 파일입니다.');
+  }
+  if (file.size > MAX_ICON_FILE_BYTES) {
+    throw new Error('아이콘 이미지 크기가 허용 제한(5MB)을 초과했습니다.');
+  }
+  const buffer = await file.arrayBuffer();
+  return await storeIconImageAutoWebp(
+    {
+      bytes: new Uint8Array(buffer),
+      fileName: file.name,
+      mimeType: file.type,
+    },
+    options
+  );
 }
 
 function normalizeThemeRecord(raw: unknown): StreamDeckIconTheme | null {
@@ -186,7 +297,7 @@ function normalizeThemeRecord(raw: unknown): StreamDeckIconTheme | null {
       baseName:
         typeof ic.baseName === 'string' && ic.baseName.trim()
           ? ic.baseName
-          : ic.fileName.replace(/\.png$/i, ''),
+          : ic.fileName.replace(/\.(?:png|webp)$/i, ''),
       imageRef: ic.imageRef,
       matchedSlotIndex:
         typeof ic.matchedSlotIndex === 'number' &&
@@ -339,7 +450,8 @@ async function pruneUnusedIconRefs(
 export async function importZipIconPackage(
   parsed: ParsedZipIconPackage,
   conflictPolicy: ZipThemeConflictPolicy = 'ask',
-  currentDeckState?: StreamDeckState
+  currentDeckState?: StreamDeckState,
+  options?: PngToWebpOptions
 ): Promise<ImportZipThemesResult> {
   const existingThemes = loadIconThemes();
   const conflictingNames = findConflictingThemeNames(existingThemes, parsed.themes);
@@ -361,6 +473,8 @@ export async function importZipIconPackage(
   let skippedCount = 0;
   let totalIconsStored = 0;
   let matchedIconsCount = 0;
+  let convertedPngToWebpCount = 0;
+  let failedConversionCount = 0;
   const now = new Date().toISOString();
 
   for (const folder of parsed.themes) {
@@ -377,6 +491,7 @@ export async function importZipIconPackage(
     let finalName = folder.themeName.trim().slice(0, 64) || '가져온 아이콘 테마';
     let targetExistingId: string | null = null;
     let targetCreatedAt = now;
+    const candidateReplacedRefs: string[] = [];
 
     if (existingIdx >= 0) {
       if (conflictPolicy === 'overwrite') {
@@ -384,32 +499,57 @@ export async function importZipIconPackage(
         targetCreatedAt = nextThemes[existingIdx].createdAt;
         for (const oldIcon of nextThemes[existingIdx].icons) {
           if (oldIcon.imageRef.startsWith('idb://')) {
-            replacedRefs.push(oldIcon.imageRef);
+            candidateReplacedRefs.push(oldIcon.imageRef);
           }
         }
       } else if (conflictPolicy === 'rename') {
         finalName = generateUniqueThemeName(finalName, occupiedLower);
-        renamedCount++;
       }
-    } else {
-      occupiedLower.add(finalName.toLowerCase());
     }
 
     const storedIcons: StreamDeckImportedIcon[] = [];
     for (const iconFile of folder.icons) {
-      const imageRef = await storeIconPngBytes(iconFile.bytes);
-      if (typeof iconFile.matchedSlotIndex === 'number') {
-        matchedIconsCount++;
+      const shouldConvertPng =
+        iconFile.format === 'png' || isValidPngBytes(iconFile.bytes);
+      try {
+        let imageRef: string;
+        let storedFileName = iconFile.fileName;
+        if (shouldConvertPng) {
+          const webpBytes = await convertPngBytesToWebp(iconFile.bytes, options);
+          imageRef = await storeIconBytes(webpBytes, 'image/webp');
+          storedFileName = replacePngExtensionWithWebp(iconFile.fileName);
+          convertedPngToWebpCount++;
+        } else {
+          imageRef = await storeIconBytes(iconFile.bytes, 'image/webp');
+        }
+        if (typeof iconFile.matchedSlotIndex === 'number') {
+          matchedIconsCount++;
+        }
+        totalIconsStored++;
+        storedIcons.push({
+          id: createUid('ic'),
+          fileName: storedFileName,
+          baseName: iconFile.baseName,
+          imageRef,
+          matchedSlotIndex: iconFile.matchedSlotIndex,
+          matchedIconId: iconFile.matchedIconId,
+        });
+      } catch {
+        failedConversionCount++;
       }
-      totalIconsStored++;
-      storedIcons.push({
-        id: createUid('ic'),
-        fileName: iconFile.fileName,
-        baseName: iconFile.baseName,
-        imageRef,
-        matchedSlotIndex: iconFile.matchedSlotIndex,
-        matchedIconId: iconFile.matchedIconId,
-      });
+    }
+
+    if (storedIcons.length === 0) {
+      continue;
+    }
+
+    if (existingIdx >= 0 && conflictPolicy === 'rename') {
+      renamedCount++;
+    } else if (existingIdx < 0) {
+      occupiedLower.add(finalName.toLowerCase());
+    }
+    if (candidateReplacedRefs.length > 0) {
+      replacedRefs.push(...candidateReplacedRefs);
     }
 
     const themeRecord: StreamDeckIconTheme = {
@@ -430,6 +570,10 @@ export async function importZipIconPackage(
     importedThemes.push(themeRecord);
   }
 
+  if (totalIconsStored === 0 && skippedCount === 0 && failedConversionCount > 0) {
+    throw new Error('ZIP 내부 PNG 아이콘을 WebP로 자동 변환하지 못했습니다.');
+  }
+
   saveIconThemes(nextThemes);
   if (replacedRefs.length > 0) {
     await pruneUnusedIconRefs(replacedRefs, nextThemes, currentDeckState);
@@ -445,6 +589,8 @@ export async function importZipIconPackage(
     skippedCount,
     totalIconsStored,
     matchedIconsCount,
+    convertedPngToWebpCount,
+    failedConversionCount,
   };
 }
 
