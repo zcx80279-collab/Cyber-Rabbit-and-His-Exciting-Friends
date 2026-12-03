@@ -74,6 +74,11 @@ const AGENT_TILE_ACCENT: Record<
     selectedBorder: 'border-fuchsia-400 ring-1 ring-fuchsia-400/50',
     selectedBg: 'bg-fuchsia-500/18',
   },
+  aider: {
+    idleBorder: 'border-sky-400/30 hover:border-sky-400/70',
+    selectedBorder: 'border-sky-400 ring-1 ring-sky-400/50',
+    selectedBg: 'bg-sky-500/18',
+  },
   ollama: {
     idleBorder: 'border-lime-400/30 hover:border-lime-400/70',
     selectedBorder: 'border-lime-400 ring-1 ring-lime-400/50',

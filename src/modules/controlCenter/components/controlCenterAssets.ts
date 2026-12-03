@@ -26,6 +26,7 @@ export const AGENT_ICONS: Record<AIServiceId, string> = {
   gemini: '/assets/aistudio/gemini_9a033ba3.png',
   codex: '/assets/aistudio/codex_a157b9a6.png',
   antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
+  aider: '/assets/aistudio/codex_a157b9a6.png',
   gemini_work: '/assets/aistudio/gemini_9a033ba3.png',
   ollama: '/assets/aistudio/12445-Photoroom_82ba2a88.png',
 };
@@ -298,6 +299,8 @@ export function formatRecipientLabel(toId: string): string {
       return 'Codex 팀장';
     case 'antigravity':
       return 'Antigravity 신입사원';
+    case 'aider':
+      return 'Aider 신입사원';
     case 'gemini_work':
       return 'Gemini Work 신입사원';
     case 'ollama':

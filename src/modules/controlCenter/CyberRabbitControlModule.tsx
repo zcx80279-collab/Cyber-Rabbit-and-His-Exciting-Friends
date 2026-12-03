@@ -1892,7 +1892,7 @@ export function CyberRabbitControlModule({
             agents={store.agents}
             messages={store.messages.filter((m) => {
               const generalIds = new Set(['gpt', 'gemini', 'ollama', 'GENERAL_CHAT']);
-              const devIds = new Set(['codex', 'antigravity', 'gemini_work', 'DEVELOPMENT']);
+              const devIds = new Set(['codex', 'antigravity', 'aider', 'gemini_work', 'DEVELOPMENT']);
               if (activeChatRoom === 'general') {
                 return m.chatMode !== 'work_order' && !devIds.has(m.fromId) && !devIds.has(m.toId);
               }
