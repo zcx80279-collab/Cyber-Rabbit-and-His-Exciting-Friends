@@ -1,8 +1,8 @@
-version: 1.0.176
+version: 1.0.177
 files:
-  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Ftest%2Fwindows%2Fv1.0.176-115/CyberRabbitOS-Setup-1.0.176.exe
-    sha512: dtm0AgBK2qlxfHTi58MmrsDljDbKFOAMKNh+X2XKL4ong5hpSPcO+B9zY92klD6vUJd9jUUM+B27s7cvZHQ4tQ==
-    size: 168005971
-path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Ftest%2Fwindows%2Fv1.0.176-115/CyberRabbitOS-Setup-1.0.176.exe
-sha512: dtm0AgBK2qlxfHTi58MmrsDljDbKFOAMKNh+X2XKL4ong5hpSPcO+B9zY92klD6vUJd9jUUM+B27s7cvZHQ4tQ==
-releaseDate: '2026-12-03T06:42:01.002Z'
+  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Ftest%2Fwindows%2Fv1.0.177-116/CyberRabbitOS-Setup-1.0.177.exe
+    sha512: ch3TIqepkFnVYLDqv8Y0vZI6hGpG9bpYVAswR+nhrNRfAangPnl6tP+2QfW6RM/kI0AhVi+eo5yZa+HEFlRK0Q==
+    size: 168003768
+path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Ftest%2Fwindows%2Fv1.0.177-116/CyberRabbitOS-Setup-1.0.177.exe
+sha512: ch3TIqepkFnVYLDqv8Y0vZI6hGpG9bpYVAswR+nhrNRfAangPnl6tP+2QfW6RM/kI0AhVi+eo5yZa+HEFlRK0Q==
+releaseDate: '2026-12-03T14:05:41.338Z'
