@@ -39,6 +39,32 @@
   z-index: 10;
 }
 
+.cyber-deck-logo-trigger {
+  position: absolute;
+  left: 14px;
+  top: 4px;
+  width: 175px;
+  height: 36px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  z-index: 15;
+  pointer-events: auto;
+  transition: all 180ms ease;
+}
+
+.cyber-deck-logo-trigger:hover {
+  background: rgba(128, 229, 238, 0.12);
+  border-color: rgba(128, 229, 238, 0.65);
+  box-shadow: 0 0 12px rgba(128, 229, 238, 0.45), inset 0 0 8px rgba(128, 229, 238, 0.3);
+}
+
+.cyber-deck-logo-trigger:focus-visible {
+  outline: 1.5px solid #80e5ee;
+  outline-offset: 1px;
+}
+
 .cyber-deck-window-controls-overlay {
   position: absolute;
   inset: 0;

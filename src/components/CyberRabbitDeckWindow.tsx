@@ -355,21 +355,17 @@ export function CyberRabbitDeckWindow() {
             backgroundImage: shellBackgroundUrl,
           }}
         >
-          {/* Top Title Bar (drag handle + standalone Settings button) */}
+          {/* Top Title Bar (drag handle + Top-Left Rabbit Logo Settings Trigger) */}
           <div {...titleBarProps} className="cyber-deck-titlebar">
-            <div className="cyber-deck-win-controls">
-              <button
-                type="button"
-                aria-label="CYBER RABBIT DECK 설정"
-                title="CYBER RABBIT DECK 설정"
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => setIsSettingsOpen(true)}
-                className="cyber-deck-win-btn"
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              aria-label="환경설정"
+              title="환경설정"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => setIsSettingsOpen(true)}
+              className="cyber-deck-logo-trigger"
+            />
           </div>
 
           {/* Transparent Artwork-Matched Window Controls (- □ ×) */}

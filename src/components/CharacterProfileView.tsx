@@ -220,10 +220,10 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
   const [subTabItems, setSubTabItems] = useState<Record<LoreSubTab, {id: string, title: string, desc: string}[]>>(() => {
     const saved = localStorage.getItem(`omnis_subtabs_${characterId}`);
     return saved ? JSON.parse(saved) : {
-      APPEARANCE: DEFAULT_SIRIANA_SUBTABS.APPEARANCE.map((i, idx) => ({...i, id: `app-${idx}`})),
-      EQUIPMENT: DEFAULT_SIRIANA_SUBTABS.EQUIPMENT.map((i, idx) => ({...i, id: `eq-${idx}`})),
+      APPEARANCE: DEFAULT_SIRIANA_SUBTABS.APPEARANCE.map((i: any, idx: number) => ({...i, id: `app-${idx}`})),
+      EQUIPMENT: DEFAULT_SIRIANA_SUBTABS.EQUIPMENT.map((i: any, idx: number) => ({...i, id: `eq-${idx}`})),
       LORE: [],
-      RELATIONS: DEFAULT_SIRIANA_SUBTABS.RELATIONS.map((i, idx) => ({...i, id: `rel-${idx}`})),
+      RELATIONS: DEFAULT_SIRIANA_SUBTABS.RELATIONS.map((i: any, idx: number) => ({...i, id: `rel-${idx}`})),
       GALLERY: []
     };
   });
