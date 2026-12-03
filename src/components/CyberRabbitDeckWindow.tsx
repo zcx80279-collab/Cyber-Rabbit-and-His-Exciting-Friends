@@ -573,7 +573,7 @@ export function CyberRabbitDeckWindow() {
           >
             {currentInternalPage.buttons.slice(0, 15).map((btn, idx) => {
               const layout = themeLayouts[idx] ?? themeLayouts[0];
-              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.png?v=4`;
+              const frameUrl = `/streamdeck/buttons/${activeTheme}_${layout.slot}.webp?v=4`;
               const isPowerSlot =
                 (activeTheme === 'theme1' || activeTheme === 'theme2') &&
                 layout.slot === 'power';
