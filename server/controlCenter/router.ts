@@ -9,6 +9,10 @@ import {
   probeAntigravityConnector,
 } from './adapters/antigravityAdapter.ts';
 import {
+  executeAiderConnector,
+  probeAiderConnector,
+} from './adapters/aiderAdapter.ts';
+import {
   executeCodexConnector,
   probeCodexConnector,
 } from './adapters/codexAdapter.ts';
@@ -82,16 +86,17 @@ export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/connectors/status', async (req, res) => {
     try {
       const geminiKey = getGeminiKey(req);
-      const [gpt, gemini, codex, antigravity, gemini_work, ollama] = await Promise.all([
+      const [gpt, gemini, codex, antigravity, aider, gemini_work, ollama] = await Promise.all([
         probeGptConnector(),
         probeGeminiConnector(geminiKey),
         probeCodexConnector(),
         probeAntigravityConnector(),
+        probeAiderConnector(),
         probeGeminiWorkConnector(),
         probeOllamaConnector(),
       ]);
       res.json({
-        connectors: { gpt, gemini, codex, antigravity, gemini_work, ollama },
+        connectors: { gpt, gemini, codex, antigravity, aider, gemini_work, ollama },
         probedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
@@ -147,6 +152,9 @@ export function installControlCenterRoutes(app: Express): void {
           break;
         case 'antigravity':
           result = await executeAntigravityConnector(enrichedPayload);
+          break;
+        case 'aider':
+          result = await executeAiderConnector(enrichedPayload);
           break;
         case 'gemini_work':
           result = await executeGeminiWorkConnector(enrichedPayload);

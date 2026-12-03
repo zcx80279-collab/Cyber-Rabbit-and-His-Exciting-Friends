@@ -312,116 +312,141 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
             </div>
           </div>
 
-          {/* 관리자 직접 업무 지시서 작성 폼 (예약 등록) */}
+          {/* 관리자 직접 업무 지시서 작성 모달 (예약 등록) */}
           {showComposer && onCreateManualTask && (
-            <div className="border-b border-purple-400/20 bg-[#120d26] p-2.5 space-y-2 shrink-0">
-              <input
-                type="text"
-                value={composerTitle}
-                onChange={(e) => setComposerTitle(e.target.value)}
-                placeholder="업무 지시서 제목"
-                className="w-full rounded-md border border-purple-400/35 bg-[#0c091a] px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-              />
-              <div className="space-y-1">
-                <div className="text-[10px] font-semibold text-purple-200">
-                  작업자 선택 (2명 이상 선택 시 작업자별 개별 업무 입력)
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label="업무 지시서 작성"
+            >
+              <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-xl border border-purple-400/45 bg-[#120d26] shadow-2xl overflow-hidden">
+                <div className="flex items-center justify-between border-b border-purple-400/25 px-4 py-3 bg-[#181233]">
+                  <div className="text-sm font-bold text-purple-100">📋 새 업무 지시서 작성</div>
+                  <button
+                    type="button"
+                    onClick={() => setShowComposer(false)}
+                    className="rounded border border-slate-500/40 px-2 py-0.5 text-xs text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    닫기
+                  </button>
                 </div>
-                <div className="flex flex-wrap gap-1">
-                  {agents.map((agent) => {
-                    const selected = selectedWorkerIds.includes(agent.id);
-                    return (
-                      <button
-                        key={agent.id}
-                        type="button"
-                        onClick={() =>
-                          setSelectedWorkerIds((prev) =>
-                            prev.includes(agent.id)
-                              ? prev.filter((id) => id !== agent.id)
-                              : [...prev, agent.id]
-                          )
-                        }
-                        className={`rounded border px-2 py-0.5 text-[10px] font-medium cursor-pointer ${
-                          selected
-                            ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100'
-                            : 'border-purple-400/25 bg-[#17122d] text-slate-300 hover:border-purple-400/50'
-                        }`}
-                      >
-                        {agent.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
 
-              {selectedWorkerIds.length > 0 && (
-                <div className="space-y-1.5 max-h-44 overflow-y-auto cc-scroll pr-0.5">
-                  {selectedWorkerIds.map((workerId, idx) => {
-                    const worker = agents.find((a) => a.id === workerId);
-                    const models = worker?.probe?.modelCatalog?.models ?? [];
-                    return (
-                      <div key={workerId} className="space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="text-[10px] font-semibold text-cyan-200">
-                            {selectedWorkerIds.length > 1
-                              ? `${idx + 1}순위 · ${worker?.name ?? workerId} 업무 내용`
-                              : `${worker?.name ?? workerId} 업무 내용`}
-                          </div>
-                          {models.length > 0 && (
-                            <select
-                              aria-label={`${worker?.name ?? workerId} 모델 선택`}
-                              value={workerModels[workerId] ?? ''}
+                <div className="p-4 space-y-4 overflow-y-auto cc-scroll flex-1">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-purple-200">
+                      업무 지시서 제목
+                    </label>
+                    <input
+                      type="text"
+                      value={composerTitle}
+                      onChange={(e) => setComposerTitle(e.target.value)}
+                      placeholder="업무 지시서 제목을 입력하세요"
+                      className="w-full rounded-lg border border-purple-400/35 bg-[#0c091a] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-purple-200">
+                      작업자 선택 (2명 이상 선택 시 작업자별 개별 업무 입력)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {agents.map((agent) => {
+                        const selected = selectedWorkerIds.includes(agent.id);
+                        return (
+                          <button
+                            key={agent.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedWorkerIds((prev) =>
+                                prev.includes(agent.id)
+                                  ? prev.filter((id) => id !== agent.id)
+                                  : [...prev, agent.id]
+                              )
+                            }
+                            className={`rounded-md border px-3 py-1 text-xs font-medium cursor-pointer ${
+                              selected
+                                ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100'
+                                : 'border-purple-400/25 bg-[#17122d] text-slate-300 hover:border-purple-400/50'
+                            }`}
+                          >
+                            {agent.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {selectedWorkerIds.length > 0 && (
+                    <div className="space-y-3">
+                      {selectedWorkerIds.map((workerId, idx) => {
+                        const worker = agents.find((a) => a.id === workerId);
+                        const models = worker?.probe?.modelCatalog?.models ?? [];
+                        return (
+                          <div key={workerId} className="space-y-1.5 rounded-lg border border-purple-400/20 bg-[#0f0b20] p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-xs font-semibold text-cyan-200">
+                                {selectedWorkerIds.length > 1
+                                  ? `${idx + 1}순위 · ${worker?.name ?? workerId} 업무 내용`
+                                  : `${worker?.name ?? workerId} 업무 내용`}
+                              </div>
+                              {models.length > 0 && (
+                                <select
+                                  aria-label={`${worker?.name ?? workerId} 모델 선택`}
+                                  value={workerModels[workerId] ?? ''}
+                                  onChange={(e) =>
+                                    setWorkerModels((prev) => ({
+                                      ...prev,
+                                      [workerId]: e.target.value,
+                                    }))
+                                  }
+                                  className="rounded border border-purple-400/35 bg-[#0c091a] px-2 py-1 text-xs text-purple-100 focus:border-purple-400 focus:outline-none"
+                                >
+                                  <option value="">기본 모델</option>
+                                  {models.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                      {m.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                            <textarea
+                              rows={5}
+                              value={workerInstructions[workerId] ?? ''}
                               onChange={(e) =>
-                                setWorkerModels((prev) => ({
+                                setWorkerInstructions((prev) => ({
                                   ...prev,
                                   [workerId]: e.target.value,
                                 }))
                               }
-                              className="rounded border border-purple-400/35 bg-[#0c091a] px-1.5 py-0.5 text-[10px] text-purple-100 focus:border-purple-400 focus:outline-none"
-                            >
-                              <option value="">기본 모델</option>
-                              {models.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={workerInstructions[workerId] ?? ''}
-                          onChange={(e) =>
-                            setWorkerInstructions((prev) => ({
-                              ...prev,
-                              [workerId]: e.target.value,
-                            }))
-                          }
-                          placeholder={`${worker?.name ?? workerId}에게 맡길 업무 내용을 입력하세요...`}
-                          className="w-full resize-none rounded-md border border-purple-400/30 bg-[#0c091a] px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                        />
-                      </div>
-                    );
-                  })}
+                              placeholder={`${worker?.name ?? workerId}에게 맡길 업무 내용을 자세히 입력하세요...`}
+                              className="w-full resize-y rounded-md border border-purple-400/30 bg-[#0c091a] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
 
-              <div className="flex items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowComposer(false)}
-                  className="rounded border border-slate-500/40 bg-slate-700/25 px-2.5 py-1 text-[10.5px] text-slate-300 hover:text-white cursor-pointer"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    composerBusy ||
-                    selectedWorkerIds.length === 0 ||
-                    selectedWorkerIds.every(
-                      (id) => !(workerInstructions[id] ?? '').trim()
-                    )
-                  }
+                <div className="flex items-center justify-end gap-2 border-t border-purple-400/25 px-4 py-3 bg-[#181233]">
+                  <button
+                    type="button"
+                    onClick={() => setShowComposer(false)}
+                    className="rounded-md border border-slate-500/40 bg-slate-700/25 px-3.5 py-1.5 text-xs text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      composerBusy ||
+                      selectedWorkerIds.length === 0 ||
+                      selectedWorkerIds.every(
+                        (id) => !(workerInstructions[id] ?? '').trim()
+                      )
+                    }
                   onClick={async () => {
                     setComposerBusy(true);
                     try {
@@ -449,6 +474,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                   예약 등록
                 </button>
               </div>
+            </div>
             </div>
           )}
 
