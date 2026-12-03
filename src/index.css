@@ -156,6 +156,7 @@
 .cyber-ecg-scan-pulse {
   stroke-dasharray: 220;
   opacity: 0.78;
+  animation: cyberZigzagFlow 3.2s ease-in-out infinite;
 }
 
 @keyframes cyberRotateCw {
@@ -168,36 +169,57 @@
   to { transform: rotate(-360deg); }
 }
 
+@keyframes cyberBunnyPulse {
+  0%, 100% {
+    filter: url(#bunnyNeonGlow) brightness(1);
+  }
+  50% {
+    filter: url(#bunnyNeonGlow) brightness(1.18) drop-shadow(0 0 10px rgba(217, 70, 239, 0.55));
+  }
+}
+
+@keyframes cyberGaugePulse {
+  0%, 100% {
+    opacity: 0.45;
+    filter: brightness(0.8) drop-shadow(0 0 2px rgba(244,114,182,0.3));
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.25) drop-shadow(0 0 10px rgba(244,114,182,0.85));
+  }
+}
+
 .cyber-ring-outer {
   transform-box: view-box;
   transform-origin: 120px 132px;
+  animation: cyberRotateCw 24s linear infinite;
 }
 
 .cyber-ring-inner {
   transform-box: view-box;
   transform-origin: 120px 132px;
+  animation: cyberRotateCcw 18s linear infinite;
 }
 
 .cyber-bunny-glow {
   opacity: 0.96;
+  animation: cyberBunnyPulse 4s ease-in-out infinite;
 }
 
 .cyber-mini-bunny-glow {
   opacity: 0.94;
+  animation: cyberBunnyPulse 4.5s ease-in-out infinite;
 }
 
-/* 9개 게이지 정적 점등 (매 프레임 filter+opacity 리페인트 제거로 CPU 부하 최소화) */
-.cyber-gauge-0,
-.cyber-gauge-1,
-.cyber-gauge-2,
-.cyber-gauge-3,
-.cyber-gauge-4,
-.cyber-gauge-5,
-.cyber-gauge-6,
-.cyber-gauge-7,
-.cyber-gauge-8 {
-  opacity: 0.92;
-}
+.cyber-gauge-0 { animation: cyberGaugePulse 1.8s ease-in-out infinite 0ms; }
+.cyber-gauge-1 { animation: cyberGaugePulse 1.8s ease-in-out infinite 150ms; }
+.cyber-gauge-2 { animation: cyberGaugePulse 1.8s ease-in-out infinite 300ms; }
+.cyber-gauge-3 { animation: cyberGaugePulse 1.8s ease-in-out infinite 450ms; }
+.cyber-gauge-4 { animation: cyberGaugePulse 1.8s ease-in-out infinite 600ms; }
+.cyber-gauge-5 { animation: cyberGaugePulse 1.8s ease-in-out infinite 750ms; }
+.cyber-gauge-6 { animation: cyberGaugePulse 1.8s ease-in-out infinite 900ms; }
+.cyber-gauge-7 { animation: cyberGaugePulse 1.8s ease-in-out infinite 1050ms; }
+.cyber-gauge-8 { animation: cyberGaugePulse 1.8s ease-in-out infinite 1200ms; }
 
 /* 탭 비활성화 및 사용자 애니메이션 OFF 토글 제어 */
 .page-hidden .cyber-zigzag-pulse,
