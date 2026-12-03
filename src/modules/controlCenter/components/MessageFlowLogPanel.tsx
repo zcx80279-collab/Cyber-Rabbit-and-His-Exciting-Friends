@@ -60,6 +60,7 @@ function isAgentId(value: string): value is AIServiceId {
     value === 'gemini' ||
     value === 'codex' ||
     value === 'antigravity' ||
+    value === 'aider' ||
     value === 'gemini_work'
   );
 }

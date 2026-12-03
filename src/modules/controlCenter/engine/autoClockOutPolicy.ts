@@ -23,6 +23,10 @@ export const OFFICIAL_QUOTA_PAGE_URLS: Record<AIServiceId, { label: string; url:
     label: 'Google AI / Antigravity 계정 페이지',
     url: 'https://aistudio.google.com/usage',
   },
+  aider: {
+    label: 'Aider CLI (로컬 실행)',
+    url: 'https://aider.chat',
+  },
 };
 
 export function getOfficialQuotaPageInfo(
