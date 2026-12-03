@@ -513,14 +513,28 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, []);
 
+  const focusedWindowId = useMemo<WindowId | null>(() => {
+    for (let i = windowOrder.length - 1; i >= 0; i -= 1) {
+      const wId = windowOrder[i];
+      const win = windows[wId];
+      if (win?.isOpen && !win.isMinimized) {
+        return wId;
+      }
+    }
+    return null;
+  }, [windowOrder, windows]);
+
+  const zIndexMap = useMemo(() => {
+    const map = new Map<WindowId, number>();
+    for (let i = 0; i < windowOrder.length; i += 1) {
+      map.set(windowOrder[i], 20 + i * 2);
+    }
+    return map;
+  }, [windowOrder]);
+
   const isWindowFocused = useCallback(
-    (id: WindowId) => {
-      const activeWindows = windowOrder.filter(
-        (wId) => windows[wId]?.isOpen && !windows[wId]?.isMinimized
-      );
-      return activeWindows.length > 0 && activeWindows[activeWindows.length - 1] === id;
-    },
-    [windowOrder, windows]
+    (id: WindowId) => focusedWindowId === id,
+    [focusedWindowId]
   );
 
   const toggleWindow = useCallback(
@@ -545,11 +559,8 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const getZIndex = useCallback(
-    (id: WindowId) => {
-      const idx = windowOrder.indexOf(id);
-      return 20 + (idx === -1 ? 0 : idx * 2);
-    },
-    [windowOrder]
+    (id: WindowId) => zIndexMap.get(id) ?? 20,
+    [zIndexMap]
   );
 
   const contextValue = useMemo(

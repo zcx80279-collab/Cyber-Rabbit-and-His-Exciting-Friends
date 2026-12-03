@@ -32,6 +32,8 @@ export function useDraggableWindow(
 
   // 최신 상태를 ref로 보관하여 이벤트 리스너 내부에서 최신값 참조
   const stateRef = useRef({ position, isMaximized, isPinned });
+  const onPlaySoundRef = useRef(options?.onPlaySound);
+  onPlaySoundRef.current = options?.onPlaySound;
   useEffect(() => {
     stateRef.current = { position, isMaximized, isPinned };
   }, [position, isMaximized, isPinned]);
@@ -284,11 +286,9 @@ export function useDraggableWindow(
     (e: React.MouseEvent<HTMLElement>) => {
       if (isInteractiveTarget(e.target) || isPinned) return;
       resetWindowPosition(windowId);
-      if (options?.onPlaySound) {
-        options.onPlaySound(660, 0.08);
-      }
+      onPlaySoundRef.current?.(660, 0.08);
     },
-    [windowId, isPinned, resetWindowPosition, options]
+    [windowId, isPinned, resetWindowPosition]
   );
 
   const hasOffset = position.x !== 0 || position.y !== 0;

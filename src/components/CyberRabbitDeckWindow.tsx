@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -6,7 +6,6 @@ import {
   MonitorPlay,
   Pencil,
   Plus,
-  Settings,
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
@@ -29,8 +28,16 @@ import {
   STREAM_DECK_THEME_LAYOUTS,
   STREAM_DECK_WINDOW_CONTROL_LAYOUTS,
 } from '../utils/streamDeckLayouts';
-import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
-import { CyberRabbitStreamingView } from './CyberRabbitStreamingView';
+const CyberRabbitDeckSettingsModal = React.lazy(() =>
+  import('./CyberRabbitDeckSettingsModal').then((m) => ({
+    default: m.CyberRabbitDeckSettingsModal,
+  }))
+);
+const CyberRabbitStreamingView = React.lazy(() =>
+  import('./CyberRabbitStreamingView').then((m) => ({
+    default: m.CyberRabbitStreamingView,
+  }))
+);
 import { StreamDeckButtonIcon } from './StreamDeckIcons';
 import { detectAppPlatform } from '../utils/crossPlatformStorage';
 import './streamDeck.css';
@@ -341,11 +348,13 @@ export function CyberRabbitDeckWindow() {
         aria-label="CYBER RABBIT OS STREAM DECK"
       >
         {viewMode === 'streaming' ? (
-          <CyberRabbitStreamingView
-            titleBarProps={titleBarProps}
-            isFocused={isWindowFocused('stream_deck')}
-            onBack={() => setViewMode('macro')}
-          />
+          <Suspense fallback={null}>
+            <CyberRabbitStreamingView
+              titleBarProps={titleBarProps}
+              isFocused={isWindowFocused('stream_deck')}
+              onBack={() => setViewMode('macro')}
+            />
+          </Suspense>
         ) : (
         <div
           className={`cyber-deck-shell cyber-deck-shell--${activeTheme}`}
@@ -672,24 +681,26 @@ export function CyberRabbitDeckWindow() {
       </div>
 
       {isSettingsOpen && (
-        <CyberRabbitDeckSettingsModal
-          isOpen={isSettingsOpen}
-          state={deckState}
-          onClose={() => {
-            setIsSettingsOpen(false);
-            setDeckState(loadStreamDeckState());
-          }}
-          onApply={(nextState) => {
-            try {
-              saveStreamDeckState(nextState);
-              setDeckState(nextState);
+        <Suspense fallback={null}>
+          <CyberRabbitDeckSettingsModal
+            isOpen={isSettingsOpen}
+            state={deckState}
+            onClose={() => {
               setIsSettingsOpen(false);
-              return null;
-            } catch (error) {
-              return error instanceof Error ? error.message : String(error);
-            }
-          }}
-        />
+              setDeckState(loadStreamDeckState());
+            }}
+            onApply={(nextState) => {
+              try {
+                saveStreamDeckState(nextState);
+                setDeckState(nextState);
+                setIsSettingsOpen(false);
+                return null;
+              } catch (error) {
+                return error instanceof Error ? error.message : String(error);
+              }
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

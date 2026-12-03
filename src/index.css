@@ -221,7 +221,7 @@
 .cyber-gauge-7 { animation: cyberGaugePulse 1.8s ease-in-out infinite 1050ms; }
 .cyber-gauge-8 { animation: cyberGaugePulse 1.8s ease-in-out infinite 1200ms; }
 
-/* 탭 비활성화 및 사용자 애니메이션 OFF 토글 제어 */
+/* 탭 비활성화, 대시보드 가림/최소화 및 사용자 애니메이션 OFF 토글 제어 */
 .page-hidden .cyber-zigzag-pulse,
 .page-hidden .cyber-ecg-scan-pulse,
 .page-hidden .cyber-ring-outer,
@@ -235,7 +235,15 @@
 .page-hidden .cyber-frame-signal-subboard i,
 .page-hidden .animate-vinyl,
 .page-hidden .animate-ecg-scan,
-.page-hidden .cyber-deck-grid.is-rgb-wave {
+.page-hidden .cyber-deck-grid.is-rgb-wave,
+.main-os-window[data-omnis-paused="true"] .cyber-zigzag-pulse,
+.main-os-window[data-omnis-paused="true"] .cyber-ecg-scan-pulse,
+.main-os-window[data-omnis-paused="true"] .cyber-ring-outer,
+.main-os-window[data-omnis-paused="true"] .cyber-ring-inner,
+.main-os-window[data-omnis-paused="true"] .cyber-bunny-glow,
+.main-os-window[data-omnis-paused="true"] .cyber-mini-bunny-glow,
+.main-os-window[data-omnis-paused="true"] [class*="cyber-gauge-"],
+.main-os-window[data-omnis-paused="true"] .animate-pulse {
   animation-play-state: paused !important;
 }
 

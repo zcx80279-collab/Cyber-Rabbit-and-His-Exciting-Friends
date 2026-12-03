@@ -1,9 +1,6 @@
-import { getGoogleAuthManager, type GoogleAuthState } from './googleAuthManager';
-import {
-  getGoogleDriveBackupManager,
-  type GoogleDriveBackupState,
-} from './googleDriveBackupManager';
-import { getLocalBackupManager, type LocalBackupState } from './localBackupManager';
+import type { GoogleAuthState } from './googleAuthManager';
+import type { GoogleDriveBackupState } from './googleDriveBackupManager';
+import type { LocalBackupState } from './localBackupManager';
 
 export const OS_BACKUP_TOAST_EVENT = 'omnis-os-backup-toast';
 
@@ -77,7 +74,11 @@ export interface TrayGoogleDriveBackupDeps {
   performManualDriveBackup: () => Promise<boolean>;
 }
 
-function getDefaultDriveBackupDeps(): TrayGoogleDriveBackupDeps {
+async function getDefaultDriveBackupDeps(): Promise<TrayGoogleDriveBackupDeps> {
+  const [{ getGoogleAuthManager }, { getGoogleDriveBackupManager }] = await Promise.all([
+    import('./googleAuthManager'),
+    import('./googleDriveBackupManager'),
+  ]);
   const authManager = getGoogleAuthManager();
   const driveManager = getGoogleDriveBackupManager();
   return {
@@ -95,8 +96,9 @@ function getDefaultDriveBackupDeps(): TrayGoogleDriveBackupDeps {
  * Never reports success unless `performManualBackup()` returns true and a file ID is verified.
  */
 export async function runTrayGoogleDriveBackup(
-  deps: TrayGoogleDriveBackupDeps = getDefaultDriveBackupDeps()
+  providedDeps?: TrayGoogleDriveBackupDeps
 ): Promise<TrayBackupActionResult> {
+  const deps = providedDeps ?? (await getDefaultDriveBackupDeps());
   const driveState = deps.getDriveState();
   if (driveState.isBusy || driveState.isRestoring) {
     return {
@@ -161,7 +163,8 @@ export interface TrayLocalFolderBackupDeps {
   requestWebPermissionAndSync?: () => Promise<boolean>;
 }
 
-function getDefaultLocalBackupDeps(): TrayLocalFolderBackupDeps {
+async function getDefaultLocalBackupDeps(): Promise<TrayLocalFolderBackupDeps> {
+  const { getLocalBackupManager } = await import('./localBackupManager');
   const localManager = getLocalBackupManager();
   return {
     getLocalState: () => localManager.getState(),
@@ -177,8 +180,9 @@ function getDefaultLocalBackupDeps(): TrayLocalFolderBackupDeps {
  * Reuses `LocalBackupManager` without modifying auto-backup settings or creating duplicate storage.
  */
 export async function runTrayLocalFolderBackup(
-  deps: TrayLocalFolderBackupDeps = getDefaultLocalBackupDeps()
+  providedDeps?: TrayLocalFolderBackupDeps
 ): Promise<TrayBackupActionResult> {
+  const deps = providedDeps ?? (await getDefaultLocalBackupDeps());
   let current = deps.getLocalState();
 
   if (current.isBusy || current.status === 'saving' || current.isRestoring) {

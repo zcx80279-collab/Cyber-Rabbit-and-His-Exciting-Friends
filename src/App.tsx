@@ -1,11 +1,10 @@
-import {startSharedData} from './utils/sharedData';
-import {startCalendarBidirectionalSync} from './utils/calendarBidirectionalSync';
-import {StartupScreen} from './components/StartupScreen';
+const StartupScreen = React.lazy(() =>
+  import('./components/StartupScreen').then((m) => ({ default: m.StartupScreen }))
+);
 import {clearRetiredBrowserStorage, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeLegacyStorage} from './utils/storageSanitizer';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
-import {hydrateDiaryStorage} from './utils/diaryStorage';
 const CyberRabbitSettingsModal = React.lazy(() =>
   import('./components/SettingsWindowV4').then((m) => ({ default: m.CyberRabbitSettingsModal }))
 );
@@ -27,7 +26,7 @@ import {
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   X,
   Plus,
@@ -76,7 +75,9 @@ import {
   runAutoMemoryOptimization,
 } from './utils/storageCleaner';
 import { getStoredCharacters } from './utils/characterArchiveStorage';
-import { AppUpdateModal } from './components/AppUpdateModal';
+const AppUpdateModal = React.lazy(() =>
+  import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal }))
+);
 import {
   checkForAppUpdate,
   compareVersions,
@@ -86,17 +87,12 @@ import {
   type UpdateCheckResult,
 } from './utils/appUpdater';
 import {
-  getLocalBackupManager,
-  POST_RESTORE_NOTICE_SESSION_KEY,
-} from './utils/localBackupManager';
-import { getGoogleAuthManager } from './utils/googleAuthManager';
-import { getGoogleDriveBackupManager } from './utils/googleDriveBackupManager';
-import {
   OS_BACKUP_TOAST_EVENT,
   type OsBackupToastDetail,
   type OsBackupToastTone,
 } from './utils/trayQuickBackup';
-import { activateStreamDeckPage } from './utils/streamDeckState';
+
+const POST_RESTORE_NOTICE_SESSION_KEY = 'cyberrabbit_post_restore_notice';
 import {
   hasOpenBlockingDomModal,
   isSaveShortcutEvent,
@@ -309,6 +305,36 @@ export default function App() {
     bringToFront,
     isWindowFocused,
   } = useWindowManager();
+
+  const isMainOsPanelPaused = useMemo(() => {
+    const mainWin = windows.main_os;
+    if (!mainWin || !mainWin.isOpen || mainWin.isMinimized) return true;
+    const mainIdx = windowOrder.indexOf('main_os');
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const mainLeft = mainWin.isMaximized ? 4 : mainWin.position.x;
+    const mainTop = mainWin.isMaximized ? 4 : mainWin.position.y;
+    const mainHeight = mainWin.isMaximized ? Math.max(300, vh - 60) : mainWin.size.height;
+    const panelRight = mainLeft + Math.min(280, Math.round(vw * 0.24));
+    const panelTop = mainTop + 48;
+    const panelBottom = mainTop + mainHeight - 16;
+
+    for (let i = mainIdx + 1; i < windowOrder.length; i += 1) {
+      const otherId = windowOrder[i];
+      if (!otherId || otherId === 'main_os') continue;
+      const other = windows[otherId];
+      if (!other || !other.isOpen || other.isMinimized) continue;
+      if (other.isMaximized) return true;
+      const ox = other.position.x;
+      const oy = other.position.y;
+      const ow = other.size.width;
+      const oh = other.size.height;
+      if (ox <= mainLeft + 8 && oy <= panelTop && ox + ow >= panelRight && oy + oh >= panelBottom) {
+        return true;
+      }
+    }
+    return false;
+  }, [windows, windowOrder]);
 
   const [isStartMenuOpen, setIsStartMenuOpen] = useState<boolean>(false);
   const startMenuRef = useRef<HTMLDivElement | null>(null);
@@ -871,13 +897,17 @@ export default function App() {
     openWindow(id);
   };
   const openCustomPage2Deck = () => {
-    activateStreamDeckPage(1, true);
+    void import('./utils/streamDeckState').then(({ activateStreamDeckPage }) => {
+      activateStreamDeckPage(1, true);
+    });
     openWindow('stream_deck');
     playCyberBlip(780, 0.08);
   };
 
   const openCustomPage3Deck = () => {
-    activateStreamDeckPage(2, true);
+    void import('./utils/streamDeckState').then(({ activateStreamDeckPage }) => {
+      activateStreamDeckPage(2, true);
+    });
     openWindow('stream_deck');
     playCyberBlip(800, 0.08);
   };
@@ -1459,8 +1489,25 @@ export default function App() {
   };
 
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
-  useEffect(() => { if (isHydrated) return startSharedData(); }, [isHydrated]);
-  useEffect(() => { if (isHydrated) return startCalendarBidirectionalSync(); }, [isHydrated]);
+  useEffect(() => {
+    if (!isHydrated) return;
+    let cancelled = false;
+    let stopShared: (() => void) | undefined;
+    let stopCalendar: (() => void) | undefined;
+    void Promise.all([
+      import('./utils/sharedData'),
+      import('./utils/calendarBidirectionalSync'),
+    ]).then(([{ startSharedData }, { startCalendarBidirectionalSync }]) => {
+      if (cancelled) return;
+      stopShared = startSharedData();
+      stopCalendar = startCalendarBidirectionalSync();
+    });
+    return () => {
+      cancelled = true;
+      stopShared?.();
+      stopCalendar?.();
+    };
+  }, [isHydrated]);
   const migrateCollectionWindow = (items: typeof DEFAULT_FOLDERS) => items.map(folder =>
     folder.id === 'folder-2' ? {...folder, type: 'link' as FolderType, name: folder.name.trim() === '메인 스토리' ? '자료수집' : folder.name} : folder
   );
@@ -1501,51 +1548,61 @@ export default function App() {
 
   useEffect(() => {
     if (!isHydrated) return;
-    const manager = getLocalBackupManager();
-    const unsubscribeReset = manager.subscribe((next) => {
-      if (next.status === 'saved' || next.status === 'unconfigured') {
-        lastAccessLostToastRef.current = null;
-      }
-    });
-    manager.configureHandlers({
-      onAccessLost: (message) => {
-        setSettingsNotice(`로컬 백업 접근 불가: ${message}`);
-        if (lastAccessLostToastRef.current === message) return;
-        lastAccessLostToastRef.current = message;
-        showBackupToast(
-          '지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.',
-          'error',
-          3
-        );
-      },
-      onRestoreSuccess: (fileName) => {
-        try {
-          sessionStorage.setItem(
-            POST_RESTORE_NOTICE_SESSION_KEY,
-            `백업 파일「${fileName}」에서 OS 데이터를 성공적으로 복원했어요.`
+    let cancelled = false;
+    let unsubscribeReset: (() => void) | null = null;
+    void Promise.all([
+      import('./utils/localBackupManager'),
+      import('./utils/googleDriveBackupManager'),
+      import('./utils/googleAuthManager'),
+    ]).then(([{ getLocalBackupManager }, { getGoogleDriveBackupManager }, { getGoogleAuthManager }]) => {
+      if (cancelled) return;
+      const manager = getLocalBackupManager();
+      unsubscribeReset = manager.subscribe((next) => {
+        if (next.status === 'saved' || next.status === 'unconfigured') {
+          lastAccessLostToastRef.current = null;
+        }
+      });
+      manager.configureHandlers({
+        onAccessLost: (message) => {
+          setSettingsNotice(`로컬 백업 접근 불가: ${message}`);
+          if (lastAccessLostToastRef.current === message) return;
+          lastAccessLostToastRef.current = message;
+          showBackupToast(
+            '지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.',
+            'error',
+            3
           );
-        } catch {}
-        window.location.reload();
-      },
-    });
-    void manager.initialize();
+        },
+        onRestoreSuccess: (fileName) => {
+          try {
+            sessionStorage.setItem(
+              POST_RESTORE_NOTICE_SESSION_KEY,
+              `백업 파일「${fileName}」에서 OS 데이터를 성공적으로 복원했어요.`
+            );
+          } catch {}
+          window.location.reload();
+        },
+      });
+      void manager.initialize();
 
-    const driveManager = getGoogleDriveBackupManager();
-    driveManager.configureHandlers({
-      onRestoreSuccess: (fileName) => {
-        try {
-          sessionStorage.setItem(
-            POST_RESTORE_NOTICE_SESSION_KEY,
-            `Google Drive 백업 파일「${fileName}」에서 데이터를 성공적으로 복원했어요.`
-          );
-        } catch {}
-        window.location.reload();
-      },
+      const driveManager = getGoogleDriveBackupManager();
+      driveManager.configureHandlers({
+        onRestoreSuccess: (fileName) => {
+          try {
+            sessionStorage.setItem(
+              POST_RESTORE_NOTICE_SESSION_KEY,
+              `Google Drive 백업 파일「${fileName}」에서 데이터를 성공적으로 복원했어요.`
+            );
+          } catch {}
+          window.location.reload();
+        },
+      });
+      driveManager.initialize();
+      void getGoogleAuthManager().initialize({ verifyDrive: false });
     });
-    driveManager.initialize();
-    void getGoogleAuthManager().initialize({ verifyDrive: false });
     return () => {
-      unsubscribeReset();
+      cancelled = true;
+      unsubscribeReset?.();
     };
   }, [isHydrated]);
 
@@ -1563,6 +1620,7 @@ export default function App() {
       await hydrateCharacterStorage();
       const savedState = await loadAppState();
       if (!isMounted) return;
+      const { hydrateDiaryStorage } = await import('./utils/diaryStorage');
       await hydrateDiaryStorage(savedState?.diaryEntries);
       if (!isMounted) return;
 
@@ -1660,7 +1718,15 @@ export default function App() {
           if (typeof l?.imageUrl === 'string') activeRefs.add(l.imageUrl);
         }
         if (isAutoMemoryOptimizationEnabled()) {
-          void runAutoMemoryOptimization({ automatic: true, activeRefs });
+          const scheduleInitialCleanup = () => {
+            if (!isMounted || (typeof document !== 'undefined' && document.hidden)) return;
+            void runAutoMemoryOptimization({ automatic: true, activeRefs });
+          };
+          if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+            (window as any).requestIdleCallback(scheduleInitialCleanup, { timeout: 4000 });
+          } else {
+            globalThis.setTimeout(scheduleInitialCleanup, 1500);
+          }
         }
       } catch {}
 
@@ -1672,12 +1738,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let idleId: number | null = null;
     const intervalId = window.setInterval(() => {
-      if (isAutoMemoryOptimizationEnabled()) {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!isAutoMemoryOptimizationEnabled()) return;
+      const runCleanup = () => {
+        idleId = null;
+        if (typeof document !== 'undefined' && document.hidden) return;
         void runAutoMemoryOptimization({ automatic: true });
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        idleId = (window as any).requestIdleCallback(runCleanup, { timeout: 5000 });
+      } else {
+        runCleanup();
       }
     }, 30 * 60 * 1000);
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearInterval(intervalId);
+      if (idleId !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
   }, []);
 
   // Save changed fields; do not stringify every image/video when switching folders.
@@ -1848,7 +1929,11 @@ export default function App() {
       className="app-container dashboard-container bg-[#0a0f14] text-[#e2f8ea] select-none overflow-hidden fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] bg-gradient-to-br from-[#0a0f14] via-[#0d141b] to-[#0a0f14]"
     >
       <NeonParticleEngine />
-      {showStartupVideo && <StartupScreen onComplete={() => setShowStartupVideo(false)}/>}
+      {showStartupVideo && (
+        <React.Suspense fallback={null}>
+          <StartupScreen onComplete={() => setShowStartupVideo(false)} />
+        </React.Suspense>
+      )}
 
       {/* 3단계 중요도 전역 알림 시스템 (OS 업데이트 진행, 동기화 대기 등) */}
       {backupToastNotice && (
@@ -1994,6 +2079,7 @@ export default function App() {
           }}
           data-window-id="main_os"
           data-focused={isWindowFocused('main_os')}
+          data-omnis-paused={isMainOsPanelPaused ? 'true' : undefined}
           className={`main-os-window relative flex flex-col transform transition-opacity duration-100 ease-out p-2 sm:p-3 md:p-3.5 rounded-2xl bg-[#090414]/95 border-2 border-[#d946ef] cyber-purple-glow ${
             isMainOsDragging ? 'transition-none select-none' : ''
           } ${
@@ -3238,11 +3324,15 @@ export default function App() {
         isPowerSaving={isPowerSaving}
         onTogglePowerSaving={togglePowerSaving}
       />
-      <AppUpdateModal
-        isOpen={isUpdateModalOpen}
-        updateResult={availableUpdate}
-        onClose={() => setIsUpdateModalOpen(false)}
-      />
+      {isUpdateModalOpen && (
+        <React.Suspense fallback={null}>
+          <AppUpdateModal
+            isOpen={isUpdateModalOpen}
+            updateResult={availableUpdate}
+            onClose={() => setIsUpdateModalOpen(false)}
+          />
+        </React.Suspense>
+      )}
       <CyberTargetingCursor />
     </div>
   );

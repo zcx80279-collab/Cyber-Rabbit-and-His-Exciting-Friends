@@ -56,6 +56,8 @@ export const NeonParticleEngine: React.FC = () => {
     };
   }, [trigger]);
 
+  if (particles.length === 0) return null;
+
   return (
     <div className="fixed inset-0 pointer-events-none z-[99999] overflow-hidden">
       {particles.map((p) => (

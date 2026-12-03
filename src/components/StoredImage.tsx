@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {getImage} from '../utils/imageStorage';
+import {acquireImageObjectUrl, releaseImageObjectUrl} from '../utils/imageStorage';
 
 const DEFAULT_FALLBACK = '/assets/aistudio/1793230512950_1__1__1d7eec28.png';
 
@@ -21,7 +21,8 @@ export const StoredImage = React.memo(function StoredImage({
 
   useEffect(() => {
     let active = true;
-    let objectUrl: string | null = null;
+    let acquiredKey: string | null = null;
+    let acquiredUrl: string | null = null;
     const trimmed = typeof src === 'string' ? src.trim() : '';
 
     if (!trimmed || trimmed === 'null' || trimmed === 'undefined') {
@@ -34,11 +35,16 @@ export const StoredImage = React.memo(function StoredImage({
       return;
     }
 
-    void getImage(trimmed.slice(6))
-      .then((blob) => {
-        if (!active) return;
-        if (blob && blob.size > 0) {
-          objectUrl = URL.createObjectURL(blob);
+    const imageKey = trimmed.slice(6);
+    void acquireImageObjectUrl(imageKey)
+      .then((objectUrl) => {
+        if (!active) {
+          if (objectUrl) releaseImageObjectUrl(imageKey, objectUrl);
+          return;
+        }
+        if (objectUrl) {
+          acquiredKey = imageKey;
+          acquiredUrl = objectUrl;
           setResolved(objectUrl);
         } else {
           setResolved(fallbackSrc);
@@ -50,7 +56,9 @@ export const StoredImage = React.memo(function StoredImage({
 
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (acquiredKey && acquiredUrl) {
+        releaseImageObjectUrl(acquiredKey, acquiredUrl);
+      }
     };
   }, [src, fallbackSrc]);
 

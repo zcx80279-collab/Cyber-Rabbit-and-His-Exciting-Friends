@@ -1307,14 +1307,24 @@ export function startCalendarBidirectionalSync(): () => void {
     handleLinkOrAuthChange();
   });
 
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && !document.hidden) {
+      handleFocus();
+    }
+  };
+
   if (typeof window !== 'undefined') {
     window.addEventListener(PROGRAM_LINK_V2_CHANGED_EVENT, handleLinkOrAuthChange);
     window.addEventListener('online', handleOnline);
     window.addEventListener('focus', handleFocus);
   }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
 
   pollTimer = setInterval(() => {
     if (stopped) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     const status = manager.getStatus();
     if (status.authorized && typeof navigator !== 'undefined' && navigator.onLine !== false) {
       void manager.syncNow();
@@ -1341,6 +1351,9 @@ export function startCalendarBidirectionalSync(): () => void {
       window.removeEventListener(PROGRAM_LINK_V2_CHANGED_EVENT, handleLinkOrAuthChange);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
   };
 }

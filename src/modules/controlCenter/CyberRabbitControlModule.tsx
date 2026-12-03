@@ -275,6 +275,7 @@ export function CyberRabbitControlModule({
 
     void bootstrap();
     const cleanupTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void engineRef.current?.runScheduledChatCleanup();
     }, CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS);
 

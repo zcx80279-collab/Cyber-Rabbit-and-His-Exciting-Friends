@@ -1,4 +1,4 @@
-import { getLocalBackupManager, type LocalBackupState } from './localBackupManager';
+import type { LocalBackupState } from './localBackupManager';
 import {
   emitOsBackupToast,
   runTrayLocalFolderBackup,
@@ -101,7 +101,8 @@ export function resolveTopmostClosableWindowId(
 
 let activeShortcutBackupPromise: Promise<KeyboardBackupResult> | null = null;
 
-function getDefaultKeyboardBackupDeps(): KeyboardBackupDeps {
+async function getDefaultKeyboardBackupDeps(): Promise<KeyboardBackupDeps> {
+  const { getLocalBackupManager } = await import('./localBackupManager');
   const manager = getLocalBackupManager();
   return {
     getLocalState: () => manager.getState(),
@@ -117,7 +118,7 @@ function getDefaultKeyboardBackupDeps(): KeyboardBackupDeps {
  * so repeated keypresses cannot trigger overlapping saves or false success alerts.
  */
 export async function runKeyboardBackupShortcut(
-  deps: KeyboardBackupDeps = getDefaultKeyboardBackupDeps()
+  providedDeps?: KeyboardBackupDeps
 ): Promise<KeyboardBackupResult> {
   if (activeShortcutBackupPromise) {
     return {
@@ -129,6 +130,7 @@ export async function runKeyboardBackupShortcut(
   }
 
   const execute = async (): Promise<KeyboardBackupResult> => {
+    const deps = providedDeps ?? (await getDefaultKeyboardBackupDeps());
     const notify = deps.notify ?? ((message, tone) => emitOsBackupToast(message, tone));
     let state = deps.getLocalState();
 
