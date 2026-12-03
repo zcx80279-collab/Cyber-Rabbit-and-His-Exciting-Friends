@@ -577,6 +577,12 @@ export interface ErrorRecord {
   timestamp: string;
 }
 
+export interface WorkspaceRepoLinks {
+  diaryPrivateUrl: string;
+  loveyDoveyTalkPublicUrl: string;
+  cyberFriendsPublicUrl: string;
+}
+
 export interface SharedControlStore {
   version: string;
   agents: AIAgentConfig[];
@@ -603,6 +609,7 @@ export interface SharedControlStore {
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
   codingTeamLock?: CodingTeamLockState;
+  workspaceRepoLinks?: WorkspaceRepoLinks;
   lastChatCleanupAt?: string;
   lastSavedAt: string;
 }

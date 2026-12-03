@@ -2082,6 +2082,16 @@ export function CyberRabbitControlModule({
         personalGuidelinesById={store.personalGuidelinesById}
         generalTeamPolicy={store.generalTeamPolicy}
         codingTeamLock={store.codingTeamLock}
+        workspaceRepoLinks={store.workspaceRepoLinks}
+        onSaveWorkspaceRepoLinks={async (links) => {
+          const nextStore = {
+            ...store,
+            workspaceRepoLinks: links,
+            lastSavedAt: new Date().toISOString(),
+          };
+          setStore(nextStore);
+          await storageProvider.saveStore(nextStore);
+        }}
         usageLimits={usageLimits}
         usageActionPendingById={usageActionPendingById}
         usageActionErrorById={usageActionErrorById}
