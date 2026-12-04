@@ -49,7 +49,7 @@ const RABBIT_SLOTS: Array<{
   { slot: '03', left: '84.6%', top: '29.1%', widthPct: '12.2%', heightPct: '20%', fullCanvasOverlay: true },
   { slot: '04', left: '14.0%', top: '60.6%', widthPct: '11%', heightPct: '24%', fullCanvasOverlay: true },
   { slot: '05', left: '63.8%', top: '70.4%', widthPct: '11%', heightPct: '26%', fullCanvasOverlay: true },
-  { slot: '06', left: '93.1%', top: '61.5%', widthPct: '13.8%', heightPct: '23%', fullCanvasOverlay: true },
+  { slot: '06', left: '84.5%', top: '61.5%', widthPct: '13.8%', heightPct: '23%', fullCanvasOverlay: true },
 ];
 
 function getRabbitSprite(
