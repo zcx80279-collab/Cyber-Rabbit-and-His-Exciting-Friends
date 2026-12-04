@@ -315,66 +315,120 @@ export const DevVillageView = memo(function DevVillageView({
             </span>
           </button>
 
-          {agents.slice(0, RABBIT_SLOTS.length).map((agent, idx) => {
-            const pos = RABBIT_SLOTS[idx];
-            const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
-            const isSelected = selectedAgentId === agent.id;
-            const useFullOverlay =
-              Boolean(pos.fullCanvasOverlay) && agent.connectionStatus === '연결됨';
+          {(() => {
+            // Slot 01: Codex, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work, Slot 05: Aider
+            const codexAgent = agents.find((a) => a.id === 'codex');
+            const otherAgents = agents.filter((a) => a.id !== 'codex');
+            const orderedBySlot: Array<
+              { kind: 'agent'; agent: AIAgentConfig; slotIdx: number } | { kind: 'dot'; slotIdx: number }
+            > = [];
+            if (codexAgent) orderedBySlot.push({ kind: 'agent', agent: codexAgent, slotIdx: 0 });
+            orderedBySlot.push({ kind: 'dot', slotIdx: 1 });
+            otherAgents.slice(0, 4).forEach((agent, i) => {
+              orderedBySlot.push({ kind: 'agent', agent, slotIdx: i + 2 });
+            });
 
-            if (useFullOverlay) {
+            return orderedBySlot.map((entry) => {
+              const pos = RABBIT_SLOTS[entry.slotIdx];
+              if (!pos) return null;
+
+              if (entry.kind === 'dot') {
+                const dotSrc =
+                  pendingCount > 0
+                    ? `/assets/dev-village/working_${pos.slot}.webp`
+                    : `/assets/dev-village/idle_${pos.slot}.webp`;
+                return (
+                  <div key="dot-mailbox" className="pointer-events-none absolute inset-0">
+                    <img
+                      src={dotSrc}
+                      alt="Dot"
+                      loading="lazy"
+                      className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsMailboxOpen((v) => !v)}
+                      title="Dot (우체통 열기)"
+                      style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
+                      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
+                    >
+                      <span
+                        className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${
+                          pendingCount > 0
+                            ? 'bg-amber-500/95 text-slate-950'
+                            : 'bg-amber-600/90 text-white'
+                        }`}
+                      >
+                        {pendingCount > 0 ? `배달 ${pendingCount}건` : '우편 대기'}
+                      </span>
+                      <span className="whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/40">
+                        Dot
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
+
+              const { agent } = entry;
+              const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
+              const isSelected = selectedAgentId === agent.id;
+              const useFullOverlay =
+                Boolean(pos.fullCanvasOverlay) && agent.connectionStatus === '연결됨';
+
+              if (useFullOverlay) {
+                return (
+                  <div key={agent.id} className="pointer-events-none absolute inset-0">
+                    <img
+                      src={sprite.src}
+                      alt={agent.name}
+                      loading="lazy"
+                      className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${
+                        isSelected ? 'z-20' : 'z-10'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                      style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
+                      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
+                    >
+                      <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                        {sprite.label}
+                      </span>
+                      <span className="whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                        {agent.name}
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
+
               return (
-                <div key={agent.id} className="pointer-events-none absolute inset-0">
+                <button
+                  key={agent.id}
+                  type="button"
+                  onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                  style={{ left: pos.left, top: pos.top, width: pos.widthPct }}
+                  className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
+                    isSelected ? 'z-30 scale-105' : 'z-10'
+                  }`}
+                >
+                  <span className={`mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                    {sprite.label}
+                  </span>
                   <img
                     src={sprite.src}
                     alt={agent.name}
                     loading="lazy"
-                    className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${
-                      isSelected ? 'z-20' : 'z-10'
-                    }`}
+                    className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
-                    style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
-                    className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
-                  >
-                    <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
-                      {sprite.label}
-                    </span>
-                    <span className="whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
-                      {agent.name}
-                    </span>
-                  </button>
-                </div>
+                  <span className="mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                    {agent.name}
+                  </span>
+                </button>
               );
-            }
-
-            return (
-              <button
-                key={agent.id}
-                type="button"
-                onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
-                style={{ left: pos.left, top: pos.top, width: pos.widthPct }}
-                className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
-                  isSelected ? 'z-30 scale-105' : 'z-10'
-                }`}
-              >
-                <span className={`mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
-                  {sprite.label}
-                </span>
-                <img
-                  src={sprite.src}
-                  alt={agent.name}
-                  loading="lazy"
-                  className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-                />
-                <span className="mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
-                  {agent.name}
-                </span>
-              </button>
-            );
-          })}
+            });
+          })()}
         </div>
 
         {/* Direct Task Command & Reply Popover */}
