@@ -36,8 +36,14 @@ interface DevVillageViewProps {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string; widthPct: string }> = [
-  { slot: '01', left: '20.28%', top: '30.45%', widthPct: '18.66%' }, // 좌측 상단 나무 책상 + 노트북 (실측 누끼 기준)
+const RABBIT_SLOTS: Array<{
+  slot: string;
+  left: string;
+  top: string;
+  widthPct: string;
+  fullCanvasOverlay?: boolean;
+}> = [
+  { slot: '01', left: '20.5%', top: '31%', widthPct: '16%', fullCanvasOverlay: true }, // 1672x941 원본 좌표 그대로 겹침
   { slot: '02', left: '49.5%', top: '26%', widthPct: '12%' },   // 중앙 상단 폭포 위 바위
   { slot: '03', left: '84%', top: '29%', widthPct: '13%' },     // 우측 상단 텐트 쿠션
   { slot: '04', left: '16%', top: '68%', widthPct: '17%' },     // 좌측 하단 돗자리 + 책
@@ -344,6 +350,37 @@ export const DevVillageView = memo(function DevVillageView({
             const pos = RABBIT_SLOTS[idx];
             const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
             const isSelected = selectedAgentId === agent.id;
+            const useFullOverlay =
+              Boolean(pos.fullCanvasOverlay) && agent.connectionStatus === '연결됨';
+
+            if (useFullOverlay) {
+              return (
+                <div key={agent.id} className="pointer-events-none absolute inset-0">
+                  <img
+                    src={sprite.src}
+                    alt={agent.name}
+                    loading="lazy"
+                    className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${
+                      isSelected ? 'z-20' : 'z-10'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                    style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: '24%' }}
+                    className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
+                  >
+                    <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                      {sprite.label}
+                    </span>
+                    <span className="whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                      {agent.name}
+                    </span>
+                  </button>
+                </div>
+              );
+            }
+
             return (
               <button
                 key={agent.id}
