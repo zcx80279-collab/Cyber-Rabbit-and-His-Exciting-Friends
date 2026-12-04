@@ -1,30 +1,37 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Cyber Rabbit and His Exciting Friends
 
-# Run and deploy your AI Studio app
+사이버 토끼 OS를 중심으로 기록, 창작, AI 작업을 한 흐름에서 다루는 프로젝트입니다. 프로그램마다 독립된 목적과 저장 공간을 유지하면서, 필요한 자료와 작업만 안전하게 연결하는 방향으로 만들고 있습니다.
 
-This contains everything you need to run your app locally.
+## 프로그램
 
-View your app in AI Studio: https://ai.studio/apps/20e6982d-6582-4dd9-bd16-658defacf95e
+| 프로그램 | 역할과 현재 범위 |
+| --- | --- |
+| **CyberRabbit OS** | Windows·Android를 대상으로 하는 창 기반 개인 작업 공간입니다. 아카이브, 캐릭터·세계관 창작, AI 도구, 일기, 스트리밍 도구, AI 중앙 통제실을 한 화면 흐름에서 다룹니다. |
+| **Diary System** | 일기 기록을 위한 별도 프로그램입니다. 이 저장소에는 Windows·Android 빌드 워크플로가 있습니다. |
+| **러비러비톡·라비** | OS와의 연결을 염두에 둔 별도 프로그램입니다. 공통 데이터 형식과 실제 연동 범위는 단계적으로 정하며, 이 README가 출시나 기능 완성을 뜻하지는 않습니다. |
 
-## Run Locally
+## 방향
 
-**Prerequisites:**  Node.js
+- 각 프로그램의 고유한 역할을 유지하고, OS는 프로그램 사이를 오가는 허브가 되도록 합니다.
+- 사용자 기록과 창작 자료의 보존, 백업·복원, 충돌 확인을 연결 기능보다 우선합니다.
+- AI 작업은 사용자가 지시하고 진행 상황을 확인할 수 있게 만듭니다.
+- Windows·Android 빌드는 먼저 검증하고, 배포는 명시적으로 실행합니다.
 
+## 이 저장소의 구성
 
-1. Install dependencies:
-   `npm install`
-2. Enter a key in app Settings → Gemini API 설정, or set GEMINI_API_KEY in server Secrets / a local `.env` file.
-3. Run the app:
-   `npm run dev`
+현재 기본 브랜치인 `integration/ai-manager`에는 사이버 토끼 OS의 통합 작업 내용이 있습니다. `main`에는 CyberRabbit OS와 Diary System의 공개 빌드·릴리스 워크플로가 있습니다. 릴리스 워크플로가 사용하는 원본과 이 저장소에 공개된 작업 내용은 범위가 다를 수 있습니다.
 
-AI 도구 위치와 적용 안내: [AI_도구_적용안내.md](AI_도구_적용안내.md)
+PC 앱 설치와 저장 방식은 [PC 앱 안내](README-DESKTOP.md)를 참고하세요.
 
-최신 안정화 적용 및 검사 내역: [STABILITY_1103.md](STABILITY_1103.md) — UI 1103-STABLE
+## 로컬 개발
 
+Node.js가 필요합니다.
 
-최신 수정 안내: [온실 바닥·후면 벽·세계관 편집 모드](UPDATE_1104_LEVEL_EDIT_MODE.md)
+```sh
+npm install
+npm run dev
+```
 
+AI 기능은 앱의 **설정 → Gemini API 설정**에서 키를 입력하거나, 서버 Secrets 또는 로컬 `.env` 파일에 `GEMINI_API_KEY`를 설정해야 사용할 수 있습니다.
 
-최종 적용 안내: [1104 FINAL](UPDATE_1104_FINAL_ENTRY.md) · [AI Studio 적용 문장](APPLY_FINAL.txt)
+[AI Studio에서 열기](https://ai.studio/apps/20e6982d-6582-4dd9-bd16-658defacf95e)
