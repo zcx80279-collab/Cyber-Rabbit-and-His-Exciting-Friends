@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
+import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import {
   markConnectorAck,
   markConnectorAwaitingAck,
@@ -56,6 +57,8 @@ export function requiresApprovalForKind(kind: MailboxMessageKind, from: AIServic
 export function sendMailboxMessage(input: SendMailboxInput): {
   message: MailboxMessage;
   deduplicated: boolean;
+  blockedByPermission?: boolean;
+  blockedReason?: string;
 } {
   if (input.dedupeKey) {
     const existing = mailboxItems.find((m) => m.dedupeKey === input.dedupeKey);
@@ -65,6 +68,44 @@ export function sendMailboxMessage(input: SendMailboxInput): {
   }
 
   const now = new Date().toISOString();
+
+  // Dot rule: never assign a task or file operation to an AI that lacks permission
+  if (
+    (input.kind === 'task_assign' || input.kind === 'file_op') &&
+    input.to !== 'admin'
+  ) {
+    const perm = evaluateAgentTaskPermission({
+      serviceId: input.to,
+      prompt: `${input.subject}\n${input.body}`,
+    });
+    if (!perm.allowed) {
+      const blockedMessage: MailboxMessage = {
+        id: `mail_${crypto.randomBytes(6).toString('hex')}`,
+        from: input.from,
+        to: input.to,
+        kind: input.kind,
+        subject: input.subject.trim().slice(0, 120),
+        body: input.body.trim().slice(0, 4000),
+        requiresAdminApproval: false,
+        status: 'rejected',
+        createdAt: now,
+        updatedAt: now,
+        ackedAt: null,
+        dedupeKey: input.dedupeKey,
+      };
+      mailboxItems.unshift(blockedMessage);
+      if (mailboxItems.length > MAX_MAILBOX_ITEMS) {
+        mailboxItems = mailboxItems.slice(0, MAX_MAILBOX_ITEMS);
+      }
+      return {
+        message: blockedMessage,
+        deduplicated: false,
+        blockedByPermission: true,
+        blockedReason: perm.reason,
+      };
+    }
+  }
+
   const needsApproval = requiresApprovalForKind(input.kind, input.from);
   const message: MailboxMessage = {
     id: `mail_${crypto.randomBytes(6).toString('hex')}`,
@@ -138,14 +179,21 @@ export function ackMailboxMessage(id: string): MailboxMessage | null {
 
 export function deliverPendingWithDot(): {
   deliveredCount: number;
+  pendingApprovalCount: number;
   summary: string;
 } {
   const now = new Date().toISOString();
   let deliveredCount = 0;
+  let pendingApprovalCount = 0;
   const subjects: string[] = [];
 
   for (const item of mailboxItems) {
-    if (item.status === 'pending_approval' || item.status === 'delivered' || item.status === 'approved') {
+    if (item.status === 'pending_approval') {
+      // Preserve user approval procedure: Dot never auto-approves pending_approval items
+      pendingApprovalCount += 1;
+      continue;
+    }
+    if (item.status === 'delivered' || item.status === 'approved') {
       item.status = 'acked';
       item.ackedAt = now;
       item.updatedAt = now;
@@ -157,12 +205,18 @@ export function deliverPendingWithDot(): {
     }
   }
 
+  const pendingNote =
+    pendingApprovalCount > 0
+      ? ` (사용자 승인 대기 ${pendingApprovalCount}건 유지)`
+      : '';
+
   return {
     deliveredCount,
+    pendingApprovalCount,
     summary:
       deliveredCount > 0
-        ? `Dot 우체부가 ${deliveredCount}건의 편지를 배달·수신확인 완료했습니다: ${subjects.slice(0, 3).join(', ')}`
-        : 'Dot 우체부: 새로 배달할 편지가 없습니다.',
+        ? `Dot 우체부가 ${deliveredCount}건의 편지를 배달·수신확인 완료했습니다: ${subjects.slice(0, 3).join(', ')}${pendingNote}`
+        : `Dot 우체부: 새로 배달할 편지가 없습니다.${pendingNote}`,
   };
 }
 

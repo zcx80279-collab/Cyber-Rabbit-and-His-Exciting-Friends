@@ -189,7 +189,7 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
 
-    const { message, deduplicated } = sendMailboxMessage({
+    const { message, deduplicated, blockedByPermission, blockedReason } = sendMailboxMessage({
       from,
       to,
       kind,
@@ -197,6 +197,16 @@ export function installControlCenterRoutes(app: Express): void {
       body: text,
       dedupeKey,
     });
+    if (blockedByPermission) {
+      res.status(403).json({
+        ok: false,
+        errorCode: 'PERMISSION_DENIED',
+        error: blockedReason || '권한이 없는 AI에게 업무를 배정할 수 없습니다.',
+        message,
+        deduplicated,
+      });
+      return;
+    }
     res.json({ ok: true, message, deduplicated });
   });
 

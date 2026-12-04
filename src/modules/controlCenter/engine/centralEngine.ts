@@ -54,6 +54,7 @@ import {
   shouldArchiveDeliverable,
   shouldRegisterTaskForMode,
 } from './chatModePolicy.ts';
+import { evaluateAgentTaskPermission } from './aiRolePermissions.ts';
 import {
   buildSelectiveReferencePromptBlock,
   canCodingAgentStartWork,
@@ -2088,6 +2089,22 @@ export class CentralControlEngine {
         channelUsed: null,
         blockedReason: `${agent.name}이(가) [퇴근] 상태(한도 소진 또는 근무 종료)이므로 업무를 배정하지 않았습니다.`,
         errorCode: 'QUOTA_EXHAUSTED',
+      };
+    }
+
+    const permissionCheck = evaluateAgentTaskPermission({
+      serviceId: agent.id,
+      prompt: params.prompt,
+      agentSettings: this.store.agentSettingsById?.[agent.id],
+      contextMessages: params.contextMessages,
+    });
+    if (!permissionCheck.allowed) {
+      return {
+        ok: false,
+        text: '',
+        channelUsed: null,
+        blockedReason: permissionCheck.reason ?? `${agent.name} 권한 제한으로 실행이 차단되었습니다.`,
+        errorCode: 'PERMISSION_DENIED',
       };
     }
 

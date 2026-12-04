@@ -638,6 +638,7 @@ export interface ExecuteConnectorResponse {
   errorCode?:
     | 'NOT_CONNECTED'
     | 'APPROVAL_REQUIRED'
+    | 'PERMISSION_DENIED'
     | 'QUOTA_EXHAUSTED'
     | 'RATE_LIMITED'
     | 'AUTH_ERROR'

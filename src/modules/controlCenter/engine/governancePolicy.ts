@@ -1,3 +1,4 @@
+import { AI_ROLE_POLICIES } from './aiRolePermissions.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
@@ -333,6 +334,14 @@ export const EXTERNAL_ACCESS_DESCRIPTORS: ReadonlyArray<
 export function createDefaultAgentDetailedSettings(
   agent: Pick<AIAgentConfig, 'id' | 'department'>
 ): AgentDetailedSettings {
+  const rolePolicy = AI_ROLE_POLICIES[agent.id];
+  if (rolePolicy) {
+    return {
+      workPermissions: { ...rolePolicy.defaultWorkPermissions },
+      externalAccess: { ...rolePolicy.defaultExternalAccess },
+      updatedAt: new Date().toISOString(),
+    };
+  }
   if (agent.department === 'shared_support') {
     return {
       workPermissions: {

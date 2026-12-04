@@ -1,3 +1,4 @@
+import { evaluateAgentTaskPermission } from '../../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import type {
   AIServiceId,
   ConnectorProbeResult,
@@ -127,6 +128,23 @@ export async function executeConnectorById(
   const connector = registry.get(serviceId);
   if (!connector) {
     throw new Error(`Unsupported service: ${serviceId}`);
+  }
+
+  const permissionCheck = evaluateAgentTaskPermission({
+    serviceId,
+    prompt: request.prompt,
+    contextMessages: request.contextMessages,
+  });
+  if (!permissionCheck.allowed) {
+    return {
+      ok: false,
+      serviceId,
+      channelUsed: null,
+      text: '',
+      errorCode: 'PERMISSION_DENIED',
+      errorMessage: permissionCheck.reason ?? `${serviceId} 권한 제한으로 실행이 차단되었습니다.`,
+      executedAt: new Date().toISOString(),
+    };
   }
 
   if (CODING_SERVICES.has(serviceId)) {
