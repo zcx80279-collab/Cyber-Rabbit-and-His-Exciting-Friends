@@ -41,14 +41,15 @@ const RABBIT_SLOTS: Array<{
   left: string;
   top: string;
   widthPct: string;
+  heightPct: string;
   fullCanvasOverlay?: boolean;
 }> = [
-  { slot: '01', left: '20.5%', top: '31%', widthPct: '16%', fullCanvasOverlay: true }, // 1672x941 원본 좌표 그대로 겹침
-  { slot: '02', left: '49.5%', top: '26%', widthPct: '12%' },   // 중앙 상단 폭포 위 바위
-  { slot: '03', left: '84%', top: '29%', widthPct: '13%' },     // 우측 상단 텐트 쿠션
-  { slot: '04', left: '16%', top: '68%', widthPct: '17%' },     // 좌측 하단 돗자리 + 책
-  { slot: '05', left: '63%', top: '71%', widthPct: '15%' },     // 중앙 하단 연못 앞 바위
-  { slot: '06', left: '89%', top: '60%', widthPct: '16%' },     // 우측 하단 그루터기 + 홀로그램
+  { slot: '01', left: '20.5%', top: '31%', widthPct: '16%', heightPct: '24%', fullCanvasOverlay: true },
+  { slot: '02', left: '52.3%', top: '26.1%', widthPct: '10%', heightPct: '17%', fullCanvasOverlay: true },
+  { slot: '03', left: '84.6%', top: '29.1%', widthPct: '12.2%', heightPct: '20%', fullCanvasOverlay: true },
+  { slot: '04', left: '14.0%', top: '60.6%', widthPct: '11%', heightPct: '24%', fullCanvasOverlay: true },
+  { slot: '05', left: '63.8%', top: '70.4%', widthPct: '11%', heightPct: '26%', fullCanvasOverlay: true },
+  { slot: '06', left: '93.1%', top: '61.5%', widthPct: '13.8%', heightPct: '23%', fullCanvasOverlay: true },
 ];
 
 function getRabbitSprite(
@@ -367,7 +368,7 @@ export const DevVillageView = memo(function DevVillageView({
                   <button
                     type="button"
                     onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
-                    style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: '24%' }}
+                    style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
                     className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
                   >
                     <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
