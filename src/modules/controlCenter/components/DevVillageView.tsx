@@ -36,13 +36,13 @@ interface DevVillageViewProps {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string }> = [
-  { slot: '01', left: '18%', top: '34%' }, // 좌측 상단 나무 책상 + 노트북
-  { slot: '02', left: '50%', top: '24%' }, // 중앙 상단 폭포 위 바위
-  { slot: '03', left: '84%', top: '28%' }, // 우측 상단 텐트 쿠션
-  { slot: '04', left: '16%', top: '65%' }, // 좌측 하단 돗자리 + 책
-  { slot: '05', left: '62%', top: '68%' }, // 중앙 하단 연못 앞 바위
-  { slot: '06', left: '90%', top: '56%' }, // 우측 하단 그루터기 + 홀로그램
+const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string; sizeClass: string }> = [
+  { slot: '01', left: '17%', top: '31%', sizeClass: 'h-24 w-24' },   // 좌측 상단 나무 책상 + 노트북
+  { slot: '02', left: '50.5%', top: '26%', sizeClass: 'h-24 w-24' }, // 중앙 상단 폭포 위 바위
+  { slot: '03', left: '84.5%', top: '31%', sizeClass: 'h-24 w-24' }, // 우측 상단 텐트 쿠션
+  { slot: '04', left: '15.5%', top: '69%', sizeClass: 'h-28 w-28' }, // 좌측 하단 돗자리 + 책
+  { slot: '05', left: '62%', top: '74%', sizeClass: 'h-28 w-28' },   // 중앙 하단 연못 앞 바위
+  { slot: '06', left: '89%', top: '62%', sizeClass: 'h-28 w-28' },   // 우측 하단 그루터기 + 홀로그램
 ];
 
 function getRabbitSprite(
@@ -281,93 +281,95 @@ export const DevVillageView = memo(function DevVillageView({
         </div>
       )}
 
-      {/* Village Canvas (Static WebP background + lightweight DOM sprites) */}
-      <div
-        className="relative flex-1 bg-cover bg-center"
-        style={{ backgroundImage: "url('/assets/dev-village/background.webp')" }}
-      >
-        <div className="absolute inset-0 bg-slate-950/20" />
-
-        {/* Interactive Mailbox Hotspot (Monitor on the upper-left wooden desk) */}
-        <button
-          type="button"
-          onClick={() => setIsMailboxOpen((v) => !v)}
-          title="공용 우체통 열기"
-          style={{ left: '25%', top: '10%', width: '11%', height: '16%' }}
-          className="group absolute z-20 flex flex-col items-center justify-end rounded-xl border border-transparent transition hover:border-cyan-300/80 hover:bg-cyan-400/15 focus:outline-none cursor-pointer"
+      {/* Village Canvas (16:9 aspect-locked so sprites always align with background furniture) */}
+      <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-slate-950">
+        <div
+          className="relative aspect-video w-full max-h-full bg-contain bg-center bg-no-repeat"
+          style={{ backgroundImage: "url('/assets/dev-village/background.webp')" }}
         >
-          <span className="mb-1 flex items-center gap-1 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 opacity-85 ring-1 ring-cyan-400/50 transition group-hover:opacity-100">
-            <Mail className="h-3 w-3 text-amber-300" />
-            <span>우체통</span>
-            {pendingCount > 0 && (
-              <span className="rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
-                {pendingCount}
-              </span>
-            )}
-          </span>
-        </button>
+          <div className="absolute inset-0 bg-slate-950/15" />
 
-        {/* Dedicated Dot Postman Character next to the Mailbox */}
-        <button
-          type="button"
-          onClick={() => setIsMailboxOpen(true)}
-          title="Dot 우체부 (클릭 시 우체통 열기)"
-          style={{ left: '39%', top: '24%' }}
-          className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer"
-        >
-          <span
-            className={`mb-1 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${
-              pendingCount > 0
-                ? 'bg-amber-500/95 text-slate-950'
-                : 'bg-amber-600/85 text-white'
-            }`}
+          {/* Interactive Mailbox Hotspot (Monitor on the upper-left wooden desk) */}
+          <button
+            type="button"
+            onClick={() => setIsMailboxOpen((v) => !v)}
+            title="공용 우체통 열기"
+            style={{ left: '26%', top: '10%', width: '10%', height: '16%' }}
+            className="group absolute z-20 flex flex-col items-center justify-end rounded-xl border border-transparent transition hover:border-cyan-300/80 hover:bg-cyan-400/15 focus:outline-none cursor-pointer"
           >
-            {pendingCount > 0 ? `배달 대기 ${pendingCount}건` : '우편 대기'}
-          </span>
-          <img
-            src={
-              pendingCount > 0
-                ? '/assets/dev-village/awaiting_ack.webp'
-                : '/assets/dev-village/idle.webp'
-            }
-            alt="Dot 우체부"
-            loading="lazy"
-            className="h-14 w-14 rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-          />
-          <span className="mt-1 rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/40">
-            📮 Dot 우체부
-          </span>
-        </button>
+            <span className="mb-1 flex items-center gap-1 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 opacity-85 ring-1 ring-cyan-400/50 transition group-hover:opacity-100">
+              <Mail className="h-3 w-3 text-amber-300" />
+              <span>우체통</span>
+              {pendingCount > 0 && (
+                <span className="rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
+                  {pendingCount}
+                </span>
+              )}
+            </span>
+          </button>
 
-        {agents.slice(0, RABBIT_SLOTS.length).map((agent, idx) => {
-          const pos = RABBIT_SLOTS[idx];
-          const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
-          const isSelected = selectedAgentId === agent.id;
-          return (
-            <button
-              key={agent.id}
-              type="button"
-              onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
-              style={{ left: pos.left, top: pos.top }}
-              className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
-                isSelected ? 'z-30 scale-105' : 'z-10'
+          {/* Dedicated Dot Postman Character next to the Mailbox */}
+          <button
+            type="button"
+            onClick={() => setIsMailboxOpen(true)}
+            title="Dot 우체부 (클릭 시 우체통 열기)"
+            style={{ left: '34%', top: '21%' }}
+            className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer"
+          >
+            <span
+              className={`mb-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold shadow ${
+                pendingCount > 0
+                  ? 'bg-amber-500/95 text-slate-950'
+                  : 'bg-amber-600/85 text-white'
               }`}
             >
-              <span className={`mb-1 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
-                {sprite.label}
-              </span>
-              <img
-                src={sprite.src}
-                alt={agent.name}
-                loading="lazy"
-                className="h-20 w-20 rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-              />
-              <span className="mt-1 rounded bg-slate-950/85 px-2 py-0.5 text-xs font-medium text-cyan-100 ring-1 ring-cyan-500/40">
-                {agent.name}
-              </span>
-            </button>
-          );
-        })}
+              {pendingCount > 0 ? `배달 ${pendingCount}건` : '우편 대기'}
+            </span>
+            <img
+              src={
+                pendingCount > 0
+                  ? '/assets/dev-village/awaiting_ack.webp'
+                  : '/assets/dev-village/idle.webp'
+              }
+              alt="Dot 우체부"
+              loading="lazy"
+              className="h-12 w-12 rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+            />
+            <span className="mt-0.5 rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 ring-1 ring-amber-400/40">
+              📮 Dot 우체부
+            </span>
+          </button>
+
+          {agents.slice(0, RABBIT_SLOTS.length).map((agent, idx) => {
+            const pos = RABBIT_SLOTS[idx];
+            const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
+            const isSelected = selectedAgentId === agent.id;
+            return (
+              <button
+                key={agent.id}
+                type="button"
+                onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                style={{ left: pos.left, top: pos.top }}
+                className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
+                  isSelected ? 'z-30 scale-105' : 'z-10'
+                }`}
+              >
+                <span className={`mb-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                  {sprite.label}
+                </span>
+                <img
+                  src={sprite.src}
+                  alt={agent.name}
+                  loading="lazy"
+                  className={`${pos.sizeClass} rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]`}
+                />
+                <span className="mt-0.5 rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                  {agent.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
         {/* Direct Task Command & Reply Popover */}
         {selectedAgent && (
