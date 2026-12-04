@@ -2859,6 +2859,9 @@ export class CentralControlEngine {
               ),
               messages: [...prev.messages, msg],
             }));
+            if (target.department === 'development') {
+              await this.releaseCodingTeamLock({ handedOffBy: null });
+            }
           }
         }
 

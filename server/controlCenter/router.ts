@@ -17,7 +17,10 @@ import {
   executeConnectorById,
   probeAllConnectors,
 } from './adapters/connectorRegistry.ts';
-import { getAllConnectorRuntimeStates } from './adapters/connectorState.ts';
+import {
+  getAllConnectorRuntimeStates,
+  resetConnectorErrorState,
+} from './adapters/connectorState.ts';
 import { registerBuiltInConnectors } from './adapters/registerBuiltInConnectors.ts';
 import {
   ackMailboxMessage,
@@ -208,6 +211,19 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
     res.json({ ok: true, message: updated });
+  });
+
+  app.post('/api/control-center/connectors/reset-error', (req, res) => {
+    const rawId = (req.body as { serviceId?: unknown } | undefined)?.serviceId;
+    const serviceId =
+      typeof rawId === 'string' && ALLOWED_SERVICES.has(rawId as AIServiceId)
+        ? (rawId as AIServiceId)
+        : undefined;
+    resetConnectorErrorState(serviceId);
+    res.json({
+      ok: true,
+      runtimeStates: getAllConnectorRuntimeStates(),
+    });
   });
 
   app.post('/api/control-center/connectors/gpt/sign-in', async (_req, res) => {
