@@ -16,6 +16,7 @@ function resolveEffectiveGeminiKey(resolvedApiKey?: string): string {
 }
 
 /**
+ * [후속 담당자 연동 가이드 — 미구현 항목: Gemini Work 커넥터 상태 점검]
  * Gemini Work 커넥터 상태 점검(Probe).
  * 유효한 GEMINI_API_KEY가 있으면 즉시 '연결됨'(출근) 상태로 활성화한다.
  */
@@ -39,6 +40,7 @@ export async function probeGeminiWorkConnector(
 }
 
 /**
+ * [후속 담당자 연동 가이드 — 미구현 항목: Gemini Work 실제 명령 실행]
  * Gemini Work 실제 명령 실행.
  * 유효한 GEMINI_API_KEY가 있으면 종료된 개인 CLI를 거치지 않고 @google/genai SDK로 직접 실행한다.
  */

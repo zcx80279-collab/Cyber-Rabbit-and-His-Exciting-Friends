@@ -146,19 +146,14 @@ export function deliverPendingWithDot(): {
 
   for (const item of mailboxItems) {
     if (item.status === 'pending_approval' || item.status === 'delivered' || item.status === 'approved') {
-      if (item.status === 'pending_approval') {
-        item.status = 'approved';
+      item.status = 'acked';
+      item.ackedAt = now;
+      item.updatedAt = now;
+      if (item.to !== 'admin') {
+        markConnectorAck(item.to, item.id);
       }
-      if (item.status !== 'acked') {
-        item.status = 'acked';
-        item.ackedAt = now;
-        item.updatedAt = now;
-        if (item.to !== 'admin') {
-          markConnectorAck(item.to, item.id);
-        }
-        deliveredCount += 1;
-        subjects.push(`[${item.from}→${item.to}] ${item.subject}`);
-      }
+      deliveredCount += 1;
+      subjects.push(`[${item.from}→${item.to}] ${item.subject}`);
     }
   }
 
