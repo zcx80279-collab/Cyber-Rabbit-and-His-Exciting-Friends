@@ -315,38 +315,6 @@ export const DevVillageView = memo(function DevVillageView({
             </span>
           </button>
 
-          {/* Dedicated Dot Postman Character next to the Mailbox */}
-          <button
-            type="button"
-            onClick={() => setIsMailboxOpen(true)}
-            title="Dot 우체부 (클릭 시 우체통 열기)"
-            style={{ left: '34.5%', top: '26%', width: '6%' }}
-            className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer"
-          >
-            <span
-              className={`mb-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-semibold shadow ${
-                pendingCount > 0
-                  ? 'bg-amber-500/95 text-slate-950'
-                  : 'bg-amber-600/85 text-white'
-              }`}
-            >
-              {pendingCount > 0 ? `배달 ${pendingCount}건` : '우편 대기'}
-            </span>
-            <img
-              src={
-                pendingCount > 0
-                  ? '/assets/dev-village/awaiting_ack.webp'
-                  : '/assets/dev-village/idle.webp'
-              }
-              alt="Dot 우체부"
-              loading="lazy"
-              className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-            />
-            <span className="mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 ring-1 ring-amber-400/40">
-              📮 Dot 우체부
-            </span>
-          </button>
-
           {agents.slice(0, RABBIT_SLOTS.length).map((agent, idx) => {
             const pos = RABBIT_SLOTS[idx];
             const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
