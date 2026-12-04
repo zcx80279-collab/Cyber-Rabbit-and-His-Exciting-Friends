@@ -37,7 +37,7 @@ interface DevVillageViewProps {
 }
 
 const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string; widthPct: string }> = [
-  { slot: '01', left: '20.19%', top: '31.62%', widthPct: '18.60%' }, // 좌측 상단 나무 책상 + 노트북 (실측 누끼 기준)
+  { slot: '01', left: '20.28%', top: '30.45%', widthPct: '18.66%' }, // 좌측 상단 나무 책상 + 노트북 (실측 누끼 기준)
   { slot: '02', left: '49.5%', top: '26%', widthPct: '12%' },   // 중앙 상단 폭포 위 바위
   { slot: '03', left: '84%', top: '29%', widthPct: '13%' },     // 우측 상단 텐트 쿠션
   { slot: '04', left: '16%', top: '68%', widthPct: '17%' },     // 좌측 하단 돗자리 + 책
