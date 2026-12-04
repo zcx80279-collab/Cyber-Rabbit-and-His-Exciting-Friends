@@ -5,38 +5,28 @@ import type {
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey } from '../geminiTools.ts';
 import {
-  executeAntigravityConnector,
-  probeAntigravityConnector,
-} from './adapters/antigravityAdapter.ts';
-import {
-  executeAiderConnector,
-  probeAiderConnector,
-} from './adapters/aiderAdapter.ts';
-import {
-  executeCodexConnector,
-  probeCodexConnector,
-} from './adapters/codexAdapter.ts';
-import {
   checkGeminiQuota,
-  executeGeminiConnector,
-  probeGeminiConnector,
   resumeGeminiAfterLimit,
 } from './adapters/geminiAdapter.ts';
 import {
-  executeGeminiWorkConnector,
-  probeGeminiWorkConnector,
-} from './adapters/geminiWorkAdapter.ts';
-import {
-  executeGptConnector,
-  probeGptConnector,
   resumeGptAfterLimit,
   signInGpt,
   signOutGpt,
 } from './adapters/gptAdapter.ts';
 import {
-  executeOllamaConnector,
-  probeOllamaConnector,
-} from './adapters/ollamaAdapter.ts';
+  executeConnectorById,
+  probeAllConnectors,
+} from './adapters/connectorRegistry.ts';
+import { getAllConnectorRuntimeStates } from './adapters/connectorState.ts';
+import { registerBuiltInConnectors } from './adapters/registerBuiltInConnectors.ts';
+import {
+  ackMailboxMessage,
+  approveMailboxMessage,
+  listMailboxMessages,
+  rejectMailboxMessage,
+  sendMailboxMessage,
+  type MailboxMessageKind,
+} from './mailboxService.ts';
 import {
   safeServerLog,
   sanitizeUserError,
@@ -83,20 +73,19 @@ export function installControlCenterRoutes(app: Express): void {
     res.json(info);
   });
 
+  registerBuiltInConnectors();
+
   app.get('/api/control-center/connectors/status', async (req, res) => {
     try {
       const geminiKey = getGeminiKey(req);
-      const [gpt, gemini, codex, antigravity, aider, gemini_work, ollama] = await Promise.all([
-        probeGptConnector(),
-        probeGeminiConnector(geminiKey),
-        probeCodexConnector(),
-        probeAntigravityConnector(),
-        probeAiderConnector(),
-        probeGeminiWorkConnector(),
-        probeOllamaConnector(),
-      ]);
+      const forceRefresh = req.query.force === '1' || req.query.force === 'true';
+      const results = await probeAllConnectors({ geminiKey, forceRefresh });
+      const connectors = Object.fromEntries(
+        results.map((item) => [item.serviceId, item])
+      );
       res.json({
-        connectors: { gpt, gemini, codex, antigravity, aider, gemini_work, ollama },
+        connectors,
+        runtimeStates: getAllConnectorRuntimeStates(),
         probedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
@@ -139,30 +128,9 @@ export function installControlCenterRoutes(app: Express): void {
           }
         : validated.payload;
 
-      let result;
-      switch (serviceId) {
-        case 'gpt':
-          result = await executeGptConnector(enrichedPayload);
-          break;
-        case 'gemini':
-          result = await executeGeminiConnector(enrichedPayload, getGeminiKey(req));
-          break;
-        case 'codex':
-          result = await executeCodexConnector(enrichedPayload);
-          break;
-        case 'antigravity':
-          result = await executeAntigravityConnector(enrichedPayload);
-          break;
-        case 'aider':
-          result = await executeAiderConnector(enrichedPayload);
-          break;
-        case 'gemini_work':
-          result = await executeGeminiWorkConnector(enrichedPayload);
-          break;
-        case 'ollama':
-          result = await executeOllamaConnector(enrichedPayload);
-          break;
-      }
+      const result = await executeConnectorById(serviceId, enrichedPayload, {
+        geminiKey: getGeminiKey(req),
+      });
       res.json(result);
     } catch (err: unknown) {
       safeServerLog(`control-center/connectors/${serviceId}/execute`, err);
@@ -176,6 +144,70 @@ export function installControlCenterRoutes(app: Express): void {
         executedAt: new Date().toISOString(),
       });
     }
+  });
+
+  app.get('/api/control-center/mailbox', (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    res.json({
+      ok: true,
+      messages: listMailboxMessages({
+        status: status as Parameters<typeof listMailboxMessages>[0] extends { status?: infer S } ? S : never,
+        to: to as AIServiceId | 'admin' | undefined,
+      }),
+    });
+  });
+
+  app.post('/api/control-center/mailbox/send', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const from = String(body.from || 'admin') as AIServiceId | 'admin';
+    const to = String(body.to || 'admin') as AIServiceId | 'admin';
+    const kind = String(body.kind || 'qa') as MailboxMessageKind;
+    const subject = String(body.subject || '');
+    const text = String(body.body || '');
+    const dedupeKey = typeof body.dedupeKey === 'string' ? body.dedupeKey : undefined;
+
+    if (!subject.trim() && !text.trim()) {
+      res.status(400).json({ ok: false, error: '메시지 내용을 입력해 주세요.' });
+      return;
+    }
+
+    const { message, deduplicated } = sendMailboxMessage({
+      from,
+      to,
+      kind,
+      subject: subject || '(제목 없음)',
+      body: text,
+      dedupeKey,
+    });
+    res.json({ ok: true, message, deduplicated });
+  });
+
+  app.post('/api/control-center/mailbox/:id/approve', (req, res) => {
+    const updated = approveMailboxMessage(req.params.id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: '승인 대기 중인 메시지를 찾을 수 없습니다.' });
+      return;
+    }
+    res.json({ ok: true, message: updated });
+  });
+
+  app.post('/api/control-center/mailbox/:id/reject', (req, res) => {
+    const updated = rejectMailboxMessage(req.params.id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: '승인 대기 중인 메시지를 찾을 수 없습니다.' });
+      return;
+    }
+    res.json({ ok: true, message: updated });
+  });
+
+  app.post('/api/control-center/mailbox/:id/ack', (req, res) => {
+    const updated = ackMailboxMessage(req.params.id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: '메시지를 찾을 수 없습니다.' });
+      return;
+    }
+    res.json({ ok: true, message: updated });
   });
 
   app.post('/api/control-center/connectors/gpt/sign-in', async (_req, res) => {

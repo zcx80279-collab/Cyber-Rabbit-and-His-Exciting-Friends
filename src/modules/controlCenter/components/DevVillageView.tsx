@@ -1,0 +1,333 @@
+import { memo, useCallback, useEffect, useState } from 'react';
+import { Check, Mail, RefreshCw, Send, X } from 'lucide-react';
+import type { AIAgentConfig, AIServiceId } from '../types/controlCenter.ts';
+
+export interface DevVillageRuntimeState {
+  serviceId: AIServiceId;
+  workPhase: 'idle' | 'working' | 'awaiting_ack' | 'error';
+  activeTaskCount: number;
+  lastActivityAt: string | null;
+  lastMessageId: string | null;
+  lastAckAt: string | null;
+}
+
+export interface DevVillageMailItem {
+  id: string;
+  from: AIServiceId | 'admin';
+  to: AIServiceId | 'admin';
+  kind: 'qa' | 'share' | 'result' | 'task_assign' | 'file_op';
+  subject: string;
+  body: string;
+  requiresAdminApproval: boolean;
+  status: 'delivered' | 'pending_approval' | 'approved' | 'rejected' | 'acked';
+  createdAt: string;
+}
+
+interface DevVillageViewProps {
+  agents: AIAgentConfig[];
+  onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
+}
+
+const RABBIT_POSITIONS: Array<{ left: string; top: string }> = [
+  { left: '16%', top: '58%' },
+  { left: '38%', top: '64%' },
+  { left: '60%', top: '56%' },
+  { left: '80%', top: '62%' },
+  { left: '28%', top: '42%' },
+  { left: '70%', top: '40%' },
+];
+
+function getRabbitSprite(
+  agent: AIAgentConfig,
+  runtime?: DevVillageRuntimeState
+): { src: string; label: string; tone: string } {
+  if (agent.connectionStatus !== '연결됨') {
+    return {
+      src: '/assets/dev-village/sleeping.webp',
+      label: '휴식 중 (미연결)',
+      tone: 'bg-slate-700/90 text-slate-200',
+    };
+  }
+  const phase = runtime?.workPhase ?? 'idle';
+  if (phase === 'working') {
+    return {
+      src: '/assets/dev-village/working.webp',
+      label: '작업 중',
+      tone: 'bg-emerald-600/90 text-white',
+    };
+  }
+  if (phase === 'awaiting_ack') {
+    return {
+      src: '/assets/dev-village/awaiting_ack.webp',
+      label: '확인 필요',
+      tone: 'bg-amber-500/95 text-slate-950',
+    };
+  }
+  if (phase === 'error') {
+    return {
+      src: '/assets/dev-village/awaiting_ack.webp',
+      label: '오류 확인',
+      tone: 'bg-rose-600/90 text-white',
+    };
+  }
+  return {
+    src: '/assets/dev-village/idle.webp',
+    label: '대기 중',
+    tone: 'bg-sky-600/90 text-white',
+  };
+}
+
+export const DevVillageView = memo(function DevVillageView({
+  agents,
+  onDispatchToAgent,
+}: DevVillageViewProps) {
+  const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
+  const [commandInput, setCommandInput] = useState('');
+  const [runtimeStates, setRuntimeStates] = useState<Record<string, DevVillageRuntimeState>>({});
+  const [mailbox, setMailbox] = useState<DevVillageMailItem[]>([]);
+  const [isMailboxOpen, setIsMailboxOpen] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const refreshVillage = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      const [statusRes, mailRes] = await Promise.all([
+        fetch('/api/control-center/connectors/status'),
+        fetch('/api/control-center/mailbox'),
+      ]);
+      if (statusRes.ok) {
+        const data = await statusRes.json();
+        if (data?.runtimeStates) {
+          setRuntimeStates(data.runtimeStates);
+        }
+      }
+      if (mailRes.ok) {
+        const data = await mailRes.json();
+        if (Array.isArray(data?.messages)) {
+          setMailbox(data.messages);
+        }
+      }
+    } catch {
+      // Offline / preview safe
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshVillage();
+  }, [refreshVillage]);
+
+  const pendingCount = mailbox.filter((m) => m.status === 'pending_approval').length;
+  const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
+
+  const handleSend = () => {
+    if (!selectedAgent || !commandInput.trim()) return;
+    onDispatchToAgent(selectedAgent.id, commandInput.trim());
+    setCommandInput('');
+    setSelectedAgentId(null);
+  };
+
+  const handleMailboxAction = async (id: string, action: 'approve' | 'reject' | 'ack') => {
+    try {
+      await fetch(`/api/control-center/mailbox/${id}/${action}`, { method: 'POST' });
+      await refreshVillage();
+    } catch {
+      // Ignore network errors
+    }
+  };
+
+  return (
+    <div className="relative flex h-full min-h-[420px] w-full flex-col overflow-hidden rounded-xl border border-cyan-500/30 bg-slate-950">
+      {/* Top toolbar */}
+      <div className="z-20 flex items-center justify-between border-b border-cyan-500/20 bg-slate-900/90 px-3 py-2 text-xs text-slate-200">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-cyan-300">사이버 토끼 개발실</span>
+          <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400">
+            동시 코딩 1명 제한 · 백그라운드 실행 유지
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsMailboxOpen((v) => !v)}
+            className="flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            <span>우체통</span>
+            {pendingCount > 0 && (
+              <span className="ml-1 rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-slate-950">
+                {pendingCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => void refreshVillage()}
+            disabled={isRefreshing}
+            className="flex items-center gap-1 rounded-md border border-cyan-500/30 bg-slate-800 px-2 py-1 text-cyan-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>새로고침</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Village Canvas (Static WebP background + lightweight DOM sprites) */}
+      <div
+        className="relative flex-1 bg-cover bg-center"
+        style={{ backgroundImage: "url('/assets/dev-village/background.webp')" }}
+      >
+        <div className="absolute inset-0 bg-slate-950/20" />
+
+        {/* Interactive Mailbox Hotspot (Monitor on the upper-left wooden desk) */}
+        <button
+          type="button"
+          onClick={() => setIsMailboxOpen((v) => !v)}
+          title="공용 우체통 열기"
+          style={{ left: '25%', top: '10%', width: '11%', height: '16%' }}
+          className="group absolute z-20 flex flex-col items-center justify-end rounded-xl border border-transparent transition hover:border-cyan-300/80 hover:bg-cyan-400/15 focus:outline-none cursor-pointer"
+        >
+          <span className="mb-1 flex items-center gap-1 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 opacity-85 ring-1 ring-cyan-400/50 transition group-hover:opacity-100">
+            <Mail className="h-3 w-3 text-amber-300" />
+            <span>우체통</span>
+            {pendingCount > 0 && (
+              <span className="rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
+                {pendingCount}
+              </span>
+            )}
+          </span>
+        </button>
+
+        {agents.map((agent, idx) => {
+          const pos = RABBIT_POSITIONS[idx % RABBIT_POSITIONS.length];
+          const sprite = getRabbitSprite(agent, runtimeStates[agent.id]);
+          const isSelected = selectedAgentId === agent.id;
+          return (
+            <button
+              key={agent.id}
+              type="button"
+              onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+              style={{ left: pos.left, top: pos.top }}
+              className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none ${
+                isSelected ? 'z-30 scale-105' : 'z-10'
+              }`}
+            >
+              <span className={`mb-1 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                {sprite.label}
+              </span>
+              <img
+                src={sprite.src}
+                alt={agent.name}
+                loading="lazy"
+                className="h-20 w-20 rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+              />
+              <span className="mt-1 rounded bg-slate-950/85 px-2 py-0.5 text-xs font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                {agent.name}
+              </span>
+            </button>
+          );
+        })}
+
+        {/* Direct Task Command Popover */}
+        {selectedAgent && (
+          <div className="absolute bottom-3 left-3 right-3 z-30 rounded-xl border border-cyan-400/50 bg-slate-900/95 p-3 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-semibold text-cyan-200">
+                {selectedAgent.name}에게 개별 업무 지시
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedAgentId(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={commandInput}
+                onChange={(e) => setCommandInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleSend();
+                }}
+                placeholder={`${selectedAgent.name}에게 지시할 내용을 입력하세요...`}
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSend}
+                className="flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>지시</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Shared Mailbox Drawer */}
+        {isMailboxOpen && (
+          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-80 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
+              <span className="font-semibold text-amber-200">공용 우체통 (통제된 자유)</span>
+              <button
+                type="button"
+                onClick={() => setIsMailboxOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
+              {mailbox.length === 0 ? (
+                <p className="py-6 text-center text-slate-400">도착한 편지가 없습니다.</p>
+              ) : (
+                mailbox.map((mail) => (
+                  <div
+                    key={mail.id}
+                    className="rounded-lg border border-slate-800 bg-slate-950/90 p-2"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>
+                        {mail.from} → {mail.to}
+                      </span>
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                        {mail.status}
+                      </span>
+                    </div>
+                    <div className="mt-1 font-medium text-slate-100">{mail.subject}</div>
+                    {mail.body && (
+                      <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-300">
+                        {mail.body}
+                      </div>
+                    )}
+                    {mail.status === 'pending_approval' && (
+                      <div className="mt-2 flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleMailboxAction(mail.id, 'approve')}
+                          className="flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-500"
+                        >
+                          <Check className="h-3 w-3" /> 승인
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMailboxAction(mail.id, 'reject')}
+                          className="rounded bg-rose-600 px-2 py-0.5 text-[11px] text-white hover:bg-rose-500"
+                        >
+                          반려
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});

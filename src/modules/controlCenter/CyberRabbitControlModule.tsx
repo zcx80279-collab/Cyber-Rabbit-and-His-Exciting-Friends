@@ -27,6 +27,7 @@ import {
   type ControlCenterSettingsTab,
 } from './components/ControlCenterSettingsModal.tsx';
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
+import { DevVillageView } from './components/DevVillageView.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
 import { WorkPlanModal } from './components/WorkPlanModal.tsx';
@@ -142,6 +143,7 @@ export function CyberRabbitControlModule({
     useState<PendingApprovalAction | null>(null);
   const [uiNotice, setUiNotice] = useState<string | null>(null);
   const [activeChatRoom, setActiveChatRoom] = useState<'general' | 'dev'>('general');
+  const [devRoomViewMode, setDevRoomViewMode] = useState<'village' | 'chat'>('village');
   const [personalityAgentId, setPersonalityAgentId] = useState<AIServiceId | null>(null);
   const [personalityDraft, setPersonalityDraft] = useState<string>('');
   const [personalitySaving, setPersonalitySaving] = useState(false);
@@ -1882,12 +1884,61 @@ export function CyberRabbitControlModule({
             >
               2. 개발 · 작업방
             </button>
-            <span className="ml-auto text-[11px] text-slate-400">
-              {activeChatRoom === 'general'
-                ? '단체 채팅 기본 · 좌측 아이콘 클릭 시 단독 대화'
-                : '실제 코딩 · 워크플로우 작업 전용'}
+            <span className="ml-auto flex items-center gap-2 text-[11px] text-slate-400">
+              {activeChatRoom === 'general' ? (
+                '단체 채팅 기본 · 좌측 아이콘 클릭 시 단독 대화'
+              ) : (
+                <>
+                  <span>실제 코딩 · 워크플로우 작업 전용</span>
+                  <span className="inline-flex overflow-hidden rounded-md border border-cyan-500/35 bg-[#121024]">
+                    <button
+                      type="button"
+                      onClick={() => setDevRoomViewMode('village')}
+                      className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                        devRoomViewMode === 'village'
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      그림 개발실
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDevRoomViewMode('chat')}
+                      className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                        devRoomViewMode === 'chat'
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      기존 채팅
+                    </button>
+                  </span>
+                </>
+              )}
             </span>
           </div>
+          {activeChatRoom === 'dev' && devRoomViewMode === 'village' ? (
+            <div className="flex-1 overflow-hidden p-2">
+              <DevVillageView
+                agents={store.agents.filter(
+                  (a) =>
+                    a.department === 'development' ||
+                    ['codex', 'antigravity', 'aider', 'gemini_work'].includes(a.id)
+                )}
+                onDispatchToAgent={(agentId, text) => {
+                  const target = store.agents.find((a) => a.id === agentId);
+                  const mention = target ? `@${target.name} ` : '';
+                  handleDispatchRequest({
+                    commandText: `${mention}${text}`,
+                    chatMode: 'work_order',
+                    maxHops: 2,
+                  });
+                }}
+              />
+            </div>
+          ) : (
+          <>
           <MessageFlowLogPanel
             agents={store.agents}
             messages={store.messages.filter((m) => {
@@ -1930,6 +1981,8 @@ export function CyberRabbitControlModule({
             onDispatch={handleDispatchRequest}
             onAbort={handleAbort}
           />
+          </>
+          )}
         </div>
 
         {/* Center-Right Resize Handle */}
