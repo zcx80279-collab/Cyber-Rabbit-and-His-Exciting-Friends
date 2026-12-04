@@ -746,6 +746,16 @@ export function CyberRabbitControlModule({
   const handleDeleteTask = useCallback((taskId: string) => {
     void engineRef.current?.deleteTask(taskId);
     setLinkedTaskId((prev) => (prev === taskId ? null : prev));
+    void fetch('/api/control-center/connectors/reset-error', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+      credentials: 'same-origin',
+    })
+      .then(() => {
+        setUiNotice('업무를 삭제하고 오류 상태를 초기화했습니다.');
+      })
+      .catch(() => {});
   }, []);
 
   const handleDeleteSavedDeliverable = useCallback((deliverableId: string) => {
@@ -994,7 +1004,16 @@ export function CyberRabbitControlModule({
       .then((discarded) => {
         if (discarded) {
           setLinkedTaskId((prev) => (prev === taskId ? null : prev));
-          setUiNotice('업무를 폐기하여 목록에서 제외했습니다.');
+          void fetch('/api/control-center/connectors/reset-error', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+            credentials: 'same-origin',
+          })
+            .catch(() => {})
+            .finally(() => {
+              setUiNotice('업무를 폐기하여 목록에서 제외했습니다.');
+            });
         }
       })
       .catch((err: unknown) => {

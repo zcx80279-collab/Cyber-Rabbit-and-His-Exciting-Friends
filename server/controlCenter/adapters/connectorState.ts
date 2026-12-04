@@ -93,6 +93,24 @@ export function getAllConnectorRuntimeStates(): Record<string, ConnectorRuntimeS
   return result;
 }
 
+export function resetConnectorErrorState(serviceId?: AIServiceId): void {
+  if (serviceId) {
+    const state = runtimeStates.get(serviceId);
+    if (state && state.workPhase === 'error') {
+      state.workPhase = state.activeTaskCount > 0 ? 'working' : 'idle';
+      state.lastActivityAt = new Date().toISOString();
+    }
+    return;
+  }
+  const now = new Date().toISOString();
+  for (const state of runtimeStates.values()) {
+    if (state.workPhase === 'error') {
+      state.workPhase = state.activeTaskCount > 0 ? 'working' : 'idle';
+      state.lastActivityAt = now;
+    }
+  }
+}
+
 export function resetConnectorRuntimeStates(): void {
   runtimeStates.clear();
 }

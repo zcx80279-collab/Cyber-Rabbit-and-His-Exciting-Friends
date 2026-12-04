@@ -124,10 +124,10 @@ export const DevVillageView = memo(function DevVillageView({
     }
   }, []);
 
-  // Initial load + immediate refresh when execution finishes
+  // Initial load + immediate refresh when execution finishes or notice/messages update
   useEffect(() => {
     void refreshVillage();
-  }, [refreshVillage, isRunning]);
+  }, [refreshVillage, isRunning, uiNotice]);
 
   // Lightweight polling ONLY while an AI task is actively running
   useEffect(() => {
@@ -207,7 +207,7 @@ export const DevVillageView = memo(function DevVillageView({
       </div>
 
       {uiNotice && (
-        <div className="z-20 border-b border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200">
+        <div className="z-20 select-text cursor-text border-b border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200">
           {uiNotice}
         </div>
       )}
@@ -292,13 +292,13 @@ export const DevVillageView = memo(function DevVillageView({
             </div>
 
             {selectedAgentRecentMessages.length > 0 && (
-              <div className="mb-2 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/80 p-2 text-[11px]">
+              <div className="mb-2 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/80 p-2 text-[11px] select-text cursor-text">
                 {selectedAgentRecentMessages.map((msg) => (
-                  <div key={msg.id} className="text-slate-300">
+                  <div key={msg.id} className="select-text text-slate-300">
                     <span className="font-semibold text-cyan-300">
                       {msg.fromId === 'USER' ? '관리자' : msg.fromId}:
                     </span>{' '}
-                    <span className="whitespace-pre-wrap break-words">{msg.content}</span>
+                    <span className="select-text whitespace-pre-wrap break-words">{msg.content}</span>
                   </div>
                 ))}
               </div>
