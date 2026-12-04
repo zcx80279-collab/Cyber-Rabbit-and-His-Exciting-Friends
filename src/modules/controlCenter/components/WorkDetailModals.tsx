@@ -17,7 +17,6 @@ import {
   isOpenWorkOrderStatus,
 } from '../engine/chatModePolicy.ts';
 import {
-  normalizeRank,
   resolveCommandAuthority,
 } from '../engine/governancePolicy.ts';
 import type {
@@ -70,16 +69,6 @@ function parseListInput(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
-const MANUAL_STATUS_CHOICES: ReadonlyArray<{
-  status: TaskStatus;
-  label: string;
-}> = [
-  { status: 'QUEUED', label: '대기' },
-  { status: 'IN_PROGRESS', label: '작업 중' },
-  { status: 'NEEDS_USER_CONFIRMATION', label: '사용자 확인 필요' },
-  { status: 'HANDOFF_WAITING', label: '인수인계 대기' },
-  { status: 'STOPPED', label: '중단 및 오류' },
-];
 
 export interface WorkOrderDetailModalProps {
   task: TaskRecord | null;
@@ -437,29 +426,9 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
         {/* Action & Tab Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/20 bg-[#17122c] px-4 py-2 shrink-0">
           <div className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                ['overview', '업무 내용'],
-                ['worklog', `작업일지 (${taskWorkLogs.length})`],
-                ['handoff', `인수인계 (${taskHandoffs.length})`],
-                ['complete', '서명 · 업무 저장'],
-              ] as Array<[DetailTab, string]>
-            ).map(([tabId, label]) => (
-              <button
-                key={tabId}
-                type="button"
-                onClick={() => setActiveTab(tabId)}
-                className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                  activeTab === tabId
-                    ? tabId === 'complete'
-                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                      : 'border-purple-400/70 bg-purple-600/30 text-white'
-                    : 'border-purple-400/20 bg-[#120d24] text-slate-300 hover:border-purple-400/45 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            <span className="rounded-md border border-purple-400/70 bg-purple-600/30 px-2.5 py-1 text-[11px] font-semibold text-white">
+              업무 내용
+            </span>
           </div>
 
           {canLinkFollowUp && (
@@ -560,42 +529,74 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 </div>
               )}
 
-              {/* Manual Status Switcher (Complete goes through Complete & Archive tab) */}
+              {/* 작업자별 배정 업무 및 자동 상태 표시 */}
+              {task.workerItems && task.workerItems.length > 0 && (
+                <div className="rounded-lg border border-purple-400/20 bg-[#110d22] p-3 space-y-2">
+                  <div className="text-[11px] font-semibold text-purple-200">
+                    작업자별 배정 업무 ({task.workerItems.length}명 · 순차 실행)
+                  </div>
+                  <div className="space-y-1.5">
+                    {task.workerItems.map((item, idx) => {
+                      const worker = agents.find((a) => a.id === item.agentId);
+                      const badge =
+                        item.status === 'WORKING'
+                          ? { label: '작업 중', cls: 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200' }
+                          : item.status === 'DONE'
+                            ? { label: '완료', cls: 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200' }
+                            : item.status === 'FAILED'
+                              ? { label: '오류', cls: 'border-rose-400/50 bg-rose-500/20 text-rose-200' }
+                              : { label: '대기', cls: 'border-slate-500/40 bg-slate-700/30 text-slate-300' };
+                      return (
+                        <div
+                          key={`${item.agentId}-${idx}`}
+                          className="rounded-md border border-purple-400/15 bg-[#17122d] p-2 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-white">
+                              {idx + 1}. {worker?.name ?? item.agentId}
+                            </span>
+                            <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-200 whitespace-pre-wrap break-words">
+                            {item.instruction}
+                          </p>
+                          {item.output && (
+                            <p className="mt-1 border-t border-purple-400/15 pt-1 text-[10.5px] text-slate-300 whitespace-pre-wrap break-words">
+                              {item.output}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 관리자 최종 처리: 서명 / 폐기만 유지 (상태는 시스템이 자동 표기) */}
               <div className="rounded-lg border border-purple-400/20 bg-[#110d22] p-3 space-y-2">
                 <div className="text-[11px] font-semibold text-purple-200">
-                  진행 상태 직접 전환
+                  관리자 승인 처리
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {MANUAL_STATUS_CHOICES.map((opt) => {
-                    const currentCat = getTaskStatusMeta(task.status).category;
-                    const optCat = getTaskStatusMeta(opt.status).category;
-                    const active = currentCat === optCat;
-                    return (
-                      <button
-                        key={opt.status}
-                        type="button"
-                        onClick={() => {
-                          onUpdateTaskStatus(task.id, opt.status);
-                          setActionFeedback(
-                            `진행 상태를 [${opt.label}] 상태로 변경했습니다.`
-                          );
-                        }}
-                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                          active
-                            ? 'border-purple-400 bg-purple-500/30 text-white'
-                            : 'border-purple-400/25 bg-[#17122d] text-slate-300 hover:border-purple-400/55 hover:text-white'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
                   <button
                     type="button"
-                    onClick={() => setActiveTab('complete')}
-                    className="rounded-md border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                    onClick={() => {
+                      onCompleteAndArchiveTask({
+                        taskId: task.id,
+                        finalReport:
+                          task.finalReport ||
+                          task.latestOutput ||
+                          task.finalSummary ||
+                          task.commandText,
+                      });
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30 cursor-pointer"
                   >
-                    서명 · 업무 저장 →
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>서명</span>
                   </button>
                   {onDiscardTask && (
                     <button
@@ -604,15 +605,15 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                         onDiscardTask(task.id);
                         onClose();
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
                     >
-                      <XCircle className="h-3 w-3" />
+                      <XCircle className="h-3.5 w-3.5" />
                       <span>폐기</span>
                     </button>
                   )}
                 </div>
                 <p className="text-[10.5px] text-slate-400">
-                  관리자가 [서명]한 업무만 업무 저장에 등록되며, [폐기]한 업무는 저장하지 않고 목록에서 제외합니다.
+                  진행 상태(대기·작업 중·완료·오류)는 실행에 따라 자동으로 표기됩니다. 관리자는 최종 [서명] 또는 [폐기]만 선택합니다.
                 </p>
               </div>
             </>

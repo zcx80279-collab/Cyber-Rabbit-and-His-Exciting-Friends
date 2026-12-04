@@ -1,17 +1,18 @@
-import { getGoogleAuthManager, type GoogleAuthState } from './googleAuthManager';
-import {
-  getGoogleDriveBackupManager,
-  type GoogleDriveBackupState,
-} from './googleDriveBackupManager';
-import { getLocalBackupManager, type LocalBackupState } from './localBackupManager';
+import type { GoogleAuthState } from './googleAuthManager';
+import type { GoogleDriveBackupState } from './googleDriveBackupManager';
+import type { LocalBackupState } from './localBackupManager';
 
 export const OS_BACKUP_TOAST_EVENT = 'omnis-os-backup-toast';
 
-export type OsBackupToastTone = 'success' | 'error' | 'info';
+export type OsBackupToastTone = 'success' | 'error' | 'info' | 'warn' | 'critical' | 'level1' | 'level2' | 'level3';
+
+export type NotificationImportanceLevel = 1 | 2 | 3;
 
 export interface OsBackupToastDetail {
   message: string;
   tone?: OsBackupToastTone;
+  level?: NotificationImportanceLevel;
+  title?: string;
 }
 
 export interface TrayBackupActionResult {
@@ -23,12 +24,42 @@ export interface TrayBackupActionResult {
 
 export function emitOsBackupToast(
   message: string,
-  tone: OsBackupToastTone = 'info'
+  tone: OsBackupToastTone = 'info',
+  level: NotificationImportanceLevel = 1,
+  title?: string
 ): void {
   if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
   window.dispatchEvent(
     new CustomEvent<OsBackupToastDetail>(OS_BACKUP_TOAST_EVENT, {
-      detail: { message, tone },
+      detail: { message, tone, level, title },
+    })
+  );
+}
+
+export function emitSystemStateNotification(
+  message: string,
+  level: NotificationImportanceLevel = 1,
+  title?: string
+): void {
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
+  const toneMap: Record<NotificationImportanceLevel, OsBackupToastTone> = {
+    1: 'info',
+    2: 'warn',
+    3: 'critical',
+  };
+  const defaultTitles: Record<NotificationImportanceLevel, string> = {
+    1: '1단계 · 일반 시스템 안내',
+    2: '2단계 · 동기화 대기 / 경고',
+    3: '3단계 · OS 업데이트 진행 / 중요',
+  };
+  window.dispatchEvent(
+    new CustomEvent<OsBackupToastDetail>(OS_BACKUP_TOAST_EVENT, {
+      detail: {
+        message,
+        tone: toneMap[level],
+        level,
+        title: title || defaultTitles[level],
+      },
     })
   );
 }
@@ -43,7 +74,11 @@ export interface TrayGoogleDriveBackupDeps {
   performManualDriveBackup: () => Promise<boolean>;
 }
 
-function getDefaultDriveBackupDeps(): TrayGoogleDriveBackupDeps {
+async function getDefaultDriveBackupDeps(): Promise<TrayGoogleDriveBackupDeps> {
+  const [{ getGoogleAuthManager }, { getGoogleDriveBackupManager }] = await Promise.all([
+    import('./googleAuthManager'),
+    import('./googleDriveBackupManager'),
+  ]);
   const authManager = getGoogleAuthManager();
   const driveManager = getGoogleDriveBackupManager();
   return {
@@ -61,8 +96,9 @@ function getDefaultDriveBackupDeps(): TrayGoogleDriveBackupDeps {
  * Never reports success unless `performManualBackup()` returns true and a file ID is verified.
  */
 export async function runTrayGoogleDriveBackup(
-  deps: TrayGoogleDriveBackupDeps = getDefaultDriveBackupDeps()
+  providedDeps?: TrayGoogleDriveBackupDeps
 ): Promise<TrayBackupActionResult> {
+  const deps = providedDeps ?? (await getDefaultDriveBackupDeps());
   const driveState = deps.getDriveState();
   if (driveState.isBusy || driveState.isRestoring) {
     return {
@@ -127,7 +163,8 @@ export interface TrayLocalFolderBackupDeps {
   requestWebPermissionAndSync?: () => Promise<boolean>;
 }
 
-function getDefaultLocalBackupDeps(): TrayLocalFolderBackupDeps {
+async function getDefaultLocalBackupDeps(): Promise<TrayLocalFolderBackupDeps> {
+  const { getLocalBackupManager } = await import('./localBackupManager');
   const localManager = getLocalBackupManager();
   return {
     getLocalState: () => localManager.getState(),
@@ -143,8 +180,9 @@ function getDefaultLocalBackupDeps(): TrayLocalFolderBackupDeps {
  * Reuses `LocalBackupManager` without modifying auto-backup settings or creating duplicate storage.
  */
 export async function runTrayLocalFolderBackup(
-  deps: TrayLocalFolderBackupDeps = getDefaultLocalBackupDeps()
+  providedDeps?: TrayLocalFolderBackupDeps
 ): Promise<TrayBackupActionResult> {
+  const deps = providedDeps ?? (await getDefaultLocalBackupDeps());
   let current = deps.getLocalState();
 
   if (current.isBusy || current.status === 'saving' || current.isRestoring) {

@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
+import { Zap } from 'lucide-react';
 import {
   BatteryHudState,
   BatteryManagerLike,
@@ -235,11 +236,15 @@ export const TaskbarDeviceHudTrigger = memo(function TaskbarDeviceHudTrigger({
 interface TaskbarDeviceHudPopoverProps {
   hud: DeviceHudSnapshot;
   popoverRef: React.RefObject<HTMLDivElement | null>;
+  isPowerSaving?: boolean;
+  onTogglePowerSaving?: () => void;
 }
 
 export const TaskbarDeviceHudPopover = memo(function TaskbarDeviceHudPopover({
   hud,
   popoverRef,
+  isPowerSaving = false,
+  onTogglePowerSaving,
 }: TaskbarDeviceHudPopoverProps) {
   const { battery, network } = hud;
   const remainingDuration = battery.charging
@@ -251,6 +256,7 @@ export const TaskbarDeviceHudPopover = memo(function TaskbarDeviceHudPopover({
       ref={popoverRef}
       className="tray-hud-popover"
       role="dialog"
+      data-os-popover-open="true"
       aria-label="기기 배터리 및 네트워크 실시간 상태"
     >
       <div className="tray-hud-popover-section">
@@ -303,6 +309,35 @@ export const TaskbarDeviceHudPopover = memo(function TaskbarDeviceHudPopover({
             </div>
           )}
         </dl>
+      </div>
+
+      <div className="tray-hud-popover-divider" aria-hidden="true" />
+
+      <div className="tray-hud-popover-section">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Zap className={`w-4 h-4 shrink-0 ${isPowerSaving ? 'text-amber-400 animate-pulse' : 'text-purple-300'}`} />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white">절전 모드 전환</div>
+              <div className="text-[10px] text-slate-400 truncate">
+                {isPowerSaving ? '애니메이션·밝기·사운드 최소화 켜짐' : '일반 성능 모드'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isPowerSaving}
+            onClick={onTogglePowerSaving}
+            className={`px-2.5 py-1 rounded border text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+              isPowerSaving
+                ? 'border-amber-400 bg-amber-500/25 text-amber-100 hover:bg-amber-500/40'
+                : 'border-purple-400/40 bg-purple-600/20 text-purple-200 hover:bg-purple-600/35'
+            }`}
+          >
+            {isPowerSaving ? '절전 해제' : '절전 모드 켜기'}
+          </button>
+        </div>
       </div>
     </div>
   );

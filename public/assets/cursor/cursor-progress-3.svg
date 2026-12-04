@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <!-- Neon Rabbit Pointer: Background Work / Progress Frame 3 (270deg) -->
+  <g transform="rotate(270 16 16)" stroke-linecap="round">
+    <path d="M8 25.5A12.4 12.4 0 1 1 27.7 11.8" stroke="#060913" stroke-width="4"/>
+    <path d="M28.2 18.2A12.4 12.4 0 0 1 26.7 22.2M24.8 24.8A12.4 12.4 0 0 1 21.2 27.2M18.2 28.2A12.4 12.4 0 0 1 13.8 28.2" stroke="#060913" stroke-width="4"/>
+    <path d="M8 25.5A12.4 12.4 0 1 1 27.7 11.8" stroke="#2ef2ff" stroke-width="2.1"/>
+    <path d="M8 25.5A12.4 12.4 0 1 1 27.7 11.8" stroke="#ecffff" stroke-width="0.65"/>
+    <path d="M28.2 18.2A12.4 12.4 0 0 1 26.7 22.2M24.8 24.8A12.4 12.4 0 0 1 21.2 27.2M18.2 28.2A12.4 12.4 0 0 1 13.8 28.2" stroke="#ff6be6" stroke-width="2.1"/>
+    <path d="M28.2 18.2A12.4 12.4 0 0 1 26.7 22.2M24.8 24.8A12.4 12.4 0 0 1 21.2 27.2M18.2 28.2A12.4 12.4 0 0 1 13.8 28.2" stroke="#ffe8fb" stroke-width="0.6"/>
+  </g>
+  <path d="M12.6 14.3C11.7 11.2 12 9 13.2 9C14.4 9 14.8 11.3 14.8 13.5C15.5 13.3 16.5 13.3 17.2 13.5C17.2 11.3 17.6 9 18.8 9C20 9 20.3 11.2 19.4 14.3C20.7 15.2 21.2 16.7 21.1 18.2C21 20.7 18.8 22.1 16 22.1C13.2 22.1 11 20.7 10.9 18.2C10.8 16.7 11.3 15.2 12.6 14.3Z" stroke="#060913" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M12.6 14.3C11.7 11.2 12 9 13.2 9C14.4 9 14.8 11.3 14.8 13.5C15.5 13.3 16.5 13.3 17.2 13.5C17.2 11.3 17.6 9 18.8 9C20 9 20.3 11.2 19.4 14.3C20.7 15.2 21.2 16.7 21.1 18.2C21 20.7 18.8 22.1 16 22.1C13.2 22.1 11 20.7 10.9 18.2C10.8 16.7 11.3 15.2 12.6 14.3Z" fill="#0d2238" fill-opacity="0.94" stroke="#38f6ff" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="14.3" cy="17.8" r="0.95" fill="#ecffff"/>
+  <circle cx="17.7" cy="17.8" r="0.95" fill="#ecffff"/>
+  <circle cx="16" cy="19.3" r="0.65" fill="#ff8cf0"/>
+</svg>

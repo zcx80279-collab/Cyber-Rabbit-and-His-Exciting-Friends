@@ -89,13 +89,33 @@ export default defineConfig(({command}) => {
     ],
     define: {
       __APP_VERSION__: JSON.stringify(meta.version),
-      __APP_BUILD_ID__: JSON.stringify(meta.buildId),
-      __APP_BUILD_TIMESTAMP__: JSON.stringify(meta.builtAt),
+      // Keep dev `define` deterministic so Vite's optimizeDeps `configHash`/`browserHash`
+      // does not change across dev server restarts (prevents duplicate React instances in lazy chunks).
+      // Runtime `appUpdater.ts` falls back to `<meta name="cyberrabbit-build-*">` tags in dev.
+      __APP_BUILD_ID__: JSON.stringify(isServe ? '' : meta.buildId),
+      __APP_BUILD_TIMESTAMP__: JSON.stringify(isServe ? '' : meta.builtAt),
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': fileURLToPath(new URL('.', import.meta.url)),
       },
+    },
+    optimizeDeps: {
+      holdUntilCrawlEnd: true,
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        '@google/genai',
+        'firebase/app',
+        'firebase/auth',
+        '@capacitor/core',
+        '@capacitor/app-launcher',
+      ],
     },
     build: {
       rollupOptions: {
@@ -103,7 +123,7 @@ export default defineConfig(({command}) => {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('firebase')) return 'vendor-firebase';
-            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('@google/genai')) return 'vendor-genai';
             if (id.includes('lucide-react')) return 'vendor-icons';
             if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
             return undefined;

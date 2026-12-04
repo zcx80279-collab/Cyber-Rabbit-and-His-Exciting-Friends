@@ -22,6 +22,64 @@ import {
 } from './localBackupEvents';
 import { validateCyberDiaryBackupJson } from './googleDriveBackupSchema';
 
+export function serializeJsonSafely(value: unknown): string | string[] {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    const chunks: string[] = [];
+    const CHUNK_LIMIT = 8 * 1024 * 1024;
+    let buf = '';
+    const pushPart = (part: string) => {
+      if (buf.length + part.length > CHUNK_LIMIT) {
+        if (buf) chunks.push(buf);
+        if (part.length > CHUNK_LIMIT) {
+          chunks.push(part);
+          buf = '';
+        } else {
+          buf = part;
+        }
+      } else {
+        buf += part;
+      }
+    };
+    const emit = (v: unknown) => {
+      try {
+        pushPart(JSON.stringify(v) ?? 'null');
+        return;
+      } catch {
+        // Split large object/array recursively
+      }
+      if (Array.isArray(v)) {
+        pushPart('[');
+        for (let i = 0; i < v.length; i += 1) {
+          if (i > 0) pushPart(',');
+          emit(v[i] === undefined ? null : v[i]);
+        }
+        pushPart(']');
+        return;
+      }
+      if (v && typeof v === 'object') {
+        pushPart('{');
+        const entries = Object.entries(v as Record<string, unknown>).filter(
+          ([, val]) => val !== undefined && typeof val !== 'function' && typeof val !== 'symbol'
+        );
+        for (let i = 0; i < entries.length; i += 1) {
+          const [k, val] = entries[i];
+          if (i > 0) pushPart(',');
+          pushPart(`${JSON.stringify(k)}:`);
+          emit(val);
+        }
+        pushPart('}');
+        return;
+      }
+      pushPart(JSON.stringify(v) ?? 'null');
+    };
+    emit(value);
+    if (buf) chunks.push(buf);
+    return chunks;
+  }
+}
+
 export type AutoSaveStatus =
   | 'unconfigured'
   | 'ready'
@@ -192,6 +250,8 @@ export class LocalBackupManager {
   private activeWritePromise: Promise<boolean> | null = null;
   private pendingResave = false;
   private pendingRequireExisting = true;
+  private autoSavePausedError: string | null = null;
+  private lastNotifiedAccessLostKey: string | null = null;
   private cleanupFns: Array<() => void> = [];
   private disposed = false;
   private restoreReadSessionSeq = 0;
@@ -243,6 +303,13 @@ export class LocalBackupManager {
     };
   }
 
+  private emitAccessLostOnce(message: string, target?: AutoSaveTargetInfo | null): void {
+    const targetKey = `${target?.filePath || target?.uri || target?.fileName || 'none'}::${message}`;
+    if (this.lastNotifiedAccessLostKey === targetKey) return;
+    this.lastNotifiedAccessLostKey = targetKey;
+    this.onAccessLost?.(message);
+  }
+
   private setState(patch: Partial<LocalBackupState>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) {
@@ -273,6 +340,8 @@ export class LocalBackupManager {
     try {
       const target = await this.driver.getAutoSaveTarget();
       if (!target.configured) {
+        this.autoSavePausedError = null;
+        this.lastNotifiedAccessLostKey = null;
         this.setState({
           initialized: true,
           status: 'unconfigured',
@@ -280,6 +349,8 @@ export class LocalBackupManager {
           lastError: null,
         });
       } else if (target.accessible) {
+        this.autoSavePausedError = null;
+        this.lastNotifiedAccessLostKey = null;
         this.setState({
           initialized: true,
           status: 'ready',
@@ -291,20 +362,26 @@ export class LocalBackupManager {
         const message =
           target.error ||
           '지정한 백업 파일에 접근할 수 없어요. 파일이 이동·삭제되었거나 권한이 해제되었으니 백업 파일을 다시 지정해 주세요.';
+        this.autoSavePausedError = message;
         this.setState({
           initialized: true,
           status: 'access-lost',
           target,
           lastError: message,
+          lastNotice: null,
         });
-        this.onAccessLost?.(message);
+        this.emitAccessLostOnce(message, target);
       }
     } catch (err: any) {
+      const message = err?.message || '자동 저장 파일 상태를 확인하지 못했어요.';
+      this.autoSavePausedError = message;
       this.setState({
         initialized: true,
         status: 'access-lost',
-        lastError: err?.message || '자동 저장 파일 상태를 확인하지 못했어요.',
+        lastError: message,
+        lastNotice: null,
       });
+      this.emitAccessLostOnce(message, this.state.target);
     }
 
     return this.state;
@@ -322,10 +399,11 @@ export class LocalBackupManager {
     }
 
     const onFlush = () => {
+      if (this.autoSavePausedError !== null) return;
       if (this.debounceTimer) {
         clearTimeout(this.debounceTimer);
         this.debounceTimer = null;
-        void this.flushAutoSaveNow(true);
+        void this.flushAutoSaveNow(true, { automatic: true });
       }
     };
     const onVisibility = () => {
@@ -365,6 +443,7 @@ export class LocalBackupManager {
    */
   notifyDataChanged(): void {
     if (this.disposed || this.state.isRestoring) return;
+    if (this.autoSavePausedError !== null) return;
     if (!this.state.initialized || !this.state.target?.configured) return;
     if (this.state.status === 'access-lost' || this.state.status === 'unsupported') return;
 
@@ -373,7 +452,7 @@ export class LocalBackupManager {
     }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      void this.flushAutoSaveNow(true);
+      void this.flushAutoSaveNow(true, { automatic: true });
     }, this.debounceMs);
   }
 
@@ -381,9 +460,18 @@ export class LocalBackupManager {
    * Serialized single-flight auto-save execution.
    * Overlapping save requests coalesce into at most one trailing write with the latest snapshot.
    */
-  async flushAutoSaveNow(requireExisting = true): Promise<boolean> {
+  async flushAutoSaveNow(
+    requireExisting = true,
+    options?: { automatic?: boolean }
+  ): Promise<boolean> {
     if (this.disposed || this.state.isRestoring) return false;
     if (!this.state.target?.configured) return false;
+    const isAutomatic = Boolean(options?.automatic);
+    if (isAutomatic && this.autoSavePausedError !== null) return false;
+
+    if (!isAutomatic) {
+      this.autoSavePausedError = null;
+    }
 
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -414,14 +502,19 @@ export class LocalBackupManager {
             appVersion: this.appVersion,
             adapter: this.storageAdapter,
           });
-          const serialized = JSON.stringify(payload, null, 2);
+          const serialized = serializeJsonSafely(payload);
           const result = await this.driver.writeAutoSave({
             content: serialized,
             requireExisting: nextRequireExisting,
           });
 
-          if (result.ok) {
+          const zeroByteError =
+            result.ok && typeof result.bytesWritten === 'number' && result.bytesWritten <= 0;
+
+          if (result.ok && !zeroByteError) {
             lastSuccess = true;
+            this.autoSavePausedError = null;
+            this.lastNotifiedAccessLostKey = null;
             this.setState({
               status: 'saved',
               target: this.state.target
@@ -443,11 +536,17 @@ export class LocalBackupManager {
             });
           } else {
             lastSuccess = false;
-            const message =
-              result.error ||
-              '지정한 백업 파일에 접근할 수 없어요. 백업 파일을 다시 지정해 주세요.';
+            const message = zeroByteError
+              ? '실제 백업 파일이 생성되지 않았어요(0바이트). 지정한 경로와 쓰기 권한을 확인해 주세요.'
+              : result.error ||
+                '지정한 백업 파일에 접근할 수 없어요. 백업 파일을 다시 지정해 주세요.';
             this.pendingResave = false;
-            if (result.accessLost) {
+            if (this.debounceTimer) {
+              clearTimeout(this.debounceTimer);
+              this.debounceTimer = null;
+            }
+            this.autoSavePausedError = message;
+            if (result.accessLost || zeroByteError) {
               this.setState({
                 status: 'access-lost',
                 target: this.state.target
@@ -455,17 +554,19 @@ export class LocalBackupManager {
                       ...this.state.target,
                       accessible: false,
                       needsPermissionPrompt: result.needsPermissionPrompt,
-                      errorCode: result.errorCode,
+                      errorCode: result.errorCode || (zeroByteError ? 'IO_ERROR' : undefined),
                       error: message,
                     }
                   : null,
                 lastError: message,
+                lastNotice: null,
               });
-              this.onAccessLost?.(message);
+              this.emitAccessLostOnce(message, this.state.target);
             } else {
               this.setState({
                 status: 'ready',
                 lastError: message,
+                lastNotice: null,
               });
             }
             break;
@@ -473,12 +574,25 @@ export class LocalBackupManager {
         } catch (err: any) {
           lastSuccess = false;
           this.pendingResave = false;
+          if (this.debounceTimer) {
+            clearTimeout(this.debounceTimer);
+            this.debounceTimer = null;
+          }
           const message = err?.message || '자동 백업 저장 중 오류가 발생했어요.';
+          this.autoSavePausedError = message;
           this.setState({
             status: 'access-lost',
+            target: this.state.target
+              ? {
+                  ...this.state.target,
+                  accessible: false,
+                  error: message,
+                }
+              : null,
             lastError: message,
+            lastNotice: null,
           });
-          this.onAccessLost?.(message);
+          this.emitAccessLostOnce(message, this.state.target);
           break;
         }
 
@@ -518,10 +632,13 @@ export class LocalBackupManager {
           isBusy: false,
           busyAction: null,
           lastError: picked.error || '백업 파일을 지정하지 못했어요.',
+          lastNotice: null,
         });
         return false;
       }
 
+      this.autoSavePausedError = null;
+      this.lastNotifiedAccessLostKey = null;
       this.setState({
         status: 'ready',
         target: picked,
@@ -529,8 +646,8 @@ export class LocalBackupManager {
       });
 
       // Immediately save current data to the newly designated file.
-      const saved = await this.flushAutoSaveNow(false);
-      if (saved) {
+      const saved = await this.flushAutoSaveNow(false, { automatic: false });
+      if (saved && this.state.status === 'saved' && !this.state.lastError) {
         this.setState({
           isBusy: false,
           busyAction: null,
@@ -539,13 +656,34 @@ export class LocalBackupManager {
         return true;
       }
 
-      this.setState({ isBusy: false, busyAction: null });
+      const failureError =
+        this.state.lastError ||
+        '지정한 위치에 실제 백업 파일을 생성하지 못했어요. 저장 경로와 쓰기 권한을 확인해 주세요.';
+      this.autoSavePausedError = failureError;
+      if (this.debounceTimer) {
+        clearTimeout(this.debounceTimer);
+        this.debounceTimer = null;
+      }
+      this.pendingResave = false;
+      // Clear only the unbound target pointer (never deletes any existing backup file on disk)
+      await this.driver.clearAutoSaveTarget().catch(() => {});
+      this.setState({
+        isBusy: false,
+        busyAction: null,
+        status: this.driver.supportsPersistentAutoSave ? 'unconfigured' : 'unsupported',
+        target: null,
+        lastSavedAt: null,
+        lastBytesWritten: null,
+        lastNotice: null,
+        lastError: failureError,
+      });
       return false;
     } catch (err: any) {
       this.setState({
         isBusy: false,
         busyAction: null,
         lastError: err?.message || '백업 파일 지정 중 오류가 발생했어요.',
+        lastNotice: null,
       });
       return false;
     }
@@ -560,12 +698,14 @@ export class LocalBackupManager {
     try {
       const target = await this.driver.requestAutoSavePermission();
       if (target.configured && target.accessible) {
+        this.autoSavePausedError = null;
+        this.lastNotifiedAccessLostKey = null;
         this.setState({
           status: 'ready',
           target,
           lastError: null,
         });
-        const saved = await this.flushAutoSaveNow(true);
+        const saved = await this.flushAutoSaveNow(true, { automatic: false });
         this.setState({
           isBusy: false,
           busyAction: null,
@@ -573,19 +713,26 @@ export class LocalBackupManager {
         });
         return saved;
       }
+      const message =
+        target.error || '파일 접근 권한을 확보하지 못했어요. 파일을 다시 지정해 주세요.';
+      this.autoSavePausedError = message;
       this.setState({
         isBusy: false,
         busyAction: null,
         status: 'access-lost',
         target,
-        lastError: target.error || '파일 접근 권한을 확보하지 못했어요. 파일을 다시 지정해 주세요.',
+        lastError: message,
+        lastNotice: null,
       });
       return false;
     } catch (err: any) {
+      const message = err?.message || '권한 확인 중 오류가 발생했어요.';
+      this.autoSavePausedError = message;
       this.setState({
         isBusy: false,
         busyAction: null,
-        lastError: err?.message || '권한 확인 중 오류가 발생했어요.',
+        lastError: message,
+        lastNotice: null,
       });
       return false;
     }
@@ -598,6 +745,8 @@ export class LocalBackupManager {
       this.debounceTimer = null;
     }
     this.pendingResave = false;
+    this.autoSavePausedError = null;
+    this.lastNotifiedAccessLostKey = null;
     this.setState({ isBusy: true, busyAction: 'auto-save', lastError: null, lastNotice: null });
     try {
       if (this.activeWritePromise) {
@@ -633,7 +782,7 @@ export class LocalBackupManager {
         appVersion: this.appVersion,
         adapter: this.storageAdapter,
       });
-      const content = JSON.stringify(payload, null, 2);
+      const content = serializeJsonSafely(payload);
       const result = await this.driver.manualBackupSave({
         content,
         defaultFileName: formatBackupFileName(),
@@ -643,11 +792,16 @@ export class LocalBackupManager {
         this.setState({ isBusy: false, busyAction: null });
         return false;
       }
-      if (!result.ok) {
+      const zeroByteError =
+        result.ok && typeof result.bytesWritten === 'number' && result.bytesWritten <= 0;
+      if (!result.ok || zeroByteError) {
         this.setState({
           isBusy: false,
           busyAction: null,
-          lastError: result.error || '수동 백업 저장에 실패했어요.',
+          lastNotice: null,
+          lastError: zeroByteError
+            ? '실제 백업 파일이 생성되지 않았어요(0바이트). 저장 위치와 쓰기 권한을 확인해 주세요.'
+            : result.error || '수동 백업 저장에 실패했어요.',
         });
         return false;
       }
@@ -662,6 +816,7 @@ export class LocalBackupManager {
       this.setState({
         isBusy: false,
         busyAction: null,
+        lastNotice: null,
         lastError: err?.message || '수동 백업 중 오류가 발생했어요.',
       });
       return false;

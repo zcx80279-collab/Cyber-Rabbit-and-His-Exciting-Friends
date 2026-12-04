@@ -30,7 +30,10 @@ async function findCodexCli(): Promise<string | null> {
     }
     const cmd = process.platform === 'win32' ? 'where' : 'which';
     try {
-      const { stdout } = await execFileAsync(cmd, [candidate], { timeout: 2000 });
+      const { stdout } = await execFileAsync(cmd, [candidate], {
+        timeout: 2000,
+        windowsHide: true,
+      });
       const firstLine = stdout.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim();
       if (firstLine) return firstLine;
     } catch {

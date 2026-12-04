@@ -18,7 +18,6 @@ import {
 import { DriveStorageManagerModal } from './DriveStorageManagerModal';
 import { getGoogleAuthManager } from '../utils/googleAuthManager';
 import { getGoogleDriveBackupManager } from '../utils/googleDriveBackupManager';
-import { SHARED_FOLDERS_CHANGED } from '../utils/sharedStorageConfig';
 import {
   formatBytes,
   formatMegabytes,
@@ -34,7 +33,7 @@ import {
 interface StorageSummaryOverlayProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenSettingsSection: (section: 'google' | 'shared' | 'backup') => void;
+  onOpenSettingsSection: (section: 'google' | 'program_link' | 'backup') => void;
 }
 
 function formatBackupTimestamp(isoOrFormatted: string | null): string {
@@ -91,12 +90,10 @@ export function StorageSummaryOverlay({
       void loadSnapshot();
     });
     window.addEventListener('omnis-memory-cleaned', refresh);
-    window.addEventListener(SHARED_FOLDERS_CHANGED, refresh);
     return () => {
       authUnsub();
       backupUnsub();
       window.removeEventListener('omnis-memory-cleaned', refresh);
-      window.removeEventListener(SHARED_FOLDERS_CHANGED, refresh);
     };
   }, [isOpen, loadSnapshot]);
 
@@ -104,6 +101,7 @@ export function StorageSummaryOverlay({
     if (!isOpen || driveModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
@@ -157,16 +155,11 @@ export function StorageSummaryOverlay({
       ? 'text-amber-300'
       : 'text-rose-300';
 
-  const sharedSync = drive?.sharedArchive;
-  const sharedStatusText = !drive?.accountEmail
+  const programLinkStatusText = !drive?.accountEmail
     ? 'Google 계정 미연결'
-    : !sharedSync?.osFolderId
-    ? '공동 폴더 미지정'
-    : sharedSync.hasPendingUpload
-    ? `업로드 대기 (r${sharedSync.revision})`
-    : sharedSync.revision > sharedSync.syncedRevision
-    ? `동기화 진행 중 (r${sharedSync.syncedRevision}/r${sharedSync.revision})`
-    : `최신 동기화 완료 (r${sharedSync.revision})`;
+    : drive.programLink.currentProgramCode
+    ? `OS 등록됨 (${drive.programLink.currentProgramCode})`
+    : 'OS 미등록';
 
   const content = (
     <div
@@ -278,16 +271,14 @@ export function StorageSummaryOverlay({
 
             <div className="rounded-lg border border-emerald-500/30 bg-[#091813] p-3.5">
               <div className="flex items-center justify-between text-[11px] text-emerald-300/80">
-                <span>공동 저장소 · 연동 상태</span>
+                <span>프로그램 연동 V2</span>
                 <FolderSync className="h-3.5 w-3.5 text-[#00ff9d]" />
               </div>
               <div className="mt-1.5 text-sm font-extrabold text-emerald-100 truncate">
-                {sharedStatusText}
+                {programLinkStatusText}
               </div>
               <div className="mt-1 text-[10px] text-emerald-300/70 truncate">
-                {sharedSync?.osFolderName
-                  ? `OS 폴더: ${sharedSync.osFolderName}`
-                  : `연결 슬롯 ${drive?.programLink.linkedSlotsCount ?? 0}개 · 등록 ${drive?.programLink.registeredCount ?? 0}개`}
+                {`연결 슬롯 ${drive?.programLink.linkedSlotsCount ?? 0}개 · 등록 ${drive?.programLink.registeredCount ?? 0}개`}
               </div>
             </div>
           </section>
@@ -453,10 +444,10 @@ export function StorageSummaryOverlay({
                   </div>
                 </div>
 
-                {/* Shared Archive & Program Link Status */}
+                {/* Program Link Status */}
                 <div className="rounded-lg border border-[#e5a2ff]/20 bg-[#160f22] px-3 py-2.5 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-purple-100">공동 저장소 · 기기 연동 V2</span>
+                    <span className="text-xs font-bold text-purple-100">프로그램 연동 V2</span>
                     <span className="text-[10px] text-[#00f3ff] tabular-nums">
                       {drive?.programLink.currentProgramCode
                         ? `OS 고유번호 ${drive.programLink.currentProgramCode}`
@@ -464,14 +455,7 @@ export function StorageSummaryOverlay({
                     </span>
                   </div>
                   <div className="text-[10px] text-purple-200/75 truncate">
-                    공동 상태: {sharedStatusText}
-                  </div>
-                  <div className="text-[10px] text-purple-300/70 truncate">
-                    {sharedSync && sharedSync.configuredTargets.length > 0
-                      ? sharedSync.configuredTargets
-                          .map((t) => `${t.label}(${t.targetName})`)
-                          .join(' · ')
-                      : '지정된 공동 저장 위치가 없습니다.'}
+                    연결 슬롯 {drive?.programLink.linkedSlotsCount ?? 0}개 · 등록 기기 {drive?.programLink.registeredCount ?? 0}개
                   </div>
                 </div>
 
@@ -509,12 +493,12 @@ export function StorageSummaryOverlay({
                   type="button"
                   onClick={() => {
                     onClose();
-                    onOpenSettingsSection(drive?.accountEmail ? 'shared' : 'google');
+                    onOpenSettingsSection(drive?.accountEmail ? 'program_link' : 'google');
                   }}
                   className="flex items-center gap-1.5 rounded-lg border border-[#e5a2ff]/55 bg-[#261438] px-3 py-1.5 text-xs font-bold text-[#f5d5ff] hover:bg-[#351c4e] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Settings className="h-3.5 w-3.5" />
-                  <span>{drive?.accountEmail ? '공동 저장소 설정' : 'Google 계정 연결'}</span>
+                  <span>{drive?.accountEmail ? '연동 관리 설정' : 'Google 계정 연결'}</span>
                 </button>
               </div>
             </div>

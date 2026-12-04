@@ -17,7 +17,7 @@ let sessionCallCount = 0;
 async function resolveAgyBinary(): Promise<string | null> {
   const cmd = process.platform === 'win32' ? 'where' : 'which';
   try {
-    await execFileAsync(cmd, ['agy'], { timeout: 2000 });
+    await execFileAsync(cmd, ['agy'], { timeout: 2000, windowsHide: true });
     return 'agy';
   } catch {
     if (process.platform === 'win32') {
@@ -27,6 +27,30 @@ async function resolveAgyBinary(): Promise<string | null> {
       }
     }
     return null;
+  }
+}
+
+function parseAgyModels(stdout: string): Array<{ id: string; label: string }> {
+  const seen = new Set<string>();
+  return stdout.split(/\r?\n/).flatMap((line) => {
+    const match = line.trim().match(/^([a-z][a-z0-9-]+)(?:\s+(.+))?$/i);
+    if (!match || !/^(?:gemini|claude|gpt)-/.test(match[1]) || seen.has(match[1])) return [];
+    seen.add(match[1]);
+    return [{ id: match[1], label: match[2]?.trim() || match[1] }];
+  });
+}
+
+async function getAgyModels(binary: string): Promise<Array<{ id: string; label: string }>> {
+  try {
+    const { stdout } = await execFileAsync(binary, ['models'], {
+      timeout: 8000,
+      windowsHide: true,
+      maxBuffer: 256 * 1024,
+    });
+    return parseAgyModels(stdout);
+  } catch (error) {
+    safeServerLog('antigravityAdapter/models', error);
+    return [];
   }
 }
 
@@ -45,6 +69,7 @@ export async function probeAntigravityConnector(): Promise<ConnectorProbeResult>
   const agyBinary = await resolveAgyBinary();
   const hasAgyCli = Boolean(agyBinary);
   const hasMcpConfig = checkAntigravityMcpConfigExists();
+  const models = agyBinary ? await getAgyModels(agyBinary) : [];
   const now = new Date().toISOString();
 
   return {
@@ -53,11 +78,13 @@ export async function probeAntigravityConnector(): Promise<ConnectorProbeResult>
     activeChannel: hasAgyCli ? 'Google Antigravity CLI (agy -p)' : null,
     accountTier: 'unknown',
     modelCatalog: {
-      source: 'unavailable',
-      models: [],
-      defaultModelId: null,
-      supportsRuntimeSelection: false,
-      note: 'Antigravity CLI 실시간 모델 목록 조회가 아직 연동되지 않았습니다. (추후 연동 예정)',
+      source: models.length ? 'live' : 'unavailable',
+      models: models.length ? [{ id: 'default', label: 'CLI 기본 설정' }, ...models] : [],
+      defaultModelId: models.length ? 'default' : null,
+      supportsRuntimeSelection: models.length > 0,
+      note: models.length
+        ? '현재 Antigravity CLI의 agy models 목록입니다.'
+        : 'agy models에서 모델 목록을 확인하지 못했습니다.',
     },
     officialMethods: [
       {
@@ -139,7 +166,20 @@ export async function executeAntigravityConnector(
         : '';
 
     const safePrompt = `${req.systemInstruction ? `[역할 지침]\n${req.systemInstruction}\n\n` : ''}${contextHeader}${req.prompt}`;
-    const { stdout } = await execFileAsync(agyBinary, ['-p', safePrompt], {
+    const model = req.model?.trim();
+    if (model && !/^(?:default|[a-z][a-z0-9-]+)$/.test(model)) {
+      return {
+        ok: false,
+        serviceId: 'antigravity',
+        channelUsed: null,
+        text: '',
+        errorCode: 'EXECUTION_FAILED',
+        errorMessage: '선택한 Antigravity 모델 ID가 올바르지 않습니다.',
+        executedAt: now,
+      };
+    }
+    const args = ['-p', safePrompt, ...(model && model !== 'default' ? ['--model', model] : [])];
+    const { stdout } = await execFileAsync(agyBinary, args, {
       timeout: 60000,
       maxBuffer: 1024 * 1024,
     });
@@ -150,6 +190,7 @@ export async function executeAntigravityConnector(
       serviceId: 'antigravity',
       channelUsed: 'Google Antigravity CLI (agy -p)',
       text: stdout.trim(),
+      modelUsed: model && model !== 'default' ? model : undefined,
       quotaUpdate: {
         sessionCallCount,
         lastUpdatedAt: new Date().toISOString(),

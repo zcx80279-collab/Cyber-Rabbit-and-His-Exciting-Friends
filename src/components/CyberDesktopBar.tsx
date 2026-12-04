@@ -22,6 +22,8 @@ interface CyberDesktopBarProps {
   menuRef: React.RefObject<HTMLDivElement | null>; entries: StartMenuEntry[];
   folders?: Array<{ id: string; name: string; type: FolderType }>;
   onPlaySound?: (frequency?:number, duration?:number) => void;
+  isPowerSaving?: boolean;
+  onTogglePowerSaving?: () => void;
 }
 const DesktopClock = memo(function DesktopClock() {
   const [date,setDate] = useState(()=>new Date());
@@ -41,7 +43,7 @@ function ChromeOutline({bar=false}: {bar?:boolean}) {
     <path d="M25 3H143M337 84V161M2 254V334M210 418H303" stroke="#ffcaff" strokeWidth="3" vectorEffect="non-scaling-stroke"/>
   </svg>;
 }
-export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenuOpenChange,menuRef,entries,folders,onPlaySound}) => {
+export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenuOpenChange,menuRef,entries,folders,onPlaySound,isPowerSaving,onTogglePowerSaving}) => {
   const {windows,openWindows,isWindowFocused,toggleWindow}=useWindowManager();
   const deviceHud = useDeviceHud();
   const authState = useGoogleAuthState();
@@ -66,7 +68,11 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       setHudOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setHudOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setHudOpen(false);
+      }
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -85,7 +91,11 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       setAccountPopoverOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAccountPopoverOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setAccountPopoverOpen(false);
+      }
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -136,7 +146,7 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
       <div className="cyber-start-stripes" aria-hidden="true"/>
     </div>}
     {accountPopoverOpen&&<OsTrayAccountPopover authState={authState} popoverRef={accountPopoverRef} onClose={()=>setAccountPopoverOpen(false)} onOpenAccountSettings={openGoogleAccountSettings} onPlaySound={onPlaySound}/>}
-    {hudOpen&&<TaskbarDeviceHudPopover hud={deviceHud} popoverRef={hudPopoverRef}/>}
+    {hudOpen&&<TaskbarDeviceHudPopover hud={deviceHud} popoverRef={hudPopoverRef} isPowerSaving={isPowerSaving} onTogglePowerSaving={onTogglePowerSaving}/>}
     <footer className="cyber-taskbar" aria-label="작업표시줄">
       <ChromeOutline bar/>
       <button type="button" data-os-start-toggle="true" className="cyber-start-button cyber-start-button-always-active" aria-label="시작 메뉴" aria-expanded={menuOpen} onClick={()=>{onMenuOpenChange(!menuOpen);onPlaySound?.(menuOpen?320:720,.06);}}><OSIcon kind="start"/><span>START</span></button>

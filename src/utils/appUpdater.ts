@@ -9,11 +9,20 @@ export const GITHUB_RELEASES_LIST_URL = `https://api.github.com/repos/${GITHUB_O
 export const OS_RELEASE_TAG_PREFIX = 'cyberrabbit-os/';
 export const OS_ANDROID_TAG_PREFIX = 'cyberrabbit-os/android/';
 export const OS_WINDOWS_TAG_PREFIX = 'cyberrabbit-os/windows/';
+export const OS_TEST_RELEASE_TAG_PREFIX = 'cyberrabbit-os/test/';
+export const OS_TEST_ANDROID_TAG_PREFIX = 'cyberrabbit-os/test/android/';
+export const OS_TEST_WINDOWS_TAG_PREFIX = 'cyberrabbit-os/test/windows/';
 
 export function getOsReleaseTagPrefix(platform?: 'android-app' | 'windows-desktop' | 'web'): string {
   if (platform === 'android-app') return OS_ANDROID_TAG_PREFIX;
   if (platform === 'windows-desktop') return OS_WINDOWS_TAG_PREFIX;
   return OS_RELEASE_TAG_PREFIX;
+}
+
+export function getOsTestReleaseTagPrefix(platform?: 'android-app' | 'windows-desktop' | 'web'): string {
+  if (platform === 'android-app') return OS_TEST_ANDROID_TAG_PREFIX;
+  if (platform === 'windows-desktop') return OS_TEST_WINDOWS_TAG_PREFIX;
+  return OS_TEST_RELEASE_TAG_PREFIX;
 }
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
 export const FALLBACK_APP_VERSION = '1.0.1';
@@ -353,8 +362,13 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<Res
 export function pickLatestOsRelease(list: unknown, platform?: UpdatePlatform): any | null {
   if (!Array.isArray(list)) return null;
   const prefix = getOsReleaseTagPrefix(platform);
-  return list.find((item: any) =>
+  const stable = list.find((item: any) =>
     item && !item.draft && !item.prerelease && String(item.tag_name || '').startsWith(prefix)
+  );
+  if (stable) return stable;
+  const testPrefix = getOsTestReleaseTagPrefix(platform);
+  return list.find((item: any) =>
+    item && !item.draft && String(item.tag_name || '').startsWith(testPrefix)
   ) || null;
 }
 

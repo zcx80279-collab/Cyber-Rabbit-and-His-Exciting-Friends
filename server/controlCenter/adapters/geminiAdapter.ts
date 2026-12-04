@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { GoogleGenAI } from '@google/genai';
 import type {
@@ -84,7 +84,10 @@ async function resolveCliBinary(candidates: string[]): Promise<string | null> {
     }
     const cmd = process.platform === 'win32' ? 'where' : 'which';
     try {
-      const { stdout } = await execFileAsync(cmd, [candidate], { timeout: 2000 });
+      const { stdout } = await execFileAsync(cmd, [candidate], {
+        timeout: 2000,
+        windowsHide: true,
+      });
       const firstLine = stdout.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim();
       if (firstLine) return firstLine;
     } catch {
@@ -94,25 +97,16 @@ async function resolveCliBinary(candidates: string[]): Promise<string | null> {
   return null;
 }
 
-async function findGeminiCli(): Promise<{ kind: 'agy' | 'gemini'; bin: string } | null> {
-  const localAppData = process.env.LOCALAPPDATA || '';
+async function findGeminiCli(): Promise<string | null> {
   const appData = process.env.APPDATA || '';
-  const agyBin = await resolveCliBinary([
-    process.env.AI_MANAGER_AGY_PATH || '',
-    path.join(path.dirname(process.execPath), '..', 'agy', 'bin', 'agy.exe'),
-    localAppData ? path.join(localAppData, 'agy', 'bin', 'agy.exe') : '',
-    'agy',
-  ]);
-  if (agyBin) return { kind: 'agy', bin: agyBin };
-
-  const geminiBin = await resolveCliBinary([
+  const envPath = (process.env.GEMINI_CLI_PATH || '').trim();
+  return resolveCliBinary([
+    envPath,
     appData ? path.join(appData, 'npm', 'gemini.cmd') : '',
     'gemini',
   ]);
-  if (geminiBin) return { kind: 'gemini', bin: geminiBin };
-
-  return null;
 }
+
 
 function isQuotaExceededError(message: string): boolean {
   return /429|resource_exhausted|quota|spending cap|rate limit|limit exceeded/i.test(message);
@@ -124,83 +118,23 @@ export function resumeGeminiAfterLimit(): void {
 
 export async function probeGeminiConnector(resolvedApiKey?: string): Promise<ConnectorProbeResult> {
   ensureGeminiQuotaStateInitialized();
-  const effectiveKey = (resolvedApiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
-  const hasApiKey = effectiveKey.length > 0 && effectiveKey !== 'MY_GEMINI_API_KEY';
-  const cli = await findGeminiCli();
   const now = new Date().toISOString();
-
-  const connected = Boolean(cli) || hasApiKey;
-  const activeChannel = cli
-    ? cli.kind === 'agy'
-      ? `Antigravity CLI (${cli.bin})`
-      : `Gemini CLI (${cli.bin})`
-    : hasApiKey
-      ? '@google/genai SDK (GEMINI_API_KEY)'
-      : null;
-
-  const isPaidApiChannel = !cli && hasApiKey;
-
   return {
     serviceId: 'gemini',
-    connectionStatus: lastExhausted ? '오류' : connected ? '연결됨' : '미연결',
-    activeChannel,
-    accountTier: isPaidApiChannel ? 'paid' : 'unknown',
-    accountTierLabel: isPaidApiChannel
-      ? 'Gemini API 유료/종량제 경로'
-      : undefined,
-    modelCatalog: isPaidApiChannel
-      ? {
-          source: 'configured',
-          models: [
-            {
-              id: 'gemini-4-hydrogen',
-              label: 'gemini-4-hydrogen (현재 연결 모델)',
-            },
-          ],
-          defaultModelId: 'gemini-4-hydrogen',
-          supportsRuntimeSelection: false,
-          note: '현재 어댑터에 확인된 단일 모델만 표시됩니다. 실시간 전체 모델 목록 조회는 추후 연동 예정입니다.',
-        }
-      : {
-          source: 'unavailable',
-          models: [],
-          defaultModelId: null,
-          supportsRuntimeSelection: false,
-          note: cli
-            ? '로컬 공식 CLI(agy/gemini)의 실시간 모델 목록 조회는 추후 연동 예정입니다.'
-            : 'Gemini 연결 후 지원 모델 정보를 확인합니다.',
-        },
-    officialMethods: [
-      {
-        method: '공식 CLI 구독 세션 (agy / gemini)',
-        type: 'CLI',
-        authMode: 'Google 구독 계정 세션 (API 키 미전달)',
-        supportedInCurrentRuntime:
-          process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux',
-        availableNow: Boolean(cli),
-        note: cli
-          ? `로컬 공식 CLI 감지됨 (${cli.bin}) — 구독 한도 우선 사용`
-          : '로컬에 agy 또는 gemini CLI가 설치되어 있지 않음',
-      },
-      {
-        method: '@google/genai TypeScript SDK',
-        type: 'SDK',
-        authMode: 'GEMINI_API_KEY (종량제/프로젝트 키)',
-        supportedInCurrentRuntime: true,
-        availableNow: hasApiKey,
-        note: hasApiKey
-          ? 'GEMINI_API_KEY 감지됨 (CLI 미설치 시 보조 경로)'
-          : 'GEMINI_API_KEY 환경변수가 설정되지 않음',
-      },
-    ],
-    subscriptionSupportNote:
-      '설치된 공식 CLI(agy / gemini)가 감지되면 API 키를 전달하지 않고 Google 구독 세션을 우선 사용합니다. 한도(429) 도달 시 추가 호출을 자동 차단합니다.',
-    requiresPaidApproval: !cli,
-    reason: lastExhausted
-      ? 'Gemini 사용량 한도 도달: 추가 호출 자동 차단됨 (사용량 확인 후 재시도 필요)'
-      : connected
-        ? `공식 경로 확인됨 (${activeChannel})`
-        : '공식 CLI(agy/gemini) 미설치 및 GEMINI_API_KEY 미설정으로 연결 불가',
+    connectionStatus: '미연결',
+    activeChannel: null,
+    accountTier: 'unknown',
+    modelCatalog: {
+      source: 'unavailable',
+      models: [],
+      defaultModelId: null,
+      supportsRuntimeSelection: false,
+      note: 'Gemini 연동은 현재 비활성화되어 있습니다.',
+    },
+    officialMethods: [],
+    subscriptionSupportNote: '현재 비활성화됨 (필요 시 재활성화)',
+    requiresPaidApproval: false,
+    reason: '현재 비활성화됨 (필요 시 재활성화)',
     quota: buildGeminiQuota(),
     probedAt: now,
   };
@@ -276,28 +210,68 @@ export async function executeGeminiConnector(
     ? `[시스템 지시]\n${req.systemInstruction}\n\n${contextHeader}${req.prompt}`
     : `${contextHeader}${req.prompt}`;
 
-  // 1. Prefer existing local CLI (subscription quota first, no GEMINI_API_KEY passed)
+  // 1. Use Gemini CLI for the Gemini agent (subscription quota first, no GEMINI_API_KEY passed)
   const cli = await findGeminiCli();
   if (cli) {
     const cleanEnv = { ...process.env };
     delete cleanEnv.GEMINI_API_KEY;
     delete cleanEnv.GOOGLE_API_KEY;
+    cleanEnv.GEMINI_CLI_TRUST_WORKSPACE = 'true';
     try {
-      const args = cli.kind === 'agy' ? ['-p', finalPrompt] : ['-p', finalPrompt];
-      const { stdout } = await execFileAsync(cli.bin, args, {
-        env: cleanEnv,
-        timeout: 45000,
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
+      const model = req.model?.trim();
+      if (model && !/^(?:auto|gemini-[a-z0-9][a-z0-9.-]*)$/i.test(model)) {
+        return fail('EXECUTION_FAILED', '선택한 Gemini 모델 ID가 올바르지 않습니다.');
+      }
+      const args = [
+        '--skip-trust',
+        ...(model && model !== 'auto' ? ['--model', model] : []),
+        ...(req.userApprovedExecution ? ['--yolo'] : []),
+      ];
+      const stdout = await new Promise<string>((resolve, reject) => {
+        const child = spawn(cli, args, {
+          env: cleanEnv,
+          shell: process.platform === 'win32',
+          windowsHide: true,
+        });
+        let out = '';
+        let errOut = '';
+        const timer = setTimeout(() => {
+          child.kill();
+          reject(new Error('Gemini CLI 실행 시간 초과 (180초)'));
+        }, 180000);
+        child.stdout.on('data', (chunk: Buffer | string) => {
+          out += chunk.toString();
+        });
+        child.stderr.on('data', (chunk: Buffer | string) => {
+          errOut += chunk.toString();
+        });
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          if (code === 0) {
+            resolve(out);
+          } else {
+            reject(new Error(errOut.trim() || `Gemini CLI 종료 코드 ${code}`));
+          }
+        });
+        child.stdin.write(finalPrompt);
+        child.stdin.end();
       });
       const text = stdout.trim();
+      if (!text) {
+        return fail('EXECUTION_FAILED', 'Gemini CLI가 빈 응답을 반환했습니다.');
+      }
       sessionCallCount += 1;
       lastUpdatedAt = new Date().toISOString();
       return {
         ok: true,
         serviceId: 'gemini',
-        channelUsed: `${cli.kind === 'agy' ? 'Antigravity' : 'Gemini'} CLI (구독 세션)`,
-        text: text || '(빈 응답)',
+        channelUsed: 'Gemini CLI (Google 계정 세션)',
+        text,
+        modelUsed: model || undefined,
         quotaUpdate: buildGeminiQuota(),
         executedAt: now,
       };
@@ -311,7 +285,18 @@ export async function executeGeminiConnector(
           'Gemini 구독 한도(429)에 도달해 추가 호출을 자동 차단했습니다.'
         );
       }
-      return fail('EXECUTION_FAILED', sanitizeUserError(`Gemini CLI 실행 실패: ${rawMsg}`));
+      // CLI 실행 실패(예: 개인용 Gemini CLI 지원 종료) 시 GEMINI_API_KEY가 있으면 SDK로 자동 폴백
+      const fallbackKey = (resolvedApiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
+      if (!fallbackKey || fallbackKey === 'MY_GEMINI_API_KEY') {
+        const isDeprecatedClient = /no longer supported|migrate to the antigravity/i.test(rawMsg);
+        return fail(
+          'EXECUTION_FAILED',
+          isDeprecatedClient
+            ? 'Google이 개인용 Gemini CLI 세션을 종료했습니다. 설정에서 GEMINI_API_KEY를 입력하거나 Ollama를 사용해 주세요.'
+            : sanitizeUserError(`Gemini CLI 실행 실패: ${rawMsg}`)
+        );
+      }
+      // 아래 2번(@google/genai SDK) 경로로 자동 폴백 진행
     }
   }
 
@@ -320,7 +305,7 @@ export async function executeGeminiConnector(
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return fail(
       'NOT_CONNECTED',
-      '설치된 공식 CLI(agy/gemini) 및 GEMINI_API_KEY가 없어 실행할 수 없습니다.'
+      'Gemini CLI 및 GEMINI_API_KEY가 없어 실행할 수 없습니다.'
     );
   }
 

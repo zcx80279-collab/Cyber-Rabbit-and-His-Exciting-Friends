@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
@@ -155,7 +155,7 @@ async function start() {
     details.requestHeaders['X-Magic-Rabbit-Desktop'] = token;
     callback({ requestHeaders: details.requestHeaders });
   });
-  const allowedPermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'fileSystem']);
+  const allowedPermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'fileSystem', 'media', 'display-capture']);
   ses.setPermissionCheckHandler((contents, permission, origin) => !!contents && isLocal(origin) && allowedPermissions.has(permission));
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(isLocal(details.requestingUrl || contents.getURL()) && allowedPermissions.has(permission));
@@ -198,7 +198,7 @@ async function start() {
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
   });
-  createDesktopStreamDeck({ipcMain, shell, dialog, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
+  createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
   desktopGoogleAuth = createDesktopGoogleAuth({
     app,
     shell,

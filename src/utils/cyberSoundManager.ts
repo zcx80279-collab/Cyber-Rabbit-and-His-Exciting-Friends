@@ -68,6 +68,9 @@ async function loadSoundBuffer() {
  */
 export function setGlobalSoundMuted(muted: boolean) {
   isMuted = muted;
+  if (muted && audioContext && audioContext.state === 'running') {
+    audioContext.suspend().catch(() => {});
+  }
 }
 
 /**
@@ -215,6 +218,58 @@ function handleGlobalClick(e: MouseEvent) {
 
   if (isInteractiveControl(e.target)) {
     playGlobalClickSound();
+  }
+}
+
+/**
+ * Plays a distinct cyber sound effect based on notification importance level (1, 2, or 3)
+ */
+export function playNotificationSound(level: 1 | 2 | 3) {
+  if (isMuted) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  try {
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (level === 1) {
+      // Level 1: Clean single chime (880Hz sine)
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    } else if (level === 2) {
+      // Level 2: Double chirp warning (660Hz -> 880Hz triangle)
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.setValueAtTime(880, now + 0.1);
+      gain.gain.setValueAtTime(0.25, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } else {
+      // Level 3: Urgent multi-tone alert (520Hz -> 780Hz -> 1040Hz square)
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.setValueAtTime(780, now + 0.08);
+      osc.frequency.setValueAtTime(1040, now + 0.16);
+      gain.gain.setValueAtTime(0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.start(now);
+      osc.stop(now + 0.35);
+    }
+  } catch (err) {
+    console.warn('[CyberSound] Notification sound warning:', err);
   }
 }
 

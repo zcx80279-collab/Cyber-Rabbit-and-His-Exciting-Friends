@@ -26,7 +26,9 @@ export const AGENT_ICONS: Record<AIServiceId, string> = {
   gemini: '/assets/aistudio/gemini_9a033ba3.png',
   codex: '/assets/aistudio/codex_a157b9a6.png',
   antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
+  aider: '/assets/aistudio/codex_a157b9a6.png',
   gemini_work: '/assets/aistudio/gemini_9a033ba3.png',
+  ollama: '/assets/aistudio/12445-Photoroom_82ba2a88.png',
 };
 
 export type ControlCenterSelection =
@@ -297,8 +299,12 @@ export function formatRecipientLabel(toId: string): string {
       return 'Codex 팀장';
     case 'antigravity':
       return 'Antigravity 신입사원';
+    case 'aider':
+      return 'Aider 신입사원';
     case 'gemini_work':
       return 'Gemini Work 신입사원';
+    case 'ollama':
+      return '미니미니 신입사원';
     case 'SHARED_SUPPORT':
       return '통합팀';
     default:
@@ -315,6 +321,16 @@ export function getWorkPlanStatusMeta(status: WorkPlanStatus): {
       return {
         label: '승인됨',
         badge: 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300',
+      };
+    case 'PENDING_APPROVAL':
+      return {
+        label: '승인 대기',
+        badge: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+      };
+    case 'ON_HOLD':
+      return {
+        label: '보류',
+        badge: 'border-orange-400/55 bg-orange-500/15 text-orange-200',
       };
     case 'DISCARDED':
       return {

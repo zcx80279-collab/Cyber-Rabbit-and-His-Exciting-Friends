@@ -15,6 +15,38 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       if (!result.ok) throw new Error(result.error);
       return result.value;
     },
+    pickZip: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-deck-pick-zip');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    listWindows: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-deck-list-windows');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    webView: Object.freeze({
+      open: async (payload) => {
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-open', payload);
+        if (!result.ok) throw new Error(result.error);
+        return result.value;
+      },
+      setBounds: async (bounds) => {
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-bounds', bounds);
+        if (!result.ok) throw new Error(result.error);
+        return result.value;
+      },
+      navigate: async (action) => {
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-nav', action);
+        if (!result.ok) throw new Error(result.error);
+        return result.value;
+      },
+      close: async () => {
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-close');
+        if (!result.ok) throw new Error(result.error);
+        return result.value;
+      },
+    }),
   }),
   checkRelease: async () => {
     const result = await ipcRenderer.invoke('magicrabbit-app-check-release');

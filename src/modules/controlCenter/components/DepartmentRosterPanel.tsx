@@ -42,6 +42,7 @@ interface DepartmentRosterPanelProps {
     nextStatus: '근무 중' | '퇴근'
   ) => void;
   onCollapseLeft?: () => void;
+  onOpenPersonality?: (agentId: AIServiceId) => void;
 }
 
 const AGENT_TILE_ACCENT: Record<
@@ -72,6 +73,16 @@ const AGENT_TILE_ACCENT: Record<
     idleBorder: 'border-fuchsia-400/30 hover:border-fuchsia-400/70',
     selectedBorder: 'border-fuchsia-400 ring-1 ring-fuchsia-400/50',
     selectedBg: 'bg-fuchsia-500/18',
+  },
+  aider: {
+    idleBorder: 'border-sky-400/30 hover:border-sky-400/70',
+    selectedBorder: 'border-sky-400 ring-1 ring-sky-400/50',
+    selectedBg: 'bg-sky-500/18',
+  },
+  ollama: {
+    idleBorder: 'border-lime-400/30 hover:border-lime-400/70',
+    selectedBorder: 'border-lime-400 ring-1 ring-lime-400/50',
+    selectedBg: 'bg-lime-500/18',
   },
 };
 
@@ -109,6 +120,7 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   onSelect,
   onToggleManualWorkStatus,
   onCollapseLeft,
+  onOpenPersonality,
 }: DepartmentRosterPanelProps) {
   const [expandedLimitByAgent, setExpandedLimitByAgent] = useState<
     Partial<Record<AIServiceId, boolean>>
@@ -126,7 +138,6 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
   const renderSelectedAgentDetail = (agent: AIAgentConfig) => {
     const connTone = getConnectionTone(agent.connectionStatus);
     const workTone = getWorkStatusTone(agent.workStatus);
-    const callCount = agent.probe?.quota.sessionCallCount ?? 0;
     const displayRank = normalizeRank(agent.rank);
     const hasCmdAuth = resolveCommandAuthority(agent);
     const isActiveCoder =
@@ -196,6 +207,16 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                   </span>
                 </span>
                 <span className="text-slate-400">· {agent.connectionStatus}</span>
+                {onOpenPersonality && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPersonality(agent.id)}
+                    className="rounded border border-purple-400/40 bg-purple-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-purple-200 hover:bg-purple-500/35 cursor-pointer"
+                    title="개인 성격 설정 (프롬프트 관리)"
+                  >
+                    성격 설정
+                  </button>
+                )}
                 {isActiveCoder && (
                   <span className="inline-flex items-center gap-0.5 rounded border border-cyan-400/50 bg-cyan-500/15 px-1 py-0.2 text-[9px] font-semibold text-cyan-200 whitespace-nowrap">
                     <Lock className="h-2.5 w-2.5" />
@@ -222,24 +243,6 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
           >
             <X className="h-3 w-3" />
           </button>
-        </div>
-
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-purple-400/15 pt-1.5 text-[10px] text-slate-400">
-          <span className="font-mono tabular-nums">호출 {callCount}회</span>
-          {agent.connectionStatus === '연결됨' && (
-            <button
-              type="button"
-              onClick={() =>
-                onToggleManualWorkStatus(
-                  agent.id,
-                  agent.workStatus === '퇴근' ? '근무 중' : '퇴근'
-                )
-              }
-              className="rounded border border-purple-400/35 bg-[#221942] px-2 py-0.5 text-[9.5px] font-medium text-purple-200 hover:border-purple-400 hover:bg-purple-600/30 whitespace-nowrap cursor-pointer"
-            >
-              {agent.workStatus === '퇴근' ? '복귀' : '퇴근'}
-            </button>
-          )}
         </div>
 
         {limit?.supported && (() => {

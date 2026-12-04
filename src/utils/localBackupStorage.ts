@@ -3,6 +3,7 @@ import { initImageDB } from './imageStorage';
 import { getCurrentAppVersion } from './appUpdater';
 import { clearCrossPlatformMemoryCache, hasIndexedDb, hasLocalStorage } from './crossPlatformStorage';
 import { runWithoutBackupDirtyNotification } from './localBackupEvents';
+import { collectAllActiveMediaRefs } from './storageCleaner';
 import {
   LOCAL_BACKUP_FORMAT,
   LOCAL_BACKUP_SCHEMA_VERSION,
@@ -266,8 +267,14 @@ export async function collectLocalBackupPayload(
   }
 
   const rawBlobs = await adapter.readImageBlobs();
+  const activeMediaRefs = hasIndexedDb()
+    ? await collectAllActiveMediaRefs().catch(() => null)
+    : null;
   const serializedImages: Record<string, SerializedIdbBlob> = {};
   for (const [key, blob] of Object.entries(rawBlobs)) {
+    if (activeMediaRefs && !activeMediaRefs.has(key)) {
+      continue;
+    }
     try {
       const dataUrl = await blobToDataUrlSafe(blob);
       serializedImages[key] = {

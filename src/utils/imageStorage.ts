@@ -6,12 +6,143 @@ const DB_VERSION = 3;
 
 export const initImageDB = createDatabaseConnection(DB_NAME, STORE_NAME, DB_VERSION);
 
+interface CachedObjectUrlEntry {
+  url: string;
+  refs: number;
+  lastUsedAt: number;
+  evictTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const MAX_IDLE_OBJECT_URLS = 36;
+const IDLE_OBJECT_URL_TTL_MS = 30_000;
+const objectUrlCache = new Map<string, CachedObjectUrlEntry>();
+const pendingObjectUrlLoads = new Map<string, Promise<string | null>>();
+
+function revokeEntryIfUnused(id: string, entry: CachedObjectUrlEntry): void {
+  if (entry.refs > 0) return;
+  if (entry.evictTimer) {
+    clearTimeout(entry.evictTimer);
+    entry.evictTimer = null;
+  }
+  objectUrlCache.delete(id);
+  try {
+    URL.revokeObjectURL(entry.url);
+  } catch {
+    // ignore revoke errors in non-browser/test environments
+  }
+}
+
+function trimIdleObjectUrlCache(): void {
+  let idleCount = 0;
+  for (const entry of objectUrlCache.values()) {
+    if (entry.refs === 0) idleCount += 1;
+  }
+  if (idleCount <= MAX_IDLE_OBJECT_URLS) return;
+  const idleEntries = Array.from(objectUrlCache.entries())
+    .filter(([, entry]) => entry.refs === 0)
+    .sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt);
+  let excess = idleCount - MAX_IDLE_OBJECT_URLS;
+  for (const [id, entry] of idleEntries) {
+    if (excess <= 0) break;
+    revokeEntryIfUnused(id, entry);
+    excess -= 1;
+  }
+}
+
+export const invalidateImageObjectUrl = (id: string): void => {
+  const entry = objectUrlCache.get(id);
+  if (!entry) return;
+  if (entry.evictTimer) {
+    clearTimeout(entry.evictTimer);
+    entry.evictTimer = null;
+  }
+  objectUrlCache.delete(id);
+  if (entry.refs === 0) {
+    try {
+      URL.revokeObjectURL(entry.url);
+    } catch {
+      // ignore
+    }
+  }
+};
+
+export const acquireImageObjectUrl = async (id: string): Promise<string | null> => {
+  const cached = objectUrlCache.get(id);
+  if (cached) {
+    if (cached.evictTimer) {
+      clearTimeout(cached.evictTimer);
+      cached.evictTimer = null;
+    }
+    cached.refs += 1;
+    cached.lastUsedAt = Date.now();
+    return cached.url;
+  }
+
+  let pending = pendingObjectUrlLoads.get(id);
+  if (!pending) {
+    pending = getImage(id)
+      .then((blob) => {
+        if (!blob || blob.size === 0) return null;
+        const url = URL.createObjectURL(blob);
+        objectUrlCache.set(id, {
+          url,
+          refs: 0,
+          lastUsedAt: Date.now(),
+          evictTimer: null,
+        });
+        return url;
+      })
+      .finally(() => {
+        pendingObjectUrlLoads.delete(id);
+      });
+    pendingObjectUrlLoads.set(id, pending);
+  }
+
+  const url = await pending;
+  if (!url) return null;
+  const entry = objectUrlCache.get(id);
+  if (entry && entry.url === url) {
+    if (entry.evictTimer) {
+      clearTimeout(entry.evictTimer);
+      entry.evictTimer = null;
+    }
+    entry.refs += 1;
+    entry.lastUsedAt = Date.now();
+    return entry.url;
+  }
+  return url;
+};
+
+export const releaseImageObjectUrl = (id: string, url?: string | null): void => {
+  const entry = objectUrlCache.get(id);
+  if (entry && (!url || entry.url === url)) {
+    entry.refs = Math.max(0, entry.refs - 1);
+    entry.lastUsedAt = Date.now();
+    if (entry.refs === 0) {
+      if (entry.evictTimer) clearTimeout(entry.evictTimer);
+      entry.evictTimer = setTimeout(() => {
+        revokeEntryIfUnused(id, entry);
+      }, IDLE_OBJECT_URL_TTL_MS);
+      trimIdleObjectUrlCache();
+    }
+    return;
+  }
+  if (url && url.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+};
+
 export const saveImage = async (id: string, imageBlob: Blob): Promise<void> => {
   const db = await initImageDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(imageBlob, id);
     tx.oncomplete = () => {
+      invalidateImageObjectUrl(id);
       notifyLocalBackupDataChanged(`idb:image:save:${id}`);
       resolve();
     };
@@ -30,6 +161,7 @@ export const deleteImage = async (id: string): Promise<void> => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).delete(id);
     tx.oncomplete = () => {
+      invalidateImageObjectUrl(id);
       notifyLocalBackupDataChanged(`idb:image:delete:${id}`);
       resolve();
     };
@@ -376,7 +508,12 @@ export const pruneMediaCacheAndDuplicates = async (
       for (const target of targets) {
         store.delete(target.key);
       }
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        for (const target of targets) {
+          invalidateImageObjectUrl(target.key);
+        }
+        resolve();
+      };
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
 

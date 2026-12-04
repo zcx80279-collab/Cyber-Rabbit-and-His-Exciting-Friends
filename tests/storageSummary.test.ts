@@ -251,7 +251,7 @@ test('runAutoMemoryOptimization emits MB toast event and collectStorageSummarySn
   });
 
   const summaryBefore = await collectStorageSummarySnapshot();
-  assert.equal(summaryBefore.indexedDbStores.length, 3);
+  assert.equal(summaryBefore.indexedDbStores.length, 2);
   const imageStoreBefore = summaryBefore.indexedDbStores.find((s) => s.id === 'omnis_image_db');
   assert.ok(imageStoreBefore);
   assert.equal(imageStoreBefore.recordCount, 2);

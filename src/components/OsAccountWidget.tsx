@@ -1,4 +1,3 @@
-import {loadSharedDataManually, saveSharedDataManually} from '../utils/sharedData';
 import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   CloudUpload,
@@ -7,12 +6,9 @@ import {
   UserCheck,
   UserRound,
 } from 'lucide-react';
-import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
-import {
-  getGoogleDriveBackupManager,
-  type GoogleDriveBackupState,
-} from '../utils/googleDriveBackupManager';
-import { getLocalBackupManager, type LocalBackupState } from '../utils/localBackupManager';
+import type { GoogleAuthState } from '../utils/googleAuthManager';
+import type { GoogleDriveBackupState } from '../utils/googleDriveBackupManager';
+import type { LocalBackupState } from '../utils/localBackupManager';
 import {
   emitOsBackupToast,
   runTrayGoogleDriveBackup,
@@ -30,23 +26,48 @@ export function openGoogleAccountSettings(): void {
   );
 }
 
+const INITIAL_GOOGLE_AUTH_STATE: GoogleAuthState = {
+  initialized: false,
+  platform: 'web-firebase',
+  clientConfigured: true,
+  status: 'disconnected',
+  account: null,
+  driveAccess: null,
+  needsReauth: false,
+  isBusy: false,
+  busyAction: null,
+  lastError: null,
+  lastErrorCode: null,
+  returnFailed: false,
+  lastNotice: null,
+};
+
 /**
  * Subscribes any OS UI widget to real-time Google / Firebase Auth updates.
  * Performs strictly non-interactive initialization once if not already initialized.
  */
 export function useGoogleAuthState(): GoogleAuthState {
-  const manager = getGoogleAuthManager();
-  const [authState, setAuthState] = useState<GoogleAuthState>(() => manager.getState());
+  const [authState, setAuthState] = useState<GoogleAuthState>(INITIAL_GOOGLE_AUTH_STATE);
 
   useEffect(() => {
-    const unsubscribe = manager.subscribe((nextState) => {
-      setAuthState(nextState);
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    void import('../utils/googleAuthManager').then(({ getGoogleAuthManager }) => {
+      if (!active) return;
+      const manager = getGoogleAuthManager();
+      setAuthState(manager.getState());
+      unsubscribe = manager.subscribe((nextState) => {
+        if (active) setAuthState(nextState);
+      });
+      if (!manager.getState().initialized) {
+        void manager.initialize({ verifyDrive: false });
+      }
     });
-    if (!manager.getState().initialized) {
-      void manager.initialize({ verifyDrive: false });
-    }
-    return unsubscribe;
-  }, [manager]);
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
 
   return authState;
 }
@@ -215,15 +236,15 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   popoverRef,
   onPlaySound,
 }: OsTrayAccountPopoverProps) {
-  const driveManager = getGoogleDriveBackupManager();
-  const localManager = getLocalBackupManager();
-
-  const [driveState, setDriveState] = useState<GoogleDriveBackupState>(() =>
-    driveManager.getState()
-  );
-  const [localState, setLocalState] = useState<LocalBackupState>(() =>
-    localManager.getState()
-  );
+  const [driveState, setDriveState] = useState<Pick<GoogleDriveBackupState, 'isBusy' | 'isRestoring'>>({
+    isBusy: false,
+    isRestoring: false,
+  });
+  const [localState, setLocalState] = useState<Pick<LocalBackupState, 'isBusy' | 'status' | 'isRestoring'>>({
+    isBusy: false,
+    status: 'unconfigured',
+    isRestoring: false,
+  });
   const [drivePending, setDrivePending] = useState(false);
   const [localPending, setLocalPending] = useState(false);
 
@@ -231,16 +252,34 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   const localLockRef = useRef(false);
 
   useEffect(() => {
-    const unsubDrive = driveManager.subscribe((next) => setDriveState(next));
-    const unsubLocal = localManager.subscribe((next) => setLocalState(next));
-    if (!localManager.getState().initialized) {
-      void localManager.initialize();
-    }
+    let active = true;
+    let unsubDrive: (() => void) | null = null;
+    let unsubLocal: (() => void) | null = null;
+    void Promise.all([
+      import('../utils/googleDriveBackupManager'),
+      import('../utils/localBackupManager'),
+    ]).then(([{ getGoogleDriveBackupManager }, { getLocalBackupManager }]) => {
+      if (!active) return;
+      const driveManager = getGoogleDriveBackupManager();
+      const localManager = getLocalBackupManager();
+      setDriveState(driveManager.getState());
+      setLocalState(localManager.getState());
+      unsubDrive = driveManager.subscribe((next) => {
+        if (active) setDriveState(next);
+      });
+      unsubLocal = localManager.subscribe((next) => {
+        if (active) setLocalState(next);
+      });
+      if (!localManager.getState().initialized) {
+        void localManager.initialize();
+      }
+    });
     return () => {
-      unsubDrive();
-      unsubLocal();
+      active = false;
+      unsubDrive?.();
+      unsubLocal?.();
     };
-  }, [driveManager, localManager]);
+  }, []);
 
   const badge = getAccountBadgeMeta(authState);
   const account = authState.account;
@@ -248,20 +287,6 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   const isDriveBusy = drivePending || driveState.isBusy || driveState.isRestoring;
   const isLocalBusy =
     localPending || localState.isBusy || localState.status === 'saving' || localState.isRestoring;
-
-  const [sharedBusy, setSharedBusy] = useState<'save' | 'load' | null>(null);
-  const sharedLock = useRef(false);
-  async function handleShared(action: 'save' | 'load') {
-    if (sharedLock.current) return;
-    sharedLock.current = true;
-    setSharedBusy(action);
-    try {
-      await (action === 'save' ? saveSharedDataManually() : loadSharedDataManually());
-    } finally {
-      sharedLock.current = false;
-      setSharedBusy(null);
-    }
-  }
 
   const handleDriveBackup = async () => {
     if (driveLockRef.current || isDriveBusy) return;
@@ -296,6 +321,7 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
       ref={popoverRef}
       className="tray-hud-popover tray-account-popover"
       role="dialog"
+      data-os-popover-open="true"
       aria-label="OS 실시간 Google 계정 상태"
     >
       <div className="tray-hud-popover-head">
@@ -356,14 +382,6 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
               <FolderSync size={13} className="shrink-0" />
             )}
             <span>{isLocalBusy ? '폴더 백업 중…' : '내장 폴더 백업'}</span>
-          </button>
-          <button type="button" className="tray-account-btn tray-account-backup-btn"
-            disabled={Boolean(sharedBusy)} aria-busy={sharedBusy === 'save'} onClick={() => void handleShared('save')}>
-            <span>{sharedBusy === 'save' ? '공동 데이터 저장 중…' : '공동 데이터 저장'}</span>
-          </button>
-          <button type="button" className="tray-account-btn tray-account-backup-btn"
-            disabled={Boolean(sharedBusy)} aria-busy={sharedBusy === 'load'} onClick={() => void handleShared('load')}>
-            <span>{sharedBusy === 'load' ? '공동 데이터 불러오는 중…' : '공동 데이터 불러오기'}</span>
           </button>
         </div>
       </div>

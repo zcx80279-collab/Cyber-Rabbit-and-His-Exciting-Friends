@@ -1,25 +1,20 @@
 import {
   listDriveFolderFilesForStats,
-  listSharedDriveFolders,
+  listDriveFolders,
+  type DriveFolderSummary,
   type DriveStorageStatFileEntry,
-  type SharedDriveFolder,
 } from './googleDriveClient';
 import {
   CYBER_DIARY_DRIVE_FOLDER_NAME,
   RECOVERY_BACKUP_FOLDER_SEGMENTS,
 } from './googleDriveBackupSchema';
 import {PROGRAM_LINK_V2_DRIVE_FOLDER_NAME} from './googleProgramLinkV2';
-import {SHARED_PROGRAMS, type SharedFolders, type SharedProgram} from './sharedStorageConfig';
 
 export type DriveStoragePeriodFilter = 'all' | '7d' | '30d' | '90d';
 export type DriveStorageSortKey = 'size' | 'fileCount' | 'lastViewedAt' | 'name';
 export type DriveStorageSortDirection = 'desc' | 'asc';
 
 export type DriveFolderCategory =
-  | 'shared-os'
-  | 'shared-diary'
-  | 'shared-talk'
-  | 'shared-lavi'
   | 'backup'
   | 'program-link'
   | 'other';
@@ -29,7 +24,6 @@ export type DriveRecordFolderStat = {
   folderName: string;
   category: DriveFolderCategory;
   categoryLabel: string;
-  programKey?: SharedProgram;
   fileCount: number;
   totalFileCount: number;
   totalBytes: number;
@@ -82,30 +76,9 @@ export function isFileWithinPeriod(
 }
 
 export function classifyDriveRecordFolder(
-  folder: { id: string; name?: string },
-  configuredFolders: SharedFolders
-): { category: DriveFolderCategory; categoryLabel: string; programKey?: SharedProgram } {
-  const folderId = folder.id;
+  folder: { id: string; name?: string }
+): { category: DriveFolderCategory; categoryLabel: string } {
   const name = String(folder.name || '').trim();
-
-  // Check if configured in shared storage
-  for (const [progKey, conf] of Object.entries(configuredFolders) as Array<[SharedProgram, SharedFolders[SharedProgram]]>) {
-    if (!conf) continue;
-    if (conf.id === folderId || conf.parentFolderId === folderId) {
-      if (progKey === 'os') {
-        return { category: 'shared-os', categoryLabel: 'OS 공동 저장소', programKey: 'os' };
-      }
-      if (progKey === 'diary') {
-        return { category: 'shared-diary', categoryLabel: '다이어리 공동 저장소', programKey: 'diary' };
-      }
-      if (progKey === 'talk') {
-        return { category: 'shared-talk', categoryLabel: '러비러비톡 공동 저장소', programKey: 'talk' };
-      }
-      if (progKey === 'lavi') {
-        return { category: 'shared-lavi', categoryLabel: '라비 공동 저장소', programKey: 'lavi' };
-      }
-    }
-  }
 
   if (
     name === CYBER_DIARY_DRIVE_FOLDER_NAME ||
@@ -117,16 +90,12 @@ export function classifyDriveRecordFolder(
   if (name === PROGRAM_LINK_V2_DRIVE_FOLDER_NAME) {
     return { category: 'program-link', categoryLabel: '프로그램 연동 V2' };
   }
-  if (name.includes('Shared') || name.includes('공동') || name.includes('CyberRabbit')) {
-    return { category: 'other', categoryLabel: '사이버토끼 공유 폴더' };
-  }
 
   return { category: 'other', categoryLabel: 'Drive 기록 폴더' };
 }
 
 export function computeFolderStatsForPeriod(
   rawFolders: RawDriveRecordFolder[],
-  configuredFolders: SharedFolders,
   period: DriveStoragePeriodFilter,
   nowMs: number = Date.now()
 ): { stats: DriveRecordFolderStat[]; summary: DriveStorageAnalyticsSummary } {
@@ -136,7 +105,7 @@ export function computeFolderStatsForPeriod(
   let latestQuery: string | null = null;
 
   const stats: DriveRecordFolderStat[] = rawFolders.map(raw => {
-    const classification = classifyDriveRecordFolder({ id: raw.folderId, name: raw.folderName }, configuredFolders);
+    const classification = classifyDriveRecordFolder({ id: raw.folderId, name: raw.folderName });
     const allFiles = raw.files || [];
     const totalFileCount = allFiles.length;
     const overallTotalBytes = allFiles.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
@@ -184,7 +153,6 @@ export function computeFolderStatsForPeriod(
       folderName: raw.folderName,
       category: classification.category,
       categoryLabel: classification.categoryLabel,
-      programKey: classification.programKey,
       fileCount,
       totalFileCount,
       totalBytes,
@@ -264,45 +232,24 @@ export function saveStoredInspection(account: string, folderId: string, iso: str
 export async function fetchDriveRecordFolderStats(params: {
   token: string;
   account: string;
-  configuredFolders: SharedFolders;
   nowMs?: number;
 }): Promise<RawDriveRecordFolder[]> {
-  const { token, account, configuredFolders } = params;
+  const { token, account } = params;
   const nowIso = new Date().toISOString();
   const storedInspections = loadStoredInspections(account);
 
   // 1. List visible folders from Drive
-  const driveFolders = await listSharedDriveFolders(token).catch(() => [] as SharedDriveFolder[]);
-  const folderMap = new Map<string, { id: string; name: string; lastInspectedAt?: string | null }>();
-
-  for (const f of driveFolders) {
-    folderMap.set(f.id, {
-      id: f.id,
-      name: f.name || 'Google Drive 폴더',
-      lastInspectedAt: storedInspections[f.id] || null,
-    });
-  }
-
-  // 2. Ensure configured shared storage folders and backup/program-link folders are included
+  const driveFolders = await listDriveFolders(token).catch(() => [] as DriveFolderSummary[]);
   const foldersToInspect: Array<{ id: string; name: string }> = [];
   const addedIds = new Set<string>();
 
-  for (const [progKey, target] of Object.entries(configuredFolders) as Array<[SharedProgram, SharedFolders[SharedProgram]]>) {
-    if (!target?.id) continue;
-    const resolvedId = target.kind === 'file' ? target.parentFolderId : target.id;
-    if (resolvedId && !addedIds.has(resolvedId)) {
-      addedIds.add(resolvedId);
-      foldersToInspect.push({
-        id: resolvedId,
-        name: target.parentFolderName || target.name || `${SHARED_PROGRAMS[progKey]} 폴더`,
-      });
-    }
-  }
-
-  for (const f of folderMap.values()) {
+  for (const f of driveFolders) {
     if (!addedIds.has(f.id)) {
       addedIds.add(f.id);
-      foldersToInspect.push({ id: f.id, name: f.name });
+      foldersToInspect.push({
+        id: f.id,
+        name: f.name || 'Google Drive 폴더',
+      });
     }
   }
 

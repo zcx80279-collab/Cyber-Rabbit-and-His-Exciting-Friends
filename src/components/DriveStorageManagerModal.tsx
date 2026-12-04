@@ -19,7 +19,6 @@ import {
   type DriveStorageSortKey,
   type RawDriveRecordFolder,
 } from '../utils/driveStorageStats';
-import {SHARED_FOLDERS_CHANGED, readSharedFolders, type SharedFolders} from '../utils/sharedStorageConfig';
 import {withGoogleDriveTokenRetry} from '../utils/googleDriveAuth';
 
 interface DriveStorageManagerModalProps {
@@ -39,7 +38,6 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rawFolders, setRawFolders] = useState<RawDriveRecordFolder[]>([]);
-  const [configuredFolders, setConfiguredFolders] = useState<SharedFolders>({});
   const [period, setPeriod] = useState<DriveStoragePeriodFilter>('all');
   const [sortKey, setSortKey] = useState<DriveStorageSortKey>('size');
   const [sortDir, setSortDir] = useState<DriveStorageSortDirection>('desc');
@@ -50,9 +48,6 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
     setLoading(true);
     setError(null);
     try {
-      const conf = await readSharedFolders(account);
-      setConfiguredFolders(conf);
-
       const raw = await withGoogleDriveTokenRetry(
         {
           interactive,
@@ -62,7 +57,6 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
           return fetchDriveRecordFolderStats({
             token,
             account,
-            configuredFolders: conf,
           });
         }
       );
@@ -85,21 +79,10 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
     }
   }, [isOpen, account, loadData]);
 
-  // Listen to shared folders changes
-  useEffect(() => {
-    const handleChanged = () => {
-      if (isOpen && account) {
-        void loadData(false);
-      }
-    };
-    window.addEventListener(SHARED_FOLDERS_CHANGED, handleChanged);
-    return () => window.removeEventListener(SHARED_FOLDERS_CHANGED, handleChanged);
-  }, [isOpen, account, loadData]);
-
   // Compute analytics
   const {stats, summary} = useMemo(() => {
-    return computeFolderStatsForPeriod(rawFolders, configuredFolders, period);
-  }, [rawFolders, configuredFolders, period]);
+    return computeFolderStatsForPeriod(rawFolders, period);
+  }, [rawFolders, period]);
 
   const sortedStats = useMemo(() => {
     return sortDriveFolderStats(stats, sortKey, sortDir);
@@ -109,7 +92,11 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -125,6 +112,9 @@ export function DriveStorageManagerModal({account, isOpen, onClose}: DriveStorag
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="구글 드라이브 저장소 관리 및 통계"
         className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-xl border border-[#e5a2ff55] bg-[#11091c] shadow-[0_0_40px_rgba(229,162,255,0.2)] overflow-hidden font-mono text-xs text-[#f5e9ff]"
         onClick={e => e.stopPropagation()}
       >

@@ -87,8 +87,9 @@ export function MultiverseWorldArchiveView({onNavigateView,onPlaySound,onAddLore
   const show=(d:DimensionRealm)=>{setSelectedId(d.id);setTab('overview');setModal('detail');blip();};
   const create=(e:React.FormEvent)=>{
     e.preventDefault();if(!draft.name.trim())return;
-    const d:DimensionRealm={...draft,id:`dim-${crypto.randomUUID()}`,name:draft.name.trim(),nameEn:draft.nameEn.trim()||'New Realm',categoryLabel:labels[draft.category],
-      grade:labels[draft.category],image:'/assets/aistudio/multiverse/unknown_card.png',icons:['✧','◇','✦'],linkedRealmIds:['elysium']};
+    const d: DimensionRealm={...draft,id:`dim-${crypto.randomUUID()}`,name:draft.name.trim(),nameEn:draft.nameEn.trim()||'New Realm',categoryLabel:labels[draft.category],
+      grade:labels[draft.category],image:'/assets/aistudio/multiverse/unknown_card.png',icons:['✧','◇','✦'],linkedRealmIds:['elysium'],
+      overview: '', characters: [], factions: [], history: '', locations: [], rules: ''};
     try{const items=[d,...dimensions];persistStoredList(KEY,items,stored.issue);setStored({items,issue:''});setSelectedId(d.id);setFilter('all');setQuery('');setPage(1);setModal(null);
       setDraft({name:'',nameEn:'',category:'special',tagline:'',properties:'',description:''});blip();
       onAddLore?.({title:`[신규 차원] ${d.name}`,summary:d.description,tags:['멀티버스','차원',d.categoryLabel]});

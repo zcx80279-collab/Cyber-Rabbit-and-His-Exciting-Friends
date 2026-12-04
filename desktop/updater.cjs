@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const OWNER = 'zcx80279-collab';
 const REPO = 'Cyber-Rabbit-and-His-Exciting-Friends';
 const RELEASES = `https://github.com/${OWNER}/${REPO}/releases`;
-const UPDATE_FEED = `https://raw.githubusercontent.com/${OWNER}/${REPO}/update-feeds/cyberrabbit-os/windows`;
+const UPDATE_FEED = `https://raw.githubusercontent.com/${OWNER}/${REPO}/update-feeds/cyberrabbit-os/test/windows`;
 
 function createCredentialStore(safeStorage, directory) {
   const filename = path.join(directory, 'private', 'github-update-connection.bin');
@@ -106,7 +106,7 @@ function createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeS
         updater.autoDownload = false;
         updater.autoInstallOnAppQuit = false;
         updater.allowDowngrade = false;
-        updater.allowPrerelease = false;
+        updater.allowPrerelease = true;
         updater.logger = null;
         // GitHub redirects downloads to signed asset URLs. Never forward credentials to another origin.
         updater.crossOriginHeaders = [];

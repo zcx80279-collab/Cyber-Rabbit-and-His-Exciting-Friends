@@ -32,19 +32,23 @@ function stripUtf8Bom(text) {
 }
 
 function validateJsonBackupContent(content) {
-  if (typeof content !== 'string') {
+  const chunks = Array.isArray(content) ? content : null;
+  if (!chunks && typeof content !== 'string') {
     return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 데이터 형식이 올바르지 않아요.' };
+  }
+  if (chunks) {
+    if (chunks.length === 0 || chunks.some((c) => typeof c !== 'string')) {
+      return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 청크 형식이 올바르지 않아요.' };
+    }
+    const byteLength = chunks.reduce((sum, c) => sum + Buffer.byteLength(c, 'utf8'), 0);
+    if (byteLength === 0) {
+      return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 데이터가 비어 있어요.' };
+    }
+    return { ok: true, byteLength };
   }
   const byteLength = Buffer.byteLength(content, 'utf8');
   if (byteLength === 0 || !content.trim()) {
     return { ok: false, errorCode: 'INVALID_CONTENT', error: '저장할 백업 데이터가 비어 있어요.' };
-  }
-  if (byteLength > MAX_BACKUP_BYTES) {
-    return {
-      ok: false,
-      errorCode: 'IO_ERROR',
-      error: '백업 데이터가 허용된 최대 크기(256MB)를 초과했어요.',
-    };
   }
   try {
     const parsed = JSON.parse(stripUtf8Bom(content));
@@ -98,28 +102,60 @@ function writeFileAtomicallySameDir(targetPath, content, fsModule = fs, encoding
     dir,
     `.${baseName}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
   );
-  const dataBuffer = Buffer.isBuffer(content) ? content : Buffer.from(String(content), encoding);
+  const chunks = Array.isArray(content) ? content : [content];
+  const buffers = chunks.map((chunk) =>
+    Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding)
+  );
+  const totalBytes = buffers.reduce((sum, buf) => sum + buf.byteLength, 0);
 
   try {
     if (
       typeof fsModule.openSync === 'function' &&
-      typeof fsModule.fsyncSync === 'function' &&
       typeof fsModule.closeSync === 'function'
     ) {
       const fd = fsModule.openSync(tempPath, 'wx');
       try {
-        fsModule.writeFileSync(fd, dataBuffer);
-        fsModule.fsyncSync(fd);
+        for (const dataBuffer of buffers) {
+          if (typeof fsModule.writeSync === 'function') {
+            let offset = 0;
+            while (offset < dataBuffer.byteLength) {
+              const written = fsModule.writeSync(
+                fd,
+                dataBuffer,
+                offset,
+                dataBuffer.byteLength - offset
+              );
+              if (!written || written <= 0) {
+                throw new Error('임시 백업 파일에 전체 데이터를 기록하지 못했어요.');
+              }
+              offset += written;
+            }
+          } else {
+            fsModule.writeFileSync(fd, dataBuffer);
+          }
+        }
+
+        if (typeof fsModule.fsyncSync === 'function') {
+          try {
+            fsModule.fsyncSync(fd);
+          } catch (fsyncErr) {
+            // Some Windows cloud-sync folders (e.g. OneDrive), exFAT, or virtual/network drives reject fsync on file handles.
+            const fsyncCode = String(fsyncErr?.code || '').toUpperCase();
+            if (fsyncCode !== 'EINVAL' && fsyncCode !== 'EPERM' && fsyncCode !== 'ENOTSUP') {
+              throw fsyncErr;
+            }
+          }
+        }
       } finally {
         fsModule.closeSync(fd);
       }
     } else {
-      fsModule.writeFileSync(tempPath, content, encoding);
+      fsModule.writeFileSync(tempPath, Buffer.concat(buffers), encoding);
     }
 
     if (typeof fsModule.statSync === 'function') {
       const tempStat = fsModule.statSync(tempPath);
-      if (tempStat.size !== dataBuffer.byteLength) {
+      if (tempStat.size !== totalBytes) {
         throw new Error('임시 백업 파일 크기 검증에 실패해 기존 파일을 보호했어요.');
       }
     }
@@ -128,11 +164,23 @@ function writeFileAtomicallySameDir(targetPath, content, fsModule = fs, encoding
       fsModule.renameSync(tempPath, targetPath);
     } catch (renameErr) {
       const code = String(renameErr?.code || '').toUpperCase();
-      if (code === 'EPERM' || code === 'EBUSY' || code === 'EXDEV') {
+      if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY' || code === 'EXDEV') {
         // Fallback if Windows antivirus/cloud-sync briefly locks the destination during rename
         fsModule.copyFileSync(tempPath, targetPath);
       } else {
         throw renameErr;
+      }
+    }
+
+    if (typeof fsModule.statSync === 'function') {
+      const finalStat = fsModule.statSync(targetPath);
+      if (
+        !finalStat ||
+        (typeof finalStat.isFile === 'function' && !finalStat.isFile()) ||
+        finalStat.size !== totalBytes ||
+        (totalBytes > 0 && finalStat.size === 0)
+      ) {
+        throw new Error('지정한 경로에 실제 백업 파일이 생성되지 않아 저장을 완료할 수 없어요.');
       }
     }
   } finally {
@@ -184,7 +232,7 @@ function createTargetStore(userDataDir, fsModule = fs) {
       };
       writeFileAtomicallySameDir(
         configPath,
-        JSON.stringify(normalized, null, 2) + '\n',
+        JSON.stringify(normalized) + '\n',
         fsModule,
         'utf8'
       );
@@ -285,7 +333,7 @@ function createDesktopLocalBackup({
 
     try {
       const stat = fsModule.statSync(target.filePath);
-      if (!stat.isFile()) {
+      if (stat.isDirectory()) {
         return {
           ...baseInfo,
           accessible: false,
@@ -293,7 +341,19 @@ function createDesktopLocalBackup({
           error: '지정한 경로가 올바른 백업 파일이 아니에요. 파일을 다시 지정해 주세요.',
         };
       }
-      fsModule.accessSync(target.filePath, fsModule.constants.R_OK | fsModule.constants.W_OK);
+      try {
+        fsModule.accessSync(target.filePath, fsModule.constants.R_OK | fsModule.constants.W_OK);
+      } catch (accessErr) {
+        const accessCode = String(accessErr?.code || '').toUpperCase();
+        if (
+          accessCode === 'EACCES' ||
+          accessCode === 'EPERM' ||
+          accessCode === 'EROFS' ||
+          !fsModule.existsSync(target.filePath)
+        ) {
+          throw accessErr;
+        }
+      }
       return {
         ...baseInfo,
         accessible: true,
@@ -393,11 +453,19 @@ function createDesktopLocalBackup({
     try {
       const parentDir = path.dirname(resolvedPath);
       fsModule.mkdirSync(parentDir, { recursive: true });
-      fsModule.accessSync(parentDir, fsModule.constants.W_OK);
+      try {
+        fsModule.accessSync(parentDir, fsModule.constants.W_OK);
+      } catch {
+        // Google Drive(G:\) 등 가상 드라이브에서는 accessSync(W_OK)가 오탐할 수 있으므로
+        // 실제 쓰기 가능 여부만 존재 확인으로 완화
+        if (!fsModule.existsSync(parentDir)) {
+          throw new Error('지정한 폴더가 존재하지 않습니다.');
+        }
+      }
 
       if (mode === 'open') {
         const stat = fsModule.statSync(resolvedPath);
-        if (!stat.isFile()) {
+        if (stat.isDirectory()) {
           return {
             canceled: false,
             configured: false,
@@ -405,10 +473,9 @@ function createDesktopLocalBackup({
             error: '선택한 항목이 파일이 아니에요.',
           };
         }
-        fsModule.accessSync(resolvedPath, fsModule.constants.R_OK | fsModule.constants.W_OK);
       } else if (fsModule.existsSync(resolvedPath)) {
         const stat = fsModule.statSync(resolvedPath);
-        if (!stat.isFile()) {
+        if (stat.isDirectory()) {
           return {
             canceled: false,
             configured: false,
@@ -416,7 +483,25 @@ function createDesktopLocalBackup({
             error: '선택한 경로가 폴더이거나 일반 파일이 아니에요.',
           };
         }
-        fsModule.accessSync(resolvedPath, fsModule.constants.W_OK);
+      } else if (
+        typeof fsModule.openSync === 'function' &&
+        typeof fsModule.closeSync === 'function' &&
+        typeof fsModule.rmSync === 'function'
+      ) {
+        const probePath = path.join(
+          parentDir,
+          `.cyberrabbit-probe.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+        );
+        try {
+          const probeFd = fsModule.openSync(probePath, 'wx');
+          fsModule.closeSync(probeFd);
+        } finally {
+          try {
+            if (fsModule.existsSync(probePath)) {
+              fsModule.rmSync(probePath, { force: true });
+            }
+          } catch {}
+        }
       }
     } catch (err) {
       return {
@@ -496,7 +581,7 @@ function createDesktopLocalBackup({
       try {
         if (fsModule.existsSync(target.filePath)) {
           const stat = fsModule.statSync(target.filePath);
-          if (!stat.isFile()) {
+          if (stat.isDirectory()) {
             return {
               ok: false,
               accessLost: true,
@@ -506,10 +591,39 @@ function createDesktopLocalBackup({
               error: '지정한 백업 경로가 파일이 아니어서 저장할 수 없어요.',
             };
           }
-          fsModule.accessSync(target.filePath, fsModule.constants.W_OK);
+          try {
+            fsModule.accessSync(target.filePath, fsModule.constants.W_OK);
+          } catch (accessErr) {
+            if (!fsModule.existsSync(target.filePath)) {
+              throw accessErr;
+            }
+          }
         }
 
         writeFileAtomicallySameDir(target.filePath, payload.content, fsModule, 'utf8');
+        if (!fsModule.existsSync(target.filePath)) {
+          return {
+            ok: false,
+            accessLost: true,
+            fileName,
+            filePath: target.filePath,
+            errorCode: 'IO_ERROR',
+            error: '지정한 경로에 실제 백업 파일이 생성되지 않았어요. 저장 위치와 권한을 확인해 주세요.',
+          };
+        }
+        if (typeof fsModule.statSync === 'function') {
+          const verifiedStat = fsModule.statSync(target.filePath);
+          if (!verifiedStat.isFile() || verifiedStat.size !== byteLength || verifiedStat.size === 0) {
+            return {
+              ok: false,
+              accessLost: true,
+              fileName,
+              filePath: target.filePath,
+              errorCode: 'IO_ERROR',
+              error: '백업 파일 크기 검증에 실패했어요. 지정한 경로와 디스크 상태를 확인해 주세요.',
+            };
+          }
+        }
         const savedAt = new Date().toISOString();
         store.write({
           filePath: target.filePath,

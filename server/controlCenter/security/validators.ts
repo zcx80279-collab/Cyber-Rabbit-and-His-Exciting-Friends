@@ -9,7 +9,9 @@ export const ALLOWED_SERVICES = new Set<AIServiceId>([
   'gemini',
   'codex',
   'antigravity',
+  'aider',
   'gemini_work',
+  'ollama',
 ]);
 
 export const MAX_PROMPT_LENGTH = 20_000;

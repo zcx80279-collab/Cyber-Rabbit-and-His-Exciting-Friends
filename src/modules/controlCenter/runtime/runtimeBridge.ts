@@ -28,13 +28,59 @@ export interface RuntimeBridge {
   resumeGeminiAfterLimit: () => Promise<void>;
 }
 
+const REMOTE_PC_URL_STORAGE_KEY = 'cyberrabbit_remote_pc_url';
+
+export function isAndroidRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean } }).Capacitor;
+  if (cap?.getPlatform?.() === 'android') return true;
+  if (cap?.isNativePlatform?.() && /android/i.test(navigator.userAgent)) return true;
+  return false;
+}
+
+export function getRemotePcBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(REMOTE_PC_URL_STORAGE_KEY) || '').trim().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setRemotePcBaseUrl(url: string): string {
+  const normalized = url.trim().replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(REMOTE_PC_URL_STORAGE_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(REMOTE_PC_URL_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+function buildApiUrl(apiPath: string): string {
+  if (isAndroidRuntime()) {
+    const base = getRemotePcBaseUrl();
+    if (!base) {
+      throw new Error('PC 원격 연결 주소가 설정되지 않았습니다.');
+    }
+    return `${base}${apiPath}`;
+  }
+  return apiPath;
+}
+
 export const defaultRuntimeBridge: RuntimeBridge = {
   isDesktop() {
     return typeof window !== 'undefined' && Boolean((window as unknown as { cyberRabbitDesktop?: unknown }).cyberRabbitDesktop);
   },
 
   async getRuntimeInfo() {
-    const res = await fetch('/api/control-center/runtime', { credentials: 'same-origin' });
+    const res = await fetch(buildApiUrl('/api/control-center/runtime'), { credentials: 'same-origin' });
     if (!res.ok) {
       throw new Error(`런타임 정보 조회 실패 (${res.status})`);
     }
@@ -42,7 +88,7 @@ export const defaultRuntimeBridge: RuntimeBridge = {
   },
 
   async probeConnectors() {
-    const res = await fetch('/api/control-center/connectors/status', { credentials: 'same-origin' });
+    const res = await fetch(buildApiUrl('/api/control-center/connectors/status'), { credentials: 'same-origin' });
     if (!res.ok) {
       throw new Error(`커넥터 상태 점검 실패 (${res.status})`);
     }
@@ -53,7 +99,7 @@ export const defaultRuntimeBridge: RuntimeBridge = {
   },
 
   async executeConnector(request, signal) {
-    const res = await fetch(`/api/control-center/connectors/${request.serviceId}/execute`, {
+    const res = await fetch(buildApiUrl(`/api/control-center/connectors/${request.serviceId}/execute`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
@@ -75,7 +121,7 @@ export const defaultRuntimeBridge: RuntimeBridge = {
   },
 
   async loadStore() {
-    const res = await fetch('/api/control-center/storage', { credentials: 'same-origin' });
+    const res = await fetch(buildApiUrl('/api/control-center/storage'), { credentials: 'same-origin' });
     if (!res.ok) {
       throw new Error(`공용 저장소 로드 실패 (${res.status})`);
     }
@@ -84,7 +130,7 @@ export const defaultRuntimeBridge: RuntimeBridge = {
   },
 
   async saveStore(store) {
-    const res = await fetch('/api/control-center/storage', {
+    const res = await fetch(buildApiUrl('/api/control-center/storage'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ store }),

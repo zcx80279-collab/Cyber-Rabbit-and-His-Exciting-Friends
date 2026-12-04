@@ -100,8 +100,20 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
 
   useEffect(() => {
     if (!active || !autoSlide || !running || source !== 'slides' || slides.length < 2) return;
-    const timer = setInterval(() => setIndex(i => (i + 1) % slides.length), Math.max(1, interval) * 1000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const sync = () => {
+      if (timer) clearInterval(timer);
+      timer = undefined;
+      if (!document.hidden) {
+        timer = setInterval(() => setIndex(i => (i + 1) % slides.length), Math.max(1, interval) * 1000);
+      }
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      if (timer) clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
   }, [active, autoSlide, running, source, slides.length, interval]);
 
   useEffect(() => () => {

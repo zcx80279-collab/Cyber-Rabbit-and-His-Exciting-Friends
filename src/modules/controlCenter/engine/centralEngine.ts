@@ -3,6 +3,7 @@ import {
   deriveWorkStatusFromProbe,
   probeAllConnectors,
 } from '../connectors/aiConnectors.ts';
+import { evaluateAutoClockOut } from './autoClockOutPolicy.ts';
 import { defaultRuntimeBridge, type RuntimeBridge } from '../runtime/runtimeBridge.ts';
 import { DEPARTMENTS, type SharedStorageProvider } from '../storage/sharedRepository.ts';
 import type {
@@ -36,6 +37,7 @@ import type {
   TeamPromptId,
   WorkLogEntry,
   WorkPlanRecord,
+  WorkPlanRevisionResult,
   WorkPlanStatus,
 } from '../types/controlCenter.ts';
 import {
@@ -74,6 +76,10 @@ import {
   sanitizeWindowsEntryName,
   type DiskReferenceFileEntry,
 } from '../storage/referenceLibraryStorage.ts';
+import {
+  buildWorkPlanRevisionPrompts,
+  parseWorkPlanRevisionResponse,
+} from './workPlanRevision.ts';
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -86,6 +92,47 @@ interface ParsedDelegationPlan {
     instruction: string;
   }>;
   directSummary?: string;
+  workPlan?: {
+    title: string;
+    content: string;
+  };
+}
+
+const WORK_PLAN_TAG_REGEX = /\[WORK_PLAN_JSON\]([\s\S]*?)\[\/WORK_PLAN_JSON\]/i;
+
+function extractInlineWorkPlan(rawText: string): {
+  cleanedText: string;
+  workPlan?: { title: string; content: string };
+} {
+  const match = rawText.match(WORK_PLAN_TAG_REGEX);
+  if (!match) {
+    return { cleanedText: rawText };
+  }
+  const cleanedText = rawText.replace(WORK_PLAN_TAG_REGEX, '').trim();
+  try {
+    const parsed = JSON.parse(match[1].trim()) as {
+      title?: string;
+      content?: string;
+    };
+    if (
+      parsed &&
+      typeof parsed.title === 'string' &&
+      parsed.title.trim().length > 0 &&
+      typeof parsed.content === 'string' &&
+      parsed.content.trim().length > 0
+    ) {
+      return {
+        cleanedText,
+        workPlan: {
+          title: parsed.title.trim(),
+          content: parsed.content.trim(),
+        },
+      };
+    }
+  } catch {
+    // Ignore malformed inline work plan JSON
+  }
+  return { cleanedText };
 }
 
 function tryParseDelegationPlan(
@@ -102,6 +149,7 @@ function tryParseDelegationPlan(
       analysis?: string;
       assignments?: Array<{ targetAiId?: string; instruction?: string }>;
       directSummary?: string;
+      workPlan?: { title?: string; content?: string };
     };
     if (!parsed || typeof parsed !== 'object') {
       return null;
@@ -120,11 +168,25 @@ function tryParseDelegationPlan(
           )
       : [];
 
+    const workPlan =
+      parsed.workPlan &&
+      typeof parsed.workPlan === 'object' &&
+      typeof parsed.workPlan.title === 'string' &&
+      parsed.workPlan.title.trim().length > 0 &&
+      typeof parsed.workPlan.content === 'string' &&
+      parsed.workPlan.content.trim().length > 0
+        ? {
+            title: parsed.workPlan.title.trim(),
+            content: parsed.workPlan.content.trim(),
+          }
+        : undefined;
+
     return {
       analysis: typeof parsed.analysis === 'string' ? parsed.analysis : rawText,
       assignments,
       directSummary:
         typeof parsed.directSummary === 'string' ? parsed.directSummary : undefined,
+      workPlan,
     };
   } catch {
     return null;
@@ -141,6 +203,9 @@ export class CentralControlEngine {
   private storage: SharedStorageProvider;
   private bridge: RuntimeBridge;
   private abortController: AbortController | null = null;
+  private revisingWorkPlanIds = new Set<string>();
+  private taskExecutionQueue: Array<{ taskId: string; userApprovedExecution: boolean }> = [];
+  private isProcessingTaskQueue = false;
   private onStoreChange: (next: SharedControlStore) => void;
   private readDiskReferenceDocument?: ReadDiskReferenceDocumentFn;
 
@@ -205,6 +270,45 @@ export class CentralControlEngine {
         errors: [errorRecord, ...this.store.errors].slice(0, 200),
       };
       this.onStoreChange(this.store);
+    }
+  }
+
+  private async commitStrict(
+    mutator: (draft: SharedControlStore) => SharedControlStore
+  ): Promise<
+    { ok: true; store: SharedControlStore } | { ok: false; error: string }
+  > {
+    const mutated = mutator(this.store);
+    if (mutated === this.store) {
+      return { ok: true, store: this.store };
+    }
+    const next: SharedControlStore = {
+      ...mutated,
+      lastSavedAt: new Date().toISOString(),
+    };
+    try {
+      const saved = await this.storage.save(next);
+      this.store = {
+        ...next,
+        lastSavedAt: saved.lastSavedAt || next.lastSavedAt,
+      };
+      this.onStoreChange(this.store);
+      return { ok: true, store: this.store };
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : '공용 저장소 저장 오류';
+      const errorRecord: ErrorRecord = {
+        id: uid('err'),
+        code: 'STORAGE_SAVE_ERROR',
+        message,
+        timestamp: new Date().toISOString(),
+      };
+      this.store = {
+        ...this.store,
+        errors: [errorRecord, ...this.store.errors].slice(0, 200),
+      };
+      this.onStoreChange(this.store);
+      return { ok: false, error: message };
     }
   }
 
@@ -288,7 +392,7 @@ export class CentralControlEngine {
   }
 
   public async saveUnifiedGuidelines(content: string): Promise<void> {
-    await this.commit((prev) => {
+    const result = await this.commitStrict((prev) => {
       const current = prev.unifiedGuidelines ?? createDefaultUnifiedGuidelines();
       if (current.content === content) {
         return prev;
@@ -303,13 +407,14 @@ export class CentralControlEngine {
         },
       };
     });
+    if (!result.ok) throw new Error(result.error);
   }
 
   public async saveTeamPrompt(
     teamId: TeamPromptId,
     content: string
   ): Promise<void> {
-    await this.commit((prev) => {
+    const result = await this.commitStrict((prev) => {
       const currentMap = hydrateTeamPromptsMap(prev.teamPrompts);
       const current = currentMap[teamId];
       if (current.content === content) {
@@ -328,6 +433,7 @@ export class CentralControlEngine {
         },
       };
     });
+    if (!result.ok) throw new Error(result.error);
   }
 
   public async upsertWorkPlan(params: {
@@ -335,7 +441,18 @@ export class CentralControlEngine {
     title: string;
     content: string;
     status?: WorkPlanStatus;
+    assigneeIds?: AIServiceId[];
   }): Promise<WorkPlanRecord> {
+    const existingPreCheck = params.id
+      ? (this.store.workPlans ?? []).find((item) => item.id === params.id)
+      : undefined;
+    if (
+      existingPreCheck?.status === 'ON_HOLD' &&
+      params.status === 'APPROVED'
+    ) {
+      throw new Error('보류 상태의 작업 계획서는 승인할 수 없습니다.');
+    }
+
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 작업 계획서';
     let resultRecord: WorkPlanRecord | null = null;
@@ -359,17 +476,28 @@ export class CentralControlEngine {
           title: cleanTitle,
           content: params.content,
           status: nextStatus,
+          assigneeIds:
+            params.assigneeIds !== undefined
+              ? params.assigneeIds
+              : existing.assigneeIds,
           updatedAt: now,
           approvedAt:
             nextStatus === 'APPROVED'
               ? existing.approvedAt ?? now
-              : nextStatus === 'SAVED' || nextStatus === 'DRAFT'
+              : nextStatus === 'SAVED' ||
+                  nextStatus === 'DRAFT' ||
+                  nextStatus === 'ON_HOLD' ||
+                  nextStatus === 'PENDING_APPROVAL'
                 ? null
                 : existing.approvedAt ?? null,
           discardedAt:
             nextStatus === 'DISCARDED'
               ? existing.discardedAt ?? now
               : null,
+          lastRevisionError:
+            nextStatus === 'APPROVED' || nextStatus === 'PENDING_APPROVAL'
+              ? null
+              : existing.lastRevisionError ?? null,
         };
         resultRecord = updated;
         return {
@@ -387,6 +515,7 @@ export class CentralControlEngine {
         title: cleanTitle,
         content: params.content,
         status: nextStatus,
+        assigneeIds: params.assigneeIds ?? [],
         createdAt: now,
         updatedAt: now,
         approvedAt: nextStatus === 'APPROVED' ? now : null,
@@ -403,6 +532,16 @@ export class CentralControlEngine {
   }
 
   public async approveWorkPlan(planId: string): Promise<WorkPlanRecord | null> {
+    const existing = (this.store.workPlans ?? []).find(
+      (item) => item.id === planId
+    );
+    if (!existing) {
+      return null;
+    }
+    if (existing.status === 'ON_HOLD') {
+      throw new Error('보류 상태의 작업 계획서는 승인할 수 없습니다.');
+    }
+
     const now = new Date().toISOString();
     let updated: WorkPlanRecord | null = null;
     await this.commit((prev) => {
@@ -420,12 +559,317 @@ export class CentralControlEngine {
             updatedAt: now,
             approvedAt: now,
             discardedAt: null,
+            lastRevisionError: null,
           };
           return updated;
         }),
       };
     });
     return updated;
+  }
+
+  public canExecuteWorkPlan(planId: string): {
+    allowed: boolean;
+    reason?: string;
+  } {
+    const plan = (this.store.workPlans ?? []).find((item) => item.id === planId);
+    if (!plan) {
+      return {
+        allowed: false,
+        reason: '지정한 작업 계획서를 찾을 수 없습니다.',
+      };
+    }
+    if (plan.status === 'ON_HOLD') {
+      return {
+        allowed: false,
+        reason: '보류 상태의 작업 계획서는 업무를 실행할 수 없습니다.',
+      };
+    }
+    if (plan.status !== 'APPROVED') {
+      return {
+        allowed: false,
+        reason: '승인된 작업 계획서만 업무를 실행할 수 있습니다.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  public async requestWorkPlanRevision(params: {
+    planId: string;
+    revisionRequest: string;
+    signal?: AbortSignal;
+  }): Promise<WorkPlanRevisionResult> {
+    const cleanRequest = params.revisionRequest.trim();
+    const existing = (this.store.workPlans ?? []).find(
+      (item) => item.id === params.planId
+    );
+    if (!existing) {
+      return {
+        ok: false,
+        plan: null,
+        error: '수정할 작업 계획서를 찾을 수 없습니다.',
+        errorCode: 'PLAN_NOT_FOUND',
+      };
+    }
+    if (!cleanRequest) {
+      return {
+        ok: false,
+        plan: existing,
+        error: '수정 요청사항을 입력하세요.',
+        errorCode: 'EMPTY_REVISION_REQUEST',
+      };
+    }
+    if (this.revisingWorkPlanIds.has(params.planId)) {
+      return {
+        ok: false,
+        plan: existing,
+        error: '이미 해당 작업 계획서의 수정 요청이 진행 중입니다.',
+        errorCode: 'REVISION_IN_PROGRESS',
+      };
+    }
+
+    const originalTitle = existing.title;
+    const originalContent = existing.content;
+    this.revisingWorkPlanIds.add(params.planId);
+
+    const recordHoldError = async (
+      errorMessage: string,
+      errorCode: string
+    ): Promise<WorkPlanRevisionResult> => {
+      const failedAt = new Date().toISOString();
+      const errRecord: ErrorRecord = {
+        id: uid('err'),
+        taskId: `workplan-revision:${params.planId}`,
+        serviceId: 'gpt',
+        code: errorCode,
+        message: errorMessage,
+        timestamp: failedAt,
+      };
+      let heldPlan: WorkPlanRecord | null = null;
+      await this.commit((prev) => {
+        const list = prev.workPlans ?? [];
+        const nextPlans = list.map((item) => {
+          if (item.id !== params.planId) return item;
+          heldPlan = {
+            ...item,
+            title: originalTitle,
+            content: originalContent,
+            status: 'ON_HOLD',
+            approvedAt: null,
+            discardedAt: null,
+            updatedAt: failedAt,
+            lastRevisionRequest: cleanRequest,
+            lastRevisionError: errorMessage,
+          };
+          return heldPlan;
+        });
+        return {
+          ...prev,
+          workPlans: nextPlans,
+          errors: [errRecord, ...prev.errors].slice(0, 200),
+        };
+      });
+      return {
+        ok: false,
+        plan:
+          heldPlan ??
+          (this.store.workPlans ?? []).find((p) => p.id === params.planId) ??
+          null,
+        error: errorMessage,
+        errorCode,
+      };
+    };
+
+    try {
+      // 1. Transition status to ON_HOLD immediately and persist
+      const holdAt = new Date().toISOString();
+      let onHoldPlan: WorkPlanRecord | null = null;
+      const holdSaveRes = await this.commitStrict((prev) => {
+        const list = prev.workPlans ?? [];
+        return {
+          ...prev,
+          workPlans: list.map((item) => {
+            if (item.id !== params.planId) return item;
+            onHoldPlan = {
+              ...item,
+              status: 'ON_HOLD',
+              approvedAt: null,
+              discardedAt: null,
+              updatedAt: holdAt,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: null,
+            };
+            return onHoldPlan;
+          }),
+        };
+      });
+
+      if (!holdSaveRes.ok) {
+        const holdErrMsg = `보류 상태 저장에 실패했습니다: ${holdSaveRes.error}`;
+        const failedAt = new Date().toISOString();
+        let fallbackHeld: WorkPlanRecord | null = null;
+        this.store = {
+          ...this.store,
+          workPlans: (this.store.workPlans ?? []).map((item) => {
+            if (item.id !== params.planId) return item;
+            fallbackHeld = {
+              ...item,
+              title: originalTitle,
+              content: originalContent,
+              status: 'ON_HOLD',
+              approvedAt: null,
+              discardedAt: null,
+              updatedAt: failedAt,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: holdErrMsg,
+            };
+            return fallbackHeld;
+          }),
+        };
+        this.onStoreChange(this.store);
+        return {
+          ok: false,
+          plan: fallbackHeld,
+          error: holdErrMsg,
+          errorCode: 'STORAGE_SAVE_ERROR',
+        };
+      }
+
+      // 2. Resolve existing GPT connector without modifying AI connection/auth/model settings
+      let gptAgent = this.store.agents.find((a) => a.id === 'gpt');
+      if (gptAgent && !gptAgent.probe) {
+        await this.refreshConnectorProbes();
+        gptAgent = this.store.agents.find((a) => a.id === 'gpt');
+      }
+      if (!gptAgent) {
+        return await recordHoldError(
+          'GPT 에이전트 설정을 찾을 수 없습니다.',
+          'GPT_AGENT_MISSING'
+        );
+      }
+
+      const { systemInstruction, prompt } = buildWorkPlanRevisionPrompts({
+        plan: { title: originalTitle, content: originalContent },
+        revisionRequest: cleanRequest,
+      });
+
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      if (params.signal) {
+        if (params.signal.aborted) {
+          controller.abort();
+        } else {
+          params.signal.addEventListener('abort', onExternalAbort, {
+            once: true,
+          });
+        }
+      }
+
+      let gptRes: Awaited<ReturnType<CentralControlEngine['executeSingleAgent']>>;
+      try {
+        gptRes = await this.executeSingleAgent({
+          taskId: `workplan-revision:${params.planId}`,
+          agent: gptAgent,
+          prompt,
+          systemInstruction,
+          userApprovedExecution: true,
+          signal: controller.signal,
+        });
+      } finally {
+        params.signal?.removeEventListener('abort', onExternalAbort);
+      }
+
+      if (!gptRes.ok) {
+        return await recordHoldError(
+          gptRes.blockedReason || 'GPT 수정 요청 처리에 실패했습니다.',
+          gptRes.errorCode ?? 'GPT_REVISION_FAILED'
+        );
+      }
+
+      // 3. Parse revised work plan content from GPT response
+      const parsed = parseWorkPlanRevisionResponse(gptRes.text, originalTitle);
+      if (!parsed.ok) {
+        return await recordHoldError(parsed.error, 'WORK_PLAN_PARSE_ERROR');
+      }
+
+      // Verify target plan still exists before applying update
+      const currentTarget = (this.store.workPlans ?? []).find(
+        (item) => item.id === params.planId
+      );
+      if (!currentTarget) {
+        return {
+          ok: false,
+          plan: null,
+          error: '수정 처리 중 작업 계획서가 삭제되었습니다.',
+          errorCode: 'PLAN_NOT_FOUND',
+        };
+      }
+
+      // 4. Update existing record in place, persist strictly, and transition to PENDING_APPROVAL
+      const completedAt = new Date().toISOString();
+      let revisedPlan: WorkPlanRecord | null = null;
+      const saveRevisedRes = await this.commitStrict((prev) => {
+        const list = prev.workPlans ?? [];
+        return {
+          ...prev,
+          workPlans: list.map((item) => {
+            if (item.id !== params.planId) return item;
+            revisedPlan = {
+              ...item,
+              title: parsed.title,
+              content: parsed.content,
+              status: 'PENDING_APPROVAL',
+              updatedAt: completedAt,
+              approvedAt: null,
+              discardedAt: null,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: null,
+              lastRevisedAt: completedAt,
+              revisionCount: (item.revisionCount ?? 0) + 1,
+            };
+            return revisedPlan;
+          }),
+        };
+      });
+
+      if (!saveRevisedRes.ok) {
+        const saveErrMsg = `수정된 작업 계획서 저장에 실패했습니다: ${saveRevisedRes.error}`;
+        const failedAt = new Date().toISOString();
+        let keptOnHold: WorkPlanRecord | null = null;
+        this.store = {
+          ...this.store,
+          workPlans: (this.store.workPlans ?? []).map((item) => {
+            if (item.id !== params.planId) return item;
+            keptOnHold = {
+              ...item,
+              title: originalTitle,
+              content: originalContent,
+              status: 'ON_HOLD',
+              approvedAt: null,
+              discardedAt: null,
+              updatedAt: failedAt,
+              lastRevisionRequest: cleanRequest,
+              lastRevisionError: saveErrMsg,
+            };
+            return keptOnHold;
+          }),
+        };
+        this.onStoreChange(this.store);
+        return {
+          ok: false,
+          plan: keptOnHold,
+          error: saveErrMsg,
+          errorCode: 'STORAGE_SAVE_ERROR',
+        };
+      }
+
+      return {
+        ok: true,
+        plan: revisedPlan,
+      };
+    } finally {
+      this.revisingWorkPlanIds.delete(params.planId);
+    }
   }
 
   public async discardWorkPlan(planId: string): Promise<WorkPlanRecord | null> {
@@ -971,7 +1415,7 @@ export class CentralControlEngine {
     personalGuideline?: Partial<AgentPersonalGuideline>;
   }): Promise<void> {
     const now = new Date().toISOString();
-    await this.commit((prev) => {
+    const result = await this.commitStrict((prev) => {
       const target = prev.agents.find((a) => a.id === params.agentId);
       if (!target) return prev;
 
@@ -1023,6 +1467,8 @@ export class CentralControlEngine {
               params.personalGuideline.personalRole ?? prevGuideline.personalRole,
             workRules:
               params.personalGuideline.workRules ?? prevGuideline.workRules,
+            content:
+              params.personalGuideline.content ?? prevGuideline.content,
             updatedAt: now,
           }
         : prevGuideline;
@@ -1054,6 +1500,7 @@ export class CentralControlEngine {
         },
       };
     });
+    if (!result.ok) throw new Error(result.error);
   }
 
   public async updateGeneralTeamPolicy(
@@ -1508,51 +1955,76 @@ export class CentralControlEngine {
     baseInstruction: string,
     promptText: string
   ): Promise<string> {
+    const activeWorkPlans = (this.store.workPlans ?? [])
+      .filter((p) => p.status !== 'DISCARDED')
+      .sort((a, b) => {
+        if (a.status === 'APPROVED' && b.status !== 'APPROVED') return -1;
+        if (a.status !== 'APPROVED' && b.status === 'APPROVED') return 1;
+        return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
+      })
+      .slice(0, 5);
+
+    const workPlanBlock =
+      activeWorkPlans.length > 0
+        ? `[등록된 업무 계획서 현황]\n${activeWorkPlans
+            .map((p, idx) => {
+              const statusLabel =
+                p.status === 'APPROVED' ? '승인됨(실행 기준)' : '등록됨(승인 대기)';
+              const bodyPreview = p.content.trim().slice(0, 1000);
+              return `${idx + 1}. [${statusLabel}] ${p.title}\n${bodyPreview}`;
+            })
+            .join('\n\n')}`
+        : '';
+
     const projects = this.store.referenceLibrary ?? [];
-    if (projects.length === 0) {
-      return baseInstruction;
-    }
+    let refBlock = '';
+    if (projects.length > 0) {
+      const matches = findRelevantReferenceMatches(projects, promptText, 2);
+      const resolvedBodies: Array<{
+        projectName: string;
+        title: string;
+        format: ReferenceDocumentFormat;
+        content: string;
+      }> = [];
 
-    const matches = findRelevantReferenceMatches(projects, promptText, 2);
-    const resolvedBodies: Array<{
-      projectName: string;
-      title: string;
-      format: ReferenceDocumentFormat;
-      content: string;
-    }> = [];
-
-    for (const match of matches) {
-      const matchedProject = projects.find((p) => p.id === match.projectId);
-      let body: string | null = match.doc.content?.trim() || null;
-      if (!body && matchedProject && this.readDiskReferenceDocument) {
-        try {
-          body = await this.readDiskReferenceDocument(
-            matchedProject,
-            match.doc
-          );
-        } catch {
-          body = null;
+      for (const match of matches) {
+        const matchedProject = projects.find((p) => p.id === match.projectId);
+        let body: string | null = match.doc.content?.trim() || null;
+        if (!body && matchedProject && this.readDiskReferenceDocument) {
+          try {
+            body = await this.readDiskReferenceDocument(
+              matchedProject,
+              match.doc
+            );
+          } catch {
+            body = null;
+          }
+        }
+        if (body && body.trim().length > 0) {
+          resolvedBodies.push({
+            projectName: match.projectName,
+            title: match.doc.title,
+            format: match.doc.format,
+            content: body.trim().slice(0, 1400),
+          });
         }
       }
-      if (body && body.trim().length > 0) {
-        resolvedBodies.push({
-          projectName: match.projectName,
-          title: match.doc.title,
-          format: match.doc.format,
-          content: body.trim().slice(0, 1400),
-        });
-      }
+
+      refBlock =
+        buildSelectiveReferencePromptBlock({
+          projects,
+          queryText: promptText,
+          resolvedBodies,
+        }) ?? '';
     }
 
-    const block = buildSelectiveReferencePromptBlock({
-      projects,
-      queryText: promptText,
-      resolvedBodies,
-    });
-    if (!block) return baseInstruction;
+    const extraBlocks = [workPlanBlock, refBlock].filter(Boolean).join('\n\n');
+    if (!extraBlocks) return baseInstruction;
 
-    const combined = `${baseInstruction}\n\n${block}`;
-    return combined.length <= 9600 ? combined : combined.slice(0, 9600);
+    const combined = `${baseInstruction}\n\n${extraBlocks}`;
+    return combined.length <= 9600
+      ? combined
+      : `${baseInstruction}\n\n${extraBlocks.slice(0, Math.max(0, 9600 - baseInstruction.length - 2))}`;
   }
 
   /**
@@ -1574,7 +2046,9 @@ export class CentralControlEngine {
     agent: AIAgentConfig;
     prompt: string;
     systemInstruction: string;
+    generalChatPrompt?: boolean;
     userApprovedExecution: boolean;
+    modelOverride?: string;
     contextMessages?: Array<{ from: string; content: string }>;
     signal: AbortSignal;
   }): Promise<{
@@ -1620,13 +2094,30 @@ export class CentralControlEngine {
     await this.setAgentBusy(agent.id, true);
     try {
       const connector = AI_CONNECTORS[agent.id];
-      const preferredModel = resolveAgentSelectedModel(
-        agent,
-        this.store.selectedModelsByAgent
-      );
+      const preferredModel =
+        params.modelOverride?.trim() ||
+        resolveAgentSelectedModel(agent, this.store.selectedModelsByAgent);
+      // Read the live store for every request, including existing chat sessions.
+      const personal = this.store.personalGuidelinesById?.[agent.id];
+      const promptBlocks = params.generalChatPrompt
+        ? [
+            ['Central guidelines', this.store.unifiedGuidelines?.content],
+            ['Shared team prompt', this.store.teamPrompts?.unified?.content],
+            ['General chat prompt', this.store.teamPrompts?.general?.content],
+            ['Assigned work', personal?.assignedWork],
+            ['Personal role', personal?.personalRole],
+            ['Work rules', personal?.workRules],
+            ['Personal prompt', personal?.content],
+          ]
+            .filter((block): block is [string, string] => Boolean(block[1]?.trim()))
+            .map(([label, content]) => `[${label}]\n${content.trim()}`)
+        : [];
+      const activeInstruction = [...promptBlocks, params.systemInstruction]
+        .filter(Boolean)
+        .join('\n\n');
       const enrichedSystemInstruction =
         await this.buildReferenceAwareSystemInstruction(
-          params.systemInstruction,
+          activeInstruction,
           params.prompt
         );
       const res = await connector.execute(
@@ -1671,6 +2162,47 @@ export class CentralControlEngine {
         }));
       } else {
         await this.setAgentBusy(agent.id, false);
+      }
+
+      // 한도 90% 도달(10% 여유분) 또는 429 한도 초과 시 자동 작업보고서 작성 후 퇴근 처리
+      const latestStore = this.getStore();
+      const latestAgent = latestStore.agents.find((a) => a.id === agent.id);
+      if (latestAgent) {
+        const latestCallCount = latestAgent.probe?.quota.sessionCallCount ?? 0;
+        const isExhausted429 =
+          res.errorCode === 'QUOTA_EXHAUSTED' ||
+          Boolean(latestAgent.probe?.quota.isExhausted);
+        const clockOutEval = evaluateAutoClockOut({
+          agent: {
+            ...latestAgent,
+            // 429 직전 commit에서 이미 '퇴근'으로 바뀌었을 수 있으므로 보고서 발행 허용
+            workStatus: isExhausted429 ? '근무 중' : latestAgent.workStatus,
+          },
+          sessionCallCount: latestCallCount,
+          isExhausted429,
+          tasks: latestStore.tasks,
+        });
+        if (clockOutEval.shouldClockOut && clockOutEval.reportContent) {
+          const reportMsg: CommonAIMessage = {
+            id: uid('msg'),
+            taskId,
+            fromId: agent.id,
+            toId: 'CENTRAL_ENGINE',
+            department: agent.department,
+            messageType: 'AI_RESPONSE',
+            content: clockOutEval.reportContent,
+            timestamp: new Date().toISOString(),
+            hopCount: 0,
+            conversationOwnerId: agent.id,
+          };
+          await this.commit((prev) => ({
+            ...prev,
+            agents: prev.agents.map((a) =>
+              a.id === agent.id ? { ...a, workStatus: '퇴근' } : a
+            ),
+            messages: [...prev.messages, reportMsg],
+          }));
+        }
       }
 
       if (!res.ok) {
@@ -1759,12 +2291,24 @@ export class CentralControlEngine {
     conversationOwnerId?: AIServiceId;
     /** `@직원명` 멘션으로 호출된 직원 ID 목록 */
     mentionedAgentIds?: AIServiceId[];
+    /** 특정 작업 계획서에 연동된 업무 실행 시 계획서 ID (보류 상태 실행 차단) */
+    workPlanId?: string;
   }): Promise<{
     skippedDuplicate?: boolean;
     duplicateTaskId?: string;
     taskId?: string;
     attachedToExistingTask?: boolean;
   }> {
+    if (params.workPlanId) {
+      const execCheck = this.canExecuteWorkPlan(params.workPlanId);
+      if (!execCheck.allowed) {
+        throw new Error(
+          execCheck.reason ??
+            '보류 상태의 작업 계획서는 업무를 실행할 수 없습니다.'
+        );
+      }
+    }
+
     if (this.abortController) {
       throw new Error('이미 진행 중인 요청이 있습니다. 중지 후 다시 시도하세요.');
     }
@@ -2003,22 +2547,37 @@ export class CentralControlEngine {
             continue;
           }
           callCount += 1;
+          const workPlanHint =
+            target.isCentralLead || target.id === 'gpt'
+              ? ' 사용자가 작업 계획서·업무 계획서 작성/등록을 요청하면 응답과 함께 반드시 [WORK_PLAN_JSON]{"title":"계획서 제목","content":"계획서 상세 본문"}[/WORK_PLAN_JSON] 블록을 포함하세요. 시스템이 이를 자동으로 업무 계획서 목록(승인 대기)에 등록합니다.'
+              : '';
           const systemInstruction =
             chatMode === 'meeting'
-              ? `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [회의] 모드입니다. 관리자와 의견을 교환하고 업무 방향·아이디어·검토 사항을 간결하고 명확하게 제안하세요. 아직 확정된 업무 지시가 아니므로 실행 착수나 작업 등록을 선언하지 마세요.${participantContextNote}`
-              : `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [일반 대화] 모드입니다. 관리자와 자연스럽고 정확하게 대화하세요.${participantContextNote}`;
+              ? `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [회의] 모드입니다. 관리자와 의견을 교환하고 업무 방향·아이디어·검토 사항을 간결하고 명확하게 제안하세요. 아직 확정된 업무 지시가 아니므로 실행 착수나 작업 등록을 선언하지 마세요.${workPlanHint}${participantContextNote}`
+              : `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 [일반 대화] 모드입니다. 관리자와 자연스럽고 정확하게 대화하세요.${workPlanHint}${participantContextNote}`;
 
           const res = await this.executeSingleAgent({
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
             systemInstruction,
+            generalChatPrompt: true,
             userApprovedExecution: params.userApprovedExecution,
             contextMessages: recentContext,
             signal,
           });
 
           if (res.ok) {
+            const extracted = extractInlineWorkPlan(res.text);
+            let finalContent = extracted.cleanedText || res.text;
+            if (extracted.workPlan) {
+              await this.upsertWorkPlan({
+                title: extracted.workPlan.title,
+                content: extracted.workPlan.content,
+                status: 'SAVED',
+              });
+              finalContent = `${finalContent}\n\n[업무 계획서 등록 완료] "${extracted.workPlan.title}" (승인 대기) — 업무 계획서 패널에서 내용을 확인하고 승인해 주세요.`;
+            }
             const msg: CommonAIMessage = {
               id: uid('msg'),
               taskId,
@@ -2029,7 +2588,7 @@ export class CentralControlEngine {
               messageType: 'AI_RESPONSE',
               chatMode,
               modelUsed: res.modelUsed ?? undefined,
-              content: res.text,
+              content: finalContent,
               structuredPayload: res.channelUsed
                 ? { channelUsed: res.channelUsed }
                 : undefined,
@@ -2189,11 +2748,22 @@ export class CentralControlEngine {
             assignments: [assign, ...prev.assignments],
           }));
 
+          const workPlanHint =
+            target.isCentralLead || target.id === 'gpt'
+              ? ' 사용자가 작업 계획서·업무 계획서 작성/등록을 요청하면 직접 작성하고 반드시 [WORK_PLAN_JSON]{"title":"계획서 제목","content":"계획서 상세 본문"}[/WORK_PLAN_JSON] 블록을 포함하세요. 시스템이 이를 자동으로 업무 계획서 목록(승인 대기)에 등록합니다.'
+              : '';
           const res = await this.executeSingleAgent({
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
-            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 담당 업무(${target.responsibilities.join(', ')}) 관점에서 실무 작업 결과와 확인이 필요한 사항을 정확히 보고하세요.${participantContextNote}`,
+            systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[target.department].name}] 소속 [${target.rank}] 등급 AI(${target.name})입니다. 현재는 확정된 [업무 지시] 모드입니다. 말로만 완료라고 답하지 말고, 지시된 코딩·명령·워크플로우 작업을 실제로 수행한 뒤 [수행한 작업], [수정된 파일/경로], [실행 및 검증 결과]를 구체적으로 적어 보고하세요.${workPlanHint}${participantContextNote}${
+              this.store.workspaceRepoLinks &&
+              (this.store.workspaceRepoLinks.diaryPrivateUrl ||
+                this.store.workspaceRepoLinks.loveyDoveyTalkPublicUrl ||
+                this.store.workspaceRepoLinks.cyberFriendsPublicUrl)
+                ? `\n\n[작업 저장소 참고 링크 (작업 대상을 모를 때 참고)]\n- 다이어리(비공개): ${this.store.workspaceRepoLinks.diaryPrivateUrl || '미설정'}\n- 러비러비톡(공개): ${this.store.workspaceRepoLinks.loveyDoveyTalkPublicUrl || '미설정'}\n- 사이버친구들(공개): ${this.store.workspaceRepoLinks.cyberFriendsPublicUrl || '미설정'}`
+                : ''
+            }`,
             userApprovedExecution: params.userApprovedExecution,
             contextMessages:
               taskContextMessages.length > 0 ? taskContextMessages : undefined,
@@ -2201,11 +2771,21 @@ export class CentralControlEngine {
           });
 
           if (res.ok) {
+            const extracted = extractInlineWorkPlan(res.text);
+            let finalContent = extracted.cleanedText || res.text;
+            if (extracted.workPlan) {
+              await this.upsertWorkPlan({
+                title: extracted.workPlan.title,
+                content: extracted.workPlan.content,
+                status: 'SAVED',
+              });
+              finalContent = `${finalContent}\n\n[업무 계획서 등록 완료] "${extracted.workPlan.title}" (승인 대기) — 업무 계획서 패널에서 내용을 확인하고 승인해 주세요.`;
+            }
             successCount += 1;
             collectedOutputs.push({
               agentId: target.id,
               agentName: target.name,
-              text: res.text,
+              text: finalContent,
             });
             const msg: CommonAIMessage = {
               id: uid('msg'),
@@ -2382,14 +2962,19 @@ export class CentralControlEngine {
     const leadCallIndex = params.incrementCallCount();
     const leadSystem = `당신은 AI 중앙통제실의 [중앙 통제 담당자]이자 [${centralLead.rank}] 등급(${centralLead.name})입니다.
 원칙: 관리직 AI는 모든 실무를 혼자 처리하지 않고, 아래 조직원 현황을 파악하여 적절한 담당 AI에게 업무를 분배합니다.
-단, [미연결] 또는 [퇴근] 상태인 AI라도 업무 성격상 원래 해당 부서(예: 코드 구현은 개발 부서 Codex/Antigravity) 담당이면 그대로 배정 계획을 적되, 연결 상태를 고려한 안내를 analysis에 명시하세요.
+단, 사용자가 작업 계획서·업무 계획서 작성/등록을 요청한 경우에는 다른 직원에게 배정(assignments)하지 말고, 당신이 직접 아래 JSON의 "workPlan" 필드에 계획서를 작성하여 등록하세요 (이 경우 "assignments"는 []로 비워두세요).
+또한 [미연결] 또는 [퇴근] 상태인 AI라도 업무 성격상 원래 해당 부서(예: 코드 구현은 개발 부서 Codex/Antigravity) 담당이면 그대로 배정 계획을 적되, 연결 상태를 고려한 안내를 analysis에 명시하세요.
 반드시 아래 JSON 형식으로만 응답하세요:
 {
   "analysis": "명령 해석 및 배분 근거",
   "assignments": [
     { "targetAiId": "gemini|gpt|codex|antigravity 중 본인(${centralLead.id}) 제외", "instruction": "구체적 지시사항" }
   ],
-  "directSummary": "일반 채팅 부서 차원의 즉시 안내가 필요하면 작성"
+  "directSummary": "일반 채팅 부서 차원의 즉시 안내가 필요하면 작성",
+  "workPlan": {
+    "title": "업무 계획서 제목 (사용자가 계획서 작성/등록을 요청했거나 체계적 계획이 필요할 때 작성, 불필요하면 생략)",
+    "content": "목표, 단계별 실행 계획, 담당자, 검증 기준 등을 포함한 상세 업무 계획서 본문"
+  }
 }`;
 
     const leadRes = await this.executeSingleAgent({
@@ -2438,6 +3023,16 @@ export class CentralControlEngine {
     }
 
     const plan = tryParseDelegationPlan(leadRes.text, this.store.agents, centralLead.id);
+    if (plan?.workPlan) {
+      await this.upsertWorkPlan({
+        title: plan.workPlan.title,
+        content: plan.workPlan.content,
+        status: 'SAVED',
+      });
+    }
+    const workPlanNotice = plan?.workPlan
+      ? `\n\n[업무 계획서 등록 완료] "${plan.workPlan.title}" (승인 대기) — 업무 계획서 패널에서 내용을 확인하고 승인해 주세요.`
+      : '';
     const planMsg: CommonAIMessage = {
       id: uid('msg'),
       taskId,
@@ -2448,7 +3043,7 @@ export class CentralControlEngine {
       messageType: 'DELEGATION_PLAN',
       chatMode: 'work_order',
       modelUsed: leadRes.modelUsed ?? undefined,
-      content: plan ? plan.analysis : leadRes.text,
+      content: `${plan ? plan.analysis : leadRes.text}${workPlanNotice}`,
       structuredPayload: plan
         ? { assignments: plan.assignments, directSummary: plan.directSummary }
         : undefined,
@@ -3186,6 +3781,284 @@ export class CentralControlEngine {
                 status: finalStatus,
                 totalAiCalls: (hop1.ok ? 1 : 0) + (hop2.ok ? 1 : 0),
                 finalSummary: `송신(${fromAgent.name}): ${hop1.ok ? '성공' : '불가'} / 수신(${toAgent.name}): ${hop2.ok ? '성공' : '불가'}`,
+                updatedAt: new Date().toISOString(),
+              }
+            : t
+        ),
+      }));
+    } finally {
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+    }
+  }
+
+  /**
+   * 관리자가 직접 업무 지시서를 작성해 예약(대기) 상태로 등록합니다.
+   * 실행 버튼을 누르기 전까지 실행되지 않습니다.
+   */
+  public async createManualTask(params: {
+    title: string;
+    workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
+  }): Promise<TaskRecord> {
+    const now = new Date().toISOString();
+    const cleanTitle = params.title.trim() || '제목 없는 업무 지시서';
+    const items = params.workerItems
+      .filter((w) => w.instruction.trim().length > 0)
+      .map((w) => ({
+        agentId: w.agentId,
+        instruction: w.instruction.trim(),
+        model: w.model?.trim() || undefined,
+        status: 'WAITING' as const,
+        updatedAt: now,
+      }));
+    const centralLead =
+      this.store.agents.find((a) => a.isCentralLead) ?? this.store.agents[0];
+    const summaryText =
+      items.length === 1
+        ? items[0].instruction
+        : items
+            .map((w, i) => {
+              const name =
+                this.store.agents.find((a) => a.id === w.agentId)?.name ??
+                w.agentId;
+              return `${i + 1}. [${name}] ${w.instruction}`;
+            })
+            .join('\n');
+
+    const task: TaskRecord = {
+      id: uid('task'),
+      title: cleanTitle,
+      commandText: summaryText || cleanTitle,
+      targetMode: items.length === 1 ? 'individual' : 'broadcast_all',
+      targetAiId: items[0]?.agentId,
+      assignedAgentIds: Array.from(new Set(items.map((w) => w.agentId))),
+      workerItems: items,
+      chatMode: 'work_order',
+      centralLeadAtCreation: centralLead.id,
+      status: 'QUEUED',
+      finalSummary: '실행 대기 중 (예약됨)',
+      totalAiCalls: 0,
+      maxHops: Math.max(1, items.length),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: [task, ...prev.tasks],
+    }));
+
+    return task;
+  }
+
+  /**
+   * 업무 지시서를 순차 실행 큐에 등록합니다.
+   * 이미 다른 지시서가 실행 중이면 대기(PENDING) 상태로 쌓이고, 위 지시서가 끝나면 자동 실행됩니다.
+   */
+  public async enqueueAndExecuteTask(
+    taskId: string,
+    userApprovedExecution: boolean
+  ): Promise<{ queued: boolean }> {
+    const alreadyQueued = this.taskExecutionQueue.some(
+      (item) => item.taskId === taskId
+    );
+    if (!alreadyQueued) {
+      this.taskExecutionQueue.push({ taskId, userApprovedExecution });
+    }
+
+    if (this.isProcessingTaskQueue) {
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: 'QUEUED' as const,
+                finalSummary: '이전 업무 지시서 완료 대기 중',
+                updatedAt: new Date().toISOString(),
+              }
+            : t
+        ),
+      }));
+      return { queued: true };
+    }
+
+    void this.processTaskQueue();
+    return { queued: false };
+  }
+
+  private async processTaskQueue(): Promise<void> {
+    if (this.isProcessingTaskQueue) return;
+    this.isProcessingTaskQueue = true;
+    try {
+      while (this.taskExecutionQueue.length > 0) {
+        const next = this.taskExecutionQueue.shift();
+        if (!next) break;
+        await this.runSingleManualTask(next.taskId, next.userApprovedExecution);
+      }
+    } finally {
+      this.isProcessingTaskQueue = false;
+    }
+  }
+
+  private async runSingleManualTask(
+    taskId: string,
+    userApprovedExecution: boolean
+  ): Promise<void> {
+    const task = this.store.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+
+    const controller = new AbortController();
+    this.abortController = controller;
+    const signal = controller.signal;
+
+    const workerItems =
+      task.workerItems && task.workerItems.length > 0
+        ? task.workerItems
+        : (task.assignedAgentIds && task.assignedAgentIds.length > 0
+            ? task.assignedAgentIds
+            : task.targetAiId
+              ? [task.targetAiId]
+              : []
+          ).map((agentId) => ({
+            agentId,
+            instruction: task.commandText,
+            status: 'WAITING' as const,
+          }));
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'IN_PROGRESS',
+              workerItems: workerItems.map((w) => ({
+                ...w,
+                status: 'WAITING' as const,
+              })),
+              finalSummary: '작업 진행 중...',
+              updatedAt: new Date().toISOString(),
+            }
+          : t
+      ),
+    }));
+
+    let successCount = 0;
+    let failCount = 0;
+    const collectedOutputs: string[] = [];
+
+    try {
+      for (let idx = 0; idx < workerItems.length; idx += 1) {
+        if (signal.aborted) break;
+        const item = workerItems[idx];
+        const agent = this.store.agents.find((a) => a.id === item.agentId);
+        if (!agent) {
+          failCount += 1;
+          continue;
+        }
+
+        // 현재 작업자 상태를 WORKING으로 자동 표기
+        await this.commit((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  workerItems: (t.workerItems ?? []).map((w, wIdx) =>
+                    wIdx === idx
+                      ? { ...w, status: 'WORKING', updatedAt: new Date().toISOString() }
+                      : w
+                  ),
+                  finalSummary: `${agent.name} 작업 중 (${idx + 1}/${workerItems.length})`,
+                  updatedAt: new Date().toISOString(),
+                }
+              : t
+          ),
+        }));
+
+        const res = await this.executeSingleAgent({
+          taskId,
+          agent,
+          prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${item.instruction}`,
+          systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요.`,
+          userApprovedExecution,
+          modelOverride: 'model' in item ? item.model : undefined,
+          signal,
+        });
+
+        const doneAt = new Date().toISOString();
+        const itemStatus = res.ok ? ('DONE' as const) : ('FAILED' as const);
+        const itemOutput = res.ok
+          ? res.text
+          : res.blockedReason ?? '실행 불가';
+
+        if (res.ok) {
+          successCount += 1;
+          collectedOutputs.push(`[${agent.name}]\n${res.text}`);
+        } else {
+          failCount += 1;
+          collectedOutputs.push(`[${agent.name} 오류]\n${itemOutput}`);
+        }
+
+        const msg: CommonAIMessage = {
+          id: uid('msg'),
+          taskId,
+          fromId: agent.id,
+          toId: 'CENTRAL_ENGINE',
+          fromRank: agent.rank,
+          department: agent.department,
+          messageType: res.ok ? 'AI_RESPONSE' : 'BLOCKED',
+          chatMode: 'work_order',
+          modelUsed: res.modelUsed ?? undefined,
+          content: itemOutput,
+          hopCount: idx + 1,
+          timestamp: doneAt,
+        };
+
+        await this.commit((prev) => ({
+          ...prev,
+          messages: [...prev.messages, msg],
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  totalAiCalls: (t.totalAiCalls ?? 0) + 1,
+                  latestOutput: itemOutput,
+                  workerItems: (t.workerItems ?? []).map((w, wIdx) =>
+                    wIdx === idx
+                      ? { ...w, status: itemStatus, output: itemOutput, updatedAt: doneAt }
+                      : w
+                  ),
+                  updatedAt: doneAt,
+                }
+              : t
+          ),
+        }));
+      }
+
+      const finalStatus: TaskStatus = signal.aborted
+        ? 'STOPPED'
+        : failCount === 0 && successCount > 0
+          ? 'NEEDS_USER_CONFIRMATION'
+          : 'BLOCKED';
+      const finalSummary =
+        finalStatus === 'NEEDS_USER_CONFIRMATION'
+          ? `작업 완료 (${successCount}/${workerItems.length}명) — 관리자 서명 대기`
+          : finalStatus === 'STOPPED'
+            ? '사용자에 의해 중지됨'
+            : `오류 발생 (성공 ${successCount} / 실패 ${failCount})`;
+
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: finalStatus,
+                finalSummary,
+                finalReport: collectedOutputs.join('\n\n---\n\n'),
                 updatedAt: new Date().toISOString(),
               }
             : t

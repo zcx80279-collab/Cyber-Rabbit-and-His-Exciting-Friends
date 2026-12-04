@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <!-- Neon Rabbit Pointer: Diagonal Resize NE-SW (Hotspot 16,16) -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M25.8 6.2L18.5 13.5M19 6.2H25.8V13M6.2 25.8L13.5 18.5M13 25.8H6.2V19" stroke="#060913" stroke-width="4.2"/>
+    <path d="M25.8 6.2L18.5 13.5M19 6.2H25.8V13M6.2 25.8L13.5 18.5M13 25.8H6.2V19" stroke="#00e5ff" stroke-opacity="0.32" stroke-width="3.3"/>
+    <path d="M25.8 6.2L18.5 13.5M19 6.2H25.8V13M6.2 25.8L13.5 18.5M13 25.8H6.2V19" stroke="#2ef2ff" stroke-width="2.05"/>
+    <path d="M25.4 6.6L18.7 13.3M19.4 6.5H25.5V12.6M6.6 25.4L13.3 18.7M12.6 25.5H6.5V19.4" stroke="#ecffff" stroke-width="0.7"/>
+  </g>
+</svg>

@@ -44,6 +44,11 @@ interface MessageFlowLogPanelProps {
   onFocusParticipant?: (agentId: AIServiceId) => void;
   onSignTask?: (taskId: string) => void;
   onDiscardTask?: (taskId: string) => void;
+  onToggleManualWorkStatus?: (
+    agentId: AIServiceId,
+    nextStatus: '근무 중' | '퇴근'
+  ) => void;
+  debugMode?: boolean;
 }
 
 const DEFAULT_VISIBLE_MESSAGES = 120;
@@ -55,6 +60,7 @@ function isAgentId(value: string): value is AIServiceId {
     value === 'gemini' ||
     value === 'codex' ||
     value === 'antigravity' ||
+    value === 'aider' ||
     value === 'gemini_work'
   );
 }
@@ -62,7 +68,8 @@ function isAgentId(value: string): value is AIServiceId {
 function matchesSelection(
   msg: CommonAIMessage,
   selection: ControlCenterSelection,
-  agentMap: Map<AIServiceId, AIAgentConfig>
+  agentMap: Map<AIServiceId, AIAgentConfig>,
+  participantSet?: ReadonlySet<AIServiceId>
 ): boolean {
   if (selection.scope === 'all') return true;
   if (selection.scope === 'department') {
@@ -79,6 +86,16 @@ function matchesSelection(
     return false;
   }
   const agentId = selection.agentId;
+  if (participantSet && participantSet.size > 1) {
+    if (
+      msg.participantIds?.some((id) => participantSet.has(id)) ||
+      (isAgentId(msg.fromId) && participantSet.has(msg.fromId)) ||
+      (isAgentId(msg.toId) && participantSet.has(msg.toId)) ||
+      (msg.conversationOwnerId && participantSet.has(msg.conversationOwnerId))
+    ) {
+      return true;
+    }
+  }
   return (
     msg.fromId === agentId ||
     msg.toId === agentId ||
@@ -93,6 +110,11 @@ interface MessageRowProps {
   isTaskSigned?: boolean;
   onSignTask?: (taskId: string) => void;
   onDiscardTask?: (taskId: string) => void;
+  onToggleManualWorkStatus?: (
+    agentId: AIServiceId,
+    nextStatus: '근무 중' | '퇴근'
+  ) => void;
+  debugMode?: boolean;
 }
 
 const MessageRow = memo(function MessageRow({
@@ -144,7 +166,7 @@ const MessageRow = memo(function MessageRow({
             </span>
             <span className="font-semibold text-purple-100">관리자</span>
           </div>
-          <div className="rounded-xl rounded-tr-sm border border-purple-400/45 bg-purple-600/25 px-3.5 py-2.5 text-xs leading-relaxed text-white whitespace-pre-wrap break-words">
+          <div className="rounded-xl rounded-tr-sm border border-purple-400/45 bg-purple-600/25 px-3.5 py-2.5 text-xs leading-relaxed text-white whitespace-pre-wrap break-words select-text">
             {msg.content}
           </div>
         </div>
@@ -239,13 +261,20 @@ const MessageRow = memo(function MessageRow({
         </div>
 
         <div
-          className={`rounded-xl rounded-tl-sm border px-3.5 py-2.5 text-xs leading-relaxed text-slate-100 whitespace-pre-wrap break-words ${bubbleBorder}`}
+          className={`rounded-xl rounded-tl-sm border px-3.5 py-2.5 text-xs leading-relaxed text-slate-100 whitespace-pre-wrap break-words select-text ${bubbleBorder}`}
         >
           {msg.content}
           {structuredPayloadText && (
-            <pre className="mt-2 overflow-x-auto rounded-lg border border-purple-400/20 bg-[#0f0b1e] p-2 font-mono text-[10.5px] text-purple-100">
-              {structuredPayloadText}
-            </pre>
+            <details className="mt-2 rounded-lg border border-purple-400/20 bg-[#0f0b1e] px-2 py-1 font-mono text-[10.5px] text-purple-100">
+              <summary className="cursor-pointer truncate whitespace-nowrap">
+                연결 정보{typeof msg.structuredPayload?.channelUsed === 'string'
+                  ? ` · ${msg.structuredPayload.channelUsed}`
+                  : ''}
+              </summary>
+              <pre className="mt-2 overflow-x-auto border-t border-purple-400/20 pt-2 select-text">
+                {structuredPayloadText}
+              </pre>
+            </details>
           )}
 
           {canAdminReview && onSignTask && onDiscardTask && (
@@ -302,6 +331,8 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
   onFocusParticipant,
   onSignTask,
   onDiscardTask,
+  onToggleManualWorkStatus,
+  debugMode = false,
 }: MessageFlowLogPanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const invitePopoverRef = useRef<HTMLDivElement | null>(null);
@@ -328,9 +359,29 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
     [agents]
   );
 
+  const resolvedParticipantIds = useMemo(() => {
+    if (participantAgentIds && participantAgentIds.length > 0) {
+      return participantAgentIds;
+    }
+    return primaryTargetAgent ? [primaryTargetAgent.id] : [];
+  }, [participantAgentIds, primaryTargetAgent]);
+
+  const participantAgents = useMemo(
+    () =>
+      resolvedParticipantIds
+        .map((id) => agentMap.get(id))
+        .filter((a): a is AIAgentConfig => Boolean(a)),
+    [agentMap, resolvedParticipantIds]
+  );
+
+  const participantSet = useMemo(
+    () => new Set(resolvedParticipantIds),
+    [resolvedParticipantIds]
+  );
+
   const filteredMessages = useMemo(
-    () => messages.filter((m) => matchesSelection(m, selection, agentMap)),
-    [messages, selection, agentMap]
+    () => messages.filter((m) => matchesSelection(m, selection, agentMap, participantSet)),
+    [messages, selection, agentMap, participantSet]
   );
 
   const selectionKey =
@@ -369,13 +420,16 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
   };
 
   const channelTitle = useMemo(() => {
+    if (participantAgents.length > 1) {
+      return `${participantAgents.map((a) => a.name).join(' · ')} 단체 대화 (${participantAgents.length}명)`;
+    }
     if (selection.scope === 'all') return '전체 협업 대화';
     if (selection.scope === 'department') {
       return `${DEPARTMENT_DISPLAY_NAMES[selection.department]} 협업 대화`;
     }
     const agent = agentMap.get(selection.agentId);
     return agent ? `${agent.name} ${agent.rank} 개별 대화` : '개별 직원 대화';
-  }, [selection, agentMap]);
+  }, [selection, agentMap, participantAgents]);
 
   const latestWorkReportMessageIdByTask = useMemo(() => {
     const map = new Map<string, string>();
@@ -391,26 +445,6 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
     }
     return map;
   }, [filteredMessages]);
-
-  const resolvedParticipantIds = useMemo(() => {
-    if (participantAgentIds && participantAgentIds.length > 0) {
-      return participantAgentIds;
-    }
-    return primaryTargetAgent ? [primaryTargetAgent.id] : [];
-  }, [participantAgentIds, primaryTargetAgent]);
-
-  const participantAgents = useMemo(
-    () =>
-      resolvedParticipantIds
-        .map((id) => agentMap.get(id))
-        .filter((a): a is AIAgentConfig => Boolean(a)),
-    [agentMap, resolvedParticipantIds]
-  );
-
-  const participantSet = useMemo(
-    () => new Set(resolvedParticipantIds),
-    [resolvedParticipantIds]
-  );
 
   return (
     <section
@@ -439,51 +473,51 @@ export const MessageFlowLogPanel = memo(function MessageFlowLogPanel({
           <h2 className="truncate text-xs font-bold text-white">
             {channelTitle}
           </h2>
+          {selection.scope === 'agent' && (() => {
+            const activeAgent = agentMap.get(selection.agentId);
+            if (!activeAgent) return null;
+            const callCount = activeAgent.probe?.quota.sessionCallCount ?? 0;
+            return (
+              <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
+                <span className="inline-flex items-center gap-1 rounded border border-purple-400/25 bg-[#120e24] px-1.5 py-0.5 text-slate-300">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      activeAgent.workStatus === '근무 중'
+                        ? 'bg-emerald-400'
+                        : activeAgent.workStatus === '한도 임박'
+                          ? 'bg-amber-400'
+                          : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>{activeAgent.workStatus}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-slate-400">{activeAgent.connectionStatus}</span>
+                </span>
+                {debugMode && (
+                  <span className="font-mono tabular-nums text-slate-400">
+                    호출 {callCount}회
+                  </span>
+                )}
+                {activeAgent.connectionStatus === '연결됨' && onToggleManualWorkStatus && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleManualWorkStatus(
+                        activeAgent.id,
+                        activeAgent.workStatus === '퇴근' ? '근무 중' : '퇴근'
+                      )
+                    }
+                    className="rounded border border-purple-400/30 bg-[#221942] px-1.5 py-0.5 text-[9.5px] font-medium text-purple-200 hover:border-purple-400 hover:bg-purple-600/30 whitespace-nowrap cursor-pointer"
+                  >
+                    {activeAgent.workStatus === '퇴근' ? '복귀' : '퇴근'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Quick Scope Switcher */}
-          <div className="flex items-center gap-1 rounded-lg border border-purple-400/20 bg-[#120e24] p-0.5 text-[10.5px]">
-            <button
-              type="button"
-              onClick={() => onSelect({ scope: 'all' })}
-              className={`rounded-md px-2 py-0.5 font-medium whitespace-nowrap cursor-pointer ${
-                selection.scope === 'all'
-                  ? 'bg-purple-500/30 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              전체
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onSelect({ scope: 'department', department: 'general_chat' })
-              }
-              className={`rounded-md px-2 py-0.5 font-medium whitespace-nowrap cursor-pointer ${
-                selection.scope === 'department' &&
-                selection.department === 'general_chat'
-                  ? 'bg-purple-500/30 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              일반팀
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onSelect({ scope: 'department', department: 'development' })
-              }
-              className={`rounded-md px-2 py-0.5 font-medium whitespace-nowrap cursor-pointer ${
-                selection.scope === 'department' &&
-                selection.department === 'development'
-                  ? 'bg-purple-500/30 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              코딩팀
-            </button>
-          </div>
 
           {onInviteParticipant && (
             <div ref={invitePopoverRef} className="relative">

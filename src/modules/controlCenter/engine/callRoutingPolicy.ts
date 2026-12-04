@@ -38,8 +38,16 @@ const MENTION_ALIAS_RULES: ReadonlyArray<MentionAliasRule> = [
     pattern: /(?:^|[\s(])@(gemini[_\s-]?work(?:\s*(?:신입사원|신입))?|제미니\s*워크)/gi,
   },
   {
+    agentId: 'ollama',
+    pattern: /(?:^|[\s(])@(미니미니(?:\s*(?:신입사원|신입))?|ollama(?:\s*(?:신입사원|신입))?|올라마)/gi,
+  },
+  {
     agentId: 'antigravity',
     pattern: /(?:^|[\s(])@(antigravity(?:\s*(?:신입사원|신입))?|안티그래비티)/gi,
+  },
+  {
+    agentId: 'aider',
+    pattern: /(?:^|[\s(])@(aider(?:\s*(?:신입사원|신입))?|에이더)/gi,
   },
   {
     agentId: 'codex',
@@ -151,7 +159,9 @@ export function filterMentionCandidates(
     gemini: ['gemini', 'gemini팀장', '제미니', '팀장'],
     codex: ['codex', 'codex팀장', '코덱스', '팀장'],
     antigravity: ['antigravity', 'antigravity신입사원', '안티그래비티', '신입'],
+    aider: ['aider', 'aider신입사원', '에이더', '신입'],
     gemini_work: ['geminiwork', 'gemini_work', '제미니워크', '통합팀', '멀티'],
+    ollama: ['미니미니', 'ollama', '올라마', '젬마'],
   };
 
   return agents.filter((agent) => {
@@ -272,7 +282,26 @@ export function resolveConversationDispatchPlan(params: {
     };
   }
 
-  // Case 2: No `@직원명` -> call ONLY the designated primary target (NOT all invited participants)
+  // Case 2: No `@직원명` in a group chat (2+ participants, chat/meeting) -> all participants respond
+  if (
+    nextParticipantIds.length > 1 &&
+    (params.chatMode === 'chat' || params.chatMode === 'meeting')
+  ) {
+    const groupAgents = nextParticipantIds
+      .map((id) => params.agents.find((a) => a.id === id))
+      .filter((a): a is AIAgentConfig => Boolean(a));
+
+    return {
+      targetMode: 'individual',
+      targetAiId: nextParticipantIds[0],
+      explicitTargetAgentIds: nextParticipantIds,
+      nextParticipantIds,
+      mentionedAgentIds: [],
+      previewTargetAgents: groupAgents,
+    };
+  }
+
+  // Case 3: Single-agent chat or work_order -> call ONLY the designated primary target
   const primaryAgent = resolvedPrimaryId
     ? params.agents.find((a) => a.id === resolvedPrimaryId)
     : chief;

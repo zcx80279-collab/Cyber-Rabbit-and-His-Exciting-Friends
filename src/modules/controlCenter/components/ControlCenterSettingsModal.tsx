@@ -1,21 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import {
-  Activity,
-  ArrowRightLeft,
-  BookMarked,
-  ExternalLink,
-  FolderOpen,
-  Gauge,
-  Layers,
-  Lock,
-  Save,
-  Shield,
-  SlidersHorizontal,
-  Unlock,
-  UserCog,
-  X,
-} from 'lucide-react';
-import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
+import { X, SlidersHorizontal, Shield, Save, Lock, Unlock, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
+import { emitSystemStateNotification } from '../../../utils/trayQuickBackup';
 import {
   AI_ASSIGNABLE_RANKS,
   EXTERNAL_ACCESS_DESCRIPTORS,
@@ -28,7 +13,6 @@ import {
   createDefaultCodingTeamLock,
   createDefaultGeneralTeamPolicy,
   createDefaultPersonalGuideline,
-  createDefaultUnifiedGuidelines,
   hydrateTeamPromptsMap,
   normalizeRank,
   resolveCommandAuthority,
@@ -57,6 +41,12 @@ import type {
   WorkPlanRecord,
 } from '../types/controlCenter.ts';
 import type { EmployeeUsageLimitsMap } from '../types/usageLimits.ts';
+import {
+  getOfficialQuotaPageInfo,
+  readAgentCallBudgets,
+  writeAgentCallBudget,
+  type AgentCallBudgetMap,
+} from '../engine/autoClockOutPolicy.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
 import {
   AGENT_ICONS,
@@ -70,6 +60,7 @@ import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 
 export type ControlCenterSettingsTab =
   | 'connections'
+  | 'notifications'
   | 'quota'
   | 'guidelines'
   | 'library'
@@ -95,6 +86,16 @@ export interface ControlCenterSettingsModalProps {
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
   codingTeamLock?: CodingTeamLockState;
+  workspaceRepoLinks?: {
+    diaryPrivateUrl: string;
+    loveyDoveyTalkPublicUrl: string;
+    cyberFriendsPublicUrl: string;
+  };
+  onSaveWorkspaceRepoLinks?: (links: {
+    diaryPrivateUrl: string;
+    loveyDoveyTalkPublicUrl: string;
+    cyberFriendsPublicUrl: string;
+  }) => Promise<void> | void;
   usageLimits?: EmployeeUsageLimitsMap;
   usageActionPendingById?: Partial<Record<AIServiceId, boolean>>;
   usageActionErrorById?: Partial<Record<AIServiceId, string | null>>;
@@ -104,8 +105,8 @@ export interface ControlCenterSettingsModalProps {
   onClose: () => void;
   onRefreshProbe: () => void;
   onOpenHandoffVerifyModal: () => void;
-  onSaveUnifiedGuidelines: (content: string) => void;
-  onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => void;
+  onSaveUnifiedGuidelines: (content: string) => Promise<void>;
+  onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => Promise<void>;
   onPickLocalFolder?: (title: string) => Promise<PickLocalFolderResult>;
   onSaveStorageVaults?: (
     updates: Array<{
@@ -177,11 +178,10 @@ const SETTINGS_TABS: ReadonlyArray<{
   icon: typeof Activity;
 }> = [
   { id: 'connections', label: 'AI 연동 관리', icon: Activity },
+  { id: 'notifications', label: '알림 관리 (모바일/PC)', icon: Bell },
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
   { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
   { id: 'library', label: '통합 자료실', icon: FolderOpen },
-  { id: 'agent_settings', label: '직원 설정 · 개인 지침', icon: UserCog },
-  { id: 'organization', label: '조직 · 팀 운영 규칙', icon: Layers },
 ];
 
 const TEAM_PROMPT_EDITORS: ReadonlyArray<{
@@ -194,27 +194,21 @@ const TEAM_PROMPT_EDITORS: ReadonlyArray<{
 }> = [
   {
     id: 'general',
-    title: '일반팀 프롬프트',
-    badge: '일반팀',
+    title: '일반 프롬프트',
+    badge: '일반 · 성격부여',
     badgeClassName: 'border-sky-400/40 bg-sky-500/12 text-sky-200',
-    description: '일반팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
-    placeholder: '일반팀 프롬프트 내용을 입력하세요...',
+    description:
+      '1번 일반 에이전트 채팅방 공통 프롬프트입니다. (허용 권한 고정: 이미지 생성 · 검색 · D드라이브 · Google Drive / 코딩·터미널 불가)',
+    placeholder: '일반팀 공통 프롬프트 내용을 입력하세요...',
   },
   {
     id: 'coding',
-    title: '코딩팀 프롬프트',
-    badge: '코딩팀',
+    title: '개발 프롬프트',
+    badge: '개발 · 전체허용',
     badgeClassName: 'border-emerald-400/40 bg-emerald-500/12 text-emerald-200',
-    description: '코딩팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
-    placeholder: '코딩팀 프롬프트 내용을 입력하세요...',
-  },
-  {
-    id: 'unified',
-    title: '통합팀 프롬프트',
-    badge: '통합팀',
-    badgeClassName: 'border-fuchsia-400/40 bg-fuchsia-500/12 text-fuchsia-200',
-    description: '통합팀 전용 프롬프트를 독립적으로 입력·편집·저장합니다.',
-    placeholder: '통합팀 프롬프트 내용을 입력하세요...',
+    description:
+      '2번 개발 · 작업방 공통 프롬프트입니다. (허용 권한 고정: 파일 수정 · 터미널/CLI · GitHub 워크플로우 등 전체 허용)',
+    placeholder: '개발팀 공통 프롬프트 내용을 입력하세요...',
   },
 ];
 
@@ -270,17 +264,29 @@ export const ControlCenterSettingsModal = memo(
     onUpdateGeneralTeamPolicy,
     onAcquireCodingLock,
     onReleaseCodingLock,
+    workspaceRepoLinks,
+    onSaveWorkspaceRepoLinks,
   }: ControlCenterSettingsModalProps) {
     const [activeTab, setActiveTab] =
       useState<ControlCenterSettingsTab>(initialTab);
-    const [feedback, setFeedback] = useState<string | null>(null);
+    const [repoLinksDraft, setRepoLinksDraft] = useState({
+      diaryPrivateUrl: workspaceRepoLinks?.diaryPrivateUrl ?? '',
+      loveyDoveyTalkPublicUrl: workspaceRepoLinks?.loveyDoveyTalkPublicUrl ?? '',
+      cyberFriendsPublicUrl: workspaceRepoLinks?.cyberFriendsPublicUrl ?? '',
+    });
+    const [repoLinksSaved, setRepoLinksSaved] = useState(false);
 
-    // Central prompt (existing unifiedGuidelines) & Team prompts local drafts
-    const currentGuidelines =
-      unifiedGuidelines ?? createDefaultUnifiedGuidelines();
-    const [guidelineDraft, setGuidelineDraft] = useState(
-      currentGuidelines.content
-    );
+    useEffect(() => {
+      setRepoLinksDraft({
+        diaryPrivateUrl: workspaceRepoLinks?.diaryPrivateUrl ?? '',
+        loveyDoveyTalkPublicUrl: workspaceRepoLinks?.loveyDoveyTalkPublicUrl ?? '',
+        cyberFriendsPublicUrl: workspaceRepoLinks?.cyberFriendsPublicUrl ?? '',
+      });
+    }, [workspaceRepoLinks]);
+    const [feedback, setFeedback] = useState<string | null>(null);
+    const [savingPrompt, setSavingPrompt] = useState(false);
+
+    // Team prompts local drafts
     const currentTeamPrompts = useMemo(
       () => hydrateTeamPromptsMap(teamPrompts),
       [teamPrompts]
@@ -331,12 +337,7 @@ export const ControlCenterSettingsModal = memo(
       }
     }, [isOpen, initialTab]);
 
-    // Sync central prompt draft when opening or saved externally
-    useEffect(() => {
-      if (isOpen) {
-        setGuidelineDraft(currentGuidelines.content);
-      }
-    }, [isOpen, currentGuidelines.content]);
+
 
     // Sync each team prompt draft independently so saving one preserves unsaved edits in others
     useEffect(() => {
@@ -400,20 +401,8 @@ export const ControlCenterSettingsModal = memo(
       return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isOpen, onClose]);
 
-    const paidAgents = useMemo(
-      () =>
-        agents.filter(
-          (a) => isAgentPaidConnected(a) || a.probe?.accountTier === 'paid'
-        ),
-      [agents]
-    );
-
-    const usageLimitsList = useMemo(
-      () =>
-        Object.values(usageLimits ?? {}).filter(
-          (item): item is NonNullable<typeof item> => Boolean(item)
-        ),
-      [usageLimits]
+    const [agentCallBudgets, setAgentCallBudgets] = useState<AgentCallBudgetMap>(
+      () => readAgentCallBudgets()
     );
 
     const referenceIndex = useMemo(
@@ -436,21 +425,62 @@ export const ControlCenterSettingsModal = memo(
       generalTeamPolicy ?? createDefaultGeneralTeamPolicy();
     const currentCodingLock = codingTeamLock ?? createDefaultCodingTeamLock();
 
+    const [notifLoading, setNotifLoading] = useState(false);
+    const [notifSaving, setNotifSaving] = useState(false);
+    const [notifTesting, setNotifTesting] = useState<'windows' | 'telegram' | 'gotify' | null>(null);
+    const [winEnabled, setWinEnabled] = useState(true);
+    const [winSound, setWinSound] = useState(true);
+    const [tgEnabled, setTgEnabled] = useState(false);
+    const [tgToken, setTgToken] = useState('');
+    const [tgChatId, setTgChatId] = useState('');
+    const [gotifyEnabled, setGotifyEnabled] = useState(false);
+    const [gotifyUrl, setGotifyUrl] = useState('');
+    const [gotifyToken, setGotifyToken] = useState('');
+    const [notifLogs, setNotifLogs] = useState<Array<{ id: string; channel: string; title: string; ok: boolean; sentAt: string; errorMessage?: string }>>([]);
+
+    useEffect(() => {
+      if (isOpen && activeTab === 'notifications') {
+        setNotifLoading(true);
+        fetch('/api/control-center/notifications/settings')
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.settings) {
+              const s = data.settings;
+              setWinEnabled(Boolean(s.windows?.enabled));
+              setWinSound(Boolean(s.windows?.soundEnabled));
+              setTgEnabled(Boolean(s.telegram?.enabled));
+              setTgToken(s.telegram?.botToken || '');
+              setTgChatId(s.telegram?.chatId || '');
+              setGotifyEnabled(Boolean(s.gotify?.enabled));
+              setGotifyUrl(s.gotify?.serverUrl || '');
+              setGotifyToken(s.gotify?.appToken || '');
+            }
+            if (Array.isArray(data?.logs)) {
+              setNotifLogs(data.logs);
+            }
+          })
+          .catch(() => {})
+          .finally(() => setNotifLoading(false));
+      }
+    }, [isOpen, activeTab]);
+
     if (!isOpen) return null;
 
-    const handleSaveGuidelinesClick = () => {
-      onSaveUnifiedGuidelines(guidelineDraft);
-      setFeedback('중앙 프롬프트가 저장되었습니다. (관리자 전용)');
-    };
-
-    const handleSaveTeamPromptClick = (teamId: TeamPromptId) => {
+    const handleSaveTeamPromptClick = async (teamId: TeamPromptId) => {
+      if (!onSaveTeamPrompt) return;
       const label =
         TEAM_PROMPT_EDITORS.find((item) => item.id === teamId)?.title ??
         teamId;
-      onSaveTeamPrompt?.(teamId, teamPromptDrafts[teamId]);
-      setFeedback(`${label}가 저장되었습니다.`);
+      setSavingPrompt(true);
+      try {
+        await onSaveTeamPrompt(teamId, teamPromptDrafts[teamId]);
+        setFeedback(`${label}가 저장되었습니다.`);
+      } catch (error) {
+        setFeedback('저장 실패: ' + (error instanceof Error ? error.message : String(error)));
+      } finally {
+        setSavingPrompt(false);
+      }
     };
-
     const handleSaveAgentSettings = (e: React.FormEvent) => {
       e.preventDefault();
       if (!selectedAgent) return;
@@ -480,6 +510,60 @@ export const ControlCenterSettingsModal = memo(
       );
     };
 
+    const handleSaveNotificationSettings = async () => {
+      setNotifSaving(true);
+      try {
+        const res = await fetch('/api/control-center/notifications/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            windows: { enabled: winEnabled, soundEnabled: winSound },
+            telegram: { enabled: tgEnabled, botToken: tgToken, chatId: tgChatId },
+            gotify: { enabled: gotifyEnabled, serverUrl: gotifyUrl, appToken: gotifyToken },
+          }),
+        });
+        const json = await res.json();
+        if (json.ok) {
+          setFeedback('알림 환경설정(Windows, Telegram, Gotify)이 안전하게 저장되었습니다.');
+        } else {
+          setFeedback(json.error || '알림 설정 저장 실패');
+        }
+      } catch (err: unknown) {
+        setFeedback(err instanceof Error ? err.message : '알림 설정 저장 중 오류가 발생했습니다.');
+      } finally {
+        setNotifSaving(false);
+      }
+    };
+
+    const handleTestNotification = async (channel: 'windows' | 'telegram' | 'gotify') => {
+      setNotifTesting(channel);
+      try {
+        const res = await fetch('/api/control-center/notifications/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channel }),
+        });
+        const json = await res.json();
+        if (json.ok) {
+          setFeedback(`${channel.toUpperCase()} 테스트 알림 발송 성공! 기기를 확인해 주세요.`);
+        } else {
+          const detail = json.results?.find((r: { errorMessage?: string }) => r.errorMessage)?.errorMessage;
+          setFeedback(`${channel.toUpperCase()} 발송 실패: ${detail || json.error || '오류'}`);
+        }
+        // Refresh logs
+        fetch('/api/control-center/notifications/settings')
+          .then((r) => r.json())
+          .then((data) => {
+            if (Array.isArray(data?.logs)) setNotifLogs(data.logs);
+          })
+          .catch(() => {});
+      } catch (err: unknown) {
+        setFeedback(err instanceof Error ? err.message : '테스트 발송 오류');
+      } finally {
+        setNotifTesting(null);
+      }
+    };
+
     const handleAcquireLockClick = async (agentId: AIServiceId) => {
       const result = await onAcquireCodingLock(agentId);
       if (!result.ok) {
@@ -494,7 +578,7 @@ export const ControlCenterSettingsModal = memo(
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/80 p-3 backdrop-blur-sm sm:p-4"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/85 p-3 sm:p-4"
         role="presentation"
         onClick={onClose}
       >
@@ -582,6 +666,92 @@ export const ControlCenterSettingsModal = memo(
                     onRefreshProbe={onRefreshProbe}
                   />
 
+                  <div className="rounded-xl border border-purple-400/25 bg-[#17122d] p-3.5 text-xs space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-purple-100">
+                          작업 저장소 링크 설정
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          업무 지시 시 작업 대상을 모를 때 AI가 아래 저장소 링크를 참고합니다.
+                        </p>
+                      </div>
+                      {onSaveWorkspaceRepoLinks && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onSaveWorkspaceRepoLinks({
+                              diaryPrivateUrl: repoLinksDraft.diaryPrivateUrl.trim(),
+                              loveyDoveyTalkPublicUrl: repoLinksDraft.loveyDoveyTalkPublicUrl.trim(),
+                              cyberFriendsPublicUrl: repoLinksDraft.cyberFriendsPublicUrl.trim(),
+                            });
+                            setRepoLinksSaved(true);
+                            setTimeout(() => setRepoLinksSaved(false), 2000);
+                          }}
+                          className="rounded-md border border-emerald-400/50 bg-emerald-600/75 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer shrink-0"
+                        >
+                          {repoLinksSaved ? '저장됨 ✓' : '저장소 링크 저장'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-purple-200">
+                          다이어리 (비공개)
+                        </span>
+                        <input
+                          type="url"
+                          value={repoLinksDraft.diaryPrivateUrl}
+                          onChange={(e) =>
+                            setRepoLinksDraft((prev) => ({
+                              ...prev,
+                              diaryPrivateUrl: e.target.value,
+                            }))
+                          }
+                          placeholder="https://github.com/..."
+                          className="w-full rounded-md border border-purple-400/30 bg-[#0c091a] px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-purple-200">
+                          러비러비톡 (공개)
+                        </span>
+                        <input
+                          type="url"
+                          value={repoLinksDraft.loveyDoveyTalkPublicUrl}
+                          onChange={(e) =>
+                            setRepoLinksDraft((prev) => ({
+                              ...prev,
+                              loveyDoveyTalkPublicUrl: e.target.value,
+                            }))
+                          }
+                          placeholder="https://github.com/..."
+                          className="w-full rounded-md border border-purple-400/30 bg-[#0c091a] px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-purple-200">
+                          사이버친구들 (공개)
+                        </span>
+                        <input
+                          type="url"
+                          value={repoLinksDraft.cyberFriendsPublicUrl}
+                          onChange={(e) =>
+                            setRepoLinksDraft((prev) => ({
+                              ...prev,
+                              cyberFriendsPublicUrl: e.target.value,
+                            }))
+                          }
+                          placeholder="https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends"
+                          className="w-full rounded-md border border-purple-400/30 bg-[#0c091a] px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-400/25 bg-[#17122d] p-3 text-xs">
                     <div>
                       <div className="font-semibold text-purple-100">
@@ -606,316 +776,315 @@ export const ControlCenterSettingsModal = memo(
                 </div>
               )}
 
-              {/* 4-2. 직원 한도 관리 (자동 갱신 + 유료 사원) */}
-              {activeTab === 'quota' && (
+              {/* 4-1-2. 알림 관리 (모바일/PC) */}
+              {activeTab === 'notifications' && (
                 <section className="space-y-4">
-                  <div className="border-b border-purple-400/20 pb-2.5 flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-purple-100">
-                        직원 한도 관리
-                      </h3>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                        실시간 한도 자동 갱신 상태와 잔여 한도·초기화 일정을 관리합니다.
-                      </p>
-                    </div>
-                    {onRefreshUsageLimits && (
-                      <button
-                        type="button"
-                        onClick={onRefreshUsageLimits}
-                        className="shrink-0 rounded-lg border border-purple-400/35 bg-[#1b1535] px-2.5 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-400 hover:bg-purple-600/25 cursor-pointer"
-                      >
-                        상태 새로고침
-                      </button>
-                    )}
+                  <div className="border-b border-purple-400/20 pb-2.5">
+                    <h3 className="text-sm font-semibold text-purple-100 flex items-center gap-2">
+                      <Bell className="h-4 w-4 text-purple-300" />
+                      <span>알림 관리 환경설정 (Windows · Telegram · Gotify)</span>
+                    </h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                      작업계획서 승인 요청, 업무 인계, 전체 업무 완료 등 주요 이벤트를 Windows 알림 및 휴대폰(Telegram / Gotify)으로 수신합니다.
+                    </p>
                   </div>
 
-                  {usageLimitsList.length > 0 && (
-                    <div className="space-y-3">
-                      {usageLimitsList.map((limit) => {
-                          const isRunning = limit.schedulerStatus === 'running';
-                          const isPending = Boolean(usageActionPendingById?.[limit.employeeId]);
-                          const actionError = usageActionErrorById?.[limit.employeeId];
-                          const shortTerm = limit.data?.shortTerm;
-                          const weekly = limit.data?.weekly;
-                          const hasQueryError = limit.data?.success === false;
-                          const intervalInputId = `usage-interval-${limit.employeeId}`;
-
-                          return (
-                            <article
-                              key={limit.employeeId}
-                              className="rounded-xl border border-cyan-400/30 bg-[#161129] p-3.5 space-y-3 text-xs"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-400/20 pb-2.5">
-                                <div className="flex items-center gap-2">
-                                  <img
-                                    src={AGENT_ICONS[limit.employeeId]}
-                                    alt={`${limit.employeeName} 아이콘`}
-                                    className="h-8 w-8 shrink-0 object-contain"
-                                    draggable={false}
-                                  />
-                                  <div>
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="font-bold text-white">
-                                        {limit.employeeName}
-                                      </span>
-                                      <span
-                                        className={`rounded border px-1.5 py-0.2 text-[10px] font-semibold ${
-                                          isRunning
-                                            ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                                            : limit.schedulerStatus === 'error'
-                                              ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
-                                              : 'border-slate-500/45 bg-slate-700/30 text-slate-300'
-                                        }`}
-                                      >
-                                        {isRunning
-                                          ? '자동 갱신 작동 중'
-                                          : limit.schedulerStatus === 'error'
-                                            ? '스케줄러 오류'
-                                            : '자동 갱신 중지됨'}
-                                      </span>
-                                      {limit.isStale && (
-                                        <span className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-amber-200">
-                                          갱신 지연 (10분 초과)
-                                        </span>
-                                      )}
-                                      {hasQueryError && (
-                                        <span className="rounded border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-rose-200">
-                                          조회 오류
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[10.5px] text-slate-400">
-                                      작업 스케줄러: CodexUsageAutoUpdater · 주기 {limit.intervalMinutes}분
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                  <label
-                                    htmlFor={intervalInputId}
-                                    className="text-[11px] text-slate-300"
-                                  >
-                                    주기(분)
-                                  </label>
-                                  <input
-                                    id={intervalInputId}
-                                    type="number"
-                                    min={1}
-                                    max={1440}
-                                    defaultValue={limit.intervalMinutes || 5}
-                                    className="w-16 rounded-lg border border-purple-400/35 bg-[#100c20] px-2 py-1 text-center font-mono text-[11px] text-white"
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={isPending}
-                                    onClick={() => {
-                                      const inputEl = document.getElementById(
-                                        intervalInputId
-                                      ) as HTMLInputElement | null;
-                                      const mins = Math.max(
-                                        1,
-                                        Math.min(1440, Number(inputEl?.value ?? 5) || 5)
-                                      );
-                                      onStartUsageAutoRefresh?.(limit.employeeId, mins);
-                                    }}
-                                    className="rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
-                                  >
-                                    {isPending ? '처리 중...' : '자동 갱신 시작'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isPending}
-                                    onClick={() => onStopUsageAutoRefresh?.(limit.employeeId)}
-                                    className="rounded-lg border border-rose-400/45 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
-                                  >
-                                    자동 갱신 중지
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                                <div className="rounded-lg border border-purple-400/20 bg-[#100c20] p-2.5 space-y-1.5">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-[11px] text-slate-300">
-                                      5시간 잔여 한도
-                                    </span>
-                                    <span className="font-mono font-bold text-white">
-                                      {shortTerm ? `${shortTerm.remainingPercent}%` : '조회 대기'}
-                                    </span>
-                                  </div>
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                                    <div
-                                      className="h-full rounded-full bg-cyan-400 transition-all"
-                                      style={{
-                                        width: `${Math.min(100, Math.max(0, shortTerm?.remainingPercent ?? 0))}%`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="text-[10px] text-slate-400">
-                                    초기화: {shortTerm?.resetsAtKST ?? '-'}
-                                  </div>
-                                </div>
-
-                                <div className="rounded-lg border border-purple-400/20 bg-[#100c20] p-2.5 space-y-1.5">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-[11px] text-slate-300">
-                                      주간 잔여 한도
-                                    </span>
-                                    <span className="font-mono font-bold text-white">
-                                      {weekly ? `${weekly.remainingPercent}%` : '조회 대기'}
-                                    </span>
-                                  </div>
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                                    <div
-                                      className="h-full rounded-full bg-purple-400 transition-all"
-                                      style={{
-                                        width: `${Math.min(100, Math.max(0, weekly?.remainingPercent ?? 0))}%`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="text-[10px] text-slate-400">
-                                    초기화: {weekly?.resetsAtKST ?? '-'}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <dl className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
-                                <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                  <dt className="text-[10px] text-slate-400">
-                                    마지막 조회 시도 시간 (KST)
-                                  </dt>
-                                  <dd className="mt-0.5 font-mono text-slate-200">
-                                    {limit.data?.lastAttemptAtKST ?? '-'}
-                                  </dd>
-                                </div>
-                                <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                  <dt className="text-[10px] text-slate-400">
-                                    마지막 조회 성공 시간 (KST)
-                                  </dt>
-                                  <dd className="mt-0.5 font-mono text-emerald-300">
-                                    {limit.data?.lastSuccessAtKST ?? '-'}
-                                  </dd>
-                                </div>
-                              </dl>
-
-                              {(hasQueryError || actionError) && (
-                                <div className="rounded-lg border border-rose-400/35 bg-rose-500/10 p-2 text-[11px] text-rose-200">
-                                  <strong>오류 원인:</strong>{' '}
-                                  {actionError ?? limit.data?.lastError ?? '알 수 없는 오류'}
-                                </div>
-                              )}
-                            </article>
-                          );
-                        })}
-                    </div>
-                  )}
-
-                  {paidAgents.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-purple-400/25 bg-[#120d24] p-6 text-center text-xs text-slate-400">
-                      현재 유료 계정으로 확인된 AI 직원이 없습니다. AI 연동 관리에서
-                      연결 상태를 먼저 확인하세요.
-                    </div>
+                  {notifLoading ? (
+                    <div className="py-8 text-center text-xs text-purple-300">알림 설정을 불러오는 중...</div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      {paidAgents.map((agent) => {
-                        const quota = agent.probe?.quota;
-                        const isLiveExposed =
-                          quota && quota.source !== 'not_exposed';
-                        const officialUrl = quota?.officialQuotaPageUrl;
-
-                        return (
-                          <article
-                            key={agent.id}
-                            className="rounded-xl border border-amber-400/30 bg-[#161129] p-3.5 space-y-2.5 text-xs"
+                    <div className="space-y-4">
+                      {/* 3단계 중요도 시스템 상태 알림 테스트 카드 */}
+                      <div className="rounded-xl border border-cyan-400/30 bg-[#0c1624] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-bold text-xs text-cyan-200">전역 시스템 상태 3단계 중요도 알림 UI</div>
+                            <div className="text-[10px] text-slate-300">OS 업데이트 진행, 동기화 대기 등 3단계 상태를 테스트하세요.</div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => emitSystemStateNotification('1단계: 일반 시스템 상태 및 데이터 동기화 완료', 1)}
+                            className="rounded border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-2 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/30 transition-colors"
                           >
-                            <div className="flex items-center justify-between gap-2 border-b border-purple-400/20 pb-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <img
-                                  src={AGENT_ICONS[agent.id]}
-                                  alt={`${agent.name} 아이콘`}
-                                  className="h-8 w-8 shrink-0 object-contain"
-                                  draggable={false}
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="truncate font-bold text-white">
-                                      {agent.name}
-                                    </span>
-                                    <span className="text-[11px] text-purple-300">
-                                      {normalizeRank(agent.rank)}
-                                    </span>
-                                    <span className="rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.2 text-[9.5px] font-semibold text-amber-200">
-                                      유료
-                                    </span>
-                                  </div>
-                                  <div className="text-[10.5px] text-slate-400">
-                                    {agent.probe?.accountTierLabel ?? '유료 계정'}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
+                            1단계 일반 (안내)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => emitSystemStateNotification('2단계: 네트워크 동기화 대기 중 (재시도 대기)', 2)}
+                            className="rounded border border-amber-400/40 bg-amber-500/20 px-2.5 py-2 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition-colors"
+                          >
+                            2단계 경고 (동기화 대기)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => emitSystemStateNotification('3단계: 사이버토끼 OS 핵심 업데이트 패치 진행 중 (v4.2.0)', 3)}
+                            className="rounded border border-rose-400/40 bg-rose-500/20 px-2.5 py-2 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30 transition-colors animate-pulse"
+                          >
+                            3단계 중요 (OS 업데이트)
+                          </button>
+                        </div>
+                      </div>
 
-                            <dl className="grid grid-cols-2 gap-2 text-[11px]">
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  현재 세션 호출 수
-                                </dt>
-                                <dd className="mt-0.5 font-mono font-semibold text-purple-100">
-                                  {quota?.sessionCallCount ?? 0}회
-                                </dd>
+                      {/* Windows Notification Card */}
+                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div className="font-semibold text-xs text-purple-100">Windows PC 알림</div>
+                          <button
+                            type="button"
+                            onClick={() => handleTestNotification('windows')}
+                            disabled={notifTesting === 'windows' || !winEnabled}
+                            className="rounded border border-purple-400/40 bg-purple-500/20 px-2.5 py-1 text-[10.5px] font-medium text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
+                          >
+                            {notifTesting === 'windows' ? '발송 중...' : 'PC 테스트 알림'}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-4 text-xs">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={winEnabled}
+                              onChange={(e) => setWinEnabled(e.target.checked)}
+                              className="accent-purple-500"
+                            />
+                            <span>Windows 알림 활성화</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={winSound}
+                              onChange={(e) => setWinSound(e.target.checked)}
+                              className="accent-purple-500"
+                            />
+                            <span>알림 소리 재생</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Telegram Notification Card */}
+                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-semibold text-xs text-purple-100">Telegram 모바일 알림 (휴대폰 전용)</div>
+                            <div className="text-[10px] text-slate-400">승인 요청, 업무 인계, 최종 검수 알림 수신</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleTestNotification('telegram')}
+                            disabled={notifTesting === 'telegram' || !tgEnabled}
+                            className="rounded border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-medium text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40"
+                          >
+                            {notifTesting === 'telegram' ? '전송 중...' : '휴대폰 텔레그램 테스트'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={tgEnabled}
+                            onChange={(e) => setTgEnabled(e.target.checked)}
+                            className="accent-purple-500"
+                          />
+                          <span>Telegram 알림 활성화</span>
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">Bot Token (예: 123456789:ABC...)</span>
+                            <input
+                              type="password"
+                              value={tgToken}
+                              onChange={(e) => setTgToken(e.target.value)}
+                              placeholder="기존 토큰 보존됨 (변경 시 입력)"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">Chat ID (숫자)</span>
+                            <input
+                              type="text"
+                              value={tgChatId}
+                              onChange={(e) => setTgChatId(e.target.value)}
+                              placeholder="예: 123456789"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Gotify Notification Card */}
+                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-semibold text-xs text-purple-100">Gotify 내부 시스템 알림</div>
+                            <div className="text-[10px] text-slate-400">완료, 백업 실패, 시스템 오류 알림 수신</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleTestNotification('gotify')}
+                            disabled={notifTesting === 'gotify' || !gotifyEnabled}
+                            className="rounded border border-indigo-400/40 bg-indigo-500/20 px-2.5 py-1 text-[10.5px] font-medium text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-40"
+                          >
+                            {notifTesting === 'gotify' ? '전송 중...' : 'Gotify 테스트'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={gotifyEnabled}
+                            onChange={(e) => setGotifyEnabled(e.target.checked)}
+                            className="accent-purple-500"
+                          />
+                          <span>Gotify 알림 활성화</span>
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">Gotify Server URL</span>
+                            <input
+                              type="text"
+                              value={gotifyUrl}
+                              onChange={(e) => setGotifyUrl(e.target.value)}
+                              placeholder="https://gotify.example.com"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="text-[10.5px] text-slate-400">App Token</span>
+                            <input
+                              type="password"
+                              value={gotifyToken}
+                              onChange={(e) => setGotifyToken(e.target.value)}
+                              placeholder="기존 토큰 보존됨 (변경 시 입력)"
+                              className="w-full rounded border border-purple-400/30 bg-[#0c0819] px-2 py-1.5 text-xs text-white"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Save Button */}
+                      <div className="flex justify-end pt-2">
+                        <button
+                          type="button"
+                          onClick={handleSaveNotificationSettings}
+                          disabled={notifSaving}
+                          className="flex items-center gap-1.5 rounded-lg border border-purple-400/50 bg-purple-600/30 px-4 py-2 text-xs font-semibold text-purple-100 hover:bg-purple-600/45 cursor-pointer disabled:opacity-40"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>{notifSaving ? '저장 중...' : '알림 환경설정 저장'}</span>
+                        </button>
+                      </div>
+
+                      {/* Notification History Log */}
+                      {notifLogs.length > 0 && (
+                        <div className="rounded-xl border border-purple-400/20 bg-[#100b20] p-3 text-xs space-y-2">
+                          <div className="font-semibold text-[11px] text-slate-300">최근 알림 발송 기록 (최대 10건)</div>
+                          <div className="space-y-1 max-h-36 overflow-y-auto font-mono text-[10px]">
+                            {notifLogs.slice(0, 10).map((l) => (
+                              <div key={l.id} className="flex items-center justify-between border-b border-purple-400/10 py-0.5">
+                                <span className={l.ok ? 'text-emerald-300' : 'text-rose-300'}>
+                                  [{l.channel.toUpperCase()}] {l.title} {l.ok ? '✓' : `✗ (${l.errorMessage})`}
+                                </span>
+                                <span className="text-slate-500">{l.sentAt.slice(11, 19)}</span>
                               </div>
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  남은 한도
-                                </dt>
-                                <dd className="mt-0.5 font-mono text-slate-300">
-                                  {isLiveExposed
-                                    ? quota.remainingQuotaLabel
-                                    : '미연동 (조회 불가)'}
-                                </dd>
-                              </div>
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  초기화 시간
-                                </dt>
-                                <dd className="mt-0.5 font-mono text-slate-300">
-                                  {isLiveExposed
-                                    ? quota.resetTimeLabel
-                                    : '미연동 (조회 불가)'}
-                                </dd>
-                              </div>
-                              <div className="rounded-lg border border-purple-400/15 bg-[#100c20] p-2">
-                                <dt className="text-[10px] text-slate-400">
-                                  공식 한도 확인 페이지
-                                </dt>
-                                <dd className="mt-0.5">
-                                  {officialUrl ? (
-                                    <a
-                                      href={officialUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
-                                    >
-                                      <span>공식 페이지 열기</span>
-                                      <ExternalLink className="h-3 w-3" />
-                                    </a>
-                                  ) : (
-                                    <span className="text-slate-400">
-                                      미연동 (후속 연동)
-                                    </span>
-                                  )}
-                                </dd>
-                              </div>
-                            </dl>
-                          </article>
-                        );
-                      })}
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </section>
               )}
 
-              {/* 4-3. 프롬프트 관리 (중앙 + 일반팀 + 코딩팀 + 통합팀) */}
+              {/* 4-2. 직원 한도 관리 (자동 갱신 + 유료 사원) */}
+              {activeTab === 'quota' && (
+                <section className="space-y-4">
+                  <div className="border-b border-purple-400/20 pb-2.5">
+                    <h3 className="text-sm font-semibold text-purple-100">
+                      AI별 한도 페이지 바로가기 · 자동 퇴근 설정
+                    </h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                      자동 한도 조회(폴링)를 제거하고 각 AI 공식 한도 확인 페이지로 바로 이동합니다.
+                      직원별 세션 호출 한도를 입력해 두면 90% 도달(10% 여유) 또는 실제 한도 초과(429) 시 자동으로 작업보고서를 작성하고 퇴근 처리합니다.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {agents.map((agent) => {
+                      const quotaPage = getOfficialQuotaPageInfo(
+                        agent.id,
+                        agent.probe?.quota.officialQuotaPageUrl
+                      );
+                      const callCount = agent.probe?.quota.sessionCallCount ?? 0;
+                      const maxCalls = agentCallBudgets[agent.id] ?? 0;
+                      const threshold90 =
+                        maxCalls > 0 ? Math.max(1, Math.ceil(maxCalls * 0.9)) : 0;
+
+                      return (
+                        <article
+                          key={agent.id}
+                          className="rounded-xl border border-purple-400/25 bg-[#161129] p-3.5 text-xs space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={AGENT_ICONS[agent.id]}
+                                alt={`${agent.name} 아이콘`}
+                                className="h-8 w-8 shrink-0 object-contain"
+                                draggable={false}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-white">{agent.name}</span>
+                                  <span className="text-[10.5px] text-purple-300">{agent.rank}</span>
+                                  <span className="rounded border border-slate-500/40 bg-slate-800/60 px-1.5 py-0.5 text-[10px] text-slate-200">
+                                    {agent.workStatus}
+                                  </span>
+                                </div>
+                                <p className="text-[10.5px] text-slate-400">
+                                  현재 세션 호출: {callCount}회
+                                  {maxCalls > 0
+                                    ? ` · 90% 자동 보고서/퇴근 기준: ${threshold90}/${maxCalls}회`
+                                    : ' · 자동 퇴근 한도 미설정 (429 에러 시에만 자동 보고서/퇴근)'}
+                                </p>
+                              </div>
+                            </div>
+
+                            <a
+                              href={quotaPage.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:border-cyan-300 hover:bg-cyan-500/25 transition-colors"
+                            >
+                              {quotaPage.label} ↗
+                            </a>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-purple-400/15 pt-2">
+                            <label
+                              htmlFor={`budget-${agent.id}`}
+                              className="text-[11px] text-slate-300"
+                            >
+                              세션 호출 한도 (0 = 무제한, 90% 도달 시 자동 보고서 작성 후 퇴근)
+                            </label>
+                            <input
+                              id={`budget-${agent.id}`}
+                              type="number"
+                              min={0}
+                              max={9999}
+                              step={5}
+                              value={maxCalls}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setAgentCallBudgets(writeAgentCallBudget(agent.id, val));
+                              }}
+                              className="w-24 rounded-lg border border-purple-400/35 bg-[#0f0b1f] px-2.5 py-1 text-right text-xs font-mono text-white focus:border-cyan-400 focus:outline-none"
+                            />
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {activeTab === 'guidelines' && (
                 <section className="space-y-4 min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/20 pb-2.5">
@@ -933,69 +1102,6 @@ export const ControlCenterSettingsModal = memo(
                         중앙 프롬프트(기존 유지)와 일반팀·코딩팀·통합팀 프롬프트를
                         각각 독립적으로 입력·편집·저장합니다.
                       </p>
-                    </div>
-                  </div>
-
-                  {/* 1. 중앙 프롬프트 (기존 unifiedGuidelines 유지) */}
-                  <div className="rounded-xl border border-purple-400/30 bg-[#120d24] p-3.5 space-y-2.5 min-w-0">
-                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-purple-400/15 pb-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-xs font-semibold text-purple-100">
-                            중앙 프롬프트
-                          </h4>
-                          <span className="rounded border border-purple-400/40 bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-purple-200">
-                            기존 공통 지침 유지
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200">
-                            <Lock className="h-2.5 w-2.5" />
-                            <span>AI 수정 불가</span>
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[11px] text-slate-400">
-                          기존 중앙 프롬프트(전 직원 공통 지침) 내용을 유지하며
-                          독립적으로 편집·저장합니다.
-                        </p>
-                      </div>
-                      <div className="shrink-0 text-right font-mono text-[10.5px] text-slate-400">
-                        <div>버전 v{currentGuidelines.version}</div>
-                        <div>
-                          수정: {formatDateTimeCompact(currentGuidelines.updatedAt)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <textarea
-                      aria-label="중앙 프롬프트 입력"
-                      rows={6}
-                      value={guidelineDraft}
-                      onChange={(e) => setGuidelineDraft(e.target.value)}
-                      placeholder="중앙 프롬프트 내용을 입력하세요..."
-                      className="cc-scroll w-full min-h-[132px] max-h-[420px] resize-y overflow-y-auto rounded-lg border border-purple-400/30 bg-[#0e0a1c] p-3 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                    />
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`text-[11px] ${
-                          guidelineDraft === currentGuidelines.content
-                            ? 'text-slate-400'
-                            : 'text-amber-200'
-                        }`}
-                      >
-                        {guidelineDraft.length.toLocaleString()}자 ·{' '}
-                        {guidelineDraft === currentGuidelines.content
-                          ? '저장된 최신 내용과 동일합니다.'
-                          : '변경 사항이 있습니다. 저장 버튼을 눌러 반영하세요.'}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={guidelineDraft === currentGuidelines.content}
-                        onClick={handleSaveGuidelinesClick}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400 bg-purple-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer shrink-0"
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        <span>중앙 프롬프트 저장</span>
-                      </button>
                     </div>
                   </div>
 
@@ -1065,7 +1171,7 @@ export const ControlCenterSettingsModal = memo(
                           </span>
                           <button
                             type="button"
-                            disabled={!isDirty || !onSaveTeamPrompt}
+                            disabled={!isDirty || !onSaveTeamPrompt || savingPrompt}
                             onClick={() => handleSaveTeamPromptClick(editor.id)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400 bg-purple-600/85 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer shrink-0"
                           >

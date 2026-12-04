@@ -5,30 +5,28 @@ import type {
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey } from '../geminiTools.ts';
 import {
-  executeAntigravityConnector,
-  probeAntigravityConnector,
-} from './adapters/antigravityAdapter.ts';
-import {
-  executeCodexConnector,
-  probeCodexConnector,
-} from './adapters/codexAdapter.ts';
-import {
   checkGeminiQuota,
-  executeGeminiConnector,
-  probeGeminiConnector,
   resumeGeminiAfterLimit,
 } from './adapters/geminiAdapter.ts';
 import {
-  executeGeminiWorkConnector,
-  probeGeminiWorkConnector,
-} from './adapters/geminiWorkAdapter.ts';
-import {
-  executeGptConnector,
-  probeGptConnector,
   resumeGptAfterLimit,
   signInGpt,
   signOutGpt,
 } from './adapters/gptAdapter.ts';
+import {
+  executeConnectorById,
+  probeAllConnectors,
+} from './adapters/connectorRegistry.ts';
+import { getAllConnectorRuntimeStates } from './adapters/connectorState.ts';
+import { registerBuiltInConnectors } from './adapters/registerBuiltInConnectors.ts';
+import {
+  ackMailboxMessage,
+  approveMailboxMessage,
+  listMailboxMessages,
+  rejectMailboxMessage,
+  sendMailboxMessage,
+  type MailboxMessageKind,
+} from './mailboxService.ts';
 import {
   safeServerLog,
   sanitizeUserError,
@@ -48,6 +46,20 @@ import {
   startCodexAutoUpdater,
   stopCodexAutoUpdater,
 } from './codexUsageService.ts';
+import {
+  dispatchNotification,
+  getNotificationDeliveryLogs,
+  maskNotificationSettings,
+  readNotificationSettings,
+  saveNotificationSettings,
+} from './notificationService.ts';
+import {
+  saveReportAndBackup,
+  verifyBackupFile,
+} from './workBackupService.ts';
+import { execFile } from 'node:child_process';
+import type { ChatAttachment, NotificationEventType } from '../../src/modules/controlCenter/types/controlCenter.ts';
+import { buildPromptWithAttachments } from '../../src/modules/controlCenter/engine/attachmentHelper.ts';
 
 export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/runtime', (_req, res) => {
@@ -61,18 +73,19 @@ export function installControlCenterRoutes(app: Express): void {
     res.json(info);
   });
 
+  registerBuiltInConnectors();
+
   app.get('/api/control-center/connectors/status', async (req, res) => {
     try {
       const geminiKey = getGeminiKey(req);
-      const [gpt, gemini, codex, antigravity, gemini_work] = await Promise.all([
-        probeGptConnector(),
-        probeGeminiConnector(geminiKey),
-        probeCodexConnector(),
-        probeAntigravityConnector(),
-        probeGeminiWorkConnector(),
-      ]);
+      const forceRefresh = req.query.force === '1' || req.query.force === 'true';
+      const results = await probeAllConnectors({ geminiKey, forceRefresh });
+      const connectors = Object.fromEntries(
+        results.map((item) => [item.serviceId, item])
+      );
       res.json({
-        connectors: { gpt, gemini, codex, antigravity, gemini_work },
+        connectors,
+        runtimeStates: getAllConnectorRuntimeStates(),
         probedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
@@ -104,24 +117,20 @@ export function installControlCenterRoutes(app: Express): void {
     }
 
     try {
-      let result;
-      switch (serviceId) {
-        case 'gpt':
-          result = await executeGptConnector(validated.payload);
-          break;
-        case 'gemini':
-          result = await executeGeminiConnector(validated.payload, getGeminiKey(req));
-          break;
-        case 'codex':
-          result = await executeCodexConnector(validated.payload);
-          break;
-        case 'antigravity':
-          result = await executeAntigravityConnector(validated.payload);
-          break;
-        case 'gemini_work':
-          result = await executeGeminiWorkConnector(validated.payload);
-          break;
-      }
+      const rawAttachments = Array.isArray((req.body as { attachments?: unknown })?.attachments)
+        ? ((req.body as { attachments: ChatAttachment[] }).attachments)
+        : undefined;
+      const enrichedPayload = rawAttachments?.length
+        ? {
+            ...validated.payload,
+            prompt: buildPromptWithAttachments(validated.payload.prompt, rawAttachments),
+            attachments: rawAttachments,
+          }
+        : validated.payload;
+
+      const result = await executeConnectorById(serviceId, enrichedPayload, {
+        geminiKey: getGeminiKey(req),
+      });
       res.json(result);
     } catch (err: unknown) {
       safeServerLog(`control-center/connectors/${serviceId}/execute`, err);
@@ -135,6 +144,70 @@ export function installControlCenterRoutes(app: Express): void {
         executedAt: new Date().toISOString(),
       });
     }
+  });
+
+  app.get('/api/control-center/mailbox', (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    res.json({
+      ok: true,
+      messages: listMailboxMessages({
+        status: status as Parameters<typeof listMailboxMessages>[0] extends { status?: infer S } ? S : never,
+        to: to as AIServiceId | 'admin' | undefined,
+      }),
+    });
+  });
+
+  app.post('/api/control-center/mailbox/send', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const from = String(body.from || 'admin') as AIServiceId | 'admin';
+    const to = String(body.to || 'admin') as AIServiceId | 'admin';
+    const kind = String(body.kind || 'qa') as MailboxMessageKind;
+    const subject = String(body.subject || '');
+    const text = String(body.body || '');
+    const dedupeKey = typeof body.dedupeKey === 'string' ? body.dedupeKey : undefined;
+
+    if (!subject.trim() && !text.trim()) {
+      res.status(400).json({ ok: false, error: '메시지 내용을 입력해 주세요.' });
+      return;
+    }
+
+    const { message, deduplicated } = sendMailboxMessage({
+      from,
+      to,
+      kind,
+      subject: subject || '(제목 없음)',
+      body: text,
+      dedupeKey,
+    });
+    res.json({ ok: true, message, deduplicated });
+  });
+
+  app.post('/api/control-center/mailbox/:id/approve', (req, res) => {
+    const updated = approveMailboxMessage(req.params.id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: '승인 대기 중인 메시지를 찾을 수 없습니다.' });
+      return;
+    }
+    res.json({ ok: true, message: updated });
+  });
+
+  app.post('/api/control-center/mailbox/:id/reject', (req, res) => {
+    const updated = rejectMailboxMessage(req.params.id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: '승인 대기 중인 메시지를 찾을 수 없습니다.' });
+      return;
+    }
+    res.json({ ok: true, message: updated });
+  });
+
+  app.post('/api/control-center/mailbox/:id/ack', (req, res) => {
+    const updated = ackMailboxMessage(req.params.id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: '메시지를 찾을 수 없습니다.' });
+      return;
+    }
+    res.json({ ok: true, message: updated });
   });
 
   app.post('/api/control-center/connectors/gpt/sign-in', async (_req, res) => {
@@ -363,6 +436,204 @@ export function installControlCenterRoutes(app: Express): void {
         errorCode: 'USAGE_UPDATER_STOP_FAILED',
         error: sanitizeUserError('자동 갱신 중지에 실패했습니다.'),
       });
+    }
+  });
+
+  // --- Notification Management & Dispatch (Windows / Telegram / Gotify) ---
+  app.get('/api/control-center/notifications/settings', async (_req, res) => {
+    try {
+      const settings = await readNotificationSettings();
+      res.json({
+        settings: maskNotificationSettings(settings),
+        logs: getNotificationDeliveryLogs().slice(0, 50),
+      });
+    } catch (err: unknown) {
+      safeServerLog('control-center/notifications/settings/get', err);
+      res.status(500).json({ error: sanitizeUserError('알림 설정을 불러오지 못했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/notifications/settings', async (req, res) => {
+    try {
+      const saved = await saveNotificationSettings(req.body ?? {});
+      res.json({ ok: true, settings: maskNotificationSettings(saved) });
+    } catch (err: unknown) {
+      safeServerLog('control-center/notifications/settings/save', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('알림 설정 저장에 실패했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/notifications/dispatch', async (req, res) => {
+    try {
+      const body = req.body as {
+        eventType?: NotificationEventType;
+        title?: string;
+        body?: string;
+        dedupeKey?: string;
+      };
+      if (!body?.eventType || !body?.title) {
+        res.status(400).json({ ok: false, error: 'eventType과 title이 필요합니다.' });
+        return;
+      }
+      const result = await dispatchNotification({
+        eventType: body.eventType,
+        title: String(body.title),
+        body: String(body.body ?? ''),
+        dedupeKey: body.dedupeKey,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      safeServerLog('control-center/notifications/dispatch', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('알림 발송에 실패했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/notifications/test', async (req, res) => {
+    try {
+      const body = req.body as { channel?: 'windows' | 'telegram' | 'gotify' };
+      const channel = body?.channel ?? 'windows';
+      const result = await dispatchNotification({
+        eventType: 'PLAN_APPROVAL_REQUEST',
+        title: 'CyberRabbit OS 테스트 알림',
+        body: `${channel.toUpperCase()} 채널 연결 테스트 알림입니다.`,
+        forceChannels: [channel],
+      });
+      res.json({ ok: result.results.every((r) => r.ok), ...result });
+    } catch (err: unknown) {
+      safeServerLog('control-center/notifications/test', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('테스트 알림 발송에 실패했습니다.') });
+    }
+  });
+
+  // --- Step Report & Backup ---
+  app.post('/api/control-center/work/report-backup', async (req, res) => {
+    try {
+      const body = req.body as {
+        taskId?: string;
+        stepNumber?: number;
+        reportMarkdown?: string;
+        taskSnapshot?: unknown;
+        reportsDir?: string;
+        backupDir?: string;
+      };
+      if (!body?.taskId || !body?.reportMarkdown) {
+        res.status(400).json({ ok: false, error: 'taskId와 reportMarkdown이 필요합니다.' });
+        return;
+      }
+      const saved = await saveReportAndBackup({
+        taskId: body.taskId,
+        stepNumber: body.stepNumber,
+        reportMarkdown: body.reportMarkdown,
+        taskSnapshot: body.taskSnapshot ?? {},
+        reportsDir: body.reportsDir,
+        backupDir: body.backupDir,
+      });
+      if (!saved.ok) {
+        await dispatchNotification({
+          eventType: 'ANOMALY_OR_ERROR',
+          title: '백업 실패 알림',
+          body: `작업(${body.taskId}) 백업 중 오류 발생: ${saved.error ?? '알 수 없는 오류'}`,
+          dedupeKey: `backup-fail-${body.taskId}`,
+        });
+      }
+      res.json(saved);
+    } catch (err: unknown) {
+      safeServerLog('control-center/work/report-backup', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('보고서 및 백업 저장에 실패했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/work/verify-backup', async (req, res) => {
+    const body = req.body as { backupPath?: string };
+    if (!body?.backupPath) {
+      res.status(400).json({ ok: false, error: 'backupPath가 필요합니다.' });
+      return;
+    }
+    const result = await verifyBackupFile(body.backupPath);
+    res.json(result);
+  });
+
+  // --- Remote PC Shutdown (Tablet / Admin Confirmed Only) ---
+  app.get('/api/control-center/system/shutdown-preflight', async (_req, res) => {
+    try {
+      const store = await readLocalStore();
+      const activeTasks = (store?.tasks ?? []).filter(
+        (t) => t.status === 'IN_PROGRESS' || t.status === 'ANALYZING' || t.status === 'DELEGATED'
+      );
+      const unbackedActiveTasks = activeTasks.filter((t) => !t.lastBackupPath);
+      res.json({
+        ok: true,
+        hasActiveTasks: activeTasks.length > 0,
+        activeTaskCount: activeTasks.length,
+        activeTaskIds: activeTasks.map((t) => t.id),
+        unbackedActiveCount: unbackedActiveTasks.length,
+        canShutdownImmediately: activeTasks.length === 0,
+      });
+    } catch (err: unknown) {
+      safeServerLog('control-center/system/shutdown-preflight', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('종료 사전 점검에 실패했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/system/shutdown', async (req, res) => {
+    const body = req.body as {
+      adminConfirmed?: boolean;
+      forceWithActiveTasks?: boolean;
+      dryRun?: boolean;
+    };
+
+    if (body?.adminConfirmed !== true) {
+      res.status(403).json({
+        ok: false,
+        error: '관리자의 직접 승인 없이는 PC를 종료할 수 없습니다.',
+      });
+      return;
+    }
+
+    try {
+      const store = await readLocalStore();
+      const activeTasks = (store?.tasks ?? []).filter(
+        (t) => t.status === 'IN_PROGRESS' || t.status === 'ANALYZING' || t.status === 'DELEGATED'
+      );
+      if (activeTasks.length > 0 && !body.forceWithActiveTasks) {
+        res.status(409).json({
+          ok: false,
+          error: '진행 중인 업무가 있습니다. 보류 및 백업 절차를 먼저 완료해 주세요.',
+          activeTaskIds: activeTasks.map((t) => t.id),
+        });
+        return;
+      }
+
+      // Mark Antigravity agent as off-duty ('퇴근') in store before shutdown
+      if (store && Array.isArray(store.agents)) {
+        const updatedAgents = store.agents.map((a) =>
+          a.id === 'antigravity' ? { ...a, workStatus: '퇴근' as const } : a
+        );
+        await writeLocalStore({ ...store, agents: updatedAgents, lastSavedAt: new Date().toISOString() });
+      }
+
+      await dispatchNotification({
+        eventType: 'SYSTEM_SHUTDOWN',
+        title: 'PC 원격 종료 승인됨',
+        body: body.dryRun
+          ? 'PC 원격 종료 테스트(dryRun)가 정상 검증되었습니다.'
+          : '관리자 승인으로 15초 후 PC가 종료됩니다. 안티그래비티 퇴근 상태가 반영되었습니다.',
+        skipWindowsExec: Boolean(body.dryRun),
+      });
+
+      if (!body.dryRun && process.platform === 'win32') {
+        execFile('shutdown', ['/s', '/t', '15', '/c', 'CyberRabbit OS 관리자 원격 종료 승인']);
+      }
+
+      res.json({
+        ok: true,
+        scheduled: !body.dryRun,
+        antigravityOffDuty: true,
+        delaySeconds: 15,
+      });
+    } catch (err: unknown) {
+      safeServerLog('control-center/system/shutdown', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('PC 종료 처리 중 오류가 발생했습니다.') });
     }
   });
 }

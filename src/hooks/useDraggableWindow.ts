@@ -32,6 +32,8 @@ export function useDraggableWindow(
 
   // 최신 상태를 ref로 보관하여 이벤트 리스너 내부에서 최신값 참조
   const stateRef = useRef({ position, isMaximized, isPinned });
+  const onPlaySoundRef = useRef(options?.onPlaySound);
+  onPlaySoundRef.current = options?.onPlaySound;
   useEffect(() => {
     stateRef.current = { position, isMaximized, isPinned };
   }, [position, isMaximized, isPinned]);
@@ -57,9 +59,15 @@ export function useDraggableWindow(
         return;
       }
       bringToFront(windowId);
-      window.dispatchEvent(new CustomEvent('trigger-neon-particle', {
-        detail: { x: (e as any).clientX, y: (e as any).clientY }
-      }));
+      const particleX = (e as any).clientX;
+      const particleY = (e as any).clientY;
+      if (Number.isFinite(particleX) && Number.isFinite(particleY)) {
+        window.requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('trigger-neon-particle', {
+            detail: { x: particleX, y: particleY }
+          }));
+        });
+      }
 
       const { position: currentPos, isMaximized: max, isPinned: pin } = stateRef.current;
       // Maximized windows keep their viewport size until explicitly restored.
@@ -278,11 +286,9 @@ export function useDraggableWindow(
     (e: React.MouseEvent<HTMLElement>) => {
       if (isInteractiveTarget(e.target) || isPinned) return;
       resetWindowPosition(windowId);
-      if (options?.onPlaySound) {
-        options.onPlaySound(660, 0.08);
-      }
+      onPlaySoundRef.current?.(660, 0.08);
     },
-    [windowId, isPinned, resetWindowPosition, options]
+    [windowId, isPinned, resetWindowPosition]
   );
 
   const hasOffset = position.x !== 0 || position.y !== 0;

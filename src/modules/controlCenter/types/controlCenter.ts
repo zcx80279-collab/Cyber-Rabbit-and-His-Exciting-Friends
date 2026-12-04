@@ -1,4 +1,4 @@
-export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'gemini_work';
+export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'aider' | 'gemini_work' | 'ollama';
 
 export type DepartmentId = 'general_chat' | 'development' | 'shared_support';
 
@@ -114,6 +114,7 @@ export interface AgentPersonalGuideline {
   assignedWork: string;
   personalRole: string;
   workRules: string;
+  content?: string;
   updatedAt: string;
 }
 
@@ -135,17 +136,35 @@ export interface TeamPromptDoc {
 
 export type TeamPromptsMap = Record<TeamPromptId, TeamPromptDoc>;
 
-export type WorkPlanStatus = 'DRAFT' | 'SAVED' | 'APPROVED' | 'DISCARDED';
+export type WorkPlanStatus =
+  | 'DRAFT'
+  | 'SAVED'
+  | 'ON_HOLD'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'DISCARDED';
 
 export interface WorkPlanRecord {
   id: string;
   title: string;
   content: string;
   status: WorkPlanStatus;
+  assigneeIds?: AIServiceId[];
   createdAt: string;
   updatedAt: string;
   approvedAt?: string | null;
   discardedAt?: string | null;
+  lastRevisionRequest?: string | null;
+  lastRevisionError?: string | null;
+  lastRevisedAt?: string | null;
+  revisionCount?: number;
+}
+
+export interface WorkPlanRevisionResult {
+  ok: boolean;
+  plan: WorkPlanRecord | null;
+  error?: string;
+  errorCode?: string;
 }
 
 export type ReferenceDocumentFormat = 'md' | 'txt';
@@ -295,6 +314,8 @@ export interface CommonAIMessage {
   participantIds?: AIServiceId[];
   /** `@직원명`으로 명시 호출된 대상 직원 목록 */
   mentionedAgentIds?: AIServiceId[];
+  /** 채팅 첨부 자료 (화면 캡처, 사진, 문서/코드 파일) */
+  attachments?: ChatAttachment[];
   hopCount: number;
   timestamp: string;
 }
@@ -304,6 +325,7 @@ export type TaskStatus =
   | 'ANALYZING'
   | 'DELEGATED'
   | 'IN_PROGRESS'
+  | 'PAUSED'
   | 'NEEDS_USER_CONFIRMATION'
   | 'HANDOFF_WAITING'
   | 'COMPLETED'
@@ -311,6 +333,79 @@ export type TaskStatus =
   | 'BLOCKED'
   | 'STOPPED'
   | 'ERROR';
+
+export type TaskStepStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'PAUSED';
+
+export interface TaskStepItem {
+  stepNumber: number;
+  title: string;
+  description: string;
+  completionCriteria: string;
+  status: TaskStepStatus;
+  assignedAgentId?: AIServiceId;
+  reportId?: string;
+  backupPath?: string;
+  backedUpAt?: string;
+  completedAt?: string;
+}
+
+export interface ChatAttachment {
+  id: string;
+  kind: 'image' | 'file' | 'screenshot';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** Base64 data URL for images/screenshots */
+  dataUrl?: string;
+  /** UTF-8 text content for code/docs/reports so AI can inspect actual content */
+  textContent?: string;
+  createdAt: string;
+}
+
+export type NotificationEventType =
+  | 'PLAN_APPROVAL_REQUEST'
+  | 'TASK_HANDOFF'
+  | 'TASK_ALL_COMPLETED'
+  | 'ADHOC_APPROVAL_REQUEST'
+  | 'ANOMALY_OR_ERROR'
+  | 'TASK_PAUSED'
+  | 'SYSTEM_SHUTDOWN';
+
+export interface NotificationSettings {
+  windows: {
+    enabled: boolean;
+    soundEnabled: boolean;
+    autoHideMs: number;
+  };
+  telegram: {
+    enabled: boolean;
+    botToken?: string;
+    chatId?: string;
+    connected: boolean;
+    lastTestedAt?: string | null;
+  };
+  gotify: {
+    enabled: boolean;
+    serverUrl?: string;
+    appToken?: string;
+    connected: boolean;
+    lastTestedAt?: string | null;
+  };
+  events: Record<NotificationEventType, boolean>;
+  dedupeWindowMs: number;
+  updatedAt: string;
+}
+
+export interface NotificationDeliveryLog {
+  id: string;
+  eventType: NotificationEventType;
+  channel: 'windows' | 'telegram' | 'gotify';
+  title: string;
+  ok: boolean;
+  errorMessage?: string;
+  deduped?: boolean;
+  sentAt: string;
+}
 
 export interface TaskFollowUpNote {
   id: string;
@@ -336,6 +431,14 @@ export interface WorkLogEntry {
   artifactPath: string;
   /** Section 7 required field: 소스 버전 */
   sourceVersion?: string;
+  /** 단계별 보고서 번호 */
+  stepNumber?: number;
+  /** Git 커밋 해시 (해당하는 경우) */
+  gitCommitHash?: string;
+  /** 백업 저장 경로 */
+  backupPath?: string;
+  /** 보류 시 작성된 중간 작업보고서 여부 */
+  isInterimReport?: boolean;
 }
 
 export type HandoffStage =
@@ -397,6 +500,17 @@ export interface CommandRecord {
   createdAt: string;
 }
 
+export type TaskWorkerItemStatus = 'WAITING' | 'WORKING' | 'DONE' | 'FAILED';
+
+export interface TaskWorkerItem {
+  agentId: AIServiceId;
+  instruction: string;
+  model?: string;
+  status: TaskWorkerItemStatus;
+  output?: string;
+  updatedAt?: string;
+}
+
 export interface TaskRecord {
   id: string;
   title?: string;
@@ -404,6 +518,8 @@ export interface TaskRecord {
   targetMode: CommandTargetMode;
   targetAiId?: AIServiceId;
   assignedAgentIds?: AIServiceId[];
+  /** 작업자별 개별 지시 및 순차 실행 상태 */
+  workerItems?: TaskWorkerItem[];
   chatMode?: ChatMode;
   dedupeKey?: string;
   centralLeadAtCreation: AIServiceId;
@@ -421,6 +537,15 @@ export interface TaskRecord {
   signedBy?: '관리자';
   signedAt?: string;
   projectId?: string;
+  /** 번호별 작업 목록 (단계별 진행 및 보고/백업 추적) */
+  steps?: TaskStepItem[];
+  /** 업무 보류 및 잠금 상태 (보류 시 자동 작업/인계/재시도/수정 금지) */
+  isPaused?: boolean;
+  isLocked?: boolean;
+  pausedAt?: string;
+  pauseReason?: string;
+  lastBackupPath?: string;
+  lastBackupAt?: string;
 }
 
 export interface SavedDeliverable {
@@ -452,6 +577,12 @@ export interface ErrorRecord {
   timestamp: string;
 }
 
+export interface WorkspaceRepoLinks {
+  diaryPrivateUrl: string;
+  loveyDoveyTalkPublicUrl: string;
+  cyberFriendsPublicUrl: string;
+}
+
 export interface SharedControlStore {
   version: string;
   agents: AIAgentConfig[];
@@ -478,6 +609,7 @@ export interface SharedControlStore {
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
   codingTeamLock?: CodingTeamLockState;
+  workspaceRepoLinks?: WorkspaceRepoLinks;
   lastChatCleanupAt?: string;
   lastSavedAt: string;
 }
@@ -492,6 +624,8 @@ export interface ExecuteConnectorRequest {
     from: string;
     content: string;
   }>;
+  /** 실제 AI 인식을 위한 첨부 자료 목록 */
+  attachments?: ChatAttachment[];
 }
 
 export interface ExecuteConnectorResponse {

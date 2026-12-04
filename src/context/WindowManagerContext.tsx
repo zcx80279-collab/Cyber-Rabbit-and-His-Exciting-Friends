@@ -293,13 +293,34 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, []);
 
-  // 창 상태나 z-index 순서 변경 시 IndexedDB에 실시간 자동 동기화
+  // 창 상태나 z-index 순서 변경 시 IndexedDB에 실시간 자동 동기화 (유휴 시간 우선 처리로 입력 지연 방지)
+  const hasPersistedInitialRef = React.useRef(false);
   useEffect(() => {
     if (!isHydrated) return;
-    const persist = () => { void saveAppState({ windows: windows as any, windowOrder: windowOrder as any }); };
-    const timer = window.setTimeout(persist, 250);
+    if (!hasPersistedInitialRef.current) {
+      hasPersistedInitialRef.current = true;
+      return;
+    }
+    let idleId: number | null = null;
+    const persist = () => {
+      void saveAppState({ windows: windows as any, windowOrder: windowOrder as any });
+    };
+    const schedulePersist = () => {
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        idleId = (window as any).requestIdleCallback(persist, { timeout: 1000 });
+      } else {
+        persist();
+      }
+    };
+    const timer = window.setTimeout(schedulePersist, 400);
     window.addEventListener('pagehide', persist);
-    return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', persist); };
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as any).cancelIdleCallback(idleId);
+      }
+      window.removeEventListener('pagehide', persist);
+    };
   }, [windows, windowOrder, isHydrated]);
 
   const bringToFront = useCallback((id: WindowId) => {
@@ -376,6 +397,7 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   const minimizeWindow = useCallback((id: WindowId) => {
     setWindows((prev) => {
       const target = prev[id] || createDefaultFolderWindowState(id);
+      if (target.isMinimized) return prev;
       return {
         ...prev,
         [id]: {
@@ -466,6 +488,7 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateWindowSize = useCallback((id: WindowId, size: WindowSize) => {
     setWindows((prev) => {
       const target = prev[id] || createDefaultFolderWindowState(id);
+      if (target.size.width === size.width && target.size.height === size.height) return prev;
       return {
         ...prev,
         [id]: {
@@ -479,6 +502,7 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   const resetWindowPosition = useCallback((id: WindowId) => {
     setWindows((prev) => {
       const target = prev[id] || createDefaultFolderWindowState(id);
+      if (target.position.x === 0 && target.position.y === 0) return prev;
       return {
         ...prev,
         [id]: {
@@ -489,14 +513,28 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, []);
 
+  const focusedWindowId = useMemo<WindowId | null>(() => {
+    for (let i = windowOrder.length - 1; i >= 0; i -= 1) {
+      const wId = windowOrder[i];
+      const win = windows[wId];
+      if (win?.isOpen && !win.isMinimized) {
+        return wId;
+      }
+    }
+    return null;
+  }, [windowOrder, windows]);
+
+  const zIndexMap = useMemo(() => {
+    const map = new Map<WindowId, number>();
+    for (let i = 0; i < windowOrder.length; i += 1) {
+      map.set(windowOrder[i], 20 + i * 2);
+    }
+    return map;
+  }, [windowOrder]);
+
   const isWindowFocused = useCallback(
-    (id: WindowId) => {
-      const activeWindows = windowOrder.filter(
-        (wId) => windows[wId]?.isOpen && !windows[wId]?.isMinimized
-      );
-      return activeWindows.length > 0 && activeWindows[activeWindows.length - 1] === id;
-    },
-    [windowOrder, windows]
+    (id: WindowId) => focusedWindowId === id,
+    [focusedWindowId]
   );
 
   const toggleWindow = useCallback(
@@ -521,11 +559,8 @@ export const WindowManagerProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const getZIndex = useCallback(
-    (id: WindowId) => {
-      const idx = windowOrder.indexOf(id);
-      return 20 + (idx === -1 ? 0 : idx * 2);
-    },
-    [windowOrder]
+    (id: WindowId) => zIndexMap.get(id) ?? 20,
+    [zIndexMap]
   );
 
   const contextValue = useMemo(

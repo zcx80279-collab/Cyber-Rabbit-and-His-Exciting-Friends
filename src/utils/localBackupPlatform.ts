@@ -68,12 +68,12 @@ export interface LocalBackupPlatformDriver {
     mode?: 'create' | 'open';
   }) => Promise<SelectAutoSaveTargetResult>;
   writeAutoSave: (payload: {
-    content: string;
+    content: string | string[];
     requireExisting?: boolean;
   }) => Promise<WriteAutoSaveResult>;
   clearAutoSaveTarget: () => Promise<{ ok: boolean }>;
   manualBackupSave: (payload: {
-    content: string;
+    content: string | string[];
     defaultFileName: string;
   }) => Promise<ManualBackupResult>;
   openRestoreFile: (
@@ -128,7 +128,7 @@ interface WebFileHandleLike {
   queryPermission?: (descriptor: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
   requestPermission?: (descriptor: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
   createWritable: () => Promise<{
-    write: (data: string) => Promise<void>;
+    write: (data: string | Blob) => Promise<void>;
     close: () => Promise<void>;
   }>;
   getFile: () => Promise<File>;
@@ -194,8 +194,10 @@ function canUseWebFileSystemAccess(): boolean {
   return true;
 }
 
-function triggerJsonDownloadFallback(content: string, fileName: string): void {
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+function triggerJsonDownloadFallback(content: string | string[], fileName: string): void {
+  const blob = new Blob(Array.isArray(content) ? content : [content], {
+    type: 'application/json;charset=utf-8',
+  });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -363,9 +365,18 @@ export function createAndroidSafDriver(
     supportsPersistentAutoSave: true,
     getAutoSaveTarget: () => plugin.getAutoSaveTarget(),
     selectAutoSaveTarget: (options) => plugin.selectAutoSaveTarget(options),
-    writeAutoSave: ({ content }) => plugin.writeAutoSave({ content }),
+    writeAutoSave: ({ content }) =>
+      plugin.writeAutoSave({
+        content: Array.isArray(content) ? content.join('') : content,
+      }),
     clearAutoSaveTarget: () => plugin.clearAutoSaveTarget(),
-    manualBackupSave: (payload) => plugin.manualBackupSave(payload),
+    manualBackupSave: (payload) =>
+      plugin.manualBackupSave({
+        ...payload,
+        content: Array.isArray(payload.content)
+          ? payload.content.join('')
+          : payload.content,
+      }),
     openRestoreFile: async (onProgress) => {
       let tempPath: string | undefined;
       try {
@@ -565,12 +576,37 @@ function createWebDriver(): LocalBackupPlatformDriver {
             error: '백업 파일 쓰기 권한을 다시 허용하거나 파일을 재지정해 주세요.',
           };
         }
+        const contentBlob = Array.isArray(content)
+          ? new Blob(content, { type: 'application/json' })
+          : new Blob([content], { type: 'application/json' });
+        const expectedBytes = contentBlob.size;
+        if (expectedBytes <= 0) {
+          return {
+            ok: false,
+            accessLost: false,
+            fileName: handle.name,
+            errorCode: 'INVALID_CONTENT',
+            error: '저장할 백업 데이터가 비어 있어요.',
+          };
+        }
         const writable = await handle.createWritable();
-        await writable.write(content);
+        await writable.write(contentBlob);
         await writable.close();
+        if (typeof handle.getFile === 'function') {
+          const verifiedFile = await handle.getFile();
+          if (!verifiedFile || verifiedFile.size !== expectedBytes || verifiedFile.size === 0) {
+            return {
+              ok: false,
+              accessLost: true,
+              fileName: handle.name,
+              errorCode: 'IO_ERROR',
+              error: '지정한 위치에 실제 백업 파일이 저장되지 않았어요. 권한과 경로를 확인해 주세요.',
+            };
+          }
+        }
         return {
           ok: true,
-          bytesWritten: new TextEncoder().encode(content).byteLength,
+          bytesWritten: expectedBytes,
           fileName: handle.name,
           savedAt: new Date().toISOString(),
         };
@@ -589,6 +625,13 @@ function createWebDriver(): LocalBackupPlatformDriver {
       return { ok: true };
     },
     manualBackupSave: async ({ content, defaultFileName }) => {
+      const contentBlob = Array.isArray(content)
+        ? new Blob(content, { type: 'application/json' })
+        : new Blob([content], { type: 'application/json' });
+      const expectedBytes = contentBlob.size;
+      if (expectedBytes <= 0) {
+        return { ok: false, canceled: false, error: '저장할 백업 데이터가 비어 있어요.' };
+      }
       if (supportsFs) {
         try {
           const handle: WebFileHandleLike = await (window as any).showSaveFilePicker({
@@ -601,13 +644,23 @@ function createWebDriver(): LocalBackupPlatformDriver {
             ],
           });
           const writable = await handle.createWritable();
-          await writable.write(content);
+          await writable.write(contentBlob);
           await writable.close();
+          if (typeof handle.getFile === 'function') {
+            const verifiedFile = await handle.getFile();
+            if (!verifiedFile || verifiedFile.size !== expectedBytes || verifiedFile.size === 0) {
+              return {
+                ok: false,
+                canceled: false,
+                error: '선택한 위치에 실제 백업 파일이 저장되지 않았어요.',
+              };
+            }
+          }
           return {
             ok: true,
             canceled: false,
             fileName: handle.name,
-            bytesWritten: new TextEncoder().encode(content).byteLength,
+            bytesWritten: expectedBytes,
             savedAt: new Date().toISOString(),
           };
         } catch (err: any) {
@@ -620,7 +673,7 @@ function createWebDriver(): LocalBackupPlatformDriver {
         ok: true,
         canceled: false,
         fileName: defaultFileName,
-        bytesWritten: new TextEncoder().encode(content).byteLength,
+        bytesWritten: expectedBytes,
         savedAt: new Date().toISOString(),
       };
     },

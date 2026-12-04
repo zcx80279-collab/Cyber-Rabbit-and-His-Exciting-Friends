@@ -45,7 +45,7 @@ interface CyberRabbitDesktopLocalBackupBridge {
     error?: string;
   }>;
   writeAutoSave: (payload: {
-    content: string;
+    content: string | string[];
     requireExisting?: boolean;
   }) => Promise<{
     ok: boolean;
@@ -59,7 +59,7 @@ interface CyberRabbitDesktopLocalBackupBridge {
   }>;
   clearAutoSaveTarget: () => Promise<{ ok: boolean }>;
   manualBackupSave: (payload: {
-    content: string;
+    content: string | string[];
     defaultFileName: string;
   }) => Promise<{
     ok: boolean;
@@ -223,6 +223,22 @@ interface CyberRabbitDesktopBridge {
   streamDeck?: {
     execute: (action: import('./utils/streamDeckState').MacroActionItem) => Promise<boolean>;
     pick: (kind: 'program' | 'file') => Promise<string | null>;
+    pickZip?: () => Promise<{ fileName: string; base64: string } | null>;
+    listWindows?: () => Promise<Array<{
+      id: string;
+      name: string;
+      thumbnailDataUrl: string;
+      appIconDataUrl: string;
+    }>>;
+    webView?: {
+      open: (payload: {
+        url: string;
+        bounds: { x: number; y: number; width: number; height: number };
+      }) => Promise<{ url: string }>;
+      setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+      navigate: (action: 'back' | 'reload') => Promise<boolean>;
+      close: () => Promise<boolean>;
+    };
   };
   isDesktop: boolean;
   platform: string;

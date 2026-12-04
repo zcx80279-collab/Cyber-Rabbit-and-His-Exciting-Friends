@@ -1,5 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, Cpu, Link2, Send, Square, UserCheck, X } from 'lucide-react';
+import { ArrowRightLeft, Camera, Cpu, Link2, Paperclip, Send, Square, UserCheck, X } from 'lucide-react';
+import {
+  buildPromptWithAttachments,
+  isTextLikeFile,
+} from '../engine/attachmentHelper.ts';
 import {
   extractActiveMentionQuery,
   filterMentionCandidates,
@@ -8,10 +12,7 @@ import {
   parseAgentMentions,
 } from '../engine/callRoutingPolicy.ts';
 import {
-  CHAT_MODE_OPTIONS,
-  DEFAULT_CHAT_MODE,
   getChatModeMeta,
-  isAgentPaidConnected,
   resolveAgentSelectedModel,
   shouldSubmitOnEnterKeyDown,
 } from '../engine/chatModePolicy.ts';
@@ -19,6 +20,7 @@ import { normalizeRank } from '../engine/governancePolicy.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
+  ChatAttachment,
   ChatMode,
 } from '../types/controlCenter.ts';
 import { AGENT_ICONS, getConnectionTone } from './controlCenterAssets.ts';
@@ -63,14 +65,18 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
 }: CentralCommandPanelProps) {
   const [commandText, setCommandText] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
-  const [chatMode, setChatMode] = useState<ChatMode>(DEFAULT_CHAT_MODE);
+  const chatMode = 'chat' as ChatMode;
   const [maxHops, setMaxHops] = useState<number>(4);
   const [highlightMentionIndex, setHighlightMentionIndex] = useState(0);
   const [dismissedMentionAt, setDismissedMentionAt] = useState<number | null>(
     null
   );
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [isDirectiveModalOpen, setIsDirectiveModalOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isComposingRef = useRef(false);
   const compositionJustEndedAtRef = useRef(0);
 
@@ -114,7 +120,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
     setHighlightMentionIndex(0);
   }, [activeMentionQuery?.startIndex, activeMentionQuery?.query]);
 
-  // Identify paid-account connected agents in the active outgoing target scope for independent model selectors
+  // Identify connected agents in the active outgoing target scope for independent model selectors
   const paidTargetAgents = useMemo(() => {
     const scoped =
       mentionedAgentsInDraft.length > 0
@@ -122,7 +128,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
         : displayTargetAgent
           ? [displayTargetAgent]
           : [];
-    return scoped.filter((a) => isAgentPaidConnected(a));
+    return scoped.filter((a) => a.connectionStatus === '연결됨');
   }, [displayTargetAgent, mentionedAgentsInDraft]);
 
   // Hide unimplemented placeholder selects when live model list is not yet connected
@@ -191,43 +197,11 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
       aria-label="관리자 채팅 및 업무 지시 입력"
     >
       <form onSubmit={handleSubmit} className="space-y-2">
-        {/* Chat Mode Selector Strip (일반 대화 / 회의 / 업무 지시) */}
+        {/* Unified Chat Header Strip */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-purple-400/15 pb-1.5">
-          <div
-            className="inline-flex items-center gap-1 rounded-lg border border-purple-400/25 bg-[#120d24] p-0.5"
-            role="radiogroup"
-            aria-label="채팅 모드 선택"
-          >
-            {CHAT_MODE_OPTIONS.map((opt) => {
-              const active = chatMode === opt.mode;
-              const activeClass =
-                opt.mode === 'work_order'
-                  ? 'border-purple-400/80 bg-purple-600/35 text-white'
-                  : opt.mode === 'meeting'
-                    ? 'border-cyan-400/65 bg-cyan-500/20 text-cyan-100'
-                    : 'border-purple-400/45 bg-purple-500/20 text-white';
-              return (
-                <button
-                  key={opt.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onMouseDown={(e) => {
-                    // Prevent blurring the textarea when switching modes mid-composition
-                    e.preventDefault();
-                  }}
-                  onClick={() => setChatMode(opt.mode)}
-                  className={`rounded-md border px-2.5 py-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    active
-                      ? activeClass
-                      : 'border-transparent text-slate-300 hover:border-purple-400/25 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <span className="text-[10.5px] font-semibold text-purple-200/90">
+            통합 채팅
+          </span>
 
           {/* Existing Limit & Session Approval Controls */}
           <div className="flex items-center gap-2 text-[10.5px] text-slate-300">
@@ -343,7 +317,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/25 bg-[#151029]/90 px-2.5 py-1.5 text-[10.5px]">
             <span className="inline-flex items-center gap-1 font-semibold text-amber-200 whitespace-nowrap">
               <Cpu className="h-3 w-3 text-amber-300" />
-              <span>유료 모델</span>
+              <span>모델 선택</span>
             </span>
 
             {selectablePaidTargetAgents.map((agent) => {
@@ -445,17 +419,29 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
           <textarea
             ref={textareaRef}
             rows={2}
+            lang="ko"
+            autoComplete="off"
             value={commandText}
             onChange={(e) => {
-              setCommandText(e.target.value);
-              setCursorPos(e.target.selectionStart ?? e.target.value.length);
-              setDismissedMentionAt(null);
+              const nextVal = e.target.value;
+              setCommandText(nextVal);
+              // 한글 IME 조합 중에는 커서/멘션 상태 업데이트를 보류하여 입력 지연 및 영문 전환 방지
+              if (!isComposingRef.current && !(e.nativeEvent as InputEvent)?.isComposing) {
+                setCursorPos(e.target.selectionStart ?? nextVal.length);
+                if (dismissedMentionAt !== null) {
+                  setDismissedMentionAt(null);
+                }
+              }
             }}
             onClick={(e) => {
-              setCursorPos(e.currentTarget.selectionStart ?? 0);
+              if (!isComposingRef.current) {
+                setCursorPos(e.currentTarget.selectionStart ?? 0);
+              }
             }}
             onKeyUp={(e) => {
-              setCursorPos(e.currentTarget.selectionStart ?? 0);
+              if (!isComposingRef.current && !e.nativeEvent.isComposing) {
+                setCursorPos(e.currentTarget.selectionStart ?? 0);
+              }
             }}
             onCompositionStart={() => {
               isComposingRef.current = true;
@@ -463,7 +449,7 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             onCompositionEnd={(e) => {
               isComposingRef.current = false;
               compositionJustEndedAtRef.current = Date.now();
-              setCursorPos(e.currentTarget.selectionStart ?? commandText.length);
+              setCursorPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
             }}
             onKeyDown={(e) => {
               const compositionJustEnded =
@@ -521,18 +507,161 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
                 })
               ) {
                 e.preventDefault();
-                submitMessage();
+                const enriched = buildPromptWithAttachments(commandText.trim(), attachments);
+                if (enriched) {
+                  onDispatch({
+                    commandText: enriched,
+                    chatMode,
+                    linkedTaskId: linkedTask?.id ?? null,
+                    maxHops,
+                  });
+                  setCommandText('');
+                  setAttachments([]);
+                }
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDraggingFile) setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={async (e) => {
+              e.preventDefault();
+              setIsDraggingFile(false);
+              const files = Array.from(e.dataTransfer.files || []);
+              for (const file of files) {
+                const isImg = file.type.startsWith('image/');
+                const textContent = isTextLikeFile(file.name, file.type)
+                  ? await file.text()
+                  : undefined;
+                const dataUrl = isImg
+                  ? await new Promise<string>((resolve) => {
+                      const reader = new FileReader();
+                      reader.onload = () => resolve(String(reader.result || ''));
+                      reader.readAsDataURL(file);
+                    })
+                  : undefined;
+                setAttachments((prev) => [
+                  ...prev,
+                  {
+                    id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    kind: isImg ? 'image' : 'file',
+                    name: file.name,
+                    mimeType: file.type || 'application/octet-stream',
+                    sizeBytes: file.size,
+                    dataUrl,
+                    textContent,
+                    createdAt: new Date().toISOString(),
+                  },
+                ]);
               }
             }}
             placeholder={
-              isRunning
-                ? 'AI 응답 중... 다음 메시지를 입력할 수 있습니다.'
-                : `${displayTargetAgent?.name ?? 'GPT'}에게 ${activeModeMeta.placeholder} (@직원명으로 특정 직원 호출 가능)`
+              isDraggingFile
+                ? '여기에 사진이나 파일을 놓으면 채팅에 첨부됩니다...'
+                : isRunning
+                  ? 'AI 응답 중... 다음 메시지를 입력할 수 있습니다.'
+                  : `${displayTargetAgent?.name ?? 'GPT'}에게 ${activeModeMeta.placeholder} (@직원명으로 특정 직원 호출 가능)`
             }
-            className="min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border border-purple-400/30 bg-[#110d22] px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            className={`min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:outline-none ${
+              isDraggingFile
+                ? 'border-cyan-400 bg-cyan-950/30'
+                : 'border-purple-400/30 bg-[#110d22] focus:border-purple-400'
+            }`}
+          />
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={async (e) => {
+              const files = Array.from(e.target.files || []);
+              for (const file of files) {
+                const isImg = file.type.startsWith('image/');
+                const textContent = isTextLikeFile(file.name, file.type)
+                  ? await file.text()
+                  : undefined;
+                const dataUrl = isImg
+                  ? await new Promise<string>((resolve) => {
+                      const reader = new FileReader();
+                      reader.onload = () => resolve(String(reader.result || ''));
+                      reader.readAsDataURL(file);
+                    })
+                  : undefined;
+                setAttachments((prev) => [
+                  ...prev,
+                  {
+                    id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    kind: isImg ? 'image' : 'file',
+                    name: file.name,
+                    mimeType: file.type || 'application/octet-stream',
+                    sizeBytes: file.size,
+                    dataUrl,
+                    textContent,
+                    createdAt: new Date().toISOString(),
+                  },
+                ]);
+              }
+              e.target.value = '';
+            }}
           />
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              title="지시문 크게 보기 (팝업)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setIsDirectiveModalOpen(true)}
+              className="rounded-lg border border-purple-400/30 bg-purple-500/15 px-2.5 py-2 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/25"
+            >
+              확대
+            </button>
+            <button
+              type="button"
+              title="사진 또는 파일 첨부"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-purple-400/35 bg-[#17122b] px-2.5 text-purple-200 hover:bg-purple-500/20 cursor-pointer"
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="화면 캡처 첨부"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={async () => {
+                try {
+                  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+                  const video = document.createElement('video');
+                  video.srcObject = stream;
+                  await video.play();
+                  const canvas = document.createElement('canvas');
+                  canvas.width = video.videoWidth || 1280;
+                  canvas.height = video.videoHeight || 720;
+                  canvas.getContext('2d')?.drawImage(video, 0, 0);
+                  stream.getTracks().forEach((t) => t.stop());
+                  const dataUrl = canvas.toDataURL('image/png');
+                  setAttachments((prev) => [
+                    ...prev,
+                    {
+                      id: `cap-${Date.now()}`,
+                      kind: 'screenshot',
+                      name: `screenshot-${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.png`,
+                      mimeType: 'image/png',
+                      sizeBytes: dataUrl.length,
+                      dataUrl,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ]);
+                } catch {
+                  // 사용자가 캡처 취소 시 무시
+                }
+              }}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-purple-400/35 bg-[#17122b] px-2.5 text-purple-200 hover:bg-purple-500/20 cursor-pointer"
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </button>
             {isRunning && (
               <button
                 type="button"
@@ -547,7 +676,21 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             <button
               type="submit"
               onMouseDown={(e) => e.preventDefault()}
-              disabled={isRunning || commandText.trim().length === 0}
+              onClick={(e) => {
+                if (attachments.length > 0 && commandText.trim().length > 0) {
+                  e.preventDefault();
+                  const enriched = buildPromptWithAttachments(commandText.trim(), attachments);
+                  onDispatch({
+                    commandText: enriched,
+                    chatMode,
+                    linkedTaskId: linkedTask?.id ?? null,
+                    maxHops,
+                  });
+                  setCommandText('');
+                  setAttachments([]);
+                }
+              }}
+              disabled={isRunning || (commandText.trim().length === 0 && attachments.length === 0)}
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-purple-400/70 bg-purple-600/85 px-3.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:border-purple-400/20 disabled:bg-purple-900/40 disabled:text-slate-400 whitespace-nowrap cursor-pointer"
             >
               <Send className="h-3.5 w-3.5 shrink-0" />
@@ -555,7 +698,94 @@ export const CentralCommandPanel = memo(function CentralCommandPanel({
             </button>
           </div>
         </div>
+        {attachments.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {attachments.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex items-center gap-1 rounded border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10.5px] text-cyan-100"
+              >
+                <span className="max-w-[160px] truncate">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  className="text-cyan-300 hover:text-white cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </form>
+
+      {isDirectiveModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setIsDirectiveModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-purple-400/40 bg-[#120e24] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-purple-100">
+                지시문 크게 작성하기 ({displayTargetAgent?.name ?? 'GPT'})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsDirectiveModalOpen(false)}
+                className="rounded-lg border border-purple-400/30 px-2.5 py-1 text-xs text-slate-300 hover:bg-purple-500/20"
+              >
+                닫기
+              </button>
+            </div>
+            <textarea
+              rows={14}
+              lang="ko"
+              autoFocus
+              value={commandText}
+              onChange={(e) => setCommandText(e.target.value)}
+              placeholder={`${displayTargetAgent?.name ?? 'GPT'}에게 전달할 지시 내용을 자세히 작성하세요...`}
+              className="w-full resize-y rounded-xl border border-purple-400/30 bg-[#0b0817] p-3 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsDirectiveModalOpen(false)}
+                className="rounded-lg border border-purple-400/30 bg-[#1b1533] px-3.5 py-2 text-xs text-slate-200 hover:bg-[#241c44]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !commandText.trim() && attachments.length === 0
+                }
+                onClick={() => {
+                  const enriched = buildPromptWithAttachments(
+                    commandText.trim(),
+                    attachments
+                  );
+                  if (!enriched) return;
+                  onDispatch({
+                    commandText: enriched,
+                    chatMode,
+                    linkedTaskId: linkedTask?.id ?? null,
+                    maxHops,
+                  });
+                  setCommandText('');
+                  setAttachments([]);
+                  setIsDirectiveModalOpen(false);
+                }}
+                className="rounded-lg border border-purple-400 bg-purple-600/90 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-40"
+              >
+                지시 전송
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 });
@@ -601,7 +831,7 @@ export function HandoffVerifyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06040e]/85 p-4"
       role="presentation"
       onClick={onClose}
     >

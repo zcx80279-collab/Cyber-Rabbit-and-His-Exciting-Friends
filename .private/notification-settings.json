@@ -1,0 +1,32 @@
+{
+  "windows": {
+    "enabled": true,
+    "soundEnabled": true,
+    "autoHideMs": 6000
+  },
+  "telegram": {
+    "enabled": false,
+    "botToken": "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345",
+    "chatId": "999999",
+    "connected": false,
+    "lastTestedAt": null
+  },
+  "gotify": {
+    "enabled": false,
+    "serverUrl": "",
+    "appToken": "",
+    "connected": false,
+    "lastTestedAt": null
+  },
+  "events": {
+    "PLAN_APPROVAL_REQUEST": true,
+    "TASK_HANDOFF": true,
+    "TASK_ALL_COMPLETED": true,
+    "ADHOC_APPROVAL_REQUEST": true,
+    "ANOMALY_OR_ERROR": true,
+    "TASK_PAUSED": false,
+    "SYSTEM_SHUTDOWN": true
+  },
+  "dedupeWindowMs": 30000,
+  "updatedAt": "2026-12-04T00:14:28.277Z"
+}

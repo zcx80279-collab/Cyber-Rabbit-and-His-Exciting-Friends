@@ -41,23 +41,13 @@ test('isFileWithinPeriod filters files according to period', () => {
 });
 
 test('classifyDriveRecordFolder categorizes folders correctly', () => {
-  const configured = {
-    os: {id: 'folder-os', name: 'CyberOS Shared', kind: 'folder' as const},
-    diary: {id: 'folder-diary', name: 'Diary Shared', kind: 'folder' as const},
-  };
-
-  const osResult = classifyDriveRecordFolder({id: 'folder-os', name: 'CyberOS Shared'}, configured);
-  assert.equal(osResult.category, 'shared-os');
-  assert.equal(osResult.programKey, 'os');
-
-  const diaryResult = classifyDriveRecordFolder({id: 'folder-diary', name: 'Diary Shared'}, configured);
-  assert.equal(diaryResult.category, 'shared-diary');
-  assert.equal(diaryResult.programKey, 'diary');
-
-  const backupResult = classifyDriveRecordFolder({id: 'folder-backup', name: 'CyberDiary Backup'}, configured);
+  const backupResult = classifyDriveRecordFolder({id: 'folder-backup', name: 'CyberDiary Backup'});
   assert.equal(backupResult.category, 'backup');
 
-  const otherResult = classifyDriveRecordFolder({id: 'folder-other', name: 'Random Folder'}, configured);
+  const programLinkResult = classifyDriveRecordFolder({id: 'folder-link', name: 'CyberRabbit ProgramLink V2'});
+  assert.equal(programLinkResult.category, 'program-link');
+
+  const otherResult = classifyDriveRecordFolder({id: 'folder-other', name: 'Random Folder'});
   assert.equal(otherResult.category, 'other');
 });
 
@@ -82,7 +72,7 @@ test('computeFolderStatsForPeriod and sortDriveFolderStats compute and sort corr
     },
   ];
 
-  const {stats, summary} = computeFolderStatsForPeriod(rawFolders, {}, 'all');
+  const {stats, summary} = computeFolderStatsForPeriod(rawFolders, 'all');
   assert.equal(summary.folderCount, 2);
   assert.equal(summary.totalFileCount, 3);
   assert.equal(summary.totalBytes, 35000);

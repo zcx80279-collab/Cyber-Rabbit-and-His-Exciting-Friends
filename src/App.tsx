@@ -1,11 +1,10 @@
-import {startSharedData} from './utils/sharedData';
-import {startCalendarBidirectionalSync} from './utils/calendarBidirectionalSync';
-import {StartupScreen} from './components/StartupScreen';
+const StartupScreen = React.lazy(() =>
+  import('./components/StartupScreen').then((m) => ({ default: m.StartupScreen }))
+);
 import {clearRetiredBrowserStorage, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeLegacyStorage} from './utils/storageSanitizer';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
-import {hydrateDiaryStorage} from './utils/diaryStorage';
 const CyberRabbitSettingsModal = React.lazy(() =>
   import('./components/SettingsWindowV4').then((m) => ({ default: m.CyberRabbitSettingsModal }))
 );
@@ -19,6 +18,7 @@ import { NeonParticleEngine } from './components/NeonParticleEngine';
 import {
   initGlobalClickSoundListener,
   playGlobalClickSound,
+  playNotificationSound,
   setGlobalSoundMuted,
 } from './utils/cyberSoundManager';
 /**
@@ -26,7 +26,7 @@ import {
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   X,
   Plus,
@@ -65,7 +65,6 @@ import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
 const MechanicalImageViewerModal = React.lazy(() => import('./components/MechanicalImageViewerModal').then((m) => ({ default: m.MechanicalImageViewerModal })));
 const ConvenienceWindow = React.lazy(() => import('./components/ConvenienceWindowV4').then((m) => ({ default: m.ConvenienceWindow })));
-const CreativeAiWindow = React.lazy(() => import('./components/CreativeAiWindow').then((m) => ({ default: m.CreativeAiWindow })));
 const ControlCenterWindow = React.lazy(() => import('./components/ControlCenterWindow'));
 const CyberRabbitDeckWindow = React.lazy(() => import('./components/CyberRabbitDeckWindow').then((m) => ({ default: m.CyberRabbitDeckWindow })));
 import { StoredImage } from './components/StoredImage';
@@ -76,7 +75,9 @@ import {
   runAutoMemoryOptimization,
 } from './utils/storageCleaner';
 import { getStoredCharacters } from './utils/characterArchiveStorage';
-import { AppUpdateModal } from './components/AppUpdateModal';
+const AppUpdateModal = React.lazy(() =>
+  import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal }))
+);
 import {
   checkForAppUpdate,
   compareVersions,
@@ -86,25 +87,21 @@ import {
   type UpdateCheckResult,
 } from './utils/appUpdater';
 import {
-  getLocalBackupManager,
-  POST_RESTORE_NOTICE_SESSION_KEY,
-} from './utils/localBackupManager';
-import { getGoogleAuthManager } from './utils/googleAuthManager';
-import { getGoogleDriveBackupManager } from './utils/googleDriveBackupManager';
-import {
   OS_BACKUP_TOAST_EVENT,
   type OsBackupToastDetail,
   type OsBackupToastTone,
 } from './utils/trayQuickBackup';
 
+const POST_RESTORE_NOTICE_SESSION_KEY = 'cyberrabbit_post_restore_notice';
+import {
+  hasOpenBlockingDomModal,
+  isSaveShortcutEvent,
+  resolveTopmostClosableWindowId,
+  runKeyboardBackupShortcut,
+} from './utils/keyboardShortcuts';
+
 export default function App() {
-  const [showStartupVideo, setShowStartupVideo] = useState(() => {
-    try {
-      return !sessionStorage.getItem(POST_RESTORE_NOTICE_SESSION_KEY);
-    } catch {
-      return true;
-    }
-  });
+  const [showStartupVideo, setShowStartupVideo] = useState(false);
   const appSaveCacheRef = useRef<Record<string, unknown>>({});
   const localWriteCacheRef = useRef<Record<string, unknown>>({});
   const legacyLoreDepsRef = useRef<unknown[]>([]);
@@ -126,6 +123,29 @@ export default function App() {
       // Ignore storage quota / private mode errors
     }
   }, [animationsEnabled]);
+
+  const [isPowerSaving, setIsPowerSaving] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cyberrabbit_power_saving') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const prePowerSavingStateRef = useRef<{ animationsEnabled: boolean; isMuted: boolean }>({
+    animationsEnabled: true,
+    isMuted: false,
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('cyber-power-saving-active', isPowerSaving);
+    try {
+      localStorage.setItem('cyberrabbit_power_saving', String(isPowerSaving));
+    } catch {}
+    if (isPowerSaving) {
+      setAnimationsEnabled(false);
+      setGlobalSoundMuted(true);
+    }
+  }, [isPowerSaving]);
 
   useEffect(() => {
     const syncVisibility = () => {
@@ -279,11 +299,42 @@ export default function App() {
   const {
     windows,
     openWindows,
+    windowOrder,
     openWindow,
     closeWindow,
     bringToFront,
     isWindowFocused,
   } = useWindowManager();
+
+  const isMainOsPanelPaused = useMemo(() => {
+    const mainWin = windows.main_os;
+    if (!mainWin || !mainWin.isOpen || mainWin.isMinimized) return true;
+    const mainIdx = windowOrder.indexOf('main_os');
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const mainLeft = mainWin.isMaximized ? 4 : mainWin.position.x;
+    const mainTop = mainWin.isMaximized ? 4 : mainWin.position.y;
+    const mainHeight = mainWin.isMaximized ? Math.max(300, vh - 60) : mainWin.size.height;
+    const panelRight = mainLeft + Math.min(280, Math.round(vw * 0.24));
+    const panelTop = mainTop + 48;
+    const panelBottom = mainTop + mainHeight - 16;
+
+    for (let i = mainIdx + 1; i < windowOrder.length; i += 1) {
+      const otherId = windowOrder[i];
+      if (!otherId || otherId === 'main_os') continue;
+      const other = windows[otherId];
+      if (!other || !other.isOpen || other.isMinimized) continue;
+      if (other.isMaximized) return true;
+      const ox = other.position.x;
+      const oy = other.position.y;
+      const ow = other.size.width;
+      const oh = other.size.height;
+      if (ox <= mainLeft + 8 && oy <= panelTop && ox + ow >= panelRight && oy + oh >= panelBottom) {
+        return true;
+      }
+    }
+    return false;
+  }, [windows, windowOrder]);
 
   const [isStartMenuOpen, setIsStartMenuOpen] = useState<boolean>(false);
   const startMenuRef = useRef<HTMLDivElement | null>(null);
@@ -312,10 +363,30 @@ export default function App() {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
 
-  // OS 음소거 상태와 전역 UI 클릭 효과음 연동
+  // OS 음소거 및 절전 모드 상태와 전역 UI 클릭 효과음 연동
   useEffect(() => {
-    setGlobalSoundMuted(isMuted);
-  }, [isMuted]);
+    setGlobalSoundMuted(isMuted || isPowerSaving);
+  }, [isMuted, isPowerSaving]);
+
+  const togglePowerSaving = useCallback(() => {
+    setIsPowerSaving((prev) => {
+      const next = !prev;
+      if (next) {
+        prePowerSavingStateRef.current = { animationsEnabled, isMuted };
+        setAnimationsEnabled(false);
+        setIsMuted(true);
+        setIsPlaying(false);
+        setGlobalSoundMuted(true);
+      } else {
+        const restoreAnim = prePowerSavingStateRef.current.animationsEnabled;
+        const restoreMuted = prePowerSavingStateRef.current.isMuted;
+        setAnimationsEnabled(restoreAnim);
+        setIsMuted(restoreMuted);
+        setGlobalSoundMuted(restoreMuted);
+      }
+      return next;
+    });
+  }, [animationsEnabled, isMuted]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const synthTimerRef = useRef<any>(null);
@@ -764,14 +835,6 @@ export default function App() {
     legacyNames: string[];
   }> = [
     {
-      slotKey: 'slot-gallery',
-      label: '갤러리',
-      iconKind: 'gallery',
-      defaultId: 'folder-5',
-      defaultType: 'gallery',
-      legacyNames: ['사진첩', '갤러리'],
-    },
-    {
       slotKey: 'slot-convenience',
       label: '다이어리',
       iconKind: 'convenience',
@@ -786,14 +849,6 @@ export default function App() {
       defaultId: 'folder-3',
       defaultType: 'media_dashboard',
       legacyNames: ['인물 사전', '서브보드', '서브 보드'],
-    },
-    {
-      slotKey: 'slot-archive',
-      label: '아카이브',
-      iconKind: 'archive',
-      defaultId: 'folder-4',
-      defaultType: 'archive',
-      legacyNames: ['아카이브'],
     },
   ];
 
@@ -838,22 +893,32 @@ export default function App() {
   };
   const openConvenienceShortcut = (id: string) => {
     if (id === 'subboard') { openMenuFolder('slot-subboard'); return; }
-    if (id === 'archive') { openMenuFolder('slot-archive'); return; }
     if (id === 'gallery') { openWindow('image_viewer'); return; }
     openWindow(id);
   };
+  const openCustomPage2Deck = () => {
+    void import('./utils/streamDeckState').then(({ activateStreamDeckPage }) => {
+      activateStreamDeckPage(1, true);
+    });
+    openWindow('stream_deck');
+    playCyberBlip(780, 0.08);
+  };
+
+  const openCustomPage3Deck = () => {
+    void import('./utils/streamDeckState').then(({ activateStreamDeckPage }) => {
+      activateStreamDeckPage(2, true);
+    });
+    openWindow('stream_deck');
+    playCyberBlip(800, 0.08);
+  };
+
   const sharedStartEntries: StartMenuEntry[] = [
     {id:'subboard', label:'서브보드', icon:getFolderIconKind(menuFolder('slot-subboard')!), onOpen:()=>openMenuFolder('slot-subboard')},
     {id:'main', label:'사이버토끼OS', description:'메인 대시보드 & 사운드 플레이어', icon:'main', onOpen:()=>openWindow('main_os')},
-    {id:'archive', label:'월드 아카이브', description:'다중 차원 세계관 아카이브 및 인물 도감', icon:getFolderIconKind(menuFolder('slot-archive')!), onOpen:() => {
-      try {
-        localStorage.setItem('omnis_archive_initial_view', 'index');
-      } catch {}
-      openMenuFolder('slot-archive');
-      window.dispatchEvent(new CustomEvent('omnis-archive-navigate', { detail: 'index' }));
-    }},
     {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
-    {id:'creative_ai', label:'창작 AI', description:'창작 AI 툴 · 키워드 / 캐릭터 / 차원 제작', icon:'creative_ai', onOpen:()=>openWindow('creative_ai')},
+    {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
+    {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
+    {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
     {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
@@ -1160,6 +1225,8 @@ export default function App() {
 
   const [backupToastNotice, setBackupToastNotice] = useState<string | null>(null);
   const [backupToastTone, setBackupToastTone] = useState<OsBackupToastTone>('success');
+  const [backupToastLevel, setBackupToastLevel] = useState<1 | 2 | 3>(1);
+  const [backupToastTitle, setBackupToastTitle] = useState<string>('');
   const backupToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1173,22 +1240,45 @@ export default function App() {
     }, durationMs);
   };
 
-  const showBackupToast = (message: string, tone: OsBackupToastTone = 'success') => {
+  const showBackupToast = (
+    message: string,
+    tone: OsBackupToastTone = 'success',
+    level: 1 | 2 | 3 = 1,
+    title?: string
+  ) => {
     setBackupToastTone(tone);
+    setBackupToastLevel(level);
+    setBackupToastTitle(
+      title ||
+        (level === 3
+          ? '3단계 · OS 업데이트 진행 / 중요'
+          : level === 2
+          ? '2단계 · 동기화 대기 / 경고'
+          : '1단계 · 일반 시스템 안내')
+    );
     setBackupToastNotice(message);
+    playNotificationSound(level);
     if (backupToastTimerRef.current) {
       clearTimeout(backupToastTimerRef.current);
     }
+    const duration = level === 3 ? 6000 : level === 2 ? 5000 : 3500;
     backupToastTimerRef.current = setTimeout(() => {
       setBackupToastNotice(null);
-    }, tone === 'error' ? 4500 : 3500);
+    }, duration);
   };
 
   useEffect(() => {
     const handleOsBackupToast = (event: Event) => {
       const detail = (event as CustomEvent<OsBackupToastDetail>).detail;
       if (!detail?.message) return;
-      showBackupToast(detail.message, detail.tone ?? 'info');
+      const lvl =
+        detail.level ??
+        (detail.tone === 'critical' || detail.tone === 'error'
+          ? 3
+          : detail.tone === 'warn'
+          ? 2
+          : 1);
+      showBackupToast(detail.message, detail.tone ?? 'info', lvl, detail.title);
     };
     window.addEventListener(OS_BACKUP_TOAST_EVENT, handleOsBackupToast);
     return () => {
@@ -1339,6 +1429,13 @@ export default function App() {
 
   const { resizeHandles: settingsResizeHandles } = useResizableWindow('settings', settingsWindowRef);
 
+  const isSubMonitorOpen = Boolean(windows['folder-3']?.isOpen);
+  useEffect(() => {
+    if (!isSubMonitorOpen && isPlaying) {
+      setIsPlaying(false);
+    }
+  }, [isSubMonitorOpen, isPlaying]);
+
   // Playback timer & synth audio loop for presets
   useEffect(() => {
     if (!isPlaying) {
@@ -1392,17 +1489,41 @@ export default function App() {
   };
 
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
-  useEffect(() => { if (isHydrated) return startSharedData(); }, [isHydrated]);
-  useEffect(() => { if (isHydrated) return startCalendarBidirectionalSync(); }, [isHydrated]);
+  useEffect(() => {
+    if (!isHydrated) return;
+    let cancelled = false;
+    let stopCalendar: (() => void) | undefined;
+    void import('./utils/calendarBidirectionalSync').then(({ startCalendarBidirectionalSync }) => {
+      if (cancelled) return;
+      stopCalendar = startCalendarBidirectionalSync();
+    });
+    return () => {
+      cancelled = true;
+      stopCalendar?.();
+    };
+  }, [isHydrated]);
   const migrateCollectionWindow = (items: typeof DEFAULT_FOLDERS) => items.map(folder =>
     folder.id === 'folder-2' ? {...folder, type: 'link' as FolderType, name: folder.name.trim() === '메인 스토리' ? '자료수집' : folder.name} : folder
   );
 
+  const lastSaveErrorToastRef = useRef<{ message: string; at: number } | null>(null);
+  const lastAccessLostToastRef = useRef<string | null>(null);
+
   useEffect(() => {
     const report = (event: Event) => {
-      const message = (event as CustomEvent<string>).detail;
+      const message = String((event as CustomEvent<string>).detail || '').trim();
+      if (!message) return;
+      const now = Date.now();
+      if (
+        lastSaveErrorToastRef.current &&
+        lastSaveErrorToastRef.current.message === message &&
+        now - lastSaveErrorToastRef.current.at < 8000
+      ) {
+        return;
+      }
+      lastSaveErrorToastRef.current = { message, at: now };
       setSettingsNotice(`저장 실패: ${message}`);
-      showBackupToast(`저장 실패: ${message}`);
+      showBackupToast(`저장 실패: ${message}`, 'error', 3);
     };
     window.addEventListener('omnis-save-error', report);
     return () => window.removeEventListener('omnis-save-error', report);
@@ -1421,38 +1542,62 @@ export default function App() {
 
   useEffect(() => {
     if (!isHydrated) return;
-    const manager = getLocalBackupManager();
-    manager.configureHandlers({
-      onAccessLost: (message) => {
-        setSettingsNotice(`로컬 백업 접근 불가: ${message}`);
-        showBackupToast('지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.');
-      },
-      onRestoreSuccess: (fileName) => {
-        try {
-          sessionStorage.setItem(
-            POST_RESTORE_NOTICE_SESSION_KEY,
-            `백업 파일「${fileName}」에서 OS 데이터를 성공적으로 복원했어요.`
+    let cancelled = false;
+    let unsubscribeReset: (() => void) | null = null;
+    void Promise.all([
+      import('./utils/localBackupManager'),
+      import('./utils/googleDriveBackupManager'),
+      import('./utils/googleAuthManager'),
+    ]).then(([{ getLocalBackupManager }, { getGoogleDriveBackupManager }, { getGoogleAuthManager }]) => {
+      if (cancelled) return;
+      const manager = getLocalBackupManager();
+      unsubscribeReset = manager.subscribe((next) => {
+        if (next.status === 'saved' || next.status === 'unconfigured') {
+          lastAccessLostToastRef.current = null;
+        }
+      });
+      manager.configureHandlers({
+        onAccessLost: (message) => {
+          setSettingsNotice(`로컬 백업 접근 불가: ${message}`);
+          if (lastAccessLostToastRef.current === message) return;
+          lastAccessLostToastRef.current = message;
+          showBackupToast(
+            '지정한 자동 백업 파일에 접근할 수 없어요. 환경설정 > 로컬 백업에서 재지정해 주세요.',
+            'error',
+            3
           );
-        } catch {}
-        window.location.reload();
-      },
-    });
-    void manager.initialize();
+        },
+        onRestoreSuccess: (fileName) => {
+          try {
+            sessionStorage.setItem(
+              POST_RESTORE_NOTICE_SESSION_KEY,
+              `백업 파일「${fileName}」에서 OS 데이터를 성공적으로 복원했어요.`
+            );
+          } catch {}
+          window.location.reload();
+        },
+      });
+      void manager.initialize();
 
-    const driveManager = getGoogleDriveBackupManager();
-    driveManager.configureHandlers({
-      onRestoreSuccess: (fileName) => {
-        try {
-          sessionStorage.setItem(
-            POST_RESTORE_NOTICE_SESSION_KEY,
-            `Google Drive 백업 파일「${fileName}」에서 데이터를 성공적으로 복원했어요.`
-          );
-        } catch {}
-        window.location.reload();
-      },
+      const driveManager = getGoogleDriveBackupManager();
+      driveManager.configureHandlers({
+        onRestoreSuccess: (fileName) => {
+          try {
+            sessionStorage.setItem(
+              POST_RESTORE_NOTICE_SESSION_KEY,
+              `Google Drive 백업 파일「${fileName}」에서 데이터를 성공적으로 복원했어요.`
+            );
+          } catch {}
+          window.location.reload();
+        },
+      });
+      driveManager.initialize();
+      void getGoogleAuthManager().initialize({ verifyDrive: false });
     });
-    driveManager.initialize();
-    void getGoogleAuthManager().initialize({ verifyDrive: false });
+    return () => {
+      cancelled = true;
+      unsubscribeReset?.();
+    };
   }, [isHydrated]);
 
 
@@ -1469,6 +1614,7 @@ export default function App() {
       await hydrateCharacterStorage();
       const savedState = await loadAppState();
       if (!isMounted) return;
+      const { hydrateDiaryStorage } = await import('./utils/diaryStorage');
       await hydrateDiaryStorage(savedState?.diaryEntries);
       if (!isMounted) return;
 
@@ -1566,7 +1712,15 @@ export default function App() {
           if (typeof l?.imageUrl === 'string') activeRefs.add(l.imageUrl);
         }
         if (isAutoMemoryOptimizationEnabled()) {
-          void runAutoMemoryOptimization({ automatic: true, activeRefs });
+          const scheduleInitialCleanup = () => {
+            if (!isMounted || (typeof document !== 'undefined' && document.hidden)) return;
+            void runAutoMemoryOptimization({ automatic: true, activeRefs });
+          };
+          if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+            (window as any).requestIdleCallback(scheduleInitialCleanup, { timeout: 4000 });
+          } else {
+            globalThis.setTimeout(scheduleInitialCleanup, 1500);
+          }
         }
       } catch {}
 
@@ -1578,12 +1732,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let idleId: number | null = null;
     const intervalId = window.setInterval(() => {
-      if (isAutoMemoryOptimizationEnabled()) {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!isAutoMemoryOptimizationEnabled()) return;
+      const runCleanup = () => {
+        idleId = null;
+        if (typeof document !== 'undefined' && document.hidden) return;
         void runAutoMemoryOptimization({ automatic: true });
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        idleId = (window as any).requestIdleCallback(runCleanup, { timeout: 5000 });
+      } else {
+        runCleanup();
       }
     }, 30 * 60 * 1000);
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearInterval(intervalId);
+      if (idleId !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
   }, []);
 
   // Save changed fields; do not stringify every image/video when switching folders.
@@ -1655,17 +1824,93 @@ export default function App() {
   };
   const mainDisplayImage = getMainImage();
 
+  const showStartupVideoRef = useRef(showStartupVideo);
+  showStartupVideoRef.current = showStartupVideo;
+  const isCreateFolderModalOpenRef = useRef(isCreateFolderModalOpen);
+  isCreateFolderModalOpenRef.current = isCreateFolderModalOpen;
+  const folderContextMenuRef = useRef(folderContextMenu);
+  folderContextMenuRef.current = folderContextMenu;
+  const desktopContextMenuRef = useRef(desktopContextMenu);
+  desktopContextMenuRef.current = desktopContextMenu;
+  const isStartMenuOpenRef = useRef(isStartMenuOpen);
+  isStartMenuOpenRef.current = isStartMenuOpen;
+  const editingFolderIdRef = useRef(editingFolderId);
+  editingFolderIdRef.current = editingFolderId;
+  const windowsRef = useRef(windows);
+  windowsRef.current = windows;
+  const windowOrderRef = useRef(windowOrder);
+  windowOrderRef.current = windowOrder;
+  const openWindowsRef = useRef(openWindows);
+  openWindowsRef.current = openWindows;
+  const closeWindowRef = useRef(closeWindow);
+  closeWindowRef.current = closeWindow;
+
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsStartMenuOpen(false);
-        setDesktopContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
-        setFolderContextMenu((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+    const handleKeyDownCapture = (e: KeyboardEvent) => {
+      if (isSaveShortcutEvent(e)) {
+        e.preventDefault();
+        if (e.repeat || !isMountedRef.current || showStartupVideoRef.current) return;
+        void runKeyboardBackupShortcut();
+        return;
+      }
+
+      if (e.key === 'Escape' && !e.repeat && !e.isComposing && editingFolderIdRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        setEditingFolderId(null);
+        setEditingFolderName('');
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
+    const handleKeyDownBubble = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (showStartupVideoRef.current) return;
+
+      if (isCreateFolderModalOpenRef.current) {
+        e.preventDefault();
+        setIsCreateFolderModalOpen(false);
+        return;
+      }
+
+      if (hasOpenBlockingDomModal(document)) {
+        return;
+      }
+
+      if (folderContextMenuRef.current.isOpen) {
+        e.preventDefault();
+        setFolderContextMenu({ isOpen: false, x: 0, y: 0, folder: null });
+        return;
+      }
+
+      if (desktopContextMenuRef.current.isOpen) {
+        e.preventDefault();
+        setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+        return;
+      }
+
+      if (isStartMenuOpenRef.current) {
+        e.preventDefault();
+        setIsStartMenuOpen(false);
+        return;
+      }
+
+      const topWindowId = resolveTopmostClosableWindowId(
+        windowsRef.current,
+        windowOrderRef.current,
+        openWindowsRef.current
+      );
+      if (topWindowId) {
+        e.preventDefault();
+        closeWindowRef.current(topWindowId);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDownCapture, true);
+    window.addEventListener('keydown', handleKeyDownBubble, false);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDownCapture, true);
+      window.removeEventListener('keydown', handleKeyDownBubble, false);
+    };
   }, []);
 
   // --- RENDER ---
@@ -1678,34 +1923,59 @@ export default function App() {
       className="app-container dashboard-container bg-[#0a0f14] text-[#e2f8ea] select-none overflow-hidden fixed inset-0 w-full h-full h-[100dvh] max-h-[100dvh] bg-gradient-to-br from-[#0a0f14] via-[#0d141b] to-[#0a0f14]"
     >
       <NeonParticleEngine />
-      {showStartupVideo && <StartupScreen onComplete={() => setShowStartupVideo(false)}/>}
+      {showStartupVideo && (
+        <React.Suspense fallback={null}>
+          <StartupScreen onComplete={() => setShowStartupVideo(false)} />
+        </React.Suspense>
+      )}
 
-      {/* 백업/복원 완료 네온 알림 토스트 (Neon Feedback Toast) */}
+      {/* 3단계 중요도 전역 알림 시스템 (OS 업데이트 진행, 동기화 대기 등) */}
       {backupToastNotice && (
         <div
-          className="fixed top-4 right-4 z-[10050] max-w-[min(420px,calc(100vw-24px))] pointer-events-none"
+          className="fixed top-4 right-4 z-[10050] max-w-[min(440px,calc(100vw-24px))] pointer-events-auto shadow-2xl animate-in fade-in slide-in-from-top-3 duration-200"
           role="status"
           aria-live="polite"
         >
           <div
             className={
-              backupToastTone === 'error'
-                ? 'px-4 py-2.5 rounded-lg bg-[#1d0b14]/95 border-2 border-[#fb7185] text-[#fecdd3] font-mono text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_0_25px_rgba(251,113,133,0.48)] flex items-center gap-2'
-                : backupToastTone === 'info'
-                ? 'px-4 py-2.5 rounded-lg bg-[#0a1622]/95 border-2 border-[#7deaff] text-[#cff7ff] font-mono text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_0_25px_rgba(125,234,255,0.45)] flex items-center gap-2'
-                : 'px-4 py-2.5 rounded-lg bg-[#071510]/95 border-2 border-[#00ff9d] text-[#00ff9d] font-mono text-xs sm:text-sm font-extrabold tracking-wider shadow-[0_0_25px_rgba(0,255,157,0.55)] flex items-center gap-2'
+              backupToastLevel === 3 || backupToastTone === 'critical' || backupToastTone === 'error'
+                ? 'p-3.5 rounded-xl bg-[#1d0b1a]/95 border-2 border-[#fb7185] text-[#fecdd3] font-mono shadow-[0_0_30px_rgba(251,113,133,0.55)] space-y-1.5'
+                : backupToastLevel === 2 || backupToastTone === 'warn'
+                ? 'p-3.5 rounded-xl bg-[#1a1407]/95 border-2 border-[#fbbf24] text-[#fef3c7] font-mono shadow-[0_0_30px_rgba(251,191,36,0.48)] space-y-1.5'
+                : 'p-3.5 rounded-xl bg-[#0a1622]/95 border-2 border-[#7deaff] text-[#cff7ff] font-mono shadow-[0_0_30px_rgba(125,234,255,0.45)] space-y-1.5'
             }
           >
-            <span
-              className={
-                backupToastTone === 'error'
-                  ? 'w-2 h-2 rounded-full bg-[#fb7185] shrink-0 animate-ping'
-                  : backupToastTone === 'info'
-                  ? 'w-2 h-2 rounded-full bg-[#7deaff] shrink-0 animate-ping'
-                  : 'w-2 h-2 rounded-full bg-[#00ff9d] shrink-0 animate-ping'
-              }
-            />
-            <span className="leading-snug">{backupToastNotice}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span
+                  className={
+                    backupToastLevel === 3 || backupToastTone === 'critical' || backupToastTone === 'error'
+                      ? 'w-2.5 h-2.5 rounded-full bg-[#fb7185] shrink-0 animate-ping'
+                      : backupToastLevel === 2 || backupToastTone === 'warn'
+                      ? 'w-2.5 h-2.5 rounded-full bg-[#fbbf24] shrink-0 animate-pulse'
+                      : 'w-2.5 h-2.5 rounded-full bg-[#7deaff] shrink-0 animate-pulse'
+                  }
+                />
+                <span className="text-xs font-extrabold tracking-wider opacity-95">
+                  {backupToastTitle ||
+                    (backupToastLevel === 3
+                      ? '3단계 · OS 업데이트 진행 / 중요'
+                      : backupToastLevel === 2
+                      ? '2단계 · 동기화 대기 / 경고'
+                      : '1단계 · 일반 시스템 안내')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBackupToastNotice(null)}
+                className="text-[10px] opacity-70 hover:opacity-100 px-1.5 py-0.5 rounded border border-current/30 transition-colors"
+              >
+                닫기
+              </button>
+            </div>
+            <div className="text-xs sm:text-sm font-semibold leading-snug pl-4">
+              {backupToastNotice}
+            </div>
           </div>
         </div>
       )}
@@ -1801,6 +2071,9 @@ export default function App() {
             resize: 'none',
             overflow: 'visible',
           }}
+          data-window-id="main_os"
+          data-focused={isWindowFocused('main_os')}
+          data-omnis-paused={isMainOsPanelPaused ? 'true' : undefined}
           className={`main-os-window relative flex flex-col transform transition-opacity duration-100 ease-out p-2 sm:p-3 md:p-3.5 rounded-2xl bg-[#090414]/95 border-2 border-[#d946ef] cyber-purple-glow ${
             isMainOsDragging ? 'transition-none select-none' : ''
           } ${
@@ -2305,7 +2578,7 @@ export default function App() {
                   <button
                     type="button"
                     aria-label="매크로 스트림덱"
-                    title="매크로 스트림덱 (클릭하여 열기)"
+                    title="매크로 스트림덱 (클릭: 열기 / 우클릭: 커스텀 페이지 2 불러오기)"
                     onTouchStart={() => {
                       isFolderLongPressedRef.current = false;
                       if (folderLongPressTimerRef.current) {
@@ -2338,6 +2611,11 @@ export default function App() {
                       }
                       openWindow('stream_deck');
                       playCyberBlip(760, 0.08);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openCustomPage2Deck();
                     }}
                     className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
                   >
@@ -2423,7 +2701,7 @@ export default function App() {
           />
           </React.Suspense>
         )}
-        {windows.creative_ai?.isOpen && <React.Suspense fallback={null}><CreativeAiWindow /></React.Suspense>}
+        {/* 창작 AI는 서드파티로 분리됨 (백업: D:\ai용 파일\백업\두근두근데이터\토끼 OS) */}
         {windows.control_center?.isOpen && (
           <React.Suspense fallback={null}>
             <ControlCenterWindow />
@@ -2632,6 +2910,32 @@ export default function App() {
             role="menuitem"
             onClick={() => {
               setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              openCustomPage2Deck();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 hover:bg-[#122e23] text-[#7deaff] hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#e879f9] shrink-0" />
+            <span>커스텀 페이지 2 (스트림덱) 열기</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
+              openCustomPage3Deck();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 hover:bg-[#122e23] text-[#f4c2ff] hover:text-[#00ff9d] cursor-pointer text-left transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#f472b6] shrink-0" />
+            <span>커스텀 페이지 3 (스트림덱) 열기</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDesktopContextMenu({ isOpen: false, x: 0, y: 0 });
               openWindow('settings');
               playCyberBlip(720, 0.08);
             }}
@@ -2651,6 +2955,9 @@ export default function App() {
           onClick={() => setIsCreateFolderModalOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="신규 폴더 생성"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg bg-[#071310] border-2 border-[#00ff9d] rounded-xl shadow-[0_0_35px_rgba(0,255,157,0.3)] p-5 sm:p-6 text-emerald-200 font-mono relative overflow-hidden"
           >
@@ -3008,12 +3315,18 @@ export default function App() {
         entries={sharedStartEntries}
         folders={folders}
         onPlaySound={playCyberBlip}
+        isPowerSaving={isPowerSaving}
+        onTogglePowerSaving={togglePowerSaving}
       />
-      <AppUpdateModal
-        isOpen={isUpdateModalOpen}
-        updateResult={availableUpdate}
-        onClose={() => setIsUpdateModalOpen(false)}
-      />
+      {isUpdateModalOpen && (
+        <React.Suspense fallback={null}>
+          <AppUpdateModal
+            isOpen={isUpdateModalOpen}
+            updateResult={availableUpdate}
+            onClose={() => setIsUpdateModalOpen(false)}
+          />
+        </React.Suspense>
+      )}
       <CyberTargetingCursor />
     </div>
   );

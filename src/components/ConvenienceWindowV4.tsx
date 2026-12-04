@@ -79,7 +79,6 @@ import {
 import {
   getAccessToken,
   googleSignIn,
-  initAuth,
   subscribeGoogleDriveAuth,
   type GoogleDriveAuthStateSnapshot,
 } from '../utils/googleDriveAuth';
@@ -601,15 +600,23 @@ export function ConvenienceWindow({
     if(toastTimerRef.current)clearTimeout(toastTimerRef.current);
   },[]);
 
-  // Subscribe to Google Drive Auth (reusing existing OAuth without triggering popups)
+  // Subscribe to shared Google Drive Auth state (initialized once at app level; no repeated initAuth on window open/close)
   useEffect(()=>{
-    const unsubInit=initAuth();
     const unsubState=subscribeGoogleDriveAuth(snap=>{
-      setDriveAuth(snap);
+      setDriveAuth(prev=>{
+        if(
+          prev.hasValidToken===snap.hasValidToken&&
+          prev.platform===snap.platform&&
+          prev.user?.uid===snap.user?.uid&&
+          prev.account?.email===snap.account?.email
+        ){
+          return prev;
+        }
+        return snap;
+      });
     });
     return()=>{
       unsubState();
-      unsubInit();
     };
   },[]);
 
@@ -837,7 +844,7 @@ export function ConvenienceWindow({
     setFormError('');
     const previous=document.activeElement as HTMLElement|null;
     dialogRef.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])')?.focus();
-    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setDialog(null);};
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setDialog(null);}};
     window.addEventListener('keydown',escape);
     return()=>{window.removeEventListener('keydown',escape);previous?.focus();};
   },[dialog]);

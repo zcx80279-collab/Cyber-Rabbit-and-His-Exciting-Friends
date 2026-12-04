@@ -26,8 +26,8 @@ import {
   ControlCenterSettingsModal,
   type ControlCenterSettingsTab,
 } from './components/ControlCenterSettingsModal.tsx';
-import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
+import { DevVillageView } from './components/DevVillageView.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
 import { WorkPlanModal } from './components/WorkPlanModal.tsx';
@@ -60,6 +60,9 @@ import {
 } from './engine/governancePolicy.ts';
 import {
   defaultRuntimeBridge,
+  getRemotePcBaseUrl,
+  isAndroidRuntime,
+  setRemotePcBaseUrl,
   type RuntimeBridge,
 } from './runtime/runtimeBridge.ts';
 import {
@@ -139,6 +142,11 @@ export function CyberRabbitControlModule({
   const [pendingApproval, setPendingApproval] =
     useState<PendingApprovalAction | null>(null);
   const [uiNotice, setUiNotice] = useState<string | null>(null);
+  const [activeChatRoom, setActiveChatRoom] = useState<'general' | 'dev'>('general');
+  const [devRoomViewMode, setDevRoomViewMode] = useState<'village' | 'chat'>('village');
+  const [personalityAgentId, setPersonalityAgentId] = useState<AIServiceId | null>(null);
+  const [personalityDraft, setPersonalityDraft] = useState<string>('');
+  const [personalitySaving, setPersonalitySaving] = useState(false);
   const [selection, setSelection] = useState<ControlCenterSelection>({
     scope: 'all',
   });
@@ -150,16 +158,13 @@ export function CyberRabbitControlModule({
     useState<ControlCenterSettingsTab>('connections');
   const [activeWorkPlanId, setActiveWorkPlanId] = useState<string | null>(null);
   const [workPlanSessionKey, setWorkPlanSessionKey] = useState<number>(0);
-  // [한도 조회 참조 1] 백그라운드 스케줄러(5분 주기) + UI 폴링(30초 주기) 한도 상태 맵
-  // - 실시간 커넥터 프로브 한도는 `store.agents[i].probe?.quota`에서 함께 참조됩니다.
-  const {
-    usageLimits,
-    actionPendingById: usageActionPendingById,
-    actionErrorById: usageActionErrorById,
-    refreshUsageLimits,
-    startAutoRefresh: handleStartUsageAutoRefresh,
-    stopAutoRefresh: handleStopUsageAutoRefresh,
-  } = useEmployeeUsageLimits();
+  // 한도 자동 조회/폴링 기능 제거 (AI별 공식 한도 페이지 바로가기 + 로컬 90%/429 자동 보고서·퇴근 정책으로 대체)
+  const usageLimits = useMemo(() => ({}), []);
+  const usageActionPendingById = useMemo(() => ({}), []);
+  const usageActionErrorById = useMemo(() => ({}), []);
+  const refreshUsageLimits = useCallback(async () => {}, []);
+  const handleStartUsageAutoRefresh = useCallback(async (..._args: unknown[]) => {}, []);
+  const handleStopUsageAutoRefresh = useCallback(async (..._args: unknown[]) => {}, []);
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
 
   // Live drag-resize preview state (only persists to SharedControlStore once on pointerup)
@@ -272,6 +277,7 @@ export function CyberRabbitControlModule({
 
     void bootstrap();
     const cleanupTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void engineRef.current?.runScheduledChatCleanup();
     }, CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS);
 
@@ -1002,12 +1008,12 @@ export function CyberRabbitControlModule({
 
   // Settings modal governance & reference library storage handlers
   const handleSaveUnifiedGuidelines = useCallback((content: string) => {
-    void engineRef.current?.saveUnifiedGuidelines(content);
+    return engineRef.current?.saveUnifiedGuidelines(content) ?? Promise.reject(new Error('Control center unavailable'));
   }, []);
 
   const handleSaveTeamPrompt = useCallback(
     (teamId: TeamPromptId, content: string) => {
-      void engineRef.current?.saveTeamPrompt(teamId, content);
+      return engineRef.current?.saveTeamPrompt(teamId, content) ?? Promise.reject(new Error('Control center unavailable'));
     },
     []
   );
@@ -1026,7 +1032,12 @@ export function CyberRabbitControlModule({
   }, []);
 
   const handleSaveWorkPlan = useCallback(
-    async (params: { id?: string; title: string; content: string }) => {
+    async (params: {
+      id?: string;
+      title: string;
+      content: string;
+      assigneeIds?: AIServiceId[];
+    }) => {
       const engine = engineRef.current;
       if (!engine) {
         throw new Error('엔진이 초기화되지 않았습니다.');
@@ -1035,6 +1046,7 @@ export function CyberRabbitControlModule({
         id: params.id,
         title: params.title,
         content: params.content,
+        assigneeIds: params.assigneeIds,
         status: 'SAVED',
       });
       setActiveWorkPlanId(saved.id);
@@ -1044,13 +1056,19 @@ export function CyberRabbitControlModule({
   );
 
   const handleApproveWorkPlan = useCallback(
-    async (params: { id?: string; title: string; content: string }) => {
+    async (params: {
+      id?: string;
+      title: string;
+      content: string;
+      assigneeIds?: AIServiceId[];
+    }) => {
       const engine = engineRef.current;
       if (!engine) return null;
       const saved = await engine.upsertWorkPlan({
         id: params.id,
         title: params.title,
         content: params.content,
+        assigneeIds: params.assigneeIds,
         status: 'APPROVED',
       });
       setActiveWorkPlanId(saved.id);
@@ -1059,6 +1077,87 @@ export function CyberRabbitControlModule({
     []
   );
 
+  const handleRequestWorkPlanRevision = useCallback(
+    async (params: { planId: string; revisionRequest: string }) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return {
+          ok: false,
+          plan: null,
+          error: '엔진이 초기화되지 않았습니다.',
+        };
+      }
+      return engine.requestWorkPlanRevision(params);
+    },
+    []
+  );
+
+  const handleRequestWorkPlanReview = useCallback(
+    (params: {
+      reviewerId: 'gpt' | 'gemini';
+      title: string;
+      content: string;
+      assigneeIds: AIServiceId[];
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const assigneeNames = params.assigneeIds
+        .map((id) => storeRef.current.agents.find((a) => a.id === id)?.name ?? id)
+        .join(', ');
+      const reviewPrompt = `[작업 계획서 검수 요청]\n제목: ${params.title}${
+        assigneeNames ? `\n지정 담당자: ${assigneeNames}` : ''
+      }\n\n[계획서 초안]\n${params.content}\n\n위 계획서를 검수해서 부족한 단계나 잘못된 부분을 바로잡고, 더 세세하게 보완된 계획서 초안을 작성해 주세요.`;
+      setSelection({ scope: 'agent', agentId: params.reviewerId });
+      setIsRunning(true);
+      void engine
+        .dispatchCommand({
+          commandText: reviewPrompt,
+          targetMode: 'individual',
+          targetAiId: params.reviewerId,
+          chatMode: 'chat',
+          maxHops: 2,
+          userApprovedExecution: true,
+          explicitTargetAgentIds: [params.reviewerId],
+          participantAgentIds: [params.reviewerId],
+          conversationOwnerId: params.reviewerId,
+        })
+        .catch((err: unknown) => {
+          setUiNotice(err instanceof Error ? err.message : '검수 요청 오류');
+        })
+        .finally(() => {
+          setIsRunning(false);
+        });
+    },
+    []
+  );
+
+  const handleCreateManualTask = useCallback(
+    async (params: {
+      title: string;
+      workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      await engine.createManualTask(params);
+      setUiNotice('업무 지시서가 예약(대기) 상태로 등록되었습니다. [실행] 버튼을 누르면 시작됩니다.');
+    },
+    []
+  );
+
+  const handleExecuteManualTask = useCallback((taskId: string) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    void engine
+      .enqueueAndExecuteTask(taskId, true)
+      .then((res) => {
+        if (res.queued) {
+          setUiNotice('이전 업무 지시서가 진행 중이므로 대기열에 등록되었습니다. 완료 후 자동 실행됩니다.');
+        }
+      })
+      .catch((err: unknown) => {
+        setUiNotice(err instanceof Error ? err.message : '업무 실행 오류');
+      });
+  }, []);
   const handleDiscardWorkPlan = useCallback(async (planId: string) => {
     await engineRef.current?.discardWorkPlan(planId);
   }, []);
@@ -1398,7 +1497,8 @@ export function CyberRabbitControlModule({
       settings?: Partial<AgentDetailedSettings>;
       personalGuideline?: Partial<AgentPersonalGuideline>;
     }) => {
-      void engineRef.current?.updateAgentDetailedConfig(params);
+      return engineRef.current?.updateAgentDetailedConfig(params) ??
+        Promise.reject(new Error('중앙통제실 저장소를 사용할 수 없습니다.'));
     },
     []
   );
@@ -1487,6 +1587,95 @@ export function CyberRabbitControlModule({
       }) as CSSProperties,
     [effectiveLeftWidth, effectiveRightWidth]
   );
+
+  const isAndroid = isAndroidRuntime();
+  const [remotePcUrlInput, setRemotePcUrlInput] = useState<string>(() =>
+    getRemotePcBaseUrl()
+  );
+  const [remotePcStatus, setRemotePcStatus] = useState<
+    'checking' | 'connected' | 'offline'
+  >(isAndroid ? 'checking' : 'connected');
+  const [remotePcError, setRemotePcError] = useState<string | null>(null);
+
+  const checkRemotePcConnection = useCallback(async (overrideUrl?: string) => {
+    if (!isAndroidRuntime()) {
+      setRemotePcStatus('connected');
+      return;
+    }
+    const targetUrl =
+      overrideUrl !== undefined
+        ? setRemotePcBaseUrl(overrideUrl)
+        : getRemotePcBaseUrl();
+    if (!targetUrl) {
+      setRemotePcStatus('offline');
+      setRemotePcError('PC 사이버토끼 OS 서버 주소를 입력해 주세요. (예: http://192.168.0.10:3000)');
+      return;
+    }
+    setRemotePcStatus('checking');
+    setRemotePcError(null);
+    try {
+      await defaultRuntimeBridge.getRuntimeInfo();
+      setRemotePcStatus('connected');
+    } catch (err: unknown) {
+      setRemotePcStatus('offline');
+      setRemotePcError(
+        err instanceof Error
+          ? `PC에 연결할 수 없습니다: ${err.message}`
+          : 'PC 사이버토끼 OS가 꺼져 있거나 연결할 수 없습니다.'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAndroid) {
+      void checkRemotePcConnection();
+    }
+  }, [isAndroid, checkRemotePcConnection]);
+
+  if (isAndroid && remotePcStatus !== 'connected') {
+    return (
+      <div className="cc-root flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-purple-400/35 bg-[#151029] p-5 text-slate-100 shadow-2xl space-y-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-purple-100">
+              PC 중앙통제실 원격 연결
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              안드로이드 중앙통제실은 독자 실행되지 않고, <strong>컴퓨터가 켜져 있을 때만 PC 사이버토끼 OS를 원격 조정</strong>하는 방식으로 동작합니다.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-semibold text-purple-200">
+              PC 서버 주소
+            </label>
+            <input
+              type="url"
+              value={remotePcUrlInput}
+              onChange={(e) => setRemotePcUrlInput(e.target.value)}
+              placeholder="http://192.168.0.10:3000"
+              className="w-full rounded-lg border border-purple-400/35 bg-[#0e0a1c] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+          </div>
+
+          {remotePcError && (
+            <div className="rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[11px] text-rose-200">
+              {remotePcError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={remotePcStatus === 'checking'}
+            onClick={() => void checkRemotePcConnection(remotePcUrlInput)}
+            className="w-full rounded-lg border border-purple-400 bg-purple-600/80 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50 cursor-pointer"
+          >
+            {remotePcStatus === 'checking' ? 'PC 연결 확인 중...' : 'PC 원격 연결'}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`cc-root${dragWidths ? ' cc-resizing' : ''}`}>
@@ -1624,13 +1813,23 @@ export function CyberRabbitControlModule({
           }`}
         >
           <DepartmentRosterPanel
-            agents={store.agents}
+            agents={store.agents.filter((a) =>
+              activeChatRoom === 'general'
+                ? ['gpt', 'gemini', 'ollama'].includes(a.id)
+                : !['gpt', 'gemini', 'ollama'].includes(a.id)
+            )}
             selection={selection}
             codingTeamLock={store.codingTeamLock}
             usageLimits={usageLimits}
             onSelect={handleRosterSelect}
             onToggleManualWorkStatus={handleToggleManualWorkStatus}
             onCollapseLeft={handleToggleLeftPanel}
+            onOpenPersonality={(agentId) => {
+              setPersonalityAgentId(agentId);
+              setPersonalityDraft(
+                store.personalGuidelinesById?.[agentId]?.content ?? ''
+              );
+            }}
           />
           <WorkPlanPanel
             workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
@@ -1662,9 +1861,94 @@ export function CyberRabbitControlModule({
 
         {/* Center Chat + Composer Column (always mounted & centered for stability) */}
         <div className="cc-center-column">
+          <div className="flex items-center gap-2 border-b border-purple-400/20 bg-[#120e24] px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setActiveChatRoom('general')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeChatRoom === 'general'
+                  ? 'bg-purple-600 text-white shadow'
+                  : 'border border-purple-400/25 bg-[#1b1533] text-slate-300 hover:bg-[#241c44]'
+              }`}
+            >
+              1. 일반 에이전트 채팅방
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveChatRoom('dev')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeChatRoom === 'dev'
+                  ? 'bg-cyan-600 text-white shadow'
+                  : 'border border-purple-400/25 bg-[#1b1533] text-slate-300 hover:bg-[#241c44]'
+              }`}
+            >
+              2. 개발 · 작업방
+            </button>
+            <span className="ml-auto flex items-center gap-2 text-[11px] text-slate-400">
+              {activeChatRoom === 'general' ? (
+                '단체 채팅 기본 · 좌측 아이콘 클릭 시 단독 대화'
+              ) : (
+                <>
+                  <span>실제 코딩 · 워크플로우 작업 전용</span>
+                  <span className="inline-flex overflow-hidden rounded-md border border-cyan-500/35 bg-[#121024]">
+                    <button
+                      type="button"
+                      onClick={() => setDevRoomViewMode('village')}
+                      className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                        devRoomViewMode === 'village'
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      그림 개발실
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDevRoomViewMode('chat')}
+                      className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                        devRoomViewMode === 'chat'
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      기존 채팅
+                    </button>
+                  </span>
+                </>
+              )}
+            </span>
+          </div>
+          {activeChatRoom === 'dev' && devRoomViewMode === 'village' ? (
+            <div className="flex-1 overflow-hidden p-2">
+              <DevVillageView
+                agents={store.agents.filter(
+                  (a) =>
+                    a.department === 'development' ||
+                    ['codex', 'antigravity', 'aider', 'gemini_work'].includes(a.id)
+                )}
+                onDispatchToAgent={(agentId, text) => {
+                  const target = store.agents.find((a) => a.id === agentId);
+                  const mention = target ? `@${target.name} ` : '';
+                  handleDispatchRequest({
+                    commandText: `${mention}${text}`,
+                    chatMode: 'work_order',
+                    maxHops: 2,
+                  });
+                }}
+              />
+            </div>
+          ) : (
+          <>
           <MessageFlowLogPanel
             agents={store.agents}
-            messages={store.messages}
+            messages={store.messages.filter((m) => {
+              const generalIds = new Set(['gpt', 'gemini', 'ollama', 'GENERAL_CHAT']);
+              const devIds = new Set(['codex', 'antigravity', 'aider', 'gemini_work', 'DEVELOPMENT']);
+              if (activeChatRoom === 'general') {
+                return m.chatMode !== 'work_order' && !devIds.has(m.fromId) && !devIds.has(m.toId);
+              }
+              return m.chatMode === 'work_order' || devIds.has(m.fromId) || devIds.has(m.toId) || (!generalIds.has(m.fromId) && !generalIds.has(m.toId));
+            })}
             selection={selection}
             primaryTargetAgent={primaryTargetAgent}
             chiefAgentId={chiefAgent?.id}
@@ -1678,6 +1962,8 @@ export function CyberRabbitControlModule({
             onFocusParticipant={handleFocusParticipant}
             onSignTask={handleSignTaskFromChat}
             onDiscardTask={handleDiscardTask}
+            onToggleManualWorkStatus={handleToggleManualWorkStatus}
+            debugMode={import.meta.env.DEV}
           />
 
           <CentralCommandPanel
@@ -1695,10 +1981,12 @@ export function CyberRabbitControlModule({
             onDispatch={handleDispatchRequest}
             onAbort={handleAbort}
           />
+          </>
+          )}
         </div>
 
         {/* Center-Right Resize Handle */}
-        {!layoutPrefs.rightCollapsed && (
+        {activeChatRoom === 'dev' && !layoutPrefs.rightCollapsed && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -1716,6 +2004,7 @@ export function CyberRabbitControlModule({
         )}
 
         {/* Right Operations Pane (Work Orders + Work Archive) */}
+        {activeChatRoom === 'dev' && (
         <div
           className={`cc-right-pane${
             layoutPrefs.rightCollapsed ? ' cc-pane-collapsed' : ''
@@ -1745,6 +2034,8 @@ export function CyberRabbitControlModule({
             onDeleteTask={handleDeleteTask}
             onDeleteSavedDeliverable={handleDeleteSavedDeliverable}
             onBackupWorkArchive={handleBackupWorkArchive}
+            onCreateManualTask={handleCreateManualTask}
+            onExecuteManualTask={handleExecuteManualTask}
             onCollapseRight={handleToggleRightPanel}
             referenceProjects={referenceLibrary}
             defaultReportProjectId={store.defaultReportProjectId ?? null}
@@ -1752,7 +2043,77 @@ export function CyberRabbitControlModule({
             referenceReportFormat={store.referenceReportFormat ?? 'md'}
           />
         </div>
+        )}
       </main>
+
+      {personalityAgentId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setPersonalityAgentId(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-purple-400/40 bg-[#120e24] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-purple-100">
+                개별 성격 프롬프트 —{' '}
+                {store.agents.find((a) => a.id === personalityAgentId)?.name ??
+                  personalityAgentId}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPersonalityAgentId(null)}
+                className="rounded-lg border border-purple-400/30 px-2.5 py-1 text-xs text-slate-300 hover:bg-purple-500/20"
+              >
+                닫기
+              </button>
+            </div>
+            <textarea
+              rows={8}
+              lang="ko"
+              autoFocus
+              value={personalityDraft}
+              onChange={(e) => setPersonalityDraft(e.target.value)}
+              placeholder="이 AI만의 말투, 성격, 역할, 응대 스타일을 개별 프롬프트로 입력하세요..."
+              className="w-full resize-y rounded-xl border border-purple-400/30 bg-[#0b0817] p-3 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPersonalityAgentId(null)}
+                className="rounded-lg border border-purple-400/30 bg-[#1b1533] px-3.5 py-1.5 text-xs text-slate-200 hover:bg-[#241c44]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetId = personalityAgentId;
+                  if (!targetId || personalitySaving) return;
+                  setPersonalitySaving(true);
+                  try {
+                    await handleUpdateAgentDetailedConfig({
+                      agentId: targetId,
+                      personalGuideline: { content: personalityDraft },
+                    });
+                    setPersonalityAgentId(null);
+                    setUiNotice('개별 성격 프롬프트가 저장되었습니다.');
+                  } catch (error) {
+                    setUiNotice(error instanceof Error ? error.message : '개별 성격 프롬프트 저장에 실패했습니다.');
+                  } finally {
+                    setPersonalitySaving(false);
+                  }
+                }}
+                disabled={personalitySaving}
+                className="rounded-lg border border-purple-400 bg-purple-600/90 px-4 py-1.5 text-xs font-semibold text-white hover:bg-purple-500"
+              >
+                {personalitySaving ? '저장 중...' : '저장'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Independent Control Center Settings Modal (6 Tabs) */}
       <ControlCenterSettingsModal
@@ -1774,6 +2135,16 @@ export function CyberRabbitControlModule({
         personalGuidelinesById={store.personalGuidelinesById}
         generalTeamPolicy={store.generalTeamPolicy}
         codingTeamLock={store.codingTeamLock}
+        workspaceRepoLinks={store.workspaceRepoLinks}
+        onSaveWorkspaceRepoLinks={async (links) => {
+          const nextStore = {
+            ...store,
+            workspaceRepoLinks: links,
+            lastSavedAt: new Date().toISOString(),
+          };
+          setStore(nextStore);
+          await storageProvider?.save?.(nextStore);
+        }}
         usageLimits={usageLimits}
         usageActionPendingById={usageActionPendingById}
         usageActionErrorById={usageActionErrorById}
@@ -1820,6 +2191,7 @@ export function CyberRabbitControlModule({
       {/* Work Plan Detail / Editor Modal */}
       <WorkPlanModal
         isOpen={activeModal === 'work_plan'}
+        agents={store.agents}
         plan={
           activeWorkPlanId
             ? (store.workPlans ?? EMPTY_WORK_PLANS).find(
@@ -1832,8 +2204,10 @@ export function CyberRabbitControlModule({
         onStartNewPlan={handleCreateWorkPlan}
         onSavePlan={handleSaveWorkPlan}
         onApprovePlan={handleApproveWorkPlan}
+        onRequestRevision={handleRequestWorkPlanRevision}
         onDiscardPlan={handleDiscardWorkPlan}
         onDeletePlan={handleDeleteWorkPlan}
+        onRequestReview={handleRequestWorkPlanReview}
       />
 
       {/* Execution Approval Modal */}
