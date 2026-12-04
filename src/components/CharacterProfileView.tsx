@@ -7,14 +7,7 @@ import {
   User,
   ArrowLeft,
 } from 'lucide-react';
-import { useGenre } from '../context/GenreContext';
-import { GENRE_CONFIG } from '../data/genreData';
-import {
-  LoreSubTab,
-  DEFAULT_SIRIANA_PROFILE,
-  DEFAULT_SIRIANA_QUOTES,
-  DEFAULT_SIRIANA_SUBTABS,
-} from '../data/characterDefaults';
+import type { LoreSubTab } from './CharacterLoreArchiveView';
 import {
   CharacterRecord,
   CharacterCategory,
@@ -60,9 +53,6 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
   onBackToIndex,
   onBackToCatalog,
 }) => {
-  const { genre } = useGenre();
-  const config = GENRE_CONFIG[genre];
-
   const [activeTab, setActiveTab] = useState<LoreSubTab | 'PROFILE'>('PROFILE');
   const [isEditing, setIsEditing] = useState<boolean>(false);
 
@@ -157,16 +147,16 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
     return {
       idCode: 'CHR-01 // SIRIANA',
       name: '시리아나 (SIRIANA)',
-      title: DEFAULT_SIRIANA_PROFILE.title,
+      title: charRecord?.title || '넷러너',
       category: (charRecord?.category || 'MAIN') as CharacterCategory,
       isPrivate: charRecord?.isPrivate ?? false,
       status: '활성',
       classRole: '러너 / 테크웨어',
       version: 'WHITE TECHWEAR VER.',
       syncRate: '99.8%',
-      tags: DEFAULT_SIRIANA_PROFILE.tags,
-      quote: DEFAULT_SIRIANA_QUOTES.quote,
-      personality: DEFAULT_SIRIANA_QUOTES.personalitySummary,
+      tags: charRecord?.tags || [],
+      quote: charRecord?.quote || '',
+      personality: charRecord?.personality || '',
     };
   };
 
@@ -217,12 +207,15 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
   const readDocument = () => { try { const parsed = JSON.parse(localStorage.getItem(documentKey) || '{}'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string> : {}; } catch { return {}; } };
   const [profileDocument, setProfileDocument] = useState<Record<string, string>>(readDocument);
   const [subTabItems, setSubTabItems] = useState<Record<LoreSubTab, {id: string, title: string, desc: string}[]>>(() => {
-    const saved = localStorage.getItem(`omnis_subtabs_${characterId}`);
-    return saved ? JSON.parse(saved) : {
-      APPEARANCE: DEFAULT_SIRIANA_SUBTABS.APPEARANCE.map((i: any, idx: number) => ({...i, id: `app-${idx}`})),
-      EQUIPMENT: DEFAULT_SIRIANA_SUBTABS.EQUIPMENT.map((i: any, idx: number) => ({...i, id: `eq-${idx}`})),
+    try {
+      const saved = localStorage.getItem(`omnis_subtabs_${characterId}`);
+      if (saved) return JSON.parse(saved) as Record<LoreSubTab, {id: string, title: string, desc: string}[]>;
+    } catch {}
+    return {
+      APPEARANCE: [],
+      EQUIPMENT: [],
       LORE: [],
-      RELATIONS: DEFAULT_SIRIANA_SUBTABS.RELATIONS.map((i: any, idx: number) => ({...i, id: `rel-${idx}`})),
+      RELATIONS: [],
       GALLERY: []
     };
   });
@@ -327,7 +320,7 @@ export const CharacterProfileView: React.FC<CharacterProfileViewProps> = ({
             )}
           </div>
         )}
-        {activeTab === 'LORE' && <div className="profile-document-list"><article><h3>스토리 및 비하인드</h3>{editableText('lore-1', charRecord?.description || DEFAULT_SIRIANA_SUBTABS.LORE.paragraph1 || '스토리 비하인드')}{editableText('lore-2', DEFAULT_SIRIANA_SUBTABS.LORE.paragraph2 || '')}</article></div>}
+        {activeTab === 'LORE' && <div className="profile-document-list"><article><h3>스토리 및 비하인드</h3>{editableText('lore-1', charRecord?.description || '스토리 비하인드')}{editableText('lore-2', '')}</article></div>}
         {activeTab === 'GALLERY' && <div className="profile-image-preview"><img src={displayImage} alt={`${charName} 이미지`} /><button type="button" className="interior-button" onClick={() => fileInputRef.current?.click()}><Upload size={14} />이미지 변경</button></div>}
       </div>
     </section>

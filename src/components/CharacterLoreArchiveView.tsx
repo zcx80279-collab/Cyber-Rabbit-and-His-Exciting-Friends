@@ -10,7 +10,7 @@ import { StoryWritingStudioView } from './StoryWritingStudioView';
 
 import { MultiverseWorldArchiveView } from './MultiverseWorldArchiveView';
 
-export type {LoreSubTab} from '../data/characterDefaults';
+export type LoreSubTab = 'APPEARANCE' | 'EQUIPMENT' | 'LORE' | 'RELATIONS' | 'GALLERY';
 
 export type ArchiveViewType =
   | 'multiverse'
@@ -28,8 +28,6 @@ export type ArchiveViewType =
   | 'GALLERY' 
   | 'EVENTS' 
   | 'PERSONA';
-
-export {DEFAULT_SIRIANA_PROFILE, DEFAULT_SIRIANA_QUOTES, DEFAULT_SIRIANA_SUBTABS, sanitizeSirianaProfile, sanitizeSirianaQuotes, sanitizeSirianaSubTabs} from '../data/characterDefaults';
 
 export interface CharacterLoreArchiveViewProps {
   initialView?: ArchiveViewType;

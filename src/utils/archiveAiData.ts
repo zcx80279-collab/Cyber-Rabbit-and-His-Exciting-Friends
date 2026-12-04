@@ -1,7 +1,5 @@
 import {getStoredCharacters, createCharacterInStorage, persistCharacterRecords, CharacterRecord} from './characterArchiveStorage';
-import {loadAppState} from './idbStorage';
-import {INITIAL_LORE_ENTRIES} from '../data/loreData';
-import {AI_WORLD_BASELINE} from '../data/aiWorldBaseline';
+import {loadAppState, type LoreEntry} from './idbStorage';
 export type AiMode = 'world' | 'substory';
 export interface PlanetRecord {id: string; name: string; description: string; rules?: string; source?: string;}
 export interface AiEntity {id: string; kind: 'character' | 'planet'; name: string; description: string; role?: string; personality?: string; rules?: string; conflictNotes?: string; approvedId?: string;}
@@ -63,20 +61,20 @@ export async function collectArchiveSources(): Promise<{characters: CharacterRec
     }
     for (const key of ['planets', 'planetList', 'worlds', 'dimensions', 'entries', 'loreEntries', 'data']) if (node[key]) visit(node[key], source, inPlanets || key === 'planets' || key === 'planetList', depth + 1);
   };
-  const entries = Array.isArray(state?.loreEntries) ? state.loreEntries : INITIAL_LORE_ENTRIES;
-  worlds.push(...entries.map(v => ({title: v.title, category: v.category, content: v.details || v.summary}))); visit(entries, '아카이브');
+  const entries = Array.isArray(state?.loreEntries) ? state.loreEntries : [];
+  worlds.push(...entries.map((v: LoreEntry) => ({title: v.title, category: v.category, content: v.details || v.summary}))); visit(entries, '아카이브');
   const savedLore = readJSON<any>('omnis_lore_data', []);
-  if (Array.isArray(savedLore)) worlds.push(...savedLore.map(v => ({title: v.title, category: v.category, content: v.details || v.content || v.summary})));
+  if (Array.isArray(savedLore)) worlds.push(...savedLore.map((v: any) => ({title: v.title, category: v.category, content: v.details || v.content || v.summary})));
   else if (savedLore && typeof savedLore === 'object' && Array.isArray(savedLore.loreEntries)) worlds.push(...savedLore.loreEntries);
   visit(savedLore, '저장된 설정');
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i)!;
     if (!/^(omnis_|siriana_)/.test(key) || !/world|planet|dimension|lore_items_WORLD/.test(key) || /image|cache|workspace|api|secret/i.test(key)) continue;
     const value = readJSON<any>(key, null); visit(value, key, /planet/i.test(key));
-    if (key === 'omnis_lore_items_WORLD' && Array.isArray(value)) worlds.push(...value.map(v => ({title: v.title, content: v.content || v.summary})));
+    if (key === 'omnis_lore_items_WORLD' && Array.isArray(value)) worlds.push(...value.map((v: any) => ({title: v.title, content: v.content || v.summary})));
     else if (value && typeof value === 'object' && !Array.isArray(value) && !/planet/i.test(key)) worlds.push(value);
   }
   const notes = readJSON<any>('omnis_story_setting_notes', []); if (Array.isArray(notes)) worlds.push(...notes);
-  const context = JSON.stringify({referencePolicy: '사용자가 저장한 설정을 내장 기본 설정보다 우선하며 충돌은 알려주세요.', builtInWorldReference: AI_WORLD_BASELINE, worldSettings: worlds, existingCharacters: characters.map(c => ({id: c.id, name: c.name, role: c.role, personality: c.personality}))}, (key, value) => /image|url|apiKey|secret|token/i.test(key) ? undefined : value).slice(0, 170000);
+  const context = JSON.stringify({referencePolicy: '사용자가 저장한 설정을 내장 기본 설정보다 우선하며 충돌은 알려주세요.', worldSettings: worlds, existingCharacters: characters.map((c: CharacterRecord) => ({id: c.id, name: c.name, role: c.role, personality: c.personality}))}, (key: string, value: unknown) => /image|url|apiKey|secret|token/i.test(key) ? undefined : value).slice(0, 170000);
   return {characters, planets: [...planets.values()], context};
 }

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
-import { Genre } from '../data/genreData';
+
+export type Genre = 'SF' | 'FANTASY' | 'ROMANCE_FANTASY';
 
 interface GenreContextType {
   genre: Genre;

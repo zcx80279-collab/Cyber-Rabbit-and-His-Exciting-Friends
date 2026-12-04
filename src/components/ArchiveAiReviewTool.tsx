@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { RabbitCheckbox } from './RabbitCheckbox';
 import { getStoredCharacters } from '../utils/characterArchiveStorage';
-import { INITIAL_LORE_ENTRIES } from '../data/loreData';
 import { getGeminiApiKey } from '../utils/geminiApiKeyStorage';
 
 export type GeminiModelOption =
@@ -267,7 +266,7 @@ export const ArchiveAiReviewTool: React.FC<ArchiveAiReviewToolProps> = ({
     // 3. 메인 스토리 & 서브 스토리: 아카이브 세부 설정 문서 (omnis_lore_data)
     try {
       const savedLoreRaw = localStorage.getItem('omnis_lore_data');
-      const loreItems = savedLoreRaw ? JSON.parse(savedLoreRaw) : INITIAL_LORE_ENTRIES;
+      const loreItems = savedLoreRaw ? JSON.parse(savedLoreRaw) : [];
       if (Array.isArray(loreItems)) {
         loreItems.forEach((item: any) => {
           if (!item || !item.title) return;
@@ -465,7 +464,7 @@ export const ArchiveAiReviewTool: React.FC<ArchiveAiReviewToolProps> = ({
     // 3. 아카이브 세부 설정 문서 (omnis_lore_data)
     try {
       const savedLoreRaw = localStorage.getItem('omnis_lore_data');
-      const loreItems = savedLoreRaw ? JSON.parse(savedLoreRaw) : INITIAL_LORE_ENTRIES;
+      const loreItems = savedLoreRaw ? JSON.parse(savedLoreRaw) : [];
       if (Array.isArray(loreItems) && loreItems.length > 0) {
         const loreLines = loreItems.map(
           (item: any) =>
