@@ -13,6 +13,7 @@ import {
 } from './connectorState.ts';
 
 export const CODING_SERVICES = new Set<AIServiceId>([
+  'gpt',
   'codex',
   'aider',
   'antigravity',
