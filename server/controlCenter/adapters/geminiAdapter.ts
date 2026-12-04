@@ -292,7 +292,7 @@ export async function executeGeminiConnector(
         return fail(
           'EXECUTION_FAILED',
           isDeprecatedClient
-            ? 'Google이 개인용 Gemini CLI 세션을 종료했습니다. 설정에서 GEMINI_API_KEY를 입력하거나 Ollama를 사용해 주세요.'
+            ? 'Google이 개인용 Gemini CLI 세션을 종료했습니다. 설정에서 GEMINI_API_KEY를 입력하거나 Claude / Cezar를 사용해 주세요.'
             : sanitizeUserError(`Gemini CLI 실행 실패: ${rawMsg}`)
         );
       }

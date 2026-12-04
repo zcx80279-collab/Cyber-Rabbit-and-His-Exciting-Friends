@@ -286,19 +286,19 @@ export function CyberRabbitStreamingView({
       chatAbortRef.current = controller;
 
       try {
-        // Read existing Control Center settings for Rookie (Ollama) without mutating Control Center state
+        // Read existing Control Center settings for Claude without mutating Control Center state
         let systemInstruction: string | undefined;
         let selectedModel: string | undefined;
         try {
           const store = await defaultRuntimeBridge.loadStore();
           if (store) {
             systemInstruction = buildRookieSystemInstruction(
-              store.personalGuidelinesById?.ollama
+              store.personalGuidelinesById?.claude
             );
-            selectedModel = store.selectedModelsByAgent?.ollama?.trim() || undefined;
+            selectedModel = store.selectedModelsByAgent?.claude?.trim() || undefined;
           }
         } catch {
-          // Proceed with default Ollama settings if store read fails
+          // Proceed with default Claude settings if store read fails
         }
 
         const contextMessages = nextHistory
@@ -311,7 +311,7 @@ export function CyberRabbitStreamingView({
 
         const response = await defaultRuntimeBridge.executeConnector(
           {
-            serviceId: 'ollama',
+            serviceId: 'claude',
             prompt,
             systemInstruction,
             model: selectedModel,

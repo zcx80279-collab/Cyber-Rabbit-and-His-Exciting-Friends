@@ -141,17 +141,31 @@ export function createInitialAgents(): AIAgentConfig[] {
       probe: null,
     },
     {
-      id: 'ollama',
-      name: '미니미니',
-      department: 'shared_support',
-      jobTrack: 'multi',
-      rank: '신입사원',
+      id: 'claude',
+      name: 'Claude',
+      department: 'development',
+      jobTrack: 'development',
+      rank: '팀장',
       hasCommandAuthority: false,
       assignableBy: '관리자 및 GPT 부장',
       isCentralLead: false,
       workStatus: '미연결',
       connectionStatus: '미연결',
-      responsibilities: DEPARTMENTS.shared_support.responsibilities,
+      responsibilities: DEPARTMENTS.development.responsibilities,
+      probe: null,
+    },
+    {
+      id: 'cezar',
+      name: 'Cezar',
+      department: 'development',
+      jobTrack: 'multi',
+      rank: '팀장',
+      hasCommandAuthority: false,
+      assignableBy: '관리자 및 GPT 부장',
+      isCentralLead: false,
+      workStatus: '미연결',
+      connectionStatus: '미연결',
+      responsibilities: DEPARTMENTS.development.responsibilities,
       probe: null,
     },
   ];
@@ -245,7 +259,9 @@ export function createSharedRepository(
     async load() {
       const existing = await bridge.loadStore();
       if (existing) {
-        const normalizedAgents: AIAgentConfig[] = existing.agents.map((agent) => {
+        const normalizedAgents: AIAgentConfig[] = existing.agents
+          .filter((agent) => (agent.id as string) !== 'ollama')
+          .map((agent) => {
           const normalizedRank = normalizeRank(agent.rank);
           return {
             ...agent,

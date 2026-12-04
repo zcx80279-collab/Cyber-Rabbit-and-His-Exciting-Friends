@@ -28,7 +28,8 @@ export const AGENT_ICONS: Record<AIServiceId, string> = {
   antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
   aider: '/assets/aistudio/codex_a157b9a6.png',
   gemini_work: '/assets/aistudio/gemini_9a033ba3.png',
-  ollama: '/assets/aistudio/12445-Photoroom_82ba2a88.png',
+  claude: '/assets/aistudio/antigravity_235cd2ed.png',
+  cezar: '/assets/aistudio/team_dev_906a37b6.png',
 };
 
 export type ControlCenterSelection =
@@ -303,8 +304,10 @@ export function formatRecipientLabel(toId: string): string {
       return 'Aider 신입사원';
     case 'gemini_work':
       return 'Gemini Work 신입사원';
-    case 'ollama':
-      return '미니미니 신입사원';
+    case 'claude':
+      return 'Claude 팀장';
+    case 'cezar':
+      return 'Cezar 오케스트레이터';
     case 'SHARED_SUPPORT':
       return '통합팀';
     default:

@@ -347,13 +347,13 @@ export const DevVillageView = memo(function DevVillageView({
                     />
                     <button
                       type="button"
-                      onClick={() => setIsMailboxOpen((v) => !v)}
+                      onClick={() => setIsMailboxOpen((v: boolean) => !v)}
                       title="Dot (우체통 열기)"
                       style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
-                      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
+                      className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
                     >
                       <span
-                        className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${
+                        className={`pointer-events-none whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${
                           pendingCount > 0
                             ? 'bg-amber-500/95 text-slate-950'
                             : 'bg-amber-600/90 text-white'
@@ -361,7 +361,7 @@ export const DevVillageView = memo(function DevVillageView({
                       >
                         {pendingCount > 0 ? `배달 ${pendingCount}건` : '우편 대기'}
                       </span>
-                      <span className="whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/40">
+                      <span className="pointer-events-none whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                         Dot
                       </span>
                     </button>
@@ -390,12 +390,12 @@ export const DevVillageView = memo(function DevVillageView({
                       type="button"
                       onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
                       style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
-                      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
+                      className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
                     >
-                      <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                      <span className={`pointer-events-none whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${sprite.tone}`}>
                         {sprite.label}
                       </span>
-                      <span className="whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                      <span className="pointer-events-none whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                         {agent.name}
                       </span>
                     </button>
@@ -413,7 +413,7 @@ export const DevVillageView = memo(function DevVillageView({
                     isSelected ? 'z-30 scale-105' : 'z-10'
                   }`}
                 >
-                  <span className={`mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                  <span className={`pointer-events-none mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${sprite.tone}`}>
                     {sprite.label}
                   </span>
                   <img
@@ -422,7 +422,7 @@ export const DevVillageView = memo(function DevVillageView({
                     loading="lazy"
                     className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
                   />
-                  <span className="mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                  <span className="pointer-events-none mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                     {agent.name}
                   </span>
                 </button>

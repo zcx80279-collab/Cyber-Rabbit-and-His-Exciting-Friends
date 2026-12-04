@@ -12,7 +12,6 @@ import {
   RotateCcw,
   Wand2,
 } from 'lucide-react';
-import { INITIAL_LORE_ENTRIES, LoreEntry } from '../data/loreData';
 import { compressImageFile, dataUrlToBlob, blobToDataUrl } from '../utils/characterArchiveStorage';
 import { getImage, saveImage, deleteImage } from '../utils/imageStorage';
 
@@ -167,22 +166,6 @@ export const ArchiveIndexView: React.FC<ArchiveIndexViewProps> = ({
           });
         }
       }
-
-      // 3. 기본 loreData entry 수집
-      INITIAL_LORE_ENTRIES.forEach((entry: LoreEntry) => {
-        let cat: RecentArchiveItem['category'] = 'STORY';
-        if (entry.category === '인물') cat = 'CHARACTER';
-        else if (entry.category === '지역' || entry.category === '세계관' || entry.category === '세력') cat = 'WORLD';
-        else if (entry.category === '기술' || entry.category === '사건') cat = 'STORY';
-
-        resultItems.push({
-          id: entry.id,
-          category: cat,
-          title: entry.title,
-          updatedAt: entry.updatedAt || '2026.10.29',
-          imageUrl: entry.imageUrl || '/assets/aistudio/1793250877272_856726df.png',
-        });
-      });
 
       // 중복 제거 및 최신 날짜 순으로 정렬 후 딱 최신 3개만 추출
       const uniqueMap = new Map<string, RecentArchiveItem>();

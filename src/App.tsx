@@ -53,12 +53,7 @@ const FolderWindowModal = React.lazy(() =>
   import('./components/FolderWindowModal').then((m) => ({ default: m.FolderWindowModal }))
 );
 import { CyberTargetingCursor } from './components/CyberTargetingCursor';
-import {
-  MUSIC_TRACKS,
-  INITIAL_LORE_ENTRIES,
-  LoreEntry,
-} from './data/loreData';
-import { saveAppState, loadAppState, ZoneImages, FolderType, BookmarkLink, MediaDashboardState } from './utils/idbStorage';
+import { saveAppState, loadAppState, ZoneImages, FolderType, BookmarkLink, MediaDashboardState, type LoreEntry } from './utils/idbStorage';
 import { useImageGallery } from './context/ImageGalleryContext';
 import { useWindowManager } from './context/WindowManagerContext';
 import { useDraggableWindow } from './hooks/useDraggableWindow';
@@ -74,10 +69,8 @@ import {
   isAutoMemoryOptimizationEnabled,
   runAutoMemoryOptimization,
 } from './utils/storageCleaner';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { getStoredCharacters } from './utils/characterArchiveStorage';
-const AppUpdateModal = React.lazy(() =>
-  import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal }))
-);
 import {
   checkForAppUpdate,
   compareVersions,
@@ -503,7 +496,7 @@ export default function App() {
   };
 
   const sanitizeLoreEntries = (raw: any): LoreEntry[] => {
-    if (!Array.isArray(raw) || raw.length === 0) return INITIAL_LORE_ENTRIES;
+    if (!Array.isArray(raw) || raw.length === 0) return [];
     const valid = raw
       .filter((item) => item && typeof item === 'object' && item.title)
       .map((item, idx) => ({
@@ -541,7 +534,7 @@ export default function App() {
         imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : undefined,
         palette: Array.isArray(item.palette) ? item.palette.map(String) : ['#10b981', '#34d399', '#064e3b', '#022c22'],
       }));
-    return valid.length > 0 ? valid : INITIAL_LORE_ENTRIES;
+    return valid;
   };
 
   const sanitizeZoneImages = (rawZone: any, fallbackMain?: string | null): ZoneImages => {
@@ -583,7 +576,7 @@ export default function App() {
         if (parsed && parsed.loreEntries) return sanitizeLoreEntries(parsed.loreEntries);
       }
     } catch {}
-    return INITIAL_LORE_ENTRIES;
+    return [];
   });
 
   const [zoneImages, setZoneImages] = useState<ZoneImages>(() => {
@@ -1377,7 +1370,7 @@ export default function App() {
     playCyberBlip(420, 0.08);
   };
 
-  const currentTrack = tracks[currentTrackIndex] || tracks[0] || {...MUSIC_TRACKS[0], url: undefined};
+  const currentTrack = tracks[currentTrackIndex] || tracks[0] || { id: 'trk-01', title: 'Midnight Breeze', artist: 'Sora Aoi • Luminous', duration: 236, url: undefined };
   const media = useStoredMediaUrl(currentTrack.url);
   useEffect(() => {if (media.error) {setIsPlaying(false); setSettingsNotice(media.error); showBackupToast(media.error);}}, [media.error]);
 
@@ -1665,7 +1658,7 @@ export default function App() {
       } else {
         // No state found, initialize with defaults
         const defaults = {
-          loreEntries: INITIAL_LORE_ENTRIES,
+          loreEntries: [] as LoreEntry[],
           folders: DEFAULT_FOLDERS,
           dashboardSlotTypesVersion: 1,
           archiveWindowTypeVersion: 1, collectionWindowTypeVersion: 1,
@@ -3274,13 +3267,11 @@ export default function App() {
         onTogglePowerSaving={togglePowerSaving}
       />
       {isUpdateModalOpen && (
-        <React.Suspense fallback={null}>
-          <AppUpdateModal
-            isOpen={isUpdateModalOpen}
-            updateResult={availableUpdate}
-            onClose={() => setIsUpdateModalOpen(false)}
-          />
-        </React.Suspense>
+        <AppUpdateModal
+          isOpen={isUpdateModalOpen}
+          updateResult={availableUpdate}
+          onClose={() => setIsUpdateModalOpen(false)}
+        />
       )}
       <CyberTargetingCursor />
     </div>

@@ -34,15 +34,12 @@ import {useWindowManager, createDefaultFolderWindowState} from '../context/Windo
 import {useDraggableWindow} from '../hooks/useDraggableWindow';
 import {useResizableWindow} from '../hooks/useResizableWindow';
 import {CyberWindowControls} from './CyberWindowFrame';
-import {OsDiaryRecords} from './OsDiaryRecords';
 import {
   OS_DIARY_RECORDS_UPDATED_EVENT,
-  appendOsDiaryRecord,
   deleteOsDiarySchedule,
   readOsDiaryRecords,
   toCalendarEntry,
   updateOsDiarySchedule,
-  type DiaryRecordInput,
   type OsDiaryRecord,
 } from '../utils/osDiaryStorage';
 import {
@@ -244,7 +241,7 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-file-empty small{font-size:10px;line-height:1.4;color:#aa93cb;}
 .conv-reference .conv-calendar{grid-area:calendar;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:auto;background:#1a1030;}
 .conv-reference .conv-calendar:before,.conv-reference .conv-calendar:after{display:none;}
-.conv-diary-center{grid-area:files;display:grid;grid-template-rows:minmax(0,7fr) minmax(0,3fr);min-width:0;min-height:0;gap:10px;}
+.conv-diary-center{grid-area:files;display:grid;grid-template-rows:minmax(0,1fr);min-width:0;min-height:0;}
 .conv-diary-group{display:grid;gap:6px;min-width:0;font-size:12px;}
 .conv-reference .conv-diary-records{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;padding:6px 8px;}
 .conv-diary-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:4px 6px;font-size:11px;}
@@ -443,29 +440,6 @@ export function ConvenienceWindow({
     }).catch(()=>{if(active)setDiaryLoadError(true);});
     return()=>{active=false;};
   },[]);
-
-  async function saveOsDiaryRecord(input: DiaryRecordInput) {
-    const record=await appendOsDiaryRecord(input);
-    setOsDiaryRecords(current=>current.some(item=>item.id===record.id)?current:[...current,record]);
-    if(record.kind==='schedule'){
-      // Mirror schedule into diaryStorage with the same unique ID so bidirectional calendar sync picks it up immediately.
-      await upsertDiaryEntry({
-        id: record.id,
-        date: record.date,
-        time: record.time || undefined,
-        title: record.title,
-        content: '',
-        category: 'schedule',
-        createdAt: record.createdAt,
-        updatedAt: record.updatedAt || record.createdAt,
-      });
-      const [year,monthNumber]=record.date.split('-').map(Number);
-      const view=new Date();
-      view.setFullYear(year,monthNumber-1,1);
-      setMonth(view);
-      setSelected(record.date);
-    }
-  }
 
   const [tablet,setTablet]=useState(()=>readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
   const [notice,setNotice]=useState('');
@@ -2682,8 +2656,6 @@ export function ConvenienceWindow({
           </div>
         </div>
       </section>
-
-      <OsDiaryRecords records={osDiaryRecords} selectedDate={selectedDateKey} onSave={saveOsDiaryRecord}/>
       </div>
 
       <section className="conv-panel conv-calendar" aria-label="월간 달력">

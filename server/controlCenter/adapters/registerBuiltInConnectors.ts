@@ -1,11 +1,12 @@
 import { registerConnector } from './connectorRegistry.ts';
 import { executeAiderConnector, probeAiderConnector } from './aiderAdapter.ts';
 import { executeAntigravityConnector, probeAntigravityConnector } from './antigravityAdapter.ts';
+import { executeCezarConnector, probeCezarConnector } from './cezarAdapter.ts';
+import { executeClaudeConnector, probeClaudeConnector } from './claudeAdapter.ts';
 import { executeCodexConnector, probeCodexConnector } from './codexAdapter.ts';
 import { executeGeminiConnector, probeGeminiConnector } from './geminiAdapter.ts';
 import { executeGeminiWorkConnector, probeGeminiWorkConnector } from './geminiWorkAdapter.ts';
 import { executeGptConnector, probeGptConnector } from './gptAdapter.ts';
-import { executeOllamaConnector, probeOllamaConnector } from './ollamaAdapter.ts';
 
 let registered = false;
 
@@ -50,8 +51,14 @@ export function registerBuiltInConnectors(): void {
   });
 
   registerConnector({
-    serviceId: 'ollama',
-    probe: () => probeOllamaConnector(),
-    execute: (req) => executeOllamaConnector(req),
+    serviceId: 'claude',
+    probe: () => probeClaudeConnector(),
+    execute: (req) => executeClaudeConnector(req),
+  });
+
+  registerConnector({
+    serviceId: 'cezar',
+    probe: () => probeCezarConnector(),
+    execute: (req) => executeCezarConnector(req),
   });
 }

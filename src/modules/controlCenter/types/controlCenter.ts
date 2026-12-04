@@ -1,4 +1,4 @@
-export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'aider' | 'gemini_work' | 'ollama';
+export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'aider' | 'gemini_work' | 'claude' | 'cezar';
 
 export type DepartmentId = 'general_chat' | 'development' | 'shared_support';
 

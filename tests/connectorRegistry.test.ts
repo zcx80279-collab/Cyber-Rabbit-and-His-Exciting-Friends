@@ -18,10 +18,10 @@ import {
   resetConnectorRuntimeStates,
 } from '../server/controlCenter/adapters/connectorState.ts';
 
-test('registerBuiltInConnectors registers all 7 AI services', () => {
+test('registerBuiltInConnectors registers all 8 AI services', () => {
   registerBuiltInConnectors();
   const ids = listConnectors().map((c) => c.serviceId);
-  for (const expected of ['gpt', 'gemini', 'codex', 'antigravity', 'aider', 'gemini_work', 'ollama'] as const) {
+  for (const expected of ['gpt', 'gemini', 'codex', 'antigravity', 'aider', 'gemini_work', 'claude', 'cezar'] as const) {
     assert.ok(ids.includes(expected), `Expected ${expected} to be registered`);
     assert.ok(getConnector(expected), `Expected getConnector(${expected}) to return connector`);
   }
@@ -75,24 +75,34 @@ test('probeConnectorWithCache caches results and deduplicates in-flight probes',
 test('executeConnectorById tracks working, idle, error, and ack states', async () => {
   resetConnectorRuntimeStates();
   registerConnector({
-    serviceId: 'ollama',
+    serviceId: 'claude',
     probe: async () => ({
-      serviceId: 'ollama',
+      serviceId: 'claude',
       connectionStatus: '연결됨',
       activeChannel: 'mock',
       officialMethods: [],
       subscriptionSupportNote: '',
       requiresPaidApproval: false,
+      reason: 'mock',
+      quota: {
+        remainingQuotaLabel: 'mock',
+        resetTimeLabel: 'mock',
+        isExhausted: false,
+        isApproachingLimit: false,
+        source: 'cli_status',
+        sessionCallCount: 0,
+        lastUpdatedAt: null,
+      },
       probedAt: new Date().toISOString(),
     }),
     execute: async (req) => {
-      const during = getConnectorRuntimeState('ollama');
+      const during = getConnectorRuntimeState('claude');
       assert.equal(during.workPhase, 'working');
       assert.equal(during.activeTaskCount, 1);
       if (req.prompt === 'fail') {
         return {
           ok: false,
-          serviceId: 'ollama',
+          serviceId: 'claude',
           channelUsed: 'mock',
           text: '',
           errorMessage: 'failed',
@@ -101,7 +111,7 @@ test('executeConnectorById tracks working, idle, error, and ack states', async (
       }
       return {
         ok: true,
-        serviceId: 'ollama',
+        serviceId: 'claude',
         channelUsed: 'mock',
         text: 'done',
         executedAt: new Date().toISOString(),
@@ -110,35 +120,33 @@ test('executeConnectorById tracks working, idle, error, and ack states', async (
   });
 
   const okRes = await executeConnectorById(
-    'ollama',
+    'claude',
     {
-      serviceId: 'ollama',
+      serviceId: 'claude',
       prompt: 'hello',
-      mode: 'chat',
-      department: 'general_chat',
+      userApprovedExecution: true,
     },
     { messageId: 'msg-101' }
   );
   assert.equal(okRes.ok, true);
 
-  const afterOk = getConnectorRuntimeState('ollama');
+  const afterOk = getConnectorRuntimeState('claude');
   assert.equal(afterOk.workPhase, 'idle');
   assert.equal(afterOk.activeTaskCount, 0);
   assert.equal(afterOk.lastMessageId, 'msg-101');
   assert.ok(afterOk.lastAckAt);
 
-  const failRes = await executeConnectorById('ollama', {
-    serviceId: 'ollama',
+  const failRes = await executeConnectorById('claude', {
+    serviceId: 'claude',
     prompt: 'fail',
-    mode: 'chat',
-    department: 'general_chat',
+    userApprovedExecution: true,
   });
   assert.equal(failRes.ok, false);
-  assert.equal(getConnectorRuntimeState('ollama').workPhase, 'error');
+  assert.equal(getConnectorRuntimeState('claude').workPhase, 'error');
 
-  markConnectorAwaitingAck('ollama', 'msg-202');
-  assert.equal(getConnectorRuntimeState('ollama').workPhase, 'awaiting_ack');
-  markConnectorAck('ollama', 'msg-202');
-  assert.equal(getConnectorRuntimeState('ollama').workPhase, 'idle');
-  assert.ok(getAllConnectorRuntimeStates().ollama);
+  markConnectorAwaitingAck('claude', 'msg-202');
+  assert.equal(getConnectorRuntimeState('claude').workPhase, 'awaiting_ack');
+  markConnectorAck('claude', 'msg-202');
+  assert.equal(getConnectorRuntimeState('claude').workPhase, 'idle');
+  assert.ok(getAllConnectorRuntimeStates().claude);
 });

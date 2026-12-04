@@ -3,20 +3,35 @@ import { Orbit, Globe, Sparkles, Plus, ChevronLeft, ChevronRight, LayoutGrid, Li
 import type { ArchiveViewType } from './CharacterLoreArchiveView';
 import { playGlobalClickSound } from '../utils/cyberSoundManager';
 import { readStoredList, persistStoredList } from '../utils/storedList';
-import { INITIAL_DIMENSIONS, type DimensionRealm } from '../data/dimensionRealms';
 import './multiverse.css';
-export { INITIAL_DIMENSIONS, type DimensionRealm } from '../data/dimensionRealms';
 const KEY='omnis_multiverse_dimensions_v1';
 const labels={main:'메인',primary:'주요',special:'특수',unknown:'기타/미지'};
 type Category=keyof typeof labels;
+export interface DimensionRealm {
+  id: string;
+  name: string;
+  nameEn: string;
+  category: Category;
+  categoryLabel: string;
+  tagline: string;
+  description: string;
+  grade: string;
+  properties: string;
+  image: string;
+  icons: string[];
+  linkedRealmIds: string[];
+  overview?: string;
+  characters?: string[] | string;
+  factions?: string[] | string;
+  history?: string;
+  locations?: string[] | string;
+  rules?: string;
+}
+export const INITIAL_DIMENSIONS: DimensionRealm[] = [];
 const normalise=(v:any):DimensionRealm|null=> v && typeof v.id==='string' && typeof v.name==='string' && typeof v.nameEn==='string' && v.category in labels &&
-  ['tagline','description','grade','properties','image','categoryLabel'].every(k=>typeof v[k]==='string') &&
-  ['icons','linkedRealmIds'].every(k=>Array.isArray(v[k])&&v[k].every((x:any)=>typeof x==='string')) ? v : null;
-const defaults=()=>{
-  const order=['elysium','earth','divine','abyss','cyber','unknown','aether','frost'];
-  return [...INITIAL_DIMENSIONS].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):100)-(order.includes(b.id)?order.indexOf(b.id):100))
-    .map(d=>d.id==='aether'?{...d,image:'/assets/aistudio/multiverse/aether_card.png'}:d.id==='frost'?{...d,image:'/assets/aistudio/multiverse/glacies_card.png'}:d);
-};
+  ['tagline','description','grade','properties','image','categoryLabel'].every((k:string)=>typeof v[k]==='string') &&
+  ['icons','linkedRealmIds'].every((k:string)=>Array.isArray(v[k])&&v[k].every((x:any)=>typeof x==='string')) ? v : null;
+const defaults=():DimensionRealm[]=>[];
 const detailTabs=[{id:'overview',label:'개요',icon:FileText},{id:'history',label:'역사 / 연표',icon:Clock},{id:'factions',label:'주요 세력',icon:Users},{id:'locations',label:'지역 정보',icon:MapPin},{id:'rules',label:'규칙 & 법칙',icon:Scale},{id:'characters',label:'관련 인물',icon:UserCheck}] as const;
 type Detail=typeof detailTabs[number]['id'];
 interface Props { onNavigateView:(view:ArchiveViewType)=>void; onPlaySound?:(freq:number,duration?:number)=>void; onAddLore?:(data:{title:string;summary:string;folderId?:string;tags?:string[]})=>void }
@@ -126,7 +141,7 @@ export function MultiverseWorldArchiveView({onNavigateView,onPlaySound,onAddLore
             </button>
             <img loading="lazy" src={d.image} alt=""/><span className={`realm-badge ${d.category}`}>{d.category==='main'?<Crown size={14}/>:<Sparkles size={13}/>} {d.categoryLabel}</span>
           </div>
-          <div className="realm-card-copy"><h2>{d.name} <span>({d.nameEn})</span></h2><p>{d.tagline||'새롭게 기록된 차원'}</p><div className="realm-card-icons">{d.icons.slice(0,3).map((ic,i)=><span key={i}>{ic}</span>)}<ArrowRight size={15}/></div></div>
+          <div className="realm-card-copy"><h2>{d.name} <span>({d.nameEn})</span></h2><p>{d.tagline||'새롭게 기록된 차원'}</p><div className="realm-card-icons">{d.icons.slice(0,3).map((ic:string,i:number)=><span key={i}>{ic}</span>)}<ArrowRight size={15}/></div></div>
         </div>)}
         <button className="realm-add-card" onClick={()=>{setModal('add');blip();}}><Plus size={45}/><strong>새로운 차원 추가</strong><small>새로운 세계를 기록하세요</small></button>
       </div>{!cards.length&&<p className="realm-empty">검색 결과가 없어요. 다른 이름으로 찾아보세요.</p>}</div>
@@ -161,7 +176,7 @@ export function MultiverseWorldArchiveView({onNavigateView,onPlaySound,onAddLore
           <p className="realm-info-meta">✧ 차원 등급 : {selected.grade}　 |　 성질 : {selected.properties}</p>
           <p className="realm-info-description">{selected.description||selected.tagline||'아직 기록된 설명이 없어요.'}</p>
           <section className="realm-info-section"><h4>✧ 주요 기능</h4><div className="realm-info-quick">{detailTabs.map(t=><button key={t.id} onClick={()=>{setTab(t.id);setModal('detail');blip();}}><t.icon size={17}/>{t.label}</button>)}</div></section>
-          <section className="realm-info-section realm-info-links"><h4>✧ 연관 차원 / 연결 관계 <small>LINKED REALMS</small></h4><div>{selected.linkedRealmIds.map((id,index)=>{const d=dimensions.find(v=>v.id===id);return d?<React.Fragment key={id}>{index>0&&<ArrowRight size={15}/>}<button title={`${d.name} 선택`} onClick={()=>{setSelectedId(d.id);blip();}}><img src={d.image} alt={d.name}/></button></React.Fragment>:null;})}<button className="realm-link-add" aria-label="차원 연결 관계 보기" onClick={()=>setModal('graph')}><Plus size={22}/></button></div></section>
+          <section className="realm-info-section realm-info-links"><h4>✧ 연관 차원 / 연결 관계 <small>LINKED REALMS</small></h4><div>{selected.linkedRealmIds.map((id:string,index:number)=>{const d=dimensions.find((v:DimensionRealm)=>v.id===id);return d?<React.Fragment key={id}>{index>0&&<ArrowRight size={15}/>}<button title={`${d.name} 선택`} onClick={()=>{setSelectedId(d.id);blip();}}><img src={d.image} alt={d.name}/></button></React.Fragment>:null;})}<button className="realm-link-add" aria-label="차원 연결 관계 보기" onClick={()=>setModal('graph')}><Plus size={22}/></button></div></section>
         </div>
         <button className="realm-info-open" onClick={()=>{if(selected){localStorage.setItem('selected_dimension_id',selected.id);navigate('world_detail');}}}>이 차원 열기<ArrowRight size={23}/></button>
       </aside>}
@@ -216,10 +231,10 @@ export function MultiverseWorldArchiveView({onNavigateView,onPlaySound,onAddLore
       <img className="realm-detail-image" src={selected.image} alt={selected.name}/><div className="realm-detail-meta">{selected.grade} 차원　·　{selected.properties}</div>
       <nav className="realm-detail-tabs" aria-label="차원 상세 항목">{detailTabs.map(t=><button key={t.id} className={tab===t.id?'is-active':''} onClick={()=>setTab(t.id)}><t.icon size={15}/>{t.label}</button>)}</nav>
       <div className="realm-detail-text">{tab==='overview'?<p>{selected.overview||selected.description||'아직 기록된 개요가 없어요.'}</p>:Array.isArray(selected[tab])?<ul>{(selected[tab] as string[]).map((v,i)=><li key={i}>{v}</li>)}</ul>:<p>{selected[tab]||'아직 기록된 설정이 없어요.'}</p>}</div>
-      <div className="realm-links"><strong>연관 차원 / 연결 관계</strong><div>{selected.linkedRealmIds.map(id=>{const d=dimensions.find(x=>x.id===id);return d?<button key={id} onClick={()=>show(d)}><img src={d.image} alt=""/>{d.name}<ArrowRight size={14}/></button>:null;})}</div></div>
+      <div className="realm-links"><strong>연관 차원 / 연결 관계</strong><div>{selected.linkedRealmIds.map((id:string)=>{const d=dimensions.find((x:DimensionRealm)=>x.id===id);return d?<button key={id} onClick={()=>show(d)}><img src={d.image} alt=""/>{d.name}<ArrowRight size={14}/></button>:null;})}</div></div>
       <button className="realm-primary" onClick={()=>navigate('world_editor')}>세계관 설정 편집<ArrowRight size={16}/></button>
     </Modal>}
-    {modal==='graph'&&<Modal title="차원 관계도" close={()=>setModal(null)}><p className="realm-detail-text">차원을 선택하면 해당 차원에 기록된 연결 관계를 확인할 수 있어요.</p><div className="realm-graph">{dimensions.map(d=><div key={d.id}><button onClick={()=>show(d)}>{d.name}</button><ArrowRight size={16}/><span>{d.linkedRealmIds.map(id=><button key={id} onClick={()=>{const target=dimensions.find(x=>x.id===id);if(target)show(target);}}>{dimensions.find(x=>x.id===id)?.name||id}</button>)}</span></div>)}</div></Modal>}
+    {modal==='graph'&&<Modal title="차원 관계도" close={()=>setModal(null)}><p className="realm-detail-text">차원을 선택하면 해당 차원에 기록된 연결 관계를 확인할 수 있어요.</p><div className="realm-graph">{dimensions.map((d:DimensionRealm)=><div key={d.id}><button onClick={()=>show(d)}>{d.name}</button><ArrowRight size={16}/><span>{d.linkedRealmIds.map((id:string)=><button key={id} onClick={()=>{const target=dimensions.find((x:DimensionRealm)=>x.id===id);if(target)show(target);}}>{dimensions.find((x:DimensionRealm)=>x.id===id)?.name||id}</button>)}</span></div>)}</div></Modal>}
     {modal==='rules'&&<Modal title="차원 이동 규칙" close={()=>setModal(null)}><div className="realm-detail-text"><h3>각 차원의 법칙</h3><p>서로 다른 법칙과 시간이 흐르는 세계를 이동할 때는 도착할 차원의 규칙을 확인하세요.</p>{dimensions.filter(d=>d.rules).map(d=><section key={d.id}><h3>{d.name}</h3><p>{d.rules}</p></section>)}</div></Modal>}
     {confirmDeleteId && (
       <div

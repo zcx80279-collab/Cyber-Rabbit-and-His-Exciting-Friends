@@ -1,12 +1,29 @@
 import {withoutRetiredFeatures} from './retiredFeatures';
 import {createDatabaseConnection, readDatabaseValue} from './databaseConnection';
 import {notifyLocalBackupDataChanged} from './localBackupEvents';
-import { LoreEntry } from '../data/loreData';
 import { LoadedImageRecord } from './imageFileLoader';
 import type {
   ConvenienceShortcut,
   DiaryEntry,
 } from './diaryStorage';
+
+export interface LoreEntry {
+  id: string;
+  folderId?: string;
+  code: string;
+  title: string;
+  category: '기술' | '세력' | '인물' | '세계관' | '지역' | '사건';
+  subCategory?: string;
+  tagText?: string;
+  refCategory?: 'face' | 'outfit' | 'body' | 'illust';
+  appModule: string;
+  summary: string;
+  details: string;
+  securityLevel: 'LEVEL 1' | 'LEVEL 2' | 'LEVEL 3' | 'CLASSIFIED';
+  updatedAt: string;
+  imageUrl?: string;
+  palette?: string[];
+}
 
 const DB_NAME = 'OmnisLoreDB';
 const STORE_NAME = 'appData';
