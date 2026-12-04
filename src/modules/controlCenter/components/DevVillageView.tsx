@@ -59,7 +59,7 @@ function getRabbitSprite(
 ): { src: string; label: string; tone: string } {
   if (agent.connectionStatus !== '연결됨') {
     return {
-      src: '/assets/dev-village/sleeping.webp',
+      src: `/assets/dev-village/idle_${slot}.webp`,
       label: '휴식 중 (미연결)',
       tone: 'bg-slate-700/90 text-slate-200',
     };
