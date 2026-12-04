@@ -306,6 +306,38 @@ export const DevVillageView = memo(function DevVillageView({
           </span>
         </button>
 
+        {/* Dedicated Dot Postman Character next to the Mailbox */}
+        <button
+          type="button"
+          onClick={() => setIsMailboxOpen(true)}
+          title="Dot 우체부 (클릭 시 우체통 열기)"
+          style={{ left: '39%', top: '24%' }}
+          className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer"
+        >
+          <span
+            className={`mb-1 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${
+              pendingCount > 0
+                ? 'bg-amber-500/95 text-slate-950'
+                : 'bg-amber-600/85 text-white'
+            }`}
+          >
+            {pendingCount > 0 ? `배달 대기 ${pendingCount}건` : '우편 대기'}
+          </span>
+          <img
+            src={
+              pendingCount > 0
+                ? '/assets/dev-village/awaiting_ack.webp'
+                : '/assets/dev-village/idle.webp'
+            }
+            alt="Dot 우체부"
+            loading="lazy"
+            className="h-14 w-14 rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+          />
+          <span className="mt-1 rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/40">
+            📮 Dot 우체부
+          </span>
+        </button>
+
         {agents.map((agent, idx) => {
           const pos = RABBIT_POSITIONS[idx % RABBIT_POSITIONS.length];
           const sprite = getRabbitSprite(agent, runtimeStates[agent.id]);
