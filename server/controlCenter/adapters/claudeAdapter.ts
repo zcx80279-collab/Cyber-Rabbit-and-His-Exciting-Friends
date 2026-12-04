@@ -1,0 +1,319 @@
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import type {
+  AIModelOption,
+  ConnectorProbeResult,
+  ExecuteConnectorRequest,
+  ExecuteConnectorResponse,
+  QuotaInfo,
+} from '../../../src/modules/controlCenter/types/controlCenter.ts';
+import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
+import { findCliBinary } from './cliRunner.ts';
+
+const execFileAsync = promisify(execFile);
+
+let sessionCallCount = 0;
+let lastExhausted = false;
+let lastUpdatedAt: string | null = null;
+
+const CLAUDE_MODELS: AIModelOption[] = [
+  { id: 'sonnet', label: 'Claude Sonnet (기본 추천)' },
+  { id: 'opus', label: 'Claude Opus (고난도 설계·코딩)' },
+  { id: 'haiku', label: 'Claude Haiku (빠른 응답)' },
+];
+
+function buildClaudeQuota(): QuotaInfo {
+  return {
+    remainingQuotaLabel: lastExhausted
+      ? '한도 도달 (잠시 후 재시도 필요)'
+      : 'Claude 구독 계정 한도 사용 중',
+    resetTimeLabel: 'Claude 사용량 페이지에서 확인',
+    isExhausted: lastExhausted,
+    isApproachingLimit: false,
+    source: lastExhausted ? 'error_429' : 'cli_status',
+    sessionCallCount,
+    lastUpdatedAt,
+    officialQuotaPageUrl: 'https://claude.ai/settings/usage',
+  };
+}
+
+async function findClaudeCli(): Promise<string | null> {
+  const appData = process.env.APPDATA || '';
+  const envPath = (process.env.CLAUDE_CLI_PATH || '').trim();
+  return findCliBinary('claude', [
+    envPath,
+    appData ? path.join(appData, 'npm', 'claude.cmd') : '',
+    'claude',
+  ]);
+}
+
+interface ClaudeAuthStatus {
+  loggedIn: boolean;
+  authMethod?: string;
+}
+
+async function checkClaudeAuthStatus(cli: string): Promise<ClaudeAuthStatus> {
+  try {
+    const { stdout } = await execFileAsync(cli, ['auth', 'status'], {
+      timeout: 5000,
+      windowsHide: true,
+      shell: process.platform === 'win32',
+    });
+    const parsed = JSON.parse(stdout.trim()) as Partial<ClaudeAuthStatus>;
+    return {
+      loggedIn: parsed.loggedIn === true,
+      authMethod: typeof parsed.authMethod === 'string' ? parsed.authMethod : undefined,
+    };
+  } catch (err: unknown) {
+    // `claude auth status` exits with code 1 when loggedOut, while still writing JSON to stdout
+    const stdout = (err as { stdout?: string })?.stdout;
+    if (typeof stdout === 'string' && stdout.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(stdout.trim()) as Partial<ClaudeAuthStatus>;
+        return {
+          loggedIn: parsed.loggedIn === true,
+          authMethod: typeof parsed.authMethod === 'string' ? parsed.authMethod : undefined,
+        };
+      } catch {
+        // fall through
+      }
+    }
+    return { loggedIn: false };
+  }
+}
+
+function isQuotaError(msg: string): boolean {
+  return /429|rate limit|usage limit|quota|overloaded/i.test(msg);
+}
+
+function isAuthError(msg: string): boolean {
+  return /not logged in|please run.*login|unauthorized|authentication|401/i.test(msg);
+}
+
+export async function probeClaudeConnector(): Promise<ConnectorProbeResult> {
+  const now = new Date().toISOString();
+  const cli = await findClaudeCli();
+
+  if (!cli) {
+    return {
+      serviceId: 'claude',
+      connectionStatus: '미연결',
+      activeChannel: null,
+      accountTier: 'unknown',
+      modelCatalog: {
+        source: 'unavailable',
+        models: CLAUDE_MODELS,
+        defaultModelId: 'sonnet',
+        supportsRuntimeSelection: false,
+        note: 'Claude Code CLI가 설치되어 있지 않습니다. (npm install -g @anthropic-ai/claude-code)',
+      },
+      officialMethods: [
+        {
+          method: 'Claude Code CLI (claude -p)',
+          type: 'CLI',
+          authMode: 'Claude 구독 계정 로그인',
+          supportedInCurrentRuntime: true,
+          availableNow: false,
+          note: 'claude CLI 미감지',
+        },
+      ],
+      subscriptionSupportNote:
+        'Claude Pro/Max 구독 계정으로 로그인하면 API 키 없이 Claude Code CLI를 통해 바로 실행됩니다.',
+      requiresPaidApproval: false,
+      reason: 'Claude Code CLI 미설치',
+      quota: buildClaudeQuota(),
+      probedAt: now,
+    };
+  }
+
+  const auth = await checkClaudeAuthStatus(cli);
+  if (!auth.loggedIn) {
+    return {
+      serviceId: 'claude',
+      connectionStatus: '미연결',
+      activeChannel: null,
+      accountTier: 'unknown',
+      accountTierLabel: 'Claude CLI 설치됨 (로그인 대기)',
+      modelCatalog: {
+        source: 'configured',
+        models: CLAUDE_MODELS,
+        defaultModelId: 'sonnet',
+        supportsRuntimeSelection: true,
+        note: '터미널에서 `claude login`으로 로그인하면 바로 연결됩니다.',
+      },
+      officialMethods: [
+        {
+          method: 'Claude Code CLI (claude -p)',
+          type: 'CLI',
+          authMode: 'Claude 구독 계정 로그인',
+          supportedInCurrentRuntime: true,
+          availableNow: false,
+          note: `CLI 감지됨 (${cli}) · 로그인 필요`,
+        },
+      ],
+      subscriptionSupportNote:
+        'Claude 구독 결제 후 터미널에서 `claude login`을 한 번 실행하면 자동으로 연결됩니다.',
+      requiresPaidApproval: false,
+      reason: 'Claude CLI 설치 완료 · 계정 로그인 필요 (`claude login`)',
+      quota: buildClaudeQuota(),
+      probedAt: now,
+    };
+  }
+
+  return {
+    serviceId: 'claude',
+    connectionStatus: '연결됨',
+    activeChannel: `Claude Code CLI (${auth.authMethod || '구독 세션'})`,
+    accountTier: 'paid',
+    accountTierLabel: 'Claude Code (로그인됨)',
+    modelCatalog: {
+      source: 'configured',
+      models: CLAUDE_MODELS,
+      defaultModelId: 'sonnet',
+      supportsRuntimeSelection: true,
+      note: 'Claude Code CLI 구독 세션을 통해 코드 작성, 분석, 설계를 수행합니다.',
+    },
+    officialMethods: [
+      {
+        method: 'Claude Code CLI (claude -p)',
+        type: 'CLI',
+        authMode: 'Claude 구독 계정 로그인',
+        supportedInCurrentRuntime: true,
+        availableNow: true,
+        note: `Claude Code CLI 연결됨 (${cli})`,
+      },
+    ],
+    subscriptionSupportNote:
+      'Claude 구독 세션을 사용하며 별도 API 키 없이 중앙통제실에서 바로 호출됩니다.',
+    requiresPaidApproval: false,
+    reason: 'Claude Code CLI 로그인 및 연결 완료',
+    quota: buildClaudeQuota(),
+    probedAt: now,
+  };
+}
+
+export async function executeClaudeConnector(
+  req: ExecuteConnectorRequest
+): Promise<ExecuteConnectorResponse> {
+  const now = new Date().toISOString();
+  const fail = (
+    errorCode: NonNullable<ExecuteConnectorResponse['errorCode']>,
+    errorMessage: string
+  ): ExecuteConnectorResponse => ({
+    ok: false,
+    serviceId: 'claude',
+    channelUsed: null,
+    text: '',
+    errorCode,
+    errorMessage,
+    quotaUpdate: buildClaudeQuota(),
+    executedAt: now,
+  });
+
+  if (!req.userApprovedExecution) {
+    return fail('APPROVAL_REQUIRED', 'Claude 실행 전 사용자 승인이 필요합니다.');
+  }
+
+  const cli = await findClaudeCli();
+  if (!cli) {
+    return fail(
+      'CLI_NOT_AVAILABLE',
+      'Claude Code CLI가 설치되어 있지 않습니다. (npm install -g @anthropic-ai/claude-code)'
+    );
+  }
+
+  const contextHeader =
+    req.contextMessages && req.contextMessages.length > 0
+      ? `[이전 AI 전달 기록]\n${req.contextMessages
+          .map((m) => `- ${m.from}: ${m.content}`)
+          .join('\n')}\n\n`
+      : '';
+  const finalPrompt = req.systemInstruction
+    ? `[시스템 지시]\n${req.systemInstruction}\n\n${contextHeader}${req.prompt}`
+    : `${contextHeader}${req.prompt}`;
+
+  const model = req.model?.trim() || 'sonnet';
+  if (!/^[a-zA-Z0-9._-]+$/.test(model)) {
+    return fail('EXECUTION_FAILED', '선택한 Claude 모델 ID 형식이 올바르지 않습니다.');
+  }
+
+  const args = ['-p', '--output-format', 'text', '--model', model];
+
+  try {
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const child = spawn(cli, args, {
+        cwd: process.cwd(),
+        env: { ...process.env },
+        shell: process.platform === 'win32',
+        windowsHide: true,
+      });
+
+      let out = '';
+      let errOut = '';
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('Claude CLI 실행 시간 초과 (180초)'));
+      }, 180_000);
+
+      child.stdout.on('data', (chunk: Buffer | string) => {
+        out += chunk.toString();
+      });
+      child.stderr.on('data', (chunk: Buffer | string) => {
+        errOut += chunk.toString();
+      });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve(out);
+        } else {
+          reject(new Error(errOut.trim() || out.trim() || `Claude CLI 종료 코드 ${code}`));
+        }
+      });
+
+      child.stdin.write(finalPrompt);
+      child.stdin.end();
+    });
+
+    const text = stdout.trim();
+    if (!text) {
+      return fail('EXECUTION_FAILED', 'Claude CLI가 빈 응답을 반환했습니다.');
+    }
+
+    lastExhausted = false;
+    sessionCallCount += 1;
+    lastUpdatedAt = new Date().toISOString();
+
+    return {
+      ok: true,
+      serviceId: 'claude',
+      channelUsed: `Claude Code CLI (${model})`,
+      modelUsed: model,
+      text,
+      quotaUpdate: buildClaudeQuota(),
+      executedAt: now,
+    };
+  } catch (err: unknown) {
+    safeServerLog('claudeAdapter', err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (isAuthError(rawMsg)) {
+      return fail(
+        'AUTH_ERROR',
+        'Claude 계정이 로그인되어 있지 않습니다. 터미널에서 `claude login`을 실행해 로그인해 주세요.'
+      );
+    }
+    if (isQuotaError(rawMsg)) {
+      lastExhausted = true;
+      lastUpdatedAt = new Date().toISOString();
+      return fail(
+        'QUOTA_EXHAUSTED',
+        'Claude 사용량 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.'
+      );
+    }
+    return fail('EXECUTION_FAILED', sanitizeUserError(`Claude 실행 실패: ${rawMsg}`));
+  }
+}

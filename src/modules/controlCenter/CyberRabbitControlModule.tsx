@@ -1839,7 +1839,7 @@ export function CyberRabbitControlModule({
           >
             <DepartmentRosterPanel
               agents={store.agents.filter((a: AIAgentConfig) =>
-                ['gpt', 'gemini', 'ollama'].includes(a.id)
+                ['gpt', 'gemini'].includes(a.id)
               )}
               selection={selection}
               codingTeamLock={store.codingTeamLock}
@@ -1972,8 +1972,8 @@ export function CyberRabbitControlModule({
           <MessageFlowLogPanel
             agents={store.agents}
             messages={store.messages.filter((m) => {
-              const generalIds = new Set(['gpt', 'gemini', 'ollama', 'GENERAL_CHAT']);
-              const devIds = new Set(['codex', 'antigravity', 'aider', 'gemini_work', 'DEVELOPMENT']);
+              const generalIds = new Set(['gpt', 'gemini', 'GENERAL_CHAT']);
+              const devIds = new Set(['codex', 'antigravity', 'aider', 'gemini_work', 'claude', 'cezar', 'DEVELOPMENT']);
               if (activeChatRoom === 'general') {
                 return m.chatMode !== 'work_order' && !devIds.has(m.fromId) && !devIds.has(m.toId);
               }
