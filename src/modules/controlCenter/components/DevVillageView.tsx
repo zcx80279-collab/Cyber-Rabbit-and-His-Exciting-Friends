@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Check, Mail, RefreshCw, Send, X } from 'lucide-react';
+import { getGeminiApiKey } from '../../../utils/geminiApiKeyStorage.ts';
 import type {
   AIAgentConfig,
   AIServiceId,
@@ -107,8 +108,10 @@ export const DevVillageView = memo(function DevVillageView({
   const refreshVillage = useCallback(async () => {
     setIsRefreshing(true);
     try {
+      const geminiKey = getGeminiApiKey();
+      const headers = geminiKey ? { 'x-gemini-api-key': geminiKey } : undefined;
       const [statusRes, mailRes] = await Promise.all([
-        fetch('/api/control-center/connectors/status', { credentials: 'same-origin' }),
+        fetch('/api/control-center/connectors/status', { credentials: 'same-origin', headers }),
         fetch('/api/control-center/mailbox', { credentials: 'same-origin' }),
       ]);
       if (statusRes.ok) {

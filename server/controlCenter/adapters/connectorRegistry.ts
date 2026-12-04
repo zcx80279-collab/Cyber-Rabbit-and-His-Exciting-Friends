@@ -81,7 +81,11 @@ export async function probeConnectorWithCache(
 ): Promise<ConnectorProbeResult> {
   if (!context?.forceRefresh && ttlMs > 0) {
     const cached = probeCache.get(connector.serviceId);
-    if (cached && Date.now() - cached.cachedAt < ttlMs) {
+    const hasNewKey =
+      Boolean(context?.geminiKey) &&
+      cached?.result.connectionStatus !== '연결됨' &&
+      (connector.serviceId === 'gemini' || connector.serviceId === 'gemini_work');
+    if (cached && !hasNewKey && Date.now() - cached.cachedAt < ttlMs) {
       return cached.result;
     }
   }
