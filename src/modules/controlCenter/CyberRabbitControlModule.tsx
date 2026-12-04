@@ -1942,9 +1942,9 @@ export function CyberRabbitControlModule({
               <DevVillageView
                 agents={store.agents.filter(
                   (a) =>
-                    a.id !== 'gpt' &&
+                    a.id !== 'codex' &&
                     (a.department === 'development' ||
-                      ['codex', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
+                      ['gpt', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
                 )}
                 messages={store.messages}
                 isRunning={isRunning}

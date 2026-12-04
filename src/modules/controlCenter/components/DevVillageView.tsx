@@ -316,13 +316,13 @@ export const DevVillageView = memo(function DevVillageView({
           </button>
 
           {(() => {
-            // Slot 01: Codex, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work, Slot 05: Aider
-            const codexAgent = agents.find((a) => a.id === 'codex');
-            const otherAgents = agents.filter((a) => a.id !== 'codex');
+            // Slot 01: GPT, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work, Slot 05: Aider
+            const gptAgent = agents.find((a) => a.id === 'gpt');
+            const otherAgents = agents.filter((a) => a.id !== 'gpt' && a.id !== 'codex');
             const orderedBySlot: Array<
               { kind: 'agent'; agent: AIAgentConfig; slotIdx: number } | { kind: 'dot'; slotIdx: number }
             > = [];
-            if (codexAgent) orderedBySlot.push({ kind: 'agent', agent: codexAgent, slotIdx: 0 });
+            if (gptAgent) orderedBySlot.push({ kind: 'agent', agent: gptAgent, slotIdx: 0 });
             orderedBySlot.push({ kind: 'dot', slotIdx: 1 });
             otherAgents.slice(0, 4).forEach((agent, i) => {
               orderedBySlot.push({ kind: 'agent', agent, slotIdx: i + 2 });
