@@ -143,7 +143,6 @@ export function CyberRabbitControlModule({
   const [pendingApproval, setPendingApproval] =
     useState<PendingApprovalAction | null>(null);
   const [uiNotice, setUiNotice] = useState<string | null>(null);
-  const [activeChatRoom, setActiveChatRoom] = useState<'general' | 'dev'>('general');
   const [devRoomViewMode, setDevRoomViewMode] = useState<'village' | 'chat'>('village');
   const [personalityAgentId, setPersonalityAgentId] = useState<AIServiceId | null>(null);
   const [personalityDraft, setPersonalityDraft] = useState<string>('');
@@ -1702,30 +1701,6 @@ export function CyberRabbitControlModule({
       {/* Compact Multi-Monitor Header */}
       <header className="cc-header">
         <div className="flex items-center gap-2 min-w-0">
-          {activeChatRoom !== 'dev' && (
-            <button
-              type="button"
-              onClick={handleToggleLeftPanel}
-              title={
-                layoutPrefs.leftCollapsed
-                  ? '좌측 직원 패널 펼치기'
-                  : '좌측 직원 패널 접기'
-              }
-              aria-label={
-                layoutPrefs.leftCollapsed
-                  ? '좌측 직원 패널 펼치기'
-                  : '좌측 직원 패널 접기'
-              }
-              className="inline-flex items-center justify-center rounded-md border border-purple-400/30 bg-[#18132e] p-1 text-purple-200 hover:border-purple-400/60 hover:text-white cursor-pointer"
-            >
-              {layoutPrefs.leftCollapsed ? (
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-              ) : (
-                <PanelLeftClose className="h-3.5 w-3.5" />
-              )}
-            </button>
-          )}
-
           <div className="cc-slashes" aria-hidden="true">
             <span />
             <span />
@@ -1821,137 +1796,53 @@ export function CyberRabbitControlModule({
         </div>
       )}
 
-      {/* Resizable, Collapsible 3-Column Workspace */}
+      {/* Resizable, Collapsible Workspace (Dev / Work Room Only) */}
       <main
-        className={`cc-workspace${
-          layoutPrefs.leftCollapsed || activeChatRoom === 'dev'
-            ? ' cc-left-is-collapsed'
-            : ''
-        }`}
+        className="cc-workspace cc-left-is-collapsed"
         style={workspaceStyle}
       >
-        {/* Left Staff Roster Pane (General chat room only) */}
-        {activeChatRoom !== 'dev' && (
-          <div
-            className={`cc-left-pane${
-              layoutPrefs.leftCollapsed ? ' cc-pane-collapsed' : ''
-            }`}
-          >
-            <DepartmentRosterPanel
-              agents={store.agents.filter((a: AIAgentConfig) =>
-                ['gpt', 'gemini'].includes(a.id)
-              )}
-              selection={selection}
-              codingTeamLock={store.codingTeamLock}
-              usageLimits={usageLimits}
-              onSelect={handleRosterSelect}
-              onToggleManualWorkStatus={handleToggleManualWorkStatus}
-              onCollapseLeft={handleToggleLeftPanel}
-              onOpenPersonality={(agentId: AIServiceId) => {
-                setPersonalityAgentId(agentId);
-                setPersonalityDraft(
-                  store.personalGuidelinesById?.[agentId]?.content ?? ''
-                );
-              }}
-            />
-            <WorkPlanPanel
-              workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
-              selectedPlanId={
-                activeModal === 'work_plan' ? activeWorkPlanId : null
-              }
-              onCreatePlan={handleCreateWorkPlan}
-              onOpenPlan={handleOpenWorkPlan}
-            />
-          </div>
-        )}
-
-        {/* Left-Center Resize Handle */}
-        {activeChatRoom !== 'dev' && !layoutPrefs.leftCollapsed && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="좌측 직원 패널 너비 조절"
-            tabIndex={0}
-            onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) =>
-              startResize('left', e)
-            }
-            onDoubleClick={() => {
-              void engineRef.current?.updateLayoutPreferences({
-                leftWidth: DEFAULT_LAYOUT_PREFERENCES.leftWidth,
-              });
-            }}
-            className="cc-resizer"
-            title="드래그하여 좌측 패널 크기 조절 (더블클릭 시 기본값)"
-          />
-        )}
-
-        {/* Center Chat + Composer Column (always mounted & centered for stability) */}
+        {/* Center Chat + Composer Column */}
         <div className="cc-center-column">
           <div className="flex items-center gap-2 border-b border-purple-400/20 bg-[#120e24] px-3 py-2">
-            <button
-              type="button"
-              onClick={() => setActiveChatRoom('general')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                activeChatRoom === 'general'
-                  ? 'bg-purple-600 text-white shadow'
-                  : 'border border-purple-400/25 bg-[#1b1533] text-slate-300 hover:bg-[#241c44]'
-              }`}
-            >
-              1. 일반 에이전트 채팅방
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveChatRoom('dev')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                activeChatRoom === 'dev'
-                  ? 'bg-cyan-600 text-white shadow'
-                  : 'border border-purple-400/25 bg-[#1b1533] text-slate-300 hover:bg-[#241c44]'
-              }`}
-            >
-              2. 개발 · 작업방
-            </button>
+            <span className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white shadow">
+              개발 · 작업방
+            </span>
             <span className="ml-auto flex items-center gap-2 text-[11px] text-slate-400">
-              {activeChatRoom === 'general' ? (
-                '단체 채팅 기본 · 좌측 아이콘 클릭 시 단독 대화'
-              ) : (
-                <>
-                  <span>실제 코딩 · 워크플로우 작업 전용</span>
-                  <span className="inline-flex overflow-hidden rounded-md border border-cyan-500/35 bg-[#121024]">
-                    <button
-                      type="button"
-                      onClick={() => setDevRoomViewMode('village')}
-                      className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                        devRoomViewMode === 'village'
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      그림 개발실
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDevRoomViewMode('chat')}
-                      className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                        devRoomViewMode === 'chat'
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      기존 채팅
-                    </button>
-                  </span>
-                </>
-              )}
+              <span>실제 코딩 · 워크플로우 작업 전용</span>
+              <span className="inline-flex overflow-hidden rounded-md border border-cyan-500/35 bg-[#121024]">
+                <button
+                  type="button"
+                  onClick={() => setDevRoomViewMode('village')}
+                  className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                    devRoomViewMode === 'village'
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  그림 개발실
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDevRoomViewMode('chat')}
+                  className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                    devRoomViewMode === 'chat'
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  기존 채팅
+                </button>
+              </span>
             </span>
           </div>
-          {activeChatRoom === 'dev' && devRoomViewMode === 'village' ? (
+          {devRoomViewMode === 'village' ? (
             <div className="flex-1 overflow-hidden p-2">
               <DevVillageView
                 agents={store.agents.filter(
                   (a) =>
                     a.id !== 'codex' &&
                     (a.department === 'development' ||
-                      ['gpt', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
+                      ['gpt', 'claude', 'cezar', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
                 )}
                 messages={store.messages}
                 isRunning={isRunning}
@@ -1971,14 +1862,7 @@ export function CyberRabbitControlModule({
           <>
           <MessageFlowLogPanel
             agents={store.agents}
-            messages={store.messages.filter((m) => {
-              const generalIds = new Set(['gpt', 'gemini', 'GENERAL_CHAT']);
-              const devIds = new Set(['codex', 'antigravity', 'aider', 'gemini_work', 'claude', 'cezar', 'DEVELOPMENT']);
-              if (activeChatRoom === 'general') {
-                return m.chatMode !== 'work_order' && !devIds.has(m.fromId) && !devIds.has(m.toId);
-              }
-              return m.chatMode === 'work_order' || devIds.has(m.fromId) || devIds.has(m.toId) || (!generalIds.has(m.fromId) && !generalIds.has(m.toId));
-            })}
+            messages={store.messages}
             selection={selection}
             primaryTargetAgent={primaryTargetAgent}
             chiefAgentId={chiefAgent?.id}
@@ -2016,7 +1900,7 @@ export function CyberRabbitControlModule({
         </div>
 
         {/* Center-Right Resize Handle */}
-        {activeChatRoom === 'dev' && !layoutPrefs.rightCollapsed && (
+        {!layoutPrefs.rightCollapsed && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -2034,7 +1918,6 @@ export function CyberRabbitControlModule({
         )}
 
         {/* Right Operations Pane (Work Orders + Work Archive) */}
-        {activeChatRoom === 'dev' && (
         <div
           className={`cc-right-pane${
             layoutPrefs.rightCollapsed ? ' cc-pane-collapsed' : ''
@@ -2073,7 +1956,6 @@ export function CyberRabbitControlModule({
             referenceReportFormat={store.referenceReportFormat ?? 'md'}
           />
         </div>
-        )}
       </main>
 
       {personalityAgentId && (
