@@ -102,6 +102,8 @@ export interface ControlCenterSettingsModalProps {
   onRefreshUsageLimits?: () => void;
   onStartUsageAutoRefresh?: (agentId: AIServiceId, intervalMinutes: number) => void;
   onStopUsageAutoRefresh?: (agentId: AIServiceId) => void;
+  onCheckUsageNow?: (agentId: AIServiceId) => void;
+  onTabChange?: (tab: ControlCenterSettingsTab) => void;
   onClose: () => void;
   onRefreshProbe: () => void;
   onOpenHandoffVerifyModal: () => void;
@@ -238,6 +240,8 @@ export const ControlCenterSettingsModal = memo(
     onRefreshUsageLimits,
     onStartUsageAutoRefresh,
     onStopUsageAutoRefresh,
+    onCheckUsageNow,
+    onTabChange,
     onClose,
     onRefreshProbe,
     onOpenHandoffVerifyModal,
@@ -328,6 +332,107 @@ export const ControlCenterSettingsModal = memo(
     const [personalAssignedDraft, setPersonalAssignedDraft] = useState('');
     const [personalRoleDraft, setPersonalRoleDraft] = useState('');
     const [personalRulesDraft, setPersonalRulesDraft] = useState('');
+
+    const renderLiveUsage = (agentId: AIServiceId) => {
+      const limit = usageLimits?.[agentId];
+      if (!limit?.supported) return null;
+      const pending = Boolean(usageActionPendingById?.[agentId]);
+      const actionError = usageActionErrorById?.[agentId];
+      const isRunning = limit.schedulerStatus === 'running';
+      const canCheckNow = agentId === 'claude';
+      const windows = [
+        { key: 'short', label: '5시간', value: limit.data?.shortTerm ?? null },
+        { key: 'weekly', label: '주간', value: limit.data?.weekly ?? null },
+      ].filter((w) => w.value !== null);
+      const lastSuccess = limit.data?.lastSuccessAtKST;
+      const gaugeTone = (remaining: number) =>
+        remaining <= 15 ? 'bg-rose-400' : remaining <= 35 ? 'bg-amber-400' : 'bg-cyan-400';
+
+      return (
+        <div className="rounded-lg border border-cyan-400/25 bg-[#0e0a1d] p-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-cyan-100">남은 한도</span>
+            <div className="flex items-center gap-1.5">
+              {canCheckNow && (
+                <button
+                  type="button"
+                  onClick={() => onCheckUsageNow?.(agentId)}
+                  disabled={pending}
+                  title="Haiku로 짧게 1회 호출해 현재 한도를 확인합니다 (약 1천 토큰)"
+                  className="rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-1 text-[10.5px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer disabled:opacity-40"
+                >
+                  {pending ? '확인 중…' : '지금 확인'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  isRunning
+                    ? onStopUsageAutoRefresh?.(agentId)
+                    : onStartUsageAutoRefresh?.(agentId, limit.intervalMinutes)
+                }
+                disabled={pending}
+                className={`rounded-md border px-2 py-1 text-[10.5px] font-semibold cursor-pointer disabled:opacity-40 ${
+                  isRunning
+                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-slate-500/45 bg-slate-700/30 text-slate-200 hover:bg-slate-700/50'
+                }`}
+              >
+                {isRunning
+                  ? `자동 확인 끄기 (${limit.intervalMinutes}분)`
+                  : `자동 확인 켜기 (${limit.intervalMinutes}분)`}
+              </button>
+            </div>
+          </div>
+
+          {windows.length > 0 ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {windows.map((w) => {
+                const remaining = Math.min(100, Math.max(0, w.value!.remainingPercent));
+                return (
+                  <div key={w.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-[10.5px] text-slate-300">
+                      <span>{w.label} 잔여</span>
+                      <span className="font-mono tabular-nums text-white">{remaining}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full rounded-full transition-all ${gaugeTone(remaining)}`}
+                        style={{ width: `${remaining}%` }}
+                      />
+                    </div>
+                    {w.value!.resetsAtKST && (
+                      <div className="text-[10px] text-slate-500">
+                        초기화 {w.value!.resetsAtKST.slice(5, 16)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[10.5px] text-slate-400">
+              {canCheckNow
+                ? '아직 기록이 없어요. Claude가 작업하거나 "지금 확인"을 누르면 표시돼요.'
+                : '한도 데이터 대기 중'}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+            {lastSuccess && <span>마지막 확인 {lastSuccess.slice(5, 16)}</span>}
+            {limit.isStale && (
+              <span className="rounded border border-amber-400/45 bg-amber-500/15 px-1 font-semibold text-amber-200">
+                오래된 값
+              </span>
+            )}
+            {limit.data?.success === false && (
+              <span className="text-rose-300">{limit.data.lastError ?? '한도 조회 오류'}</span>
+            )}
+            {actionError && <span className="text-rose-300">{actionError}</span>}
+          </div>
+        </div>
+      );
+    };
 
     // Sync initial tab when modal opens
     useEffect(() => {
@@ -627,6 +732,7 @@ export const ControlCenterSettingsModal = memo(
                     onClick={() => {
                       setActiveTab(tab.id);
                       setFeedback(null);
+                      onTabChange?.(tab.id);
                     }}
                     className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
@@ -1001,7 +1107,7 @@ export const ControlCenterSettingsModal = memo(
                       AI별 한도 페이지 바로가기 · 자동 퇴근 설정
                     </h3>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                      자동 한도 조회(폴링)를 제거하고 각 AI 공식 한도 확인 페이지로 바로 이동합니다.
+                      각 AI 공식 한도 확인 페이지로 바로 이동합니다. Claude는 남은 한도(5시간·주간)를 이 탭에서 바로 볼 수 있으며, 이 탭이 열려 있을 때만 갱신합니다.
                       직원별 세션 호출 한도를 입력해 두면 90% 도달(10% 여유) 또는 실제 한도 초과(429) 시 자동으로 작업보고서를 작성하고 퇴근 처리합니다.
                     </p>
                   </div>
@@ -1056,6 +1162,8 @@ export const ControlCenterSettingsModal = memo(
                               {quotaPage.label} ↗
                             </a>
                           </div>
+
+                          {renderLiveUsage(agent.id)}
 
                           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-purple-400/15 pt-2">
                             <label

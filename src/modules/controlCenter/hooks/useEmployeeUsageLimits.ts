@@ -63,11 +63,13 @@ function areUsageLimitsEqual(
  *   응답 데이터가 이전 스냅샷과 동일할 경우(`areUsageLimitsEqual`) 리렌더링을 건너뜁니다.
  * - `startAutoRefresh(employeeId, intervalMinutes)` / `stopAutoRefresh(employeeId)`는
  *   `POST /api/control-center/usage-limits/:employeeId/start|stop`을 호출하여 백그라운드 스케줄러(기본 5분 주기)를 제어합니다.
- * - 현재 `codex`가 활성화되어 있으며, 백엔드 `/api/control-center/usage-limits`의 `employees` 맵에
+ * - `checkNow(employeeId)`는 `POST /api/control-center/usage-limits/:employeeId/refresh`로 즉시 조회합니다 (현재 `claude`).
+ * - `enabled: false`이면 폴링하지 않습니다. 중앙통제실은 한도 탭이 열려 있을 때만 켭니다.
+ * - 현재 `codex`, `claude`가 활성화되어 있으며, 백엔드 `/api/control-center/usage-limits`의 `employees` 맵에
  *   `gpt`, `gemini`, `antigravity`, `gemini_work` 상태를 추가하면 본 훅과 `ControlCenterWindow`의
  *   `buildControlCenterDataReference()`에 자동 반영됩니다.
  */
-export function useEmployeeUsageLimits() {
+export function useEmployeeUsageLimits({ enabled = true }: { enabled?: boolean } = {}) {
   const [usageLimits, setUsageLimits] = useState<EmployeeUsageLimitsMap>({});
   const [loading, setLoading] = useState(false);
   const [actionPendingById, setActionPendingById] = useState<
@@ -130,6 +132,13 @@ export function useEmployeeUsageLimits() {
 
   useEffect(() => {
     mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
     void fetchUsageLimits(true);
     const timer = window.setInterval(() => {
       if (document.hidden) return;
@@ -140,13 +149,12 @@ export function useEmployeeUsageLimits() {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      mountedRef.current = false;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
     };
-  }, [fetchUsageLimits]);
+  }, [enabled, fetchUsageLimits]);
 
   const startAutoRefresh = useCallback(
     async (employeeId: AIServiceId, intervalMinutes = 5) => {
@@ -233,6 +241,46 @@ export function useEmployeeUsageLimits() {
     }
   }, []);
 
+  const checkNow = useCallback(async (employeeId: AIServiceId) => {
+    setActionPendingById((prev) => ({ ...prev, [employeeId]: true }));
+    setActionErrorById((prev) => ({ ...prev, [employeeId]: null }));
+    try {
+      const res = await fetch(
+        `/api/control-center/usage-limits/${employeeId}/refresh`,
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+        }
+      );
+      const json = (await res.json()) as {
+        employee?: EmployeeUsageLimitStatus;
+        error?: string;
+      };
+      if (!mountedRef.current) return;
+      if (!res.ok || !json.employee) {
+        setActionErrorById((prev) => ({
+          ...prev,
+          [employeeId]: json.error ?? '한도 확인에 실패했습니다.',
+        }));
+        return;
+      }
+      setUsageLimits((prev) => ({
+        ...prev,
+        [employeeId]: json.employee,
+      }));
+    } catch {
+      if (!mountedRef.current) return;
+      setActionErrorById((prev) => ({
+        ...prev,
+        [employeeId]: '서버와 통신할 수 없습니다.',
+      }));
+    } finally {
+      if (mountedRef.current) {
+        setActionPendingById((prev) => ({ ...prev, [employeeId]: false }));
+      }
+    }
+  }, []);
+
   return {
     usageLimits,
     loading,
@@ -241,5 +289,6 @@ export function useEmployeeUsageLimits() {
     refreshUsageLimits,
     startAutoRefresh,
     stopAutoRefresh,
+    checkNow,
   };
 }

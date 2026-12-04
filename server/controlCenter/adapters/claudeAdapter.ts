@@ -10,6 +10,10 @@ import type {
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
 import { findCliBinary } from './cliRunner.ts';
+import {
+  recordClaudeRateLimitsFromStream,
+  recordClaudeUsageError,
+} from '../claudeUsageStore.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -38,7 +42,7 @@ function buildClaudeQuota(): QuotaInfo {
   };
 }
 
-async function findClaudeCli(): Promise<string | null> {
+export async function findClaudeCli(): Promise<string | null> {
   const appData = process.env.APPDATA || '';
   const envPath = (process.env.CLAUDE_CLI_PATH || '').trim();
   return findCliBinary('claude', [
@@ -81,6 +85,106 @@ async function checkClaudeAuthStatus(cli: string): Promise<ClaudeAuthStatus> {
     }
     return { loggedIn: false };
   }
+}
+
+interface ClaudeStreamResult {
+  text: string;
+  isError: boolean;
+}
+
+/**
+ * Reads the final `{"type":"result"}` line of `--output-format stream-json` output.
+ * Every other line (init, assistant deltas, rate_limit_event, ...) is ignored here;
+ * `recordClaudeRateLimitsFromStream()` picks up the rate-limit line separately.
+ */
+export function extractClaudeStreamResult(output: string): ClaudeStreamResult | null {
+  const lines = output.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (!line.startsWith('{') || !line.includes('"result"')) continue;
+    try {
+      const parsed = JSON.parse(line) as {
+        type?: unknown;
+        result?: unknown;
+        is_error?: unknown;
+      };
+      if (parsed.type !== 'result') continue;
+      return {
+        text: typeof parsed.result === 'string' ? parsed.result : '',
+        isError: parsed.is_error === true,
+      };
+    } catch {
+      // not a JSON line we understand; keep scanning
+    }
+  }
+  return null;
+}
+
+// With `shell: true` (needed for claude.cmd on Windows) Node joins args without quoting,
+// so empty or spaced args must be quoted for cmd.exe.
+function quoteForWindowsShell(arg: string): string {
+  if (process.platform !== 'win32') return arg;
+  if (arg === '') return '""';
+  if (!/[\s"&|<>^]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Runs `claude -p` in stream-json mode, records the rate-limit snapshot it reports
+ * (5-hour / 7-day windows) and returns the final reply text.
+ */
+export function runClaudeStreamJson(
+  cli: string,
+  args: string[],
+  input: string,
+  timeoutMs: number
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const fullArgs = ['-p', '--output-format', 'stream-json', '--verbose', ...args].map(
+      quoteForWindowsShell
+    );
+    const child = spawn(cli, fullArgs, {
+      cwd: process.cwd(),
+      env: { ...process.env },
+      shell: process.platform === 'win32',
+      windowsHide: true,
+    });
+
+    let out = '';
+    let errOut = '';
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`Claude CLI 실행 시간 초과 (${Math.round(timeoutMs / 1000)}초)`));
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      out += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer | string) => {
+      errOut += chunk.toString();
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      recordClaudeRateLimitsFromStream(out);
+      const result = extractClaudeStreamResult(out);
+      if (code === 0 && result && !result.isError) {
+        resolve(result.text);
+        return;
+      }
+      reject(
+        new Error(
+          (result?.text.trim() || errOut.trim() || `Claude CLI 종료 코드 ${code}`)
+        )
+      );
+    });
+
+    child.stdin.write(input);
+    child.stdin.end();
+  });
 }
 
 function isQuotaError(msg: string): boolean {
@@ -238,46 +342,8 @@ export async function executeClaudeConnector(
     return fail('EXECUTION_FAILED', '선택한 Claude 모델 ID 형식이 올바르지 않습니다.');
   }
 
-  const args = ['-p', '--output-format', 'text', '--model', model];
-
   try {
-    const stdout = await new Promise<string>((resolve, reject) => {
-      const child = spawn(cli, args, {
-        cwd: process.cwd(),
-        env: { ...process.env },
-        shell: process.platform === 'win32',
-        windowsHide: true,
-      });
-
-      let out = '';
-      let errOut = '';
-      const timer = setTimeout(() => {
-        child.kill();
-        reject(new Error('Claude CLI 실행 시간 초과 (180초)'));
-      }, 180_000);
-
-      child.stdout.on('data', (chunk: Buffer | string) => {
-        out += chunk.toString();
-      });
-      child.stderr.on('data', (chunk: Buffer | string) => {
-        errOut += chunk.toString();
-      });
-      child.on('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        if (code === 0) {
-          resolve(out);
-        } else {
-          reject(new Error(errOut.trim() || out.trim() || `Claude CLI 종료 코드 ${code}`));
-        }
-      });
-
-      child.stdin.write(finalPrompt);
-      child.stdin.end();
-    });
+    const stdout = await runClaudeStreamJson(cli, ['--model', model], finalPrompt, 180_000);
 
     const text = stdout.trim();
     if (!text) {
@@ -307,6 +373,7 @@ export async function executeClaudeConnector(
       );
     }
     if (isQuotaError(rawMsg)) {
+      recordClaudeUsageError('Claude 사용량 한도에 도달했습니다.');
       lastExhausted = true;
       lastUpdatedAt = new Date().toISOString();
       return fail(
