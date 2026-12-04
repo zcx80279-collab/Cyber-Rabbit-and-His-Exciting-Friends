@@ -37,12 +37,12 @@ interface DevVillageViewProps {
 }
 
 const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string; widthPct: string }> = [
-  { slot: '01', left: '19%', top: '32%', widthPct: '14%' },   // 좌측 상단 나무 책상 + 노트북
-  { slot: '02', left: '49.5%', top: '26%', widthPct: '12%' }, // 중앙 상단 폭포 위 바위
-  { slot: '03', left: '84%', top: '29%', widthPct: '13%' },   // 우측 상단 텐트 쿠션
-  { slot: '04', left: '16%', top: '68%', widthPct: '17%' },   // 좌측 하단 돗자리 + 책
-  { slot: '05', left: '63%', top: '71%', widthPct: '15%' },   // 중앙 하단 연못 앞 바위
-  { slot: '06', left: '89%', top: '60%', widthPct: '16%' },   // 우측 하단 그루터기 + 홀로그램
+  { slot: '01', left: '19.8%', top: '31%', widthPct: '14.5%' }, // 좌측 상단 나무 책상 + 노트북
+  { slot: '02', left: '49.5%', top: '26%', widthPct: '12%' },   // 중앙 상단 폭포 위 바위
+  { slot: '03', left: '84%', top: '29%', widthPct: '13%' },     // 우측 상단 텐트 쿠션
+  { slot: '04', left: '16%', top: '68%', widthPct: '17%' },     // 좌측 하단 돗자리 + 책
+  { slot: '05', left: '63%', top: '71%', widthPct: '15%' },     // 중앙 하단 연못 앞 바위
+  { slot: '06', left: '89%', top: '60%', widthPct: '16%' },     // 우측 하단 그루터기 + 홀로그램
 ];
 
 function getRabbitSprite(
@@ -313,7 +313,7 @@ export const DevVillageView = memo(function DevVillageView({
             type="button"
             onClick={() => setIsMailboxOpen(true)}
             title="Dot 우체부 (클릭 시 우체통 열기)"
-            style={{ left: '39%', top: '20%', width: '7%' }}
+            style={{ left: '34.5%', top: '26%', width: '6%' }}
             className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer"
           >
             <span
