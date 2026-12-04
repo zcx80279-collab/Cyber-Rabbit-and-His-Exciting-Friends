@@ -57,7 +57,7 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
   // task_assign requires admin approval
   const assign = sendMailboxMessage({
     from: 'gpt',
-    to: 'aider',
+    to: 'antigravity',
     kind: 'task_assign',
     subject: '신규 기능 구현',
     body: '로그인 리팩토링',
@@ -67,12 +67,12 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
 
   const approved = approveMailboxMessage(assign.message.id);
   assert.equal(approved?.status, 'approved');
-  assert.equal(getConnectorRuntimeState('aider').workPhase, 'awaiting_ack');
+  assert.equal(getConnectorRuntimeState('antigravity').workPhase, 'awaiting_ack');
 
   // file_op requires admin approval and can be rejected
   const fileOp = sendMailboxMessage({
     from: 'codex',
-    to: 'aider',
+    to: 'antigravity',
     kind: 'file_op',
     subject: '파일 삭제 요청',
     body: 'old.ts 삭제',
@@ -130,9 +130,9 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
   });
 
   registerConnector({
-    serviceId: 'aider',
+    serviceId: 'antigravity',
     probe: async () => ({
-      serviceId: 'aider',
+      serviceId: 'antigravity',
       connectionStatus: '연결됨',
       activeChannel: 'mock',
       officialMethods: [],
@@ -142,9 +142,9 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
     }),
     execute: async () => ({
       ok: true,
-      serviceId: 'aider',
+      serviceId: 'antigravity',
       channelUsed: 'mock',
-      text: 'aider done',
+      text: 'antigravity done',
       executedAt: new Date().toISOString(),
     }),
   });
@@ -157,9 +157,9 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
     department: 'development',
   });
 
-  // Attempt concurrent aider coding task -> must be blocked
-  const blocked = await executeConnectorById('aider', {
-    serviceId: 'aider',
+  // Attempt concurrent antigravity coding task -> must be blocked
+  const blocked = await executeConnectorById('antigravity', {
+    serviceId: 'antigravity',
     prompt: 'edit another file',
     mode: 'work_order',
     department: 'development',
@@ -168,16 +168,16 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
   assert.equal(blocked.errorCode, 'EXECUTION_FAILED');
   assert.match(blocked.errorMessage ?? '', /동시 코딩 금지 락/);
 
-  // Release codex -> aider should now succeed
+  // Release codex -> antigravity should now succeed
   releaseCodex();
   const codexResult = await codexPromise;
   assert.equal(codexResult.ok, true);
 
-  const aiderAfter = await executeConnectorById('aider', {
-    serviceId: 'aider',
+  const afterLock = await executeConnectorById('antigravity', {
+    serviceId: 'antigravity',
     prompt: 'edit after codex finished',
     mode: 'work_order',
     department: 'development',
   });
-  assert.equal(aiderAfter.ok, true);
+  assert.equal(afterLock.ok, true);
 });

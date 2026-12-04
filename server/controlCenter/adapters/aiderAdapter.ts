@@ -114,84 +114,16 @@ export async function executeAiderConnector(
   signal?: AbortSignal
 ): Promise<ExecuteConnectorResponse> {
   const now = new Date().toISOString();
-  const aiderBinary = await resolveAiderBinary();
 
-  if (!aiderBinary) {
-    return {
-      ok: false,
-      serviceId: 'aider',
-      channelUsed: null,
-      text: '',
-      errorCode: 'NOT_CONNECTED',
-      errorMessage: 'Aider CLI가 설치되어 있지 않아 실행할 수 없습니다.',
-      executedAt: now,
-    };
-  }
-
-  const promptParts = [
-    req.systemInstruction ? `[시스템 지침]\n${req.systemInstruction}` : '',
-    req.prompt,
-  ].filter(Boolean);
-  const fullPrompt = promptParts.join('\n\n');
-  const cwd = await resolveWorkingDirectory();
-
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      aiderBinary,
-      [
-        '--message',
-        fullPrompt,
-        '--yes',
-        '--no-auto-commits',
-        '--no-pretty',
-        '--no-stream',
-      ],
-      {
-        cwd,
-        timeout: 120_000,
-        maxBuffer: 1024 * 1024 * 4,
-        windowsHide: true,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          PYTHONUTF8: '1',
-          PYTHONIOENCODING: 'utf-8',
-        },
-        signal,
-      }
-    );
-
-    const output = (stdout || stderr || '').trim();
-    return {
-      ok: true,
-      serviceId: 'aider',
-      channelUsed: 'Aider CLI (aider --message)',
-      text: output || 'Aider 작업이 완료되었습니다.',
-      executedAt: new Date().toISOString(),
-    };
-  } catch (error: unknown) {
-    const errObj = error as {
-      message?: string;
-      code?: number | string;
-      stdout?: string;
-      stderr?: string;
-    };
-    const details = [
-      errObj.code !== undefined ? `exit code: ${errObj.code}` : '',
-      errObj.stdout?.trim() ? `[stdout]\n${errObj.stdout.trim()}` : '',
-      errObj.stderr?.trim() ? `[stderr]\n${errObj.stderr.trim()}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    return {
-      ok: false,
-      serviceId: 'aider',
-      channelUsed: 'Aider CLI (aider --message)',
-      text: '',
-      errorCode: 'EXECUTION_FAILED',
-      errorMessage: `Aider 실행 실패: ${errObj.message ?? String(error)}${details ? `\n\n${details}` : ''}`,
-      executedAt: new Date().toISOString(),
-    };
-  }
+  // Aider is on standby hold: block direct code writing/modification and production repo edits
+  return {
+    ok: false,
+    serviceId: 'aider',
+    channelUsed: null,
+    text: '',
+    errorCode: 'PERMISSION_DENIED',
+    errorMessage:
+      'Aider는 현재 대기 상태(업무 배정 보류)입니다. 직접적인 코드 작성·수정 및 실제 운영 프로젝트 수정이 차단되어 있습니다.',
+    executedAt: now,
+  };
 }

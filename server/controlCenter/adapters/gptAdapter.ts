@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createChatGPT } from '../../../vendor/siwc-local/src/index.ts';
+import { performWebSearch, shouldRunWebSearchForGpt } from './gptTools.ts';
 import type { ChatGPTClient, SessionState } from '../../../vendor/siwc-local/src/types.ts';
 import type {
   AIModelOption,
@@ -252,9 +253,21 @@ export async function executeGptConnector(
     const context = req.contextMessages?.length
       ? `[이전 AI 전달 기록]\n${req.contextMessages.map((m) => `- ${m.from}: ${m.content}`).join('\n')}\n\n`
       : '';
+    let searchContext = '';
+    if (shouldRunWebSearchForGpt(req.prompt)) {
+      const searchRes = await performWebSearch(req.prompt);
+      if (searchRes.ok && searchRes.results.length > 0) {
+        searchContext =
+          `[실시간 인터넷 검색 결과 (${searchRes.provider})]\n` +
+          searchRes.results
+            .map((r, i) => `${i + 1}. ${r.title}\n   - ${r.snippet}\n   - ${r.url}`)
+            .join('\n') +
+          '\n\n';
+      }
+    }
     const result = await client.streamResponse({
       model: requestedModel,
-      input: `${context}${req.prompt}`,
+      input: `${searchContext}${context}${req.prompt}`,
       instructions: req.systemInstruction,
     });
     sessionCallCount++;

@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import {
+  getAllConnectorRuntimeStates,
   markConnectorAck,
   markConnectorAwaitingAck,
 } from './adapters/connectorState.ts';
+import { dispatchNotification } from './notificationService.ts';
 
 export type MailboxMessageKind = 'qa' | 'share' | 'result' | 'task_assign' | 'file_op';
 export type MailboxStatus = 'delivered' | 'pending_approval' | 'approved' | 'rejected' | 'acked';
@@ -220,7 +222,83 @@ export function deliverPendingWithDot(): {
   };
 }
 
+export interface DotCollectedDeliverable {
+  id: string;
+  sourceAi: AIServiceId;
+  title: string;
+  filePath?: string;
+  summary: string;
+  collectedAt: string;
+}
+
+let collectedDeliverables: DotCollectedDeliverable[] = [];
+
+export function getDotProgressSummary(): {
+  activeAgents: AIServiceId[];
+  awaitingAckAgents: AIServiceId[];
+  pendingApprovalCount: number;
+  deliveredCount: number;
+  completedReportsCount: number;
+  collectedDeliverablesCount: number;
+} {
+  const states = getAllConnectorRuntimeStates();
+  const activeAgents: AIServiceId[] = [];
+  const awaitingAckAgents: AIServiceId[] = [];
+  for (const [id, st] of Object.entries(states)) {
+    if (st.activeTaskCount > 0) activeAgents.push(id as AIServiceId);
+    if (st.workPhase === 'awaiting_ack') awaitingAckAgents.push(id as AIServiceId);
+  }
+  return {
+    activeAgents,
+    awaitingAckAgents,
+    pendingApprovalCount: mailboxItems.filter((m) => m.status === 'pending_approval').length,
+    deliveredCount: mailboxItems.filter((m) => m.status === 'delivered' || m.status === 'approved').length,
+    completedReportsCount: mailboxItems.filter((m) => m.kind === 'result').length,
+    collectedDeliverablesCount: collectedDeliverables.length,
+  };
+}
+
+export function collectDeliverableWithDot(input: {
+  sourceAi: AIServiceId;
+  title: string;
+  filePath?: string;
+  summary: string;
+}): DotCollectedDeliverable {
+  const entry: DotCollectedDeliverable = {
+    id: `deliv_${crypto.randomBytes(6).toString('hex')}`,
+    sourceAi: input.sourceAi,
+    title: input.title.trim().slice(0, 120),
+    filePath: input.filePath?.trim(),
+    summary: input.summary.trim().slice(0, 2000),
+    collectedAt: new Date().toISOString(),
+  };
+  collectedDeliverables.unshift(entry);
+  if (collectedDeliverables.length > MAX_MAILBOX_ITEMS) {
+    collectedDeliverables = collectedDeliverables.slice(0, MAX_MAILBOX_ITEMS);
+  }
+  return entry;
+}
+
+export function listDotDeliverables(): DotCollectedDeliverable[] {
+  return [...collectedDeliverables];
+}
+
+export async function notifyUserViaDot(params: {
+  eventType: 'TASK_ALL_COMPLETED' | 'ANOMALY_OR_ERROR';
+  title: string;
+  body: string;
+  dedupeKey?: string;
+}) {
+  return dispatchNotification({
+    eventType: params.eventType,
+    title: `[Dot] ${params.title}`,
+    body: params.body,
+    dedupeKey: params.dedupeKey,
+  });
+}
+
 export function resetMailboxStore(): void {
   mailboxItems = [];
+  collectedDeliverables = [];
   fullPermissionTestMode = true;
 }

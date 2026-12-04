@@ -20,6 +20,8 @@ export interface AgentRolePolicy {
   excludedWorkSummary: readonly string[];
   deniedCapabilities: readonly RestrictedCapability[];
   allowsAuxiliaryCodeEdit?: boolean;
+  /** When true, formal task assignment & code modification are blocked (standby hold). */
+  standbyHold?: boolean;
   defaultWorkPermissions: AgentWorkPermissions;
   defaultExternalAccess: AgentExternalAccessPermissions;
 }
@@ -117,6 +119,43 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
       googleDrive: true,
       driveC: true,
       driveD: true,
+    },
+  },
+  aider: {
+    serviceId: 'aider',
+    displayName: 'Aider',
+    primaryRole: '대기 상태 (업무 배정 보류)',
+    allowedWorkSummary: [
+      '기존 연결 및 상태 점검 유지 (대기 상태)',
+    ],
+    excludedWorkSummary: [
+      '직접적인 코드 작성 및 수정 업무 배정 금지',
+      '실제 운영 프로젝트 수정 금지',
+    ],
+    deniedCapabilities: [
+      'direct_coding',
+      'independent_coding',
+      'computer_control',
+      'local_drive_access',
+      'github_access',
+    ],
+    allowsAuxiliaryCodeEdit: false,
+    standbyHold: true,
+    defaultWorkPermissions: {
+      webSearch: false,
+      imageGeneration: false,
+      coding: false,
+      programExecution: false,
+      fileRead: false,
+      fileWrite: false,
+      agentCollaboration: false,
+      noSmallTalk: true,
+    },
+    defaultExternalAccess: {
+      github: false,
+      googleDrive: false,
+      driveC: false,
+      driveD: false,
     },
   },
 };
@@ -225,6 +264,17 @@ export function evaluateAgentTaskPermission(params: {
 }): PermissionCheckResult {
   const { serviceId, prompt, agentSettings, contextMessages } = params;
   const policy = AI_ROLE_POLICIES[serviceId];
+
+  // 0. Standby hold (e.g., Aider formal assignment hold after verification failure)
+  if (policy?.standbyHold) {
+    return {
+      allowed: false,
+      errorCode: 'PERMISSION_DENIED',
+      violatedCapability: 'direct_coding',
+      reason: `${policy.displayName} 업무 배정 보류 중: 검증 결과 파일 손상 위험이 확인되어 직접 코드 작성·수정 및 운영 프로젝트 수정 업무가 차단되었습니다. (대기 상태 유지)`,
+    };
+  }
+
   const requested = detectRequestedCapabilities(prompt, contextMessages);
 
   if (requested.size === 0) {
