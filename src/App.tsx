@@ -3244,51 +3244,6 @@ export default function App() {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (folderContextMenu.folder) {
-                handleChangeFolderType(folderContextMenu.folder.id, 'link');
-              }
-              setFolderContextMenu({ isOpen: false, x: 0, y: 0, folder: null });
-            }}
-            className={`w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#122e23] cursor-pointer text-left transition-colors ${
-              folderContextMenu.folder.type === 'link'
-                ? 'text-teal-300 font-bold bg-[#0a1e17]'
-                : 'text-emerald-200'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <Link2 className="w-3.5 h-3.5 text-teal-300" />
-              <span>[링크 수집] 타입</span>
-            </div>
-            {folderContextMenu.folder.type === 'link' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (folderContextMenu.folder) {
-                handleChangeFolderType(folderContextMenu.folder.id, 'media_dashboard');
-              }
-              setFolderContextMenu({ isOpen: false, x: 0, y: 0, folder: null });
-            }}
-            className={`w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#122e23] cursor-pointer text-left transition-colors ${
-              folderContextMenu.folder.type === 'media_dashboard'
-                ? 'text-sky-300 font-bold bg-[#0a1e17]'
-                : 'text-emerald-200'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <LayoutGrid className="w-3.5 h-3.5 text-sky-300" />
-              <span>[미디어 대시보드]</span>
-            </div>
-            {folderContextMenu.folder.type === 'media_dashboard' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-            )}
-          </button>
 
           {/* 4) 삭제 */}
           <div className="border-t border-emerald-500/20 my-1" />
