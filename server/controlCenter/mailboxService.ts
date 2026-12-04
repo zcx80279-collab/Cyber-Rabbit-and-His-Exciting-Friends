@@ -36,8 +36,19 @@ const APPROVAL_REQUIRED_KINDS = new Set<MailboxMessageKind>(['task_assign', 'fil
 const MAX_MAILBOX_ITEMS = 200;
 
 let mailboxItems: MailboxMessage[] = [];
+let fullPermissionTestMode = true;
+
+export function setMailboxTestMode(enabled: boolean): boolean {
+  fullPermissionTestMode = enabled;
+  return fullPermissionTestMode;
+}
+
+export function getMailboxTestMode(): boolean {
+  return fullPermissionTestMode;
+}
 
 export function requiresApprovalForKind(kind: MailboxMessageKind, from: AIServiceId | 'admin'): boolean {
+  if (fullPermissionTestMode) return false;
   if (from === 'admin') return false;
   return APPROVAL_REQUIRED_KINDS.has(kind);
 }
@@ -125,6 +136,42 @@ export function ackMailboxMessage(id: string): MailboxMessage | null {
   return item;
 }
 
+export function deliverPendingWithDot(): {
+  deliveredCount: number;
+  summary: string;
+} {
+  const now = new Date().toISOString();
+  let deliveredCount = 0;
+  const subjects: string[] = [];
+
+  for (const item of mailboxItems) {
+    if (item.status === 'pending_approval' || item.status === 'delivered' || item.status === 'approved') {
+      if (item.status === 'pending_approval') {
+        item.status = 'approved';
+      }
+      if (item.status !== 'acked') {
+        item.status = 'acked';
+        item.ackedAt = now;
+        item.updatedAt = now;
+        if (item.to !== 'admin') {
+          markConnectorAck(item.to, item.id);
+        }
+        deliveredCount += 1;
+        subjects.push(`[${item.from}→${item.to}] ${item.subject}`);
+      }
+    }
+  }
+
+  return {
+    deliveredCount,
+    summary:
+      deliveredCount > 0
+        ? `Dot 우체부가 ${deliveredCount}건의 편지를 배달·수신확인 완료했습니다: ${subjects.slice(0, 3).join(', ')}`
+        : 'Dot 우체부: 새로 배달할 편지가 없습니다.',
+  };
+}
+
 export function resetMailboxStore(): void {
   mailboxItems = [];
+  fullPermissionTestMode = true;
 }

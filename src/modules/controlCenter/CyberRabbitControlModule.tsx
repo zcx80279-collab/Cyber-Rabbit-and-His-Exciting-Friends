@@ -1943,7 +1943,7 @@ export function CyberRabbitControlModule({
                 agents={store.agents.filter(
                   (a) =>
                     a.department === 'development' ||
-                    ['codex', 'antigravity', 'aider', 'gemini_work'].includes(a.id)
+                    ['gpt', 'codex', 'antigravity', 'aider', 'gemini_work'].includes(a.id)
                 )}
                 messages={store.messages}
                 isRunning={isRunning}

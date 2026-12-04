@@ -25,9 +25,12 @@ import { registerBuiltInConnectors } from './adapters/registerBuiltInConnectors.
 import {
   ackMailboxMessage,
   approveMailboxMessage,
+  deliverPendingWithDot,
+  getMailboxTestMode,
   listMailboxMessages,
   rejectMailboxMessage,
   sendMailboxMessage,
+  setMailboxTestMode,
   type MailboxMessageKind,
 } from './mailboxService.ts';
 import {
@@ -154,11 +157,22 @@ export function installControlCenterRoutes(app: Express): void {
     const to = typeof req.query.to === 'string' ? req.query.to : undefined;
     res.json({
       ok: true,
+      testMode: getMailboxTestMode(),
       messages: listMailboxMessages({
         status: status as Parameters<typeof listMailboxMessages>[0] extends { status?: infer S } ? S : never,
         to: to as AIServiceId | 'admin' | undefined,
       }),
     });
+  });
+
+  app.post('/api/control-center/mailbox/test-mode', (req, res) => {
+    const enabled = Boolean((req.body as { enabled?: unknown } | undefined)?.enabled);
+    res.json({ ok: true, testMode: setMailboxTestMode(enabled) });
+  });
+
+  app.post('/api/control-center/mailbox/dot-deliver', (_req, res) => {
+    const result = deliverPendingWithDot();
+    res.json({ ok: true, ...result });
   });
 
   app.post('/api/control-center/mailbox/send', (req, res) => {
