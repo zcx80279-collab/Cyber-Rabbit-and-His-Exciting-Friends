@@ -34,6 +34,15 @@ import {
   type MailboxMessageKind,
 } from './mailboxService.ts';
 import {
+  approveWorkOrder,
+  cancelWorkOrderDelivery,
+  createAndDispatchWorkOrder,
+  listApprovedWorkArchive,
+  listDotWorkOrders,
+  requestCrossReview,
+  restartWorkOrder,
+} from './dotWorkflowService.ts';
+import {
   safeServerLog,
   sanitizeUserError,
 } from './security/errorSanitizer.ts';
@@ -241,6 +250,90 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
     res.json({ ok: true, message: updated });
+  });
+
+  // Dot Automated Mailbox Workflow Endpoints
+  app.get('/api/control-center/dot-workflow/orders', (_req, res) => {
+    res.json({
+      ok: true,
+      orders: listDotWorkOrders(),
+      approvedArchive: listApprovedWorkArchive(),
+    });
+  });
+
+  app.post('/api/control-center/dot-workflow/orders', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = String(body.title || '').trim();
+    const instruction = String(body.instruction || '').trim();
+    const rawAssignee = typeof body.manualAssignee === 'string' ? body.manualAssignee.trim() : '';
+    const manualAssignee =
+      rawAssignee && ALLOWED_SERVICES.has(rawAssignee as AIServiceId)
+        ? (rawAssignee as AIServiceId)
+        : null;
+
+    if (!title && !instruction) {
+      res.status(400).json({ ok: false, error: '업무 제목 또는 지시 내용을 입력해 주세요.' });
+      return;
+    }
+
+    try {
+      const result = await createAndDispatchWorkOrder({
+        title: title || instruction.slice(0, 40),
+        instruction: instruction || title,
+        manualAssignee,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/dot-workflow/orders', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('업무 접수 및 배달 중 오류가 발생했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/dot-workflow/orders/:id/cancel', (req, res) => {
+    const result = cancelWorkOrderDelivery(req.params.id);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/control-center/dot-workflow/orders/:id/restart', async (req, res) => {
+    try {
+      const result = await restartWorkOrder(req.params.id);
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/dot-workflow/restart', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('업무 재시작 중 오류가 발생했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/dot-workflow/orders/:id/approve', (req, res) => {
+    const result = approveWorkOrder(req.params.id);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/control-center/dot-workflow/orders/:id/revise', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const revisionRequest = String(body.revisionRequest || '').trim();
+    const reviewers = Array.isArray(body.reviewers)
+      ? body.reviewers.filter((r): r is AIServiceId => typeof r === 'string' && ALLOWED_SERVICES.has(r as AIServiceId))
+      : [];
+    try {
+      const result = await requestCrossReview(req.params.id, {
+        revisionRequest,
+        reviewers,
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/dot-workflow/revise', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('수정 및 교차 검증 요청 중 오류가 발생했습니다.'),
+      });
+    }
   });
 
   app.post('/api/control-center/connectors/reset-error', (req, res) => {
