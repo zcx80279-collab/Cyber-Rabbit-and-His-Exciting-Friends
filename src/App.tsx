@@ -74,10 +74,8 @@ import {
   isAutoMemoryOptimizationEnabled,
   runAutoMemoryOptimization,
 } from './utils/storageCleaner';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { getStoredCharacters } from './utils/characterArchiveStorage';
-const AppUpdateModal = React.lazy(() =>
-  import('./components/AppUpdateModal').then((m) => ({ default: m.AppUpdateModal }))
-);
 import {
   checkForAppUpdate,
   compareVersions,
@@ -3319,13 +3317,11 @@ export default function App() {
         onTogglePowerSaving={togglePowerSaving}
       />
       {isUpdateModalOpen && (
-        <React.Suspense fallback={null}>
-          <AppUpdateModal
-            isOpen={isUpdateModalOpen}
-            updateResult={availableUpdate}
-            onClose={() => setIsUpdateModalOpen(false)}
-          />
-        </React.Suspense>
+        <AppUpdateModal
+          isOpen={isUpdateModalOpen}
+          updateResult={availableUpdate}
+          onClose={() => setIsUpdateModalOpen(false)}
+        />
       )}
       <CyberTargetingCursor />
     </div>

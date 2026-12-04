@@ -80,6 +80,7 @@ import {
   writeManualDocumentToProjectFolder,
 } from './storage/referenceLibraryStorage.ts';
 import type {
+  AIAgentConfig,
   AIServiceId,
   AgentDetailedSettings,
   AgentPersonalGuideline,
@@ -1701,27 +1702,29 @@ export function CyberRabbitControlModule({
       {/* Compact Multi-Monitor Header */}
       <header className="cc-header">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={handleToggleLeftPanel}
-            title={
-              layoutPrefs.leftCollapsed
-                ? '좌측 직원 패널 펼치기'
-                : '좌측 직원 패널 접기'
-            }
-            aria-label={
-              layoutPrefs.leftCollapsed
-                ? '좌측 직원 패널 펼치기'
-                : '좌측 직원 패널 접기'
-            }
-            className="inline-flex items-center justify-center rounded-md border border-purple-400/30 bg-[#18132e] p-1 text-purple-200 hover:border-purple-400/60 hover:text-white cursor-pointer"
-          >
-            {layoutPrefs.leftCollapsed ? (
-              <PanelLeftOpen className="h-3.5 w-3.5" />
-            ) : (
-              <PanelLeftClose className="h-3.5 w-3.5" />
-            )}
-          </button>
+          {activeChatRoom !== 'dev' && (
+            <button
+              type="button"
+              onClick={handleToggleLeftPanel}
+              title={
+                layoutPrefs.leftCollapsed
+                  ? '좌측 직원 패널 펼치기'
+                  : '좌측 직원 패널 접기'
+              }
+              aria-label={
+                layoutPrefs.leftCollapsed
+                  ? '좌측 직원 패널 펼치기'
+                  : '좌측 직원 패널 접기'
+              }
+              className="inline-flex items-center justify-center rounded-md border border-purple-400/30 bg-[#18132e] p-1 text-purple-200 hover:border-purple-400/60 hover:text-white cursor-pointer"
+            >
+              {layoutPrefs.leftCollapsed ? (
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              ) : (
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
 
           <div className="cc-slashes" aria-hidden="true">
             <span />
@@ -1821,53 +1824,57 @@ export function CyberRabbitControlModule({
       {/* Resizable, Collapsible 3-Column Workspace */}
       <main
         className={`cc-workspace${
-          layoutPrefs.leftCollapsed ? ' cc-left-is-collapsed' : ''
+          layoutPrefs.leftCollapsed || activeChatRoom === 'dev'
+            ? ' cc-left-is-collapsed'
+            : ''
         }`}
         style={workspaceStyle}
       >
-        {/* Left Staff Roster Pane */}
-        <div
-          className={`cc-left-pane${
-            layoutPrefs.leftCollapsed ? ' cc-pane-collapsed' : ''
-          }`}
-        >
-          <DepartmentRosterPanel
-            agents={store.agents.filter((a) =>
-              activeChatRoom === 'general'
-                ? ['gpt', 'gemini', 'ollama'].includes(a.id)
-                : !['gpt', 'gemini', 'ollama'].includes(a.id)
-            )}
-            selection={selection}
-            codingTeamLock={store.codingTeamLock}
-            usageLimits={usageLimits}
-            onSelect={handleRosterSelect}
-            onToggleManualWorkStatus={handleToggleManualWorkStatus}
-            onCollapseLeft={handleToggleLeftPanel}
-            onOpenPersonality={(agentId) => {
-              setPersonalityAgentId(agentId);
-              setPersonalityDraft(
-                store.personalGuidelinesById?.[agentId]?.content ?? ''
-              );
-            }}
-          />
-          <WorkPlanPanel
-            workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
-            selectedPlanId={
-              activeModal === 'work_plan' ? activeWorkPlanId : null
-            }
-            onCreatePlan={handleCreateWorkPlan}
-            onOpenPlan={handleOpenWorkPlan}
-          />
-        </div>
+        {/* Left Staff Roster Pane (General chat room only) */}
+        {activeChatRoom !== 'dev' && (
+          <div
+            className={`cc-left-pane${
+              layoutPrefs.leftCollapsed ? ' cc-pane-collapsed' : ''
+            }`}
+          >
+            <DepartmentRosterPanel
+              agents={store.agents.filter((a: AIAgentConfig) =>
+                ['gpt', 'gemini', 'ollama'].includes(a.id)
+              )}
+              selection={selection}
+              codingTeamLock={store.codingTeamLock}
+              usageLimits={usageLimits}
+              onSelect={handleRosterSelect}
+              onToggleManualWorkStatus={handleToggleManualWorkStatus}
+              onCollapseLeft={handleToggleLeftPanel}
+              onOpenPersonality={(agentId: AIServiceId) => {
+                setPersonalityAgentId(agentId);
+                setPersonalityDraft(
+                  store.personalGuidelinesById?.[agentId]?.content ?? ''
+                );
+              }}
+            />
+            <WorkPlanPanel
+              workPlans={store.workPlans ?? EMPTY_WORK_PLANS}
+              selectedPlanId={
+                activeModal === 'work_plan' ? activeWorkPlanId : null
+              }
+              onCreatePlan={handleCreateWorkPlan}
+              onOpenPlan={handleOpenWorkPlan}
+            />
+          </div>
+        )}
 
         {/* Left-Center Resize Handle */}
-        {!layoutPrefs.leftCollapsed && (
+        {activeChatRoom !== 'dev' && !layoutPrefs.leftCollapsed && (
           <div
             role="separator"
             aria-orientation="vertical"
             aria-label="좌측 직원 패널 너비 조절"
             tabIndex={0}
-            onPointerDown={(e) => startResize('left', e)}
+            onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) =>
+              startResize('left', e)
+            }
             onDoubleClick={() => {
               void engineRef.current?.updateLayoutPreferences({
                 leftWidth: DEFAULT_LAYOUT_PREFERENCES.leftWidth,
