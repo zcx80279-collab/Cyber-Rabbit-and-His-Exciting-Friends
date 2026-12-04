@@ -104,23 +104,57 @@ export const DevVillageView = memo(function DevVillageView({
   const [commandInput, setCommandInput] = useState('');
   const [runtimeStates, setRuntimeStates] = useState<Record<string, DevVillageRuntimeState>>({});
   const [mailbox, setMailbox] = useState<DevVillageMailItem[]>([]);
+  const [workOrders, setWorkOrders] = useState<Array<{
+    id: string;
+    title: string;
+    instruction: string;
+    currentAssignee: AIServiceId | null;
+    status: string;
+    latestOutput?: string;
+    failureReason?: string;
+    reviewQueue?: Array<{ order: number; assignedAi: AIServiceId; replacedByAi?: AIServiceId; status: string }>;
+    handoffRecords?: Array<{ fromAi: AIServiceId; toAi: AIServiceId; reason: string }>;
+    savedToArchive?: boolean;
+  }>>([]);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [mailTo, setMailTo] = useState<AIServiceId | 'admin'>('gpt');
-  const [mailKind, setMailKind] = useState<DevVillageMailItem['kind']>('qa');
-  const [mailSubject, setMailSubject] = useState('');
-  const [mailBody, setMailBody] = useState('');
+  const [orderTitle, setOrderTitle] = useState('');
+  const [orderInstruction, setOrderInstruction] = useState('');
+  const [orderAssignee, setOrderAssignee] = useState<AIServiceId | 'auto'>('auto');
+  const [orderSubmitting, setOrderSubmitting] = useState(false);
+  const [revisingOrderId, setRevisingOrderId] = useState<string | null>(null);
+  const [revisionText, setRevisionText] = useState('');
+  const [selectedReviewers, setSelectedReviewers] = useState<AIServiceId[]>([]);
   const [dotNotice, setDotNotice] = useState<string | null>(null);
-  const [testModeAllOpen, setTestModeAllOpen] = useState(true);
+
+  const WORK_STATUS_LABEL: Record<string, string> = {
+    pending_delivery: '배달 대기',
+    in_progress: '작업 중',
+    interrupted: '작업 중단',
+    failed: '작업 실패',
+    restarting: '재시작 및 인계 중',
+    pending_approval: '승인 대기',
+    revising: '수정 중',
+    cross_reviewing: '교차 검증 중',
+    approved: '최종 승인 · 종료',
+  };
+
+  const CROSS_REVIEW_OPTIONS: Array<{ id: AIServiceId; label: string }> = [
+    { id: 'gpt', label: 'GPT' },
+    { id: 'gemini_work', label: 'Gemini Task' },
+    { id: 'antigravity', label: 'Antigravity' },
+    { id: 'claude', label: 'Claude Code' },
+  ];
 
   const refreshVillage = useCallback(async () => {
     setIsRefreshing(true);
     try {
       const geminiKey = getGeminiApiKey();
       const headers = geminiKey ? { 'x-gemini-api-key': geminiKey } : undefined;
-      const [statusRes, mailRes] = await Promise.all([
+      const [statusRes, mailRes, ordersRes] = await Promise.all([
         fetch('/api/control-center/connectors/status', { credentials: 'same-origin', headers }),
         fetch('/api/control-center/mailbox', { credentials: 'same-origin' }),
+        fetch('/api/control-center/dot-workflow/orders', { credentials: 'same-origin' }),
       ]);
       if (statusRes.ok) {
         const data = await statusRes.json();
@@ -133,8 +167,11 @@ export const DevVillageView = memo(function DevVillageView({
         if (Array.isArray(data?.messages)) {
           setMailbox(data.messages);
         }
-        if (typeof data?.testMode === 'boolean') {
-          setTestModeAllOpen(data.testMode);
+      }
+      if (ordersRes.ok) {
+        const data = await ordersRes.json();
+        if (Array.isArray(data?.orders)) {
+          setWorkOrders(data.orders);
         }
       }
     } catch {
@@ -185,26 +222,95 @@ export const DevVillageView = memo(function DevVillageView({
     }
   };
 
-  const handleSendMailbox = async () => {
-    if (!mailSubject.trim() && !mailBody.trim()) return;
+  const handleCreateWorkOrder = async () => {
+    if (!orderTitle.trim() && !orderInstruction.trim()) return;
+    setOrderSubmitting(true);
+    setDotNotice(null);
     try {
-      await fetch('/api/control-center/mailbox/send', {
+      const res = await fetch('/api/control-center/dot-workflow/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({
-          from: 'admin',
-          to: mailTo,
-          kind: mailKind,
-          subject: mailSubject.trim() || '(제목 없음)',
-          body: mailBody.trim(),
+          title: orderTitle.trim(),
+          instruction: orderInstruction.trim(),
+          manualAssignee: orderAssignee === 'auto' ? null : orderAssignee,
         }),
       });
-      setMailSubject('');
-      setMailBody('');
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        setDotNotice(`Dot가 업무를 배달·처리했습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
+        setOrderTitle('');
+        setOrderInstruction('');
+      } else {
+        setDotNotice(data?.error || '업무 처리 중 중단/오류가 발생했습니다.');
+      }
       await refreshVillage();
     } catch {
-      // Ignore network errors
+      setDotNotice('서버 통신 중 오류가 발생했습니다.');
+    } finally {
+      setOrderSubmitting(false);
+    }
+  };
+
+  const handleWorkOrderAction = async (id: string, action: 'cancel' | 'restart' | 'approve') => {
+    setOrderSubmitting(true);
+    try {
+      const res = await fetch(`/api/control-center/dot-workflow/orders/${id}/${action}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => null);
+      setDotNotice(
+        data?.ok
+          ? action === 'approve'
+            ? '최종 승인 완료 — 업무 저장 페이지에 등록되었습니다.'
+            : action === 'restart'
+              ? '다른 AI에게 업무를 인계하여 재시작했습니다.'
+              : '배달이 취소되었습니다.'
+          : data?.error || '요청 처리에 실패했습니다.'
+      );
+      await refreshVillage();
+    } catch {
+      setDotNotice('요청 처리 중 오류가 발생했습니다.');
+    } finally {
+      setOrderSubmitting(false);
+    }
+  };
+
+  const toggleReviewerOrder = (aiId: AIServiceId) => {
+    setSelectedReviewers((prev) =>
+      prev.includes(aiId) ? prev.filter((id) => id !== aiId) : prev.length < 4 ? [...prev, aiId] : prev
+    );
+  };
+
+  const handleSubmitCrossReview = async (id: string) => {
+    if (!revisionText.trim() || selectedReviewers.length === 0) return;
+    setOrderSubmitting(true);
+    try {
+      const res = await fetch(`/api/control-center/dot-workflow/orders/${id}/revise`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          revisionRequest: revisionText.trim(),
+          reviewers: selectedReviewers,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      setDotNotice(
+        data?.ok
+          ? '순차 교차 검증이 완료되어 승인 대기 상태로 등록되었습니다.'
+          : data?.error || '교차 검증 중 중단/오류가 발생했습니다.'
+      );
+      setRevisingOrderId(null);
+      setRevisionText('');
+      setSelectedReviewers([]);
+      await refreshVillage();
+    } catch {
+      setDotNotice('교차 검증 요청 중 오류가 발생했습니다.');
+    } finally {
+      setOrderSubmitting(false);
     }
   };
 
@@ -219,23 +325,6 @@ export const DevVillageView = memo(function DevVillageView({
         setDotNotice(data?.summary ?? 'Dot 우체부가 편지를 배달했습니다.');
       }
       await refreshVillage();
-    } catch {
-      // Ignore network errors
-    }
-  };
-
-  const handleToggleTestMode = async () => {
-    try {
-      const res = await fetch('/api/control-center/mailbox/test-mode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ enabled: !testModeAllOpen }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setTestModeAllOpen(Boolean(data?.testMode));
-      }
     } catch {
       // Ignore network errors
     }
@@ -491,90 +580,57 @@ export const DevVillageView = memo(function DevVillageView({
           </div>
         )}
 
-        {/* Shared Mailbox Drawer (with Compose + Dot Postman + Test-mode permissions) */}
+        {/* Dot Automated Mailbox Drawer (Work Assignment, Recovery, Cross-Review & Approval) */}
         {isMailboxOpen && (
-          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-88 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
+          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-96 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
             <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
-              <span className="font-semibold text-amber-200">공용 우체통 (Dot 우체부)</span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void handleToggleTestMode()}
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
-                    testModeAllOpen
-                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  {testModeAllOpen ? '테스트 전체권한 ON' : '통제된 자유'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsMailboxOpen(false)}
-                  className="text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+              <span className="font-semibold text-amber-200">업무 우체통 (Dot 자동 배달 · 검증)</span>
+              <button
+                type="button"
+                onClick={() => setIsMailboxOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            {/* Compose Form */}
+            {/* Work Order Form (Auto / Manual Assignment) */}
             <div className="mb-2 space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/90 p-2 text-[11px]">
-              <div className="flex gap-1.5">
+              <div className="flex items-center gap-1.5">
                 <select
-                  value={mailTo}
-                  onChange={(e) => setMailTo(e.target.value as AIServiceId | 'admin')}
+                  value={orderAssignee}
+                  onChange={(e) => setOrderAssignee(e.target.value as AIServiceId | 'auto')}
                   className="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200"
                 >
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      수신: {a.name}
-                    </option>
-                  ))}
-                  <option value="admin">수신: 관리자</option>
-                </select>
-                <select
-                  value={mailKind}
-                  onChange={(e) => setMailKind(e.target.value as DevVillageMailItem['kind'])}
-                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200"
-                >
-                  <option value="qa">질문(qa)</option>
-                  <option value="share">공유(share)</option>
-                  <option value="result">결과(result)</option>
-                  <option value="task_assign">배정(assign)</option>
-                  <option value="file_op">파일(file)</option>
+                  <option value="auto">담당 AI: 자동 배정 (분야별 우선순위)</option>
+                  <option value="claude">수동 지정: Claude Code (개발 1순위)</option>
+                  <option value="antigravity">수동 지정: Antigravity (개발 2순위)</option>
+                  <option value="gpt">수동 지정: GPT (검색·검수·이미지)</option>
+                  <option value="gemini_work">수동 지정: Gemini Task (구글 업무)</option>
                 </select>
               </div>
               <input
                 type="text"
-                value={mailSubject}
-                onChange={(e) => setMailSubject(e.target.value)}
-                placeholder="편지 제목..."
+                value={orderTitle}
+                onChange={(e) => setOrderTitle(e.target.value)}
+                placeholder="업무 지시서 제목..."
                 className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
               />
               <textarea
                 rows={2}
-                value={mailBody}
-                onChange={(e) => setMailBody(e.target.value)}
-                placeholder="편지 내용..."
+                value={orderInstruction}
+                onChange={(e) => setOrderInstruction(e.target.value)}
+                placeholder="업무 지시 내용 입력..."
                 className="w-full resize-none rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
               />
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void handleSendMailbox()}
-                  className="flex-1 rounded bg-cyan-500 px-2 py-1 font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
-                >
-                  편지 보내기
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDotDeliver()}
-                  className="rounded bg-amber-500/20 px-2 py-1 font-semibold text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-500/30 cursor-pointer"
-                >
-                  Dot 우체부 배달
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={orderSubmitting || (!orderTitle.trim() && !orderInstruction.trim())}
+                onClick={() => void handleCreateWorkOrder()}
+                className="w-full rounded bg-cyan-500 px-2 py-1 font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+              >
+                {orderSubmitting ? 'Dot 처리 중...' : '업무 지시서 등록 · Dot 배달'}
+              </button>
             </div>
 
             {dotNotice && (
@@ -582,49 +638,148 @@ export const DevVillageView = memo(function DevVillageView({
                 {dotNotice}
               </div>
             )}
+
             <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
-              {mailbox.length === 0 ? (
-                <p className="py-6 text-center text-slate-400">도착한 편지가 없습니다.</p>
-              ) : (
-                mailbox.map((mail) => (
-                  <div
-                    key={mail.id}
-                    className="rounded-lg border border-slate-800 bg-slate-950/90 p-2"
-                  >
-                    <div className="flex items-center justify-between text-[11px] text-slate-400">
-                      <span>
-                        {mail.from} → {mail.to}
-                      </span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
-                        {mail.status}
-                      </span>
+              {workOrders.map((order) => (
+                <div
+                  key={order.id}
+                  className="rounded-lg border border-slate-700/80 bg-slate-950/90 p-2"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>담당: {order.currentAssignee ?? '미배정'}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                      {WORK_STATUS_LABEL[order.status] ?? order.status}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-semibold text-slate-100">{order.title}</div>
+                  {order.failureReason && (
+                    <div className="mt-0.5 text-[11px] text-rose-300">{order.failureReason}</div>
+                  )}
+                  {order.latestOutput && (
+                    <div className="mt-1 line-clamp-3 whitespace-pre-wrap rounded bg-slate-900 p-1.5 text-[11px] text-slate-300">
+                      {order.latestOutput}
                     </div>
-                    <div className="mt-1 font-medium text-slate-100">{mail.subject}</div>
-                    {mail.body && (
-                      <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-300">
-                        {mail.body}
-                      </div>
+                  )}
+
+                  {/* Status-based action buttons */}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {order.status === 'pending_delivery' && (
+                      <button
+                        type="button"
+                        disabled={orderSubmitting}
+                        onClick={() => void handleWorkOrderAction(order.id, 'cancel')}
+                        className="rounded bg-slate-700 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-600 cursor-pointer"
+                      >
+                        배달 취소
+                      </button>
                     )}
-                    {mail.status === 'pending_approval' && (
-                      <div className="mt-2 flex gap-1.5">
+                    {(order.status === 'interrupted' || order.status === 'failed') && (
+                      <button
+                        type="button"
+                        disabled={orderSubmitting}
+                        onClick={() => void handleWorkOrderAction(order.id, 'restart')}
+                        className="rounded bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                      >
+                        재시작 (타 AI 인계)
+                      </button>
+                    )}
+                    {order.status === 'pending_approval' && (
+                      <>
                         <button
                           type="button"
-                          onClick={() => void handleMailboxAction(mail.id, 'approve')}
+                          disabled={orderSubmitting}
+                          onClick={() => void handleWorkOrderAction(order.id, 'approve')}
                           className="flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-500 cursor-pointer"
                         >
-                          <Check className="h-3 w-3" /> 승인
+                          <Check className="h-3 w-3" /> 승인 (업무 저장)
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleMailboxAction(mail.id, 'reject')}
-                          className="rounded bg-rose-600 px-2 py-0.5 text-[11px] text-white hover:bg-rose-500 cursor-pointer"
+                          disabled={orderSubmitting}
+                          onClick={() => {
+                            setRevisingOrderId(revisingOrderId === order.id ? null : order.id);
+                            setRevisionText('');
+                            setSelectedReviewers([]);
+                          }}
+                          className="rounded bg-violet-600 px-2 py-0.5 text-[11px] text-white hover:bg-violet-500 cursor-pointer"
                         >
-                          반려
+                          수정 · 교차 검증
                         </button>
-                      </div>
+                      </>
                     )}
                   </div>
-                ))
+
+                  {/* Cross-Review Selection Panel */}
+                  {revisingOrderId === order.id && (
+                    <div className="mt-2 space-y-1.5 rounded border border-violet-500/40 bg-slate-900 p-2 text-[11px]">
+                      <textarea
+                        rows={2}
+                        value={revisionText}
+                        onChange={(e) => setRevisionText(e.target.value)}
+                        placeholder="추가 수정 요청 내용..."
+                        className="w-full resize-none rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      />
+                      <div className="text-[10px] text-slate-400">
+                        검증 AI 선택 (클릭 순서대로 1~4명 순차 실행):
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {CROSS_REVIEW_OPTIONS.map((opt) => {
+                          const idx = selectedReviewers.indexOf(opt.id);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => toggleReviewerOrder(opt.id)}
+                              className={`rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                                idx >= 0
+                                  ? 'bg-violet-500 text-white'
+                                  : 'border border-slate-700 bg-slate-950 text-slate-300'
+                              }`}
+                            >
+                              {idx >= 0 ? `${idx + 1}. ` : ''}
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={orderSubmitting || !revisionText.trim() || selectedReviewers.length === 0}
+                        onClick={() => void handleSubmitCrossReview(order.id)}
+                        className="w-full rounded bg-violet-500 px-2 py-1 font-semibold text-white hover:bg-violet-400 disabled:opacity-50 cursor-pointer"
+                      >
+                        선택 순서대로 교차 검증 시작
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* Internal Dot Delivery / Collection Log */}
+              {mailbox.length > 0 && (
+                <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  <div className="text-[10px] font-semibold text-slate-400">Dot 배달 · 수거 기록</div>
+                  {mailbox.slice(0, 15).map((mail) => (
+                    <div
+                      key={mail.id}
+                      className="rounded-lg border border-slate-800 bg-slate-950/70 p-2"
+                    >
+                      <div className="flex items-center justify-between text-[10px] text-slate-400">
+                        <span>
+                          {mail.from} → {mail.to}
+                        </span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-300">
+                          {mail.status}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-medium text-slate-200">{mail.subject}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {workOrders.length === 0 && mailbox.length === 0 && (
+                <p className="py-6 text-center text-slate-400">등록된 업무 지시서가 없습니다.</p>
               )}
             </div>
           </div>
