@@ -157,6 +157,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [showComposer, setShowComposer] = useState(false);
   const [composerTitle, setComposerTitle] = useState('');
+  const [composerDirective, setComposerDirective] = useState('');
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<AIServiceId[]>([]);
   const [workerInstructions, setWorkerInstructions] = useState<
     Partial<Record<AIServiceId, string>>
@@ -346,6 +347,19 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     />
                   </div>
 
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-purple-200">
+                      지시사항 내용
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={composerDirective}
+                      onChange={(e) => setComposerDirective(e.target.value)}
+                      placeholder="모든 작업자에게 공통으로 전달할 지시사항을 자세히 입력하세요..."
+                      className="w-full resize-y rounded-lg border border-purple-400/35 bg-[#0c091a] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                    />
+                  </div>
+
                   <div className="space-y-2">
                     <div className="text-xs font-semibold text-purple-200">
                       작업자 선택 (2명 이상 선택 시 작업자별 개별 업무 입력)
@@ -443,9 +457,10 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     disabled={
                       composerBusy ||
                       selectedWorkerIds.length === 0 ||
-                      selectedWorkerIds.every(
-                        (id) => !(workerInstructions[id] ?? '').trim()
-                      )
+                      (!composerDirective.trim() &&
+                        selectedWorkerIds.every(
+                          (id) => !(workerInstructions[id] ?? '').trim()
+                        ))
                     }
                   onClick={async () => {
                     setComposerBusy(true);
@@ -455,12 +470,20 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                         workerItems: selectedWorkerIds
                           .map((id) => ({
                             agentId: id,
-                            instruction: (workerInstructions[id] ?? '').trim(),
+                            instruction: [
+                              composerDirective.trim()
+                                ? `[지시사항]\n${composerDirective.trim()}`
+                                : '',
+                              (workerInstructions[id] ?? '').trim(),
+                            ]
+                              .filter(Boolean)
+                              .join('\n\n'),
                             model: workerModels[id] || undefined,
                           }))
                           .filter((w) => w.instruction.length > 0),
                       });
                       setComposerTitle('');
+                      setComposerDirective('');
                       setSelectedWorkerIds([]);
                       setWorkerInstructions({});
                       setWorkerModels({});
