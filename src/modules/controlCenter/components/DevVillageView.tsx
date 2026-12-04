@@ -1,6 +1,10 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Check, Mail, RefreshCw, Send, X } from 'lucide-react';
-import type { AIAgentConfig, AIServiceId } from '../types/controlCenter.ts';
+import type {
+  AIAgentConfig,
+  AIServiceId,
+  CommonAIMessage,
+} from '../types/controlCenter.ts';
 
 export interface DevVillageRuntimeState {
   serviceId: AIServiceId;
@@ -25,6 +29,9 @@ export interface DevVillageMailItem {
 
 interface DevVillageViewProps {
   agents: AIAgentConfig[];
+  messages?: CommonAIMessage[];
+  isRunning?: boolean;
+  uiNotice?: string | null;
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
@@ -79,6 +86,9 @@ function getRabbitSprite(
 
 export const DevVillageView = memo(function DevVillageView({
   agents,
+  messages = [],
+  isRunning = false,
+  uiNotice = null,
   onDispatchToAgent,
 }: DevVillageViewProps) {
   const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
@@ -92,8 +102,8 @@ export const DevVillageView = memo(function DevVillageView({
     setIsRefreshing(true);
     try {
       const [statusRes, mailRes] = await Promise.all([
-        fetch('/api/control-center/connectors/status'),
-        fetch('/api/control-center/mailbox'),
+        fetch('/api/control-center/connectors/status', { credentials: 'same-origin' }),
+        fetch('/api/control-center/mailbox', { credentials: 'same-origin' }),
       ]);
       if (statusRes.ok) {
         const data = await statusRes.json();
@@ -114,23 +124,41 @@ export const DevVillageView = memo(function DevVillageView({
     }
   }, []);
 
+  // Initial load + immediate refresh when execution finishes
   useEffect(() => {
     void refreshVillage();
-  }, [refreshVillage]);
+  }, [refreshVillage, isRunning]);
+
+  // Lightweight polling ONLY while an AI task is actively running
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = window.setInterval(() => {
+      void refreshVillage();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [isRunning, refreshVillage]);
 
   const pendingCount = mailbox.filter((m) => m.status === 'pending_approval').length;
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
+
+  const selectedAgentRecentMessages = selectedAgent
+    ? messages
+        .filter((m) => m.fromId === selectedAgent.id || m.toId === selectedAgent.id)
+        .slice(-3)
+    : [];
 
   const handleSend = () => {
     if (!selectedAgent || !commandInput.trim()) return;
     onDispatchToAgent(selectedAgent.id, commandInput.trim());
     setCommandInput('');
-    setSelectedAgentId(null);
   };
 
   const handleMailboxAction = async (id: string, action: 'approve' | 'reject' | 'ack') => {
     try {
-      await fetch(`/api/control-center/mailbox/${id}/${action}`, { method: 'POST' });
+      await fetch(`/api/control-center/mailbox/${id}/${action}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
       await refreshVillage();
     } catch {
       // Ignore network errors
@@ -146,12 +174,17 @@ export const DevVillageView = memo(function DevVillageView({
           <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400">
             동시 코딩 1명 제한 · 백그라운드 실행 유지
           </span>
+          {isRunning && (
+            <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+              업무 실행 중...
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setIsMailboxOpen((v) => !v)}
-            className="flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25"
+            className="flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25 cursor-pointer"
           >
             <Mail className="h-3.5 w-3.5" />
             <span>우체통</span>
@@ -165,13 +198,19 @@ export const DevVillageView = memo(function DevVillageView({
             type="button"
             onClick={() => void refreshVillage()}
             disabled={isRefreshing}
-            className="flex items-center gap-1 rounded-md border border-cyan-500/30 bg-slate-800 px-2 py-1 text-cyan-200 hover:bg-slate-700 disabled:opacity-50"
+            className="flex items-center gap-1 rounded-md border border-cyan-500/30 bg-slate-800 px-2 py-1 text-cyan-200 hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>새로고침</span>
           </button>
         </div>
       </div>
+
+      {uiNotice && (
+        <div className="z-20 border-b border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200">
+          {uiNotice}
+        </div>
+      )}
 
       {/* Village Canvas (Static WebP background + lightweight DOM sprites) */}
       <div
@@ -209,7 +248,7 @@ export const DevVillageView = memo(function DevVillageView({
               type="button"
               onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
               style={{ left: pos.left, top: pos.top }}
-              className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none ${
+              className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
                 isSelected ? 'z-30 scale-105' : 'z-10'
               }`}
             >
@@ -229,21 +268,42 @@ export const DevVillageView = memo(function DevVillageView({
           );
         })}
 
-        {/* Direct Task Command Popover */}
+        {/* Direct Task Command & Reply Popover */}
         {selectedAgent && (
           <div className="absolute bottom-3 left-3 right-3 z-30 rounded-xl border border-cyan-400/50 bg-slate-900/95 p-3 shadow-2xl">
             <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-semibold text-cyan-200">
-                {selectedAgent.name}에게 개별 업무 지시
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-cyan-200">
+                  {selectedAgent.name}에게 개별 업무 지시
+                </span>
+                {selectedAgent.connectionStatus !== '연결됨' && (
+                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[11px] text-rose-300">
+                    현재 미연결 상태
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setSelectedAgentId(null)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {selectedAgentRecentMessages.length > 0 && (
+              <div className="mb-2 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/80 p-2 text-[11px]">
+                {selectedAgentRecentMessages.map((msg) => (
+                  <div key={msg.id} className="text-slate-300">
+                    <span className="font-semibold text-cyan-300">
+                      {msg.fromId === 'USER' ? '관리자' : msg.fromId}:
+                    </span>{' '}
+                    <span className="whitespace-pre-wrap break-words">{msg.content}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <input
                 type="text"
@@ -258,10 +318,11 @@ export const DevVillageView = memo(function DevVillageView({
               <button
                 type="button"
                 onClick={handleSend}
-                className="flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                disabled={isRunning || !commandInput.trim()}
+                className="flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>지시</span>
+                <span>{isRunning ? '실행 중' : '지시'}</span>
               </button>
             </div>
           </div>
@@ -275,7 +336,7 @@ export const DevVillageView = memo(function DevVillageView({
               <button
                 type="button"
                 onClick={() => setIsMailboxOpen(false)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -308,14 +369,14 @@ export const DevVillageView = memo(function DevVillageView({
                         <button
                           type="button"
                           onClick={() => void handleMailboxAction(mail.id, 'approve')}
-                          className="flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-500"
+                          className="flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-500 cursor-pointer"
                         >
                           <Check className="h-3 w-3" /> 승인
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleMailboxAction(mail.id, 'reject')}
-                          className="rounded bg-rose-600 px-2 py-0.5 text-[11px] text-white hover:bg-rose-500"
+                          className="rounded bg-rose-600 px-2 py-0.5 text-[11px] text-white hover:bg-rose-500 cursor-pointer"
                         >
                           반려
                         </button>

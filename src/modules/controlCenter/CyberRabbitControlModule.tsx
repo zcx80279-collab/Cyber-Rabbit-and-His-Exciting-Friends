@@ -1926,6 +1926,9 @@ export function CyberRabbitControlModule({
                     a.department === 'development' ||
                     ['codex', 'antigravity', 'aider', 'gemini_work'].includes(a.id)
                 )}
+                messages={store.messages}
+                isRunning={isRunning}
+                uiNotice={uiNotice}
                 onDispatchToAgent={(agentId, text) => {
                   const target = store.agents.find((a) => a.id === agentId);
                   const mention = target ? `@${target.name} ` : '';
