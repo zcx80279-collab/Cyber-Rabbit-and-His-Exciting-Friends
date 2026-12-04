@@ -2,15 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Bookmark,
+  ExternalLink,
   Home,
+  Link2,
   RotateCw,
-  Sparkles,
   Star,
   X,
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
-import { defaultRuntimeBridge } from '../modules/controlCenter/runtime/runtimeBridge';
-import type { AgentPersonalGuideline } from '../modules/controlCenter/types/controlCenter';
 import { CyberWindowControls } from './CyberWindowFrame';
 import lakeStreamTopFill from '../assets/images/lake_stream_filled_1796231905013.jpg';
 
@@ -18,12 +17,6 @@ interface CyberRabbitStreamingViewProps {
   titleBarProps: React.HTMLAttributes<HTMLDivElement>;
   isFocused: boolean;
   onBack: () => void;
-}
-
-interface StreamChatMessage {
-  id: string;
-  role: 'user' | 'assistant' | 'error';
-  text: string;
 }
 
 interface StreamBookmark {
@@ -34,8 +27,8 @@ interface StreamBookmark {
 
 const DEFAULT_WEB_URL = 'https://www.youtube.com/';
 const STREAM_BOOKMARKS_STORAGE_KEY = 'cyber_rabbit_stream_bookmarks_v1';
-const STREAM_PNG_BACKGROUND_URL =
-  '/assets/aistudio/______________AI__has_watermark___2f8fd46e.png';
+// Wide jade-lake frame (lotus, koi, lily pads, lantern, water) without the old AI chat panel.
+const STREAM_PNG_BACKGROUND_URL = '/assets/aistudio/stream_lake_wide_frame.webp';
 
 function normalizeBookmarkUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -70,20 +63,6 @@ function loadSavedBookmarks(): StreamBookmark[] {
   }
 }
 
-function buildRookieSystemInstruction(personal?: AgentPersonalGuideline | null): string | undefined {
-  if (!personal) return undefined;
-  const blocks: Array<[string, string | undefined]> = [
-    ['Assigned work', personal.assignedWork],
-    ['Personal role', personal.personalRole],
-    ['Work rules', personal.workRules],
-    ['Personal prompt', personal.content],
-  ];
-  const formatted = blocks
-    .filter((block): block is [string, string] => Boolean(block[1]?.trim()))
-    .map(([label, content]) => `[${label}]\n${content.trim()}`);
-  return formatted.length > 0 ? formatted.join('\n\n') : undefined;
-}
-
 export function CyberRabbitStreamingView({
   titleBarProps,
   isFocused,
@@ -91,8 +70,6 @@ export function CyberRabbitStreamingView({
 }: CyberRabbitStreamingViewProps) {
   const { closeWindow } = useWindowManager();
   const videoAreaRef = useRef<HTMLDivElement | null>(null);
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const chatAbortRef = useRef<AbortController | null>(null);
 
   const [webUrlInput, setWebUrlInput] = useState(DEFAULT_WEB_URL);
   const [isWebActive, setIsWebActive] = useState(false);
@@ -100,10 +77,6 @@ export function CyberRabbitStreamingView({
 
   const [bookmarks, setBookmarks] = useState<StreamBookmark[]>(() => loadSavedBookmarks());
   const [isBookmarkListOpen, setIsBookmarkListOpen] = useState(false);
-
-  const [chatMessages, setChatMessages] = useState<StreamChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState('');
-  const [isSendingChat, setIsSendingChat] = useState(false);
 
   useEffect(() => {
     try {
@@ -175,8 +148,6 @@ export function CyberRabbitStreamingView({
     });
     return () => {
       window.cancelAnimationFrame(frameId);
-      chatAbortRef.current?.abort();
-      chatAbortRef.current = null;
       closeWebView();
     };
   }, [closeWebView, openWebUrl]);
@@ -205,24 +176,12 @@ export function CyberRabbitStreamingView({
     };
   }, [getVideoAreaBounds, isWebActive]);
 
-  // Scroll chat to bottom when messages update
-  useEffect(() => {
-    const el = chatScrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [chatMessages, isSendingChat]);
-
   const handleBackToMacro = useCallback(() => {
-    chatAbortRef.current?.abort();
-    chatAbortRef.current = null;
     closeWebView();
     onBack();
   }, [closeWebView, onBack]);
 
   const handleCloseStreamWindow = useCallback(() => {
-    chatAbortRef.current?.abort();
-    chatAbortRef.current = null;
     closeWebView();
     closeWindow('stream_deck');
   }, [closeWebView, closeWindow]);
@@ -266,107 +225,6 @@ export function CyberRabbitStreamingView({
     setBookmarks((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const handleSendChat = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      const prompt = chatInput.trim();
-      if (!prompt || isSendingChat) return;
-
-      const userMsg: StreamChatMessage = {
-        id: `u-${Date.now()}`,
-        role: 'user',
-        text: prompt,
-      };
-      const nextHistory = [...chatMessages, userMsg];
-      setChatMessages(nextHistory);
-      setChatInput('');
-      setIsSendingChat(true);
-
-      const controller = new AbortController();
-      chatAbortRef.current = controller;
-
-      try {
-        // Read existing Control Center settings for Claude without mutating Control Center state
-        let systemInstruction: string | undefined;
-        let selectedModel: string | undefined;
-        try {
-          const store = await defaultRuntimeBridge.loadStore();
-          if (store) {
-            systemInstruction = buildRookieSystemInstruction(
-              store.personalGuidelinesById?.claude
-            );
-            selectedModel = store.selectedModelsByAgent?.claude?.trim() || undefined;
-          }
-        } catch {
-          // Proceed with default Claude settings if store read fails
-        }
-
-        const contextMessages = nextHistory
-          .filter((m) => m.role === 'user' || m.role === 'assistant')
-          .slice(-10, -1)
-          .map((m) => ({
-            from: m.role === 'user' ? '관리자' : '신입',
-            content: m.text,
-          }));
-
-        const response = await defaultRuntimeBridge.executeConnector(
-          {
-            serviceId: 'claude',
-            prompt,
-            systemInstruction,
-            model: selectedModel,
-            userApprovedExecution: true,
-            contextMessages,
-          },
-          controller.signal
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (response.ok && response.text.trim()) {
-          setChatMessages((prev) => [
-            ...prev,
-            {
-              id: `a-${Date.now()}`,
-              role: 'assistant',
-              text: response.text.trim(),
-            },
-          ]);
-        } else {
-          setChatMessages((prev) => [
-            ...prev,
-            {
-              id: `e-${Date.now()}`,
-              role: 'error',
-              text: response.errorMessage || '신입 AI 응답을 가져오지 못했습니다.',
-            },
-          ]);
-        }
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `e-${Date.now()}`,
-            role: 'error',
-            text:
-              error instanceof Error
-                ? error.message
-                : '신입 AI 연결 중 오류가 발생했습니다.',
-          },
-        ]);
-      } finally {
-        if (chatAbortRef.current === controller) {
-          chatAbortRef.current = null;
-        }
-        setIsSendingChat(false);
-      }
-    },
-    [chatInput, chatMessages, isSendingChat]
-  );
-
-  const hasDynamicBookmarkUi = isCurrentBookmarked || bookmarks.length > 0;
-
   return (
     <div
       className="cyber-stream-shell"
@@ -388,7 +246,7 @@ export function CyberRabbitStreamingView({
       {/* Top drag handle so the window remains draggable */}
       <div {...titleBarProps} className="cyber-stream-drag-strip" />
 
-      {/* Web Viewer Viewport (opaque area replacing the sample YouTube screen in PNG) */}
+      {/* Web Viewer Viewport (full-width player frame) */}
       <div ref={videoAreaRef} className="cyber-stream-video-area">
         {webError && (
           <div
@@ -400,104 +258,96 @@ export function CyberRabbitStreamingView({
         )}
       </div>
 
-      {/* Bottom Control Strip: URL Input + Go + Bookmarks aligned directly over PNG */}
-      <form
-        className="cyber-stream-url-form"
-        aria-label="웹 뷰어 제어 영역"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void openWebUrl(webUrlInput);
-        }}
-      >
-        <div className="cyber-stream-url-input-wrap">
-          <input
-            type="text"
-            value={webUrlInput}
-            onChange={(e) => setWebUrlInput(e.target.value)}
-            placeholder="https://www.youtube.com/"
-            className="cyber-stream-url-input"
-            aria-label="웹사이트 URL 입력"
-          />
-        </div>
-        <button
-          type="submit"
-          className="cyber-stream-ctrl-btn cyber-stream-ctrl-btn--start"
-          title="이동"
-          aria-label="이동"
+      {/* Bottom Control Bar: URL Input + Go + Bookmarks spanning the full player width */}
+      <div className="cyber-stream-control-bar" data-no-drag="true">
+        <form
+          className="cyber-stream-url-form"
+          aria-label="웹 뷰어 제어 영역"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void openWebUrl(webUrlInput);
+          }}
         >
-          <span className="sr-only">이동</span>
-        </button>
-      </form>
+          <div className="cyber-stream-url-input-wrap">
+            <Link2 className="cyber-stream-url-icon" aria-hidden="true" />
+            <input
+              type="text"
+              value={webUrlInput}
+              onChange={(e) => setWebUrlInput(e.target.value)}
+              placeholder="https://www.youtube.com/"
+              className="cyber-stream-url-input"
+              aria-label="웹사이트 URL 입력"
+            />
+          </div>
+          <button
+            type="submit"
+            className="cyber-stream-ctrl-btn--start"
+            title="이동"
+            aria-label="이동"
+          >
+            <ExternalLink className="cyber-stream-btn-icon" aria-hidden="true" />
+            <span>이동</span>
+          </button>
+        </form>
 
-      {/* Bookmarks Bar aligned over PNG */}
-      <div
-        className={`cyber-stream-bookmarks-slot ${hasDynamicBookmarkUi ? 'is-masked' : ''}`}
-        aria-label="즐겨찾기 영역"
-      >
-        <button
-          type="button"
-          onClick={handleToggleBookmark}
-          className={`cyber-stream-bookmark-btn ${
-            isCurrentBookmarked ? 'is-bookmarked' : ''
-          } ${hasDynamicBookmarkUi ? 'is-masked' : ''}`}
-          title={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
-          aria-label={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
-        >
-          {hasDynamicBookmarkUi ? (
-            <>
-              <Star
-                className="cyber-stream-bookmark-star shrink-0"
-                fill={isCurrentBookmarked ? 'currentColor' : 'none'}
-              />
-              <span>{isCurrentBookmarked ? '즐겨찾기됨' : '즐겨찾기에 추가'}</span>
-            </>
-          ) : (
-            <span className="sr-only">즐겨찾기에 추가</span>
-          )}
-        </button>
-
-        {bookmarks.length > 0 && (
+        <div className="cyber-stream-bookmarks-slot" aria-label="즐겨찾기 영역">
           <button
             type="button"
-            onClick={() => setIsBookmarkListOpen((prev) => !prev)}
-            className={`cyber-stream-bookmark-list-btn ${
-              isBookmarkListOpen ? 'is-active' : ''
-            }`}
-            title="저장된 즐겨찾기 목록"
-            aria-label="저장된 즐겨찾기 목록"
-            aria-expanded={isBookmarkListOpen}
+            onClick={handleToggleBookmark}
+            className={`cyber-stream-bookmark-btn ${isCurrentBookmarked ? 'is-bookmarked' : ''}`}
+            title={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
+            aria-label={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
           >
-            <Bookmark className="cyber-stream-bookmark-list-icon" />
-            <span>{bookmarks.length}</span>
+            <Star
+              className="cyber-stream-bookmark-star shrink-0"
+              fill={isCurrentBookmarked ? 'currentColor' : 'none'}
+            />
+            <span>{isCurrentBookmarked ? '즐겨찾기됨' : '즐겨찾기에 추가'}</span>
           </button>
-        )}
 
-        {isBookmarkListOpen && bookmarks.length > 0 && (
-          <div className="cyber-stream-bookmark-popover" role="menu" aria-label="즐겨찾기 목록">
-            {bookmarks.map((bm) => (
-              <div key={bm.id} className="cyber-stream-bookmark-item">
-                <button
-                  type="button"
-                  onClick={() => handleOpenBookmark(bm.url)}
-                  className="cyber-stream-bookmark-link"
-                  title={bm.url}
-                >
-                  <Star className="w-3 h-3 shrink-0" fill="currentColor" />
-                  <span>{bm.title}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveBookmark(bm.id)}
-                  className="cyber-stream-bookmark-del"
-                  aria-label={`${bm.title} 즐겨찾기 삭제`}
-                  title="삭제"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+          {bookmarks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsBookmarkListOpen((prev) => !prev)}
+              className={`cyber-stream-bookmark-list-btn ${
+                isBookmarkListOpen ? 'is-active' : ''
+              }`}
+              title="저장된 즐겨찾기 목록"
+              aria-label="저장된 즐겨찾기 목록"
+              aria-expanded={isBookmarkListOpen}
+            >
+              <Bookmark className="cyber-stream-bookmark-list-icon" />
+              <span>{bookmarks.length}</span>
+            </button>
+          )}
+
+          {isBookmarkListOpen && bookmarks.length > 0 && (
+            <div className="cyber-stream-bookmark-popover" role="menu" aria-label="즐겨찾기 목록">
+              {bookmarks.map((bm) => (
+                <div key={bm.id} className="cyber-stream-bookmark-item">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenBookmark(bm.url)}
+                    className="cyber-stream-bookmark-link"
+                    title={bm.url}
+                  >
+                    <Star className="w-3 h-3 shrink-0" fill="currentColor" />
+                    <span>{bm.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveBookmark(bm.id)}
+                    className="cyber-stream-bookmark-del"
+                    aria-label={`${bm.title} 즐겨찾기 삭제`}
+                    title="삭제"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Top Feature Icon Strip (moved into the upper water band) */}
@@ -538,9 +388,6 @@ export function CyberRabbitStreamingView({
         </button>
       </div>
 
-      {/* Subtle water mask over the old baked-in middle-channel icon art */}
-      <div className="cyber-stream-old-icons-mask" aria-hidden="true" />
-
       {/* Top-right Window Controls (Minimize / Maximize-Restore / Close) */}
       <CyberWindowControls
         windowId="stream_deck"
@@ -548,64 +395,6 @@ export function CyberRabbitStreamingView({
         onClose={handleCloseStreamWindow}
         className="cyber-stream-win-controls"
       />
-
-      {/* Right Area: Rookie AI (Ollama) Chat aligned over PNG */}
-      <aside className="cyber-stream-right" aria-label="신입 AI 채팅 영역">
-        <div ref={chatScrollRef} className="cyber-stream-chat-messages">
-          {chatMessages.length === 0 ? (
-            <div className="cyber-stream-chat-empty">
-              신입 AI와 자유롭게 대화해 보세요.
-            </div>
-          ) : (
-            chatMessages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`cyber-stream-chat-row cyber-stream-chat-row--${msg.role}`}
-              >
-                {msg.role !== 'user' && (
-                  <span className="cyber-stream-chat-avatar" aria-hidden="true">
-                    <Sparkles className="w-3.5 h-3.5" />
-                  </span>
-                )}
-                <div className={`cyber-stream-chat-bubble cyber-stream-chat-bubble--${msg.role}`}>
-                  {msg.text}
-                </div>
-              </div>
-            ))
-          )}
-          {isSendingChat && (
-            <div className="cyber-stream-chat-row cyber-stream-chat-row--assistant">
-              <span className="cyber-stream-chat-avatar" aria-hidden="true">
-                <Sparkles className="w-3.5 h-3.5" />
-              </span>
-              <div className="cyber-stream-chat-bubble cyber-stream-chat-bubble--pending">
-                응답 작성 중...
-              </div>
-            </div>
-          )}
-        </div>
-
-        <form className="cyber-stream-chat-form" onSubmit={(e) => void handleSendChat(e)}>
-          <input
-            type="text"
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            placeholder="메시지 입력..."
-            className="cyber-stream-chat-input"
-            aria-label="신입 AI 메시지 입력"
-            disabled={isSendingChat}
-          />
-          <button
-            type="submit"
-            className="cyber-stream-chat-send-btn"
-            disabled={isSendingChat || !chatInput.trim()}
-            title="메시지 전송"
-            aria-label="메시지 전송"
-          >
-            <span className="sr-only">메시지 전송</span>
-          </button>
-        </form>
-      </aside>
     </div>
   );
 }

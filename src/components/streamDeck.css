@@ -883,12 +883,12 @@
   cursor: grabbing;
 }
 
-/* Web Viewer Viewport (covers only the YouTube sample screen inside the PNG) */
+/* Web Viewer Viewport (fills the full-width player frame of the lake backdrop) */
 .cyber-stream-video-area {
   position: absolute;
   left: 5.32%;
   top: 17.85%;
-  width: 60.95%;
+  width: 85.48%;
   height: 58.66%;
   border-radius: 10px;
   overflow: hidden;
@@ -920,35 +920,59 @@
   color: #fecaca;
 }
 
-/* Semantic wrappers whose children position directly against .cyber-stream-shell */
-.cyber-stream-url-form,
-.cyber-stream-right,
-.cyber-stream-chat-form {
-  display: contents;
+/* Bottom Control Bar: URL input + Go + Bookmarks (full player width, live UI over the frame) */
+.cyber-stream-control-bar {
+  position: absolute;
+  left: 5.26%;
+  top: 80.13%;
+  width: 85.53%;
+  height: 5.31%;
+  display: flex;
+  align-items: stretch;
+  gap: clamp(4px, 0.6cqw, 10px);
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1.5px solid rgba(94, 234, 212, 0.55);
+  background: linear-gradient(180deg, rgba(4, 44, 56, 0.94) 0%, rgba(3, 34, 44, 0.96) 100%);
+  box-shadow: 0 0 10px rgba(45, 212, 191, 0.18), inset 0 0 8px rgba(94, 234, 212, 0.12);
+  z-index: 6;
 }
 
-/* URL Input Interior (masks baked-in sample URL while keeping PNG border & link icon) */
+.cyber-stream-url-form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: clamp(4px, 0.6cqw, 10px);
+}
+
 .cyber-stream-url-input-wrap {
-  position: absolute;
-  left: 7.90%;
-  top: 80.95%;
-  width: 31.55%;
-  height: 3.80%;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  padding: 0 6px;
-  border-radius: 4px;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 7px;
   background: #032733;
+  color: rgba(153, 246, 228, 0.75);
   box-sizing: border-box;
-  z-index: 4;
 }
 
 .cyber-stream-url-input-wrap:focus-within {
   box-shadow: 0 0 0 1px rgba(103, 232, 249, 0.5);
 }
 
+.cyber-stream-url-icon {
+  width: clamp(11px, 1.05cqw, 15px);
+  height: clamp(11px, 1.05cqw, 15px);
+  flex-shrink: 0;
+}
+
 .cyber-stream-url-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 100%;
   border: none;
   background: transparent;
@@ -962,101 +986,58 @@
   color: rgba(153, 246, 228, 0.55);
 }
 
-/* "이동" Button overlay matching PNG button */
-.cyber-stream-ctrl-btn--start {
-  position: absolute;
-  left: 40.55%;
-  top: 80.23%;
-  width: 6.94%;
-  height: 5.10%;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: transparent;
-  cursor: pointer;
-  z-index: 4;
-  transition: background-color 120ms ease, transform 100ms ease;
-}
-
-.cyber-stream-ctrl-btn--start:hover {
-  background: rgba(103, 232, 249, 0.16);
-}
-
-.cyber-stream-ctrl-btn--start:active {
-  transform: scale(0.97);
-}
-
-.cyber-stream-ctrl-btn--start:focus-visible {
-  outline: 1.5px solid #5eead4;
-  outline-offset: 1px;
-}
-
-/* Bookmarks Bar overlay matching PNG button */
-.cyber-stream-bookmarks-slot {
-  position: absolute;
-  left: 51.97%;
-  top: 80.23%;
-  width: 14.30%;
-  height: 5.10%;
-  display: flex;
-  align-items: stretch;
-  box-sizing: border-box;
-  z-index: 6;
-}
-
-.cyber-stream-bookmarks-slot.is-masked {
-  padding: 2px 3px;
-  gap: 3px;
-}
-
+.cyber-stream-ctrl-btn--start,
 .cyber-stream-bookmark-btn {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: transparent;
+  padding: 0 clamp(8px, 1cqw, 16px);
+  border-radius: 7px;
+  border: 1px solid rgba(94, 234, 212, 0.55);
+  background: linear-gradient(180deg, #1b5e67 0%, #134a53 100%);
+  color: #f0fdfa;
+  font-size: clamp(9.5px, 0.95cqw, 13px);
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  cursor: pointer;
+  gap: 5px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color 120ms ease, transform 100ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
 }
 
+.cyber-stream-ctrl-btn--start:hover,
 .cyber-stream-bookmark-btn:hover {
-  background: rgba(103, 232, 249, 0.16);
+  background: linear-gradient(180deg, #216f79 0%, #175963 100%);
+  border-color: rgba(165, 243, 252, 0.9);
+  color: #ffffff;
 }
 
+.cyber-stream-ctrl-btn--start:active,
 .cyber-stream-bookmark-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
+.cyber-stream-ctrl-btn--start:focus-visible,
 .cyber-stream-bookmark-btn:focus-visible {
   outline: 1.5px solid #5eead4;
   outline-offset: 1px;
 }
 
-.cyber-stream-bookmark-btn.is-masked {
-  padding: 0 6px;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #1b5e67 0%, #134a53 100%);
-  color: #f0fdfa;
-  font-size: clamp(9.5px, 0.92cqw, 12.5px);
-  font-weight: 600;
+.cyber-stream-btn-icon {
+  width: clamp(11px, 1cqw, 14px);
+  height: clamp(11px, 1cqw, 14px);
+  flex-shrink: 0;
 }
 
-.cyber-stream-bookmark-btn.is-masked:hover {
-  background: linear-gradient(180deg, #216f79 0%, #175963 100%);
-  color: #ffffff;
+.cyber-stream-bookmarks-slot {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  flex-shrink: 0;
 }
 
-.cyber-stream-bookmark-btn.is-masked.is-bookmarked {
+.cyber-stream-bookmark-btn.is-bookmarked {
   background: linear-gradient(180deg, #1d645b 0%, #124844 100%);
   color: #fef08a;
 }
@@ -1228,20 +1209,6 @@
   outline-offset: 1px;
 }
 
-/* Water patch masking the baked-in old icon art in the middle channel */
-.cyber-stream-old-icons-mask {
-  position: absolute;
-  left: 68.02%;
-  top: 18.70%;
-  width: 4.34%;
-  height: 24.15%;
-  border-radius: 10px;
-  background: linear-gradient(180deg, #042b38 0%, #063240 50%, #07303f 100%);
-  box-shadow: 0 0 8px 3px #052c39;
-  pointer-events: none;
-  z-index: 3;
-}
-
 /* Top-right Window Controls (Minimize / Maximize-Restore / Close) */
 .cyber-stream-win-controls {
   position: absolute;
@@ -1278,164 +1245,3 @@
   color: #ffffff;
   box-shadow: 0 0 10px rgba(255, 143, 181, 0.5), inset 0 0 7px rgba(255, 143, 181, 0.25);
 }
-
-/* Right Area: Rookie AI (Ollama) Chat Messages & Input aligned over PNG */
-.cyber-stream-chat-messages {
-  position: absolute;
-  left: 74.52%;
-  top: 23.38%;
-  width: 22.61%;
-  height: 47.82%;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #052b37 0%, #052e3b 65%, #073844 100%);
-  overflow-y: auto;
-  padding: clamp(6px, 0.85cqw, 12px);
-  display: flex;
-  flex-direction: column;
-  gap: clamp(6px, 0.75cqw, 10px);
-  box-sizing: border-box;
-  user-select: text;
-  z-index: 3;
-}
-
-.cyber-stream-chat-empty {
-  margin: auto 0;
-  text-align: center;
-  font-size: clamp(10px, 1.0cqw, 13px);
-  line-height: 1.5;
-  color: rgba(153, 246, 228, 0.74);
-  padding: 10px 6px;
-}
-
-.cyber-stream-chat-row {
-  display: flex;
-  align-items: flex-start;
-  gap: clamp(5px, 0.55cqw, 8px);
-  width: 100%;
-}
-
-.cyber-stream-chat-row--user {
-  justify-content: flex-end;
-}
-
-.cyber-stream-chat-row--assistant,
-.cyber-stream-chat-row--error {
-  justify-content: flex-start;
-}
-
-.cyber-stream-chat-avatar {
-  width: clamp(18px, 1.7cqw, 24px);
-  height: clamp(18px, 1.7cqw, 24px);
-  border-radius: 999px;
-  border: 1px solid rgba(103, 232, 249, 0.65);
-  background: rgba(11, 52, 60, 0.9);
-  color: #ecfeff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.cyber-stream-chat-bubble {
-  max-width: 82%;
-  padding: clamp(5px, 0.6cqw, 9px) clamp(7px, 0.8cqw, 11px);
-  border-radius: 9px;
-  font-size: clamp(10px, 0.98cqw, 13px);
-  line-height: 1.45;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.cyber-stream-chat-bubble--user {
-  background: rgba(16, 118, 122, 0.76);
-  border: 1px solid rgba(94, 234, 212, 0.45);
-  color: #ffffff;
-}
-
-.cyber-stream-chat-bubble--assistant {
-  background: rgba(31, 56, 65, 0.92);
-  border: 1px solid rgba(94, 234, 212, 0.25);
-  color: #f0fdfa;
-}
-
-.cyber-stream-chat-bubble--pending {
-  background: rgba(22, 48, 56, 0.85);
-  border: 1px solid rgba(94, 234, 212, 0.25);
-  color: #99f6e4;
-  font-style: italic;
-}
-
-.cyber-stream-chat-bubble--error {
-  background: rgba(88, 22, 42, 0.88);
-  border: 1px solid rgba(248, 113, 113, 0.55);
-  color: #fecaca;
-}
-
-/* Chat Input Interior (masks baked-in "메시지 입력..." while keeping PNG border & paperclip) */
-.cyber-stream-chat-input {
-  position: absolute;
-  left: 77.75%;
-  top: 72.80%;
-  width: 15.65%;
-  height: 4.35%;
-  border: none;
-  border-radius: 4px;
-  padding: 0 6px;
-  background: #042d39;
-  color: #f0fdfa;
-  font-size: clamp(10px, 1.0cqw, 13px);
-  line-height: 1;
-  outline: none;
-  box-sizing: border-box;
-  z-index: 4;
-}
-
-.cyber-stream-chat-input::placeholder {
-  color: rgba(153, 246, 228, 0.58);
-}
-
-.cyber-stream-chat-input:focus {
-  box-shadow: 0 0 0 1px rgba(103, 232, 249, 0.48);
-}
-
-.cyber-stream-chat-input:disabled {
-  opacity: 0.65;
-}
-
-/* Chat Send Button overlay matching PNG button */
-.cyber-stream-chat-send-btn {
-  position: absolute;
-  left: 93.84%;
-  top: 72.90%;
-  width: 2.33%;
-  height: 4.14%;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: transparent;
-  cursor: pointer;
-  z-index: 4;
-  transition: background-color 120ms ease, transform 100ms ease;
-}
-
-.cyber-stream-chat-send-btn:hover:not(:disabled) {
-  background: rgba(103, 232, 249, 0.18);
-}
-
-.cyber-stream-chat-send-btn:active:not(:disabled) {
-  transform: scale(0.95);
-}
-
-.cyber-stream-chat-send-btn:focus-visible {
-  outline: 1.5px solid #5eead4;
-  outline-offset: 1px;
-}
-
-.cyber-stream-chat-send-btn:disabled {
-  background: rgba(4, 30, 38, 0.42);
-  cursor: not-allowed;
-}
-
-
