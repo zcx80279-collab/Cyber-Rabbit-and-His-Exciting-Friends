@@ -46,8 +46,10 @@ function createPromptTestHarness(seedStore?: SharedControlStore) {
     gemini: makeProbe('gemini'),
     codex: makeProbe('codex'),
     antigravity: makeProbe('antigravity'),
+    aider: makeProbe('aider'),
     gemini_work: makeProbe('gemini_work'),
-    ollama: makeProbe('ollama'),
+    claude: makeProbe('claude'),
+    cezar: makeProbe('cezar'),
   };
 
   const bridge: RuntimeBridge = {
@@ -201,14 +203,14 @@ test('Prompt Management [3]: 기록 초기화(resetAllRecords) 시 4개 프롬�
   assert.equal(afterReset.teamPrompts?.unified?.content, '보존될 통합팀 프롬프트');
 });
 
-test('Prompt Management [4]: general chat forwards saved prompts to GPT, Gemini and Ollama, including edits in the same session', async () => {
+test('Prompt Management [4]: general chat forwards saved prompts to GPT, Gemini and Gemini Work, including edits in the same session', async () => {
   const { engine, executedRequests, storage } = createPromptTestHarness();
   await engine.refreshConnectorProbes();
   await engine.saveUnifiedGuidelines('CENTRAL_V1');
   await engine.saveTeamPrompt('unified', 'SHARED_V1');
   await engine.saveTeamPrompt('general', 'GENERAL_V1');
   await engine.saveTeamPrompt('coding', 'CODING_ONLY');
-  for (const id of ['gpt', 'gemini', 'ollama'] as AIServiceId[]) {
+  for (const id of ['gpt', 'gemini', 'gemini_work'] as AIServiceId[]) {
     await engine.updateAgentDetailedConfig({
       agentId: id,
       personalGuideline: {

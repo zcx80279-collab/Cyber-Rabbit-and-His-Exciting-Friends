@@ -27,9 +27,13 @@ export const OFFICIAL_QUOTA_PAGE_URLS: Record<AIServiceId, { label: string; url:
     label: 'Aider CLI (로컬 실행)',
     url: 'https://aider.chat',
   },
-  ollama: {
-    label: 'Ollama 로컬 서버 (무제한)',
-    url: 'http://127.0.0.1:11434',
+  claude: {
+    label: 'Claude 사용량 페이지',
+    url: 'https://claude.ai/settings/usage',
+  },
+  cezar: {
+    label: 'Cezar 로컬 대시보드 (Cockpit)',
+    url: 'http://127.0.0.1:4321',
   },
 };
 

@@ -79,10 +79,15 @@ const AGENT_TILE_ACCENT: Record<
     selectedBorder: 'border-sky-400 ring-1 ring-sky-400/50',
     selectedBg: 'bg-sky-500/18',
   },
-  ollama: {
-    idleBorder: 'border-lime-400/30 hover:border-lime-400/70',
-    selectedBorder: 'border-lime-400 ring-1 ring-lime-400/50',
-    selectedBg: 'bg-lime-500/18',
+  claude: {
+    idleBorder: 'border-orange-400/30 hover:border-orange-400/70',
+    selectedBorder: 'border-orange-400 ring-1 ring-orange-400/50',
+    selectedBg: 'bg-orange-500/18',
+  },
+  cezar: {
+    idleBorder: 'border-violet-400/30 hover:border-violet-400/70',
+    selectedBorder: 'border-violet-400 ring-1 ring-violet-400/50',
+    selectedBg: 'bg-violet-500/18',
   },
 };
 

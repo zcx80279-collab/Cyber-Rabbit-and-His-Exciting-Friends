@@ -1,3 +1,4 @@
+import { evaluateAgentTaskPermission } from '../../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import type {
   AIServiceId,
   ConnectorProbeResult,
@@ -16,6 +17,8 @@ export const CODING_SERVICES = new Set<AIServiceId>([
   'aider',
   'antigravity',
   'gemini_work',
+  'claude',
+  'cezar',
 ]);
 
 export function getActiveCodingService(): AIServiceId | null {
@@ -81,7 +84,11 @@ export async function probeConnectorWithCache(
 ): Promise<ConnectorProbeResult> {
   if (!context?.forceRefresh && ttlMs > 0) {
     const cached = probeCache.get(connector.serviceId);
-    if (cached && Date.now() - cached.cachedAt < ttlMs) {
+    const hasNewKey =
+      Boolean(context?.geminiKey) &&
+      cached?.result.connectionStatus !== '연결됨' &&
+      (connector.serviceId === 'gemini' || connector.serviceId === 'gemini_work');
+    if (cached && !hasNewKey && Date.now() - cached.cachedAt < ttlMs) {
       return cached.result;
     }
   }
@@ -123,6 +130,23 @@ export async function executeConnectorById(
   const connector = registry.get(serviceId);
   if (!connector) {
     throw new Error(`Unsupported service: ${serviceId}`);
+  }
+
+  const permissionCheck = evaluateAgentTaskPermission({
+    serviceId,
+    prompt: request.prompt,
+    contextMessages: request.contextMessages,
+  });
+  if (!permissionCheck.allowed) {
+    return {
+      ok: false,
+      serviceId,
+      channelUsed: null,
+      text: '',
+      errorCode: 'PERMISSION_DENIED',
+      errorMessage: permissionCheck.reason ?? `${serviceId} 권한 제한으로 실행이 차단되었습니다.`,
+      executedAt: new Date().toISOString(),
+    };
   }
 
   if (CODING_SERVICES.has(serviceId)) {

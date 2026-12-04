@@ -1,4 +1,4 @@
-export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'aider' | 'gemini_work' | 'ollama';
+export type AIServiceId = 'gpt' | 'gemini' | 'codex' | 'antigravity' | 'aider' | 'gemini_work' | 'claude' | 'cezar';
 
 export type DepartmentId = 'general_chat' | 'development' | 'shared_support';
 
@@ -638,6 +638,7 @@ export interface ExecuteConnectorResponse {
   errorCode?:
     | 'NOT_CONNECTED'
     | 'APPROVAL_REQUIRED'
+    | 'PERMISSION_DENIED'
     | 'QUOTA_EXHAUSTED'
     | 'RATE_LIMITED'
     | 'AUTH_ERROR'
