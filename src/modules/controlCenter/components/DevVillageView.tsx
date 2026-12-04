@@ -36,13 +36,13 @@ interface DevVillageViewProps {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string; sizeClass: string }> = [
-  { slot: '01', left: '17%', top: '31%', sizeClass: 'h-24 w-24' },   // 좌측 상단 나무 책상 + 노트북
-  { slot: '02', left: '50.5%', top: '26%', sizeClass: 'h-24 w-24' }, // 중앙 상단 폭포 위 바위
-  { slot: '03', left: '84.5%', top: '31%', sizeClass: 'h-24 w-24' }, // 우측 상단 텐트 쿠션
-  { slot: '04', left: '15.5%', top: '69%', sizeClass: 'h-28 w-28' }, // 좌측 하단 돗자리 + 책
-  { slot: '05', left: '62%', top: '74%', sizeClass: 'h-28 w-28' },   // 중앙 하단 연못 앞 바위
-  { slot: '06', left: '89%', top: '62%', sizeClass: 'h-28 w-28' },   // 우측 하단 그루터기 + 홀로그램
+const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string; widthPct: string }> = [
+  { slot: '01', left: '19%', top: '32%', widthPct: '14%' },   // 좌측 상단 나무 책상 + 노트북
+  { slot: '02', left: '49.5%', top: '26%', widthPct: '12%' }, // 중앙 상단 폭포 위 바위
+  { slot: '03', left: '84%', top: '29%', widthPct: '13%' },   // 우측 상단 텐트 쿠션
+  { slot: '04', left: '16%', top: '68%', widthPct: '17%' },   // 좌측 하단 돗자리 + 책
+  { slot: '05', left: '63%', top: '71%', widthPct: '15%' },   // 중앙 하단 연못 앞 바위
+  { slot: '06', left: '89%', top: '60%', widthPct: '16%' },   // 우측 하단 그루터기 + 홀로그램
 ];
 
 function getRabbitSprite(
@@ -313,11 +313,11 @@ export const DevVillageView = memo(function DevVillageView({
             type="button"
             onClick={() => setIsMailboxOpen(true)}
             title="Dot 우체부 (클릭 시 우체통 열기)"
-            style={{ left: '34%', top: '21%' }}
+            style={{ left: '39%', top: '20%', width: '7%' }}
             className="group absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer"
           >
             <span
-              className={`mb-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold shadow ${
+              className={`mb-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-semibold shadow ${
                 pendingCount > 0
                   ? 'bg-amber-500/95 text-slate-950'
                   : 'bg-amber-600/85 text-white'
@@ -333,9 +333,9 @@ export const DevVillageView = memo(function DevVillageView({
               }
               alt="Dot 우체부"
               loading="lazy"
-              className="h-12 w-12 rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+              className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
             />
-            <span className="mt-0.5 rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 ring-1 ring-amber-400/40">
+            <span className="mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 ring-1 ring-amber-400/40">
               📮 Dot 우체부
             </span>
           </button>
@@ -349,21 +349,21 @@ export const DevVillageView = memo(function DevVillageView({
                 key={agent.id}
                 type="button"
                 onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
-                style={{ left: pos.left, top: pos.top }}
+                style={{ left: pos.left, top: pos.top, width: pos.widthPct }}
                 className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
                   isSelected ? 'z-30 scale-105' : 'z-10'
                 }`}
               >
-                <span className={`mb-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
+                <span className={`mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${sprite.tone}`}>
                   {sprite.label}
                 </span>
                 <img
                   src={sprite.src}
                   alt={agent.name}
                   loading="lazy"
-                  className={`${pos.sizeClass} rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]`}
+                  className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
                 />
-                <span className="mt-0.5 rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
+                <span className="mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40">
                   {agent.name}
                 </span>
               </button>
