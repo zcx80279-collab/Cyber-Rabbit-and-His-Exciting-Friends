@@ -596,6 +596,7 @@ export function CyberRabbitDeckSettingsModal({
     if (type === 'delay') { const old = initialFields.duration.match(/^([\d.]+)\s*(초|ms)$/); if (old) { initialFields.duration = old[1]; initialFields.unit = old[2] === '초' ? 's' : 'ms'; } else { initialFields.duration = existing ? initialFields.duration : '500'; initialFields.unit ||= 'ms'; } }
     if (type === 'file' && !existing) initialFields.target = '';
     if (type === 'program' && !existing) initialFields.path = '';
+    if (type === 'multi' && !existing) initialFields.commands = 'Ctrl + C\nCtrl + V';
     setActiveActionType(type);
     setActionFields(initialFields);
     setEditingMacroId(existing?.id ?? null);
@@ -2322,6 +2323,7 @@ export function CyberRabbitDeckSettingsModal({
                 {activeActionType === 'text' && field('text','입력할 문장','textarea')}
                 {activeActionType === 'system' && <>{choice('command','시스템 명령',[['volume-up','음량 증가'],['volume-down','음량 감소'],['set-volume','지정 음량'],['mute','음소거'],['unmute','음소거 해제'],['play-pause','재생 / 일시정지'],['previous','이전 곡'],['next','다음 곡']])}{actionFields.command === 'set-volume' && field('volume','음량 (0~100%)','number')}</>}
                 {activeActionType === 'delay' && <>{field('duration','대기 시간','number')}{choice('unit','단위',[['ms','밀리초'],['s','초']])}</>}
+                {activeActionType === 'multi' && field('commands','단축키 및 명령 시퀀스 (줄바꿈 구분)','textarea')}
                 <div className="flex justify-end gap-1.5">
                   <button
                     type="button"

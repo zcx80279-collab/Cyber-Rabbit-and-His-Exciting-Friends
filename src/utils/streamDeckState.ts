@@ -30,7 +30,8 @@ export type MacroActionType =
   | 'website'
   | 'text'
   | 'system'
-  | 'delay';
+  | 'delay'
+  | 'multi';
 
 export interface MacroActionItem {
   id: string;
@@ -157,7 +158,7 @@ export const MACRO_ACTION_CATALOG: ReadonlyArray<{
 }> = [
   {
     type: 'keyboard',
-    title: '키보드 입력',
+    title: '단축기 입력',
     description: '키 입력 또는 단축키를 전송합니다.',
     defaultSummary: 'Ctrl + S',
     fields: [
@@ -227,6 +228,15 @@ export const MACRO_ACTION_CATALOG: ReadonlyArray<{
       { key: 'duration', label: '대기 시간', placeholder: '예: 0.5초, 500ms, 2초', defaultValue: '0.5초' },
     ],
   },
+  {
+    type: 'multi',
+    title: '다중 명령 실행',
+    description: '여러 개의 단축키와 명령 시퀀스를 줄바꿈으로 입력하여 연쇄적으로 일괄 실행합니다.',
+    defaultSummary: '연쇄 다중 명령',
+    fields: [
+      { key: 'commands', label: '단축키 및 명령 시퀀스 (줄바꿈 구분)', placeholder: 'Ctrl + C\n500ms\nCtrl + V', defaultValue: 'Ctrl + C\nCtrl + V' },
+    ],
+  },
 ];
 
 function createUid(prefix: string): string {
@@ -244,7 +254,7 @@ function createDefaultButtons(ownerId: string, seedSampleMacros = false): Stream
             {
               id: createUid('act'),
               type: 'keyboard',
-              label: '키보드 입력',
+              label: '단축기 입력',
               summary: 'Ctrl + S',
               config: { keys: 'Ctrl + S' },
             },
@@ -258,7 +268,7 @@ function createDefaultButtons(ownerId: string, seedSampleMacros = false): Stream
             {
               id: createUid('act'),
               type: 'keyboard',
-              label: '키보드 입력',
+              label: '단축기 입력',
               summary: 'Ctrl + Z',
               config: { keys: 'Ctrl + Z' },
             },
@@ -641,6 +651,7 @@ export function createMacroAction(
     type === 'mouse' ? `${config.action || ''}${config.action === 'scroll' ? ` ${config.direction || ''} ${config.amount || ''}` : ''}` :
     type === 'system' ? `${config.command || ''}${config.command === 'set-volume' ? ` ${config.volume || ''}%` : ''}` :
     type === 'delay' ? `${config.duration || ''} ${config.unit || 'ms'}` :
+    type === 'multi' ? `${config.commands ? config.commands.split(/\r?\n/).filter(Boolean).length + '개 명령 연쇄' : '다중 명령'}` :
     Object.values(config).find((v) => v.trim().length > 0)?.trim();
   return {
     id: createUid('act'),
@@ -662,6 +673,7 @@ export function validateMacroAction(action: MacroActionItem): string | null {
   if (action.type === 'system' && (!/^(volume-up|volume-down|set-volume|mute|unmute|play-pause|previous|next)$/.test(c.command) || (c.command === 'set-volume' && (!Number.isInteger(Number(c.volume)) || Number(c.volume) < 0 || Number(c.volume) > 100)))) return '시스템 명령과 음량을 확인하세요.';
   const legacyDelay = action.type === 'delay' ? c.duration?.match(/^(\d+(?:\.\d+)?)\s*(초|ms)$/) : null;
   if (action.type === 'delay' && !legacyDelay && (!c.duration?.trim() || !Number.isFinite(Number(c.duration)) || Number(c.duration) < 0 || Number(c.duration) * (c.unit === 's' ? 1000 : 1) > 3600000 || !/^(ms|s)$/.test(c.unit || 'ms'))) return '대기 시간과 단위를 확인하세요.';
+  if (action.type === 'multi' && !c.commands?.trim()) return '실행할 다중 명령 시퀀스를 입력하세요.';
   if (!MACRO_ACTION_CATALOG.some(item => item.type === action.type)) return '지원하지 않는 동작입니다.';
   return null;
 }
@@ -678,6 +690,21 @@ export async function executeMacroActions(actions: MacroActionItem[]): Promise<v
         const legacy = action.config.duration.match(/^(\d+(?:\.\d+)?)\s*(초|ms)$/);
         const milliseconds = legacy ? Number(legacy[1]) * (legacy[2] === '초' ? 1000 : 1) : Number(action.config.duration) * (action.config.unit === 's' ? 1000 : 1);
         await new Promise(resolve => setTimeout(resolve, milliseconds));
+      } else if (action.type === 'multi') {
+        const lines = (action.config.commands || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        for (const line of lines) {
+          const delayMatch = line.match(/^([\d.]+)\s*(ms|s|초)$/i);
+          if (delayMatch) {
+            const val = Number(delayMatch[1]);
+            const unit = delayMatch[2].toLowerCase();
+            const ms = unit === 's' || unit === '초' ? val * 1000 : val;
+            await new Promise(resolve => setTimeout(resolve, ms));
+          } else {
+            const subAction = createMacroAction('keyboard', { keys: line, mode: 'press' });
+            await bridge.execute(subAction);
+            await new Promise(resolve => setTimeout(resolve, 80));
+          }
+        }
       }
       else await bridge.execute(action);
     } catch (cause) {

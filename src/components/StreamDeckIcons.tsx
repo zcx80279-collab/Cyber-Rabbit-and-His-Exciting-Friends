@@ -4,6 +4,7 @@ import {
   FolderOpen,
   Globe,
   Keyboard,
+  Layers,
   Monitor,
   Mouse,
   Type,
@@ -474,5 +475,7 @@ export function MacroActionTypeIcon({
       return <Volume2 className={className} strokeWidth={sw} />;
     case 'delay':
       return <Clock className={className} strokeWidth={sw} />;
+    case 'multi':
+      return <Layers className={className} strokeWidth={sw} />;
   }
 }
