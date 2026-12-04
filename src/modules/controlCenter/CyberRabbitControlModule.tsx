@@ -27,6 +27,8 @@ import {
   type ControlCenterSettingsTab,
 } from './components/ControlCenterSettingsModal.tsx';
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
+import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
+import type { EmployeeUsageLimitsMap } from './types/usageLimits.ts';
 import { DevVillageView } from './components/DevVillageView.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
@@ -125,6 +127,9 @@ const EMPTY_WORK_LOGS: WorkLogEntry[] = [];
 const EMPTY_HANDOFFS: HandoffRecord[] = [];
 const EMPTY_REFERENCE_LIBRARY: ReferenceProject[] = [];
 const EMPTY_WORK_PLANS: WorkPlanRecord[] = [];
+// Live usage limits feed only the settings "한도" tab; the engine data reference stays on
+// the local 90% / 429 policy, so routing and auto clock-out behave as before.
+const ENGINE_USAGE_LIMITS: EmployeeUsageLimitsMap = {};
 const CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 export function CyberRabbitControlModule({
@@ -158,13 +163,17 @@ export function CyberRabbitControlModule({
     useState<ControlCenterSettingsTab>('connections');
   const [activeWorkPlanId, setActiveWorkPlanId] = useState<string | null>(null);
   const [workPlanSessionKey, setWorkPlanSessionKey] = useState<number>(0);
-  // 한도 자동 조회/폴링 기능 제거 (AI별 공식 한도 페이지 바로가기 + 로컬 90%/429 자동 보고서·퇴근 정책으로 대체)
-  const usageLimits = useMemo(() => ({}), []);
-  const usageActionPendingById = useMemo(() => ({}), []);
-  const usageActionErrorById = useMemo(() => ({}), []);
-  const refreshUsageLimits = useCallback(async () => {}, []);
-  const handleStartUsageAutoRefresh = useCallback(async (..._args: unknown[]) => {}, []);
-  const handleStopUsageAutoRefresh = useCallback(async (..._args: unknown[]) => {}, []);
+  // 남은 한도 조회: 설정 > 한도 탭이 열려 있을 때만 30초 주기로 폴링합니다 (백그라운드 폴링 없음).
+  const isQuotaTabOpen = activeModal === 'settings' && settingsTab === 'quota';
+  const {
+    usageLimits,
+    actionPendingById: usageActionPendingById,
+    actionErrorById: usageActionErrorById,
+    refreshUsageLimits,
+    startAutoRefresh: handleStartUsageAutoRefresh,
+    stopAutoRefresh: handleStopUsageAutoRefresh,
+    checkNow: handleCheckUsageNow,
+  } = useEmployeeUsageLimits({ enabled: isQuotaTabOpen });
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
 
   // Live drag-resize preview state (only persists to SharedControlStore once on pointerup)
@@ -188,11 +197,11 @@ export function CyberRabbitControlModule({
     onDataReferenceChange(
       buildControlCenterDataReference(
         store,
-        usageLimits,
+        ENGINE_USAGE_LIMITS,
         linkedTaskId ?? undefined
       )
     );
-  }, [onDataReferenceChange, store, usageLimits, linkedTaskId]);
+  }, [onDataReferenceChange, store, linkedTaskId]);
 
   useEffect(() => {
     let mounted = true;
@@ -432,6 +441,13 @@ export function CyberRabbitControlModule({
       void handleStopUsageAutoRefresh(agentId);
     },
     [handleStopUsageAutoRefresh]
+  );
+
+  const handleCheckUsageNowAction = useCallback(
+    (agentId: AIServiceId) => {
+      void handleCheckUsageNow(agentId);
+    },
+    [handleCheckUsageNow]
   );
 
   const chiefAgent = useMemo(() => getChiefAgent(store.agents), [store.agents]);
@@ -2063,6 +2079,8 @@ export function CyberRabbitControlModule({
         onRefreshUsageLimits={handleRefreshUsageLimitsAction}
         onStartUsageAutoRefresh={handleStartUsageAutoRefreshAction}
         onStopUsageAutoRefresh={handleStopUsageAutoRefreshAction}
+        onCheckUsageNow={handleCheckUsageNowAction}
+        onTabChange={setSettingsTab}
         onClose={handleCloseModal}
         onRefreshProbe={handleRefreshProbeAction}
         onOpenHandoffVerifyModal={handleOpenHandoffModal}

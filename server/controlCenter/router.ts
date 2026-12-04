@@ -53,6 +53,12 @@ import {
   stopCodexAutoUpdater,
 } from './codexUsageService.ts';
 import {
+  getClaudeUsageLimitStatus,
+  refreshClaudeUsageNow,
+  startClaudeUsageAutoRefresh,
+  stopClaudeUsageAutoRefresh,
+} from './claudeUsageService.ts';
+import {
   dispatchNotification,
   getNotificationDeliveryLogs,
   maskNotificationSettings,
@@ -370,6 +376,8 @@ export function installControlCenterRoutes(app: Express): void {
    * ----------------------------------------------------------------------------
    * 현재 `codex` 직원은 `codexUsageService.ts`를 통해 로컬 JSON 및 Windows 작업 스케줄러
    * (5분 주기 자동 갱신)와 연동되어 있습니다.
+   * `claude` 직원은 `claudeUsageService.ts`가 Claude Code CLI의 `rate_limit_event`
+   * (5시간·주간 사용률)를 기록하며, `POST /:employeeId/refresh`로 즉시 확인할 수 있습니다.
    *
    * 후속 담당자가 `gpt`, `gemini`, `antigravity`, `gemini_work` 직원의 백그라운드 한도 조회를
    * 추가할 때는:
@@ -387,6 +395,7 @@ export function installControlCenterRoutes(app: Express): void {
       res.json({
         employees: {
           codex,
+          claude: getClaudeUsageLimitStatus(),
           // [미구현 후속 연동 위치]
           // gpt: await getGptUsageLimitStatus(),
           // gemini: await getGeminiUsageLimitStatus(),
@@ -400,6 +409,26 @@ export function installControlCenterRoutes(app: Express): void {
       res.status(500).json({
         errorCode: 'USAGE_LIMITS_READ_FAILED',
         error: sanitizeUserError('직원 한도 정보를 불러오지 못했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/usage-limits/:employeeId/refresh', async (req, res) => {
+    const employeeId = req.params.employeeId as AIServiceId;
+    if (employeeId !== 'claude') {
+      res.status(501).json({
+        errorCode: 'USAGE_REFRESH_NOT_INTEGRATED',
+        error: `${employeeId} 직원의 즉시 한도 확인은 지원하지 않습니다.`,
+      });
+      return;
+    }
+    try {
+      res.json({ employee: await refreshClaudeUsageNow() });
+    } catch (err: unknown) {
+      safeServerLog('control-center/usage-limits/claude/refresh', err);
+      res.status(500).json({
+        errorCode: 'USAGE_REFRESH_FAILED',
+        error: sanitizeUserError('Claude 한도 확인에 실패했습니다.'),
       });
     }
   });
@@ -425,6 +454,11 @@ export function installControlCenterRoutes(app: Express): void {
         case 'codex': {
           const codex = await startCodexAutoUpdater(intervalMinutes);
           res.json({ employee: codex });
+          return;
+        }
+        case 'claude': {
+          const claude = await startClaudeUsageAutoRefresh(intervalMinutes);
+          res.json({ employee: claude });
           return;
         }
         default: {
@@ -460,6 +494,10 @@ export function installControlCenterRoutes(app: Express): void {
         case 'codex': {
           const codex = await stopCodexAutoUpdater();
           res.json({ employee: codex });
+          return;
+        }
+        case 'claude': {
+          res.json({ employee: stopClaudeUsageAutoRefresh() });
           return;
         }
         default: {
