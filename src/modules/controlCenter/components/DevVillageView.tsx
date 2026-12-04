@@ -97,6 +97,12 @@ export const DevVillageView = memo(function DevVillageView({
   const [mailbox, setMailbox] = useState<DevVillageMailItem[]>([]);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [mailTo, setMailTo] = useState<AIServiceId | 'admin'>('gpt');
+  const [mailKind, setMailKind] = useState<DevVillageMailItem['kind']>('qa');
+  const [mailSubject, setMailSubject] = useState('');
+  const [mailBody, setMailBody] = useState('');
+  const [dotNotice, setDotNotice] = useState<string | null>(null);
+  const [testModeAllOpen, setTestModeAllOpen] = useState(true);
 
   const refreshVillage = useCallback(async () => {
     setIsRefreshing(true);
@@ -115,6 +121,9 @@ export const DevVillageView = memo(function DevVillageView({
         const data = await mailRes.json();
         if (Array.isArray(data?.messages)) {
           setMailbox(data.messages);
+        }
+        if (typeof data?.testMode === 'boolean') {
+          setTestModeAllOpen(data.testMode);
         }
       }
     } catch {
@@ -160,6 +169,62 @@ export const DevVillageView = memo(function DevVillageView({
         credentials: 'same-origin',
       });
       await refreshVillage();
+    } catch {
+      // Ignore network errors
+    }
+  };
+
+  const handleSendMailbox = async () => {
+    if (!mailSubject.trim() && !mailBody.trim()) return;
+    try {
+      await fetch('/api/control-center/mailbox/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          from: 'admin',
+          to: mailTo,
+          kind: mailKind,
+          subject: mailSubject.trim() || '(제목 없음)',
+          body: mailBody.trim(),
+        }),
+      });
+      setMailSubject('');
+      setMailBody('');
+      await refreshVillage();
+    } catch {
+      // Ignore network errors
+    }
+  };
+
+  const handleDotDeliver = async () => {
+    try {
+      const res = await fetch('/api/control-center/mailbox/dot-deliver', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setDotNotice(data?.summary ?? 'Dot 우체부가 편지를 배달했습니다.');
+      }
+      await refreshVillage();
+    } catch {
+      // Ignore network errors
+    }
+  };
+
+  const handleToggleTestMode = async () => {
+    try {
+      const res = await fetch('/api/control-center/mailbox/test-mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ enabled: !testModeAllOpen }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setTestModeAllOpen(Boolean(data?.testMode));
+      }
     } catch {
       // Ignore network errors
     }
@@ -328,19 +393,97 @@ export const DevVillageView = memo(function DevVillageView({
           </div>
         )}
 
-        {/* Shared Mailbox Drawer */}
+        {/* Shared Mailbox Drawer (with Compose + Dot Postman + Test-mode permissions) */}
         {isMailboxOpen && (
-          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-80 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
+          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-88 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
             <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
-              <span className="font-semibold text-amber-200">공용 우체통 (통제된 자유)</span>
-              <button
-                type="button"
-                onClick={() => setIsMailboxOpen(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <span className="font-semibold text-amber-200">공용 우체통 (Dot 우체부)</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTestMode()}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                    testModeAllOpen
+                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {testModeAllOpen ? '테스트 전체권한 ON' : '통제된 자유'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMailboxOpen(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+
+            {/* Compose Form */}
+            <div className="mb-2 space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/90 p-2 text-[11px]">
+              <div className="flex gap-1.5">
+                <select
+                  value={mailTo}
+                  onChange={(e) => setMailTo(e.target.value as AIServiceId | 'admin')}
+                  className="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200"
+                >
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      수신: {a.name}
+                    </option>
+                  ))}
+                  <option value="admin">수신: 관리자</option>
+                </select>
+                <select
+                  value={mailKind}
+                  onChange={(e) => setMailKind(e.target.value as DevVillageMailItem['kind'])}
+                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200"
+                >
+                  <option value="qa">질문(qa)</option>
+                  <option value="share">공유(share)</option>
+                  <option value="result">결과(result)</option>
+                  <option value="task_assign">배정(assign)</option>
+                  <option value="file_op">파일(file)</option>
+                </select>
+              </div>
+              <input
+                type="text"
+                value={mailSubject}
+                onChange={(e) => setMailSubject(e.target.value)}
+                placeholder="편지 제목..."
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
+              />
+              <textarea
+                rows={2}
+                value={mailBody}
+                onChange={(e) => setMailBody(e.target.value)}
+                placeholder="편지 내용..."
+                className="w-full resize-none rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
+              />
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSendMailbox()}
+                  className="flex-1 rounded bg-cyan-500 px-2 py-1 font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
+                >
+                  편지 보내기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDotDeliver()}
+                  className="rounded bg-amber-500/20 px-2 py-1 font-semibold text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-500/30 cursor-pointer"
+                >
+                  Dot 우체부 배달
+                </button>
+              </div>
+            </div>
+
+            {dotNotice && (
+              <div className="mb-2 select-text rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200">
+                {dotNotice}
+              </div>
+            )}
             <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
               {mailbox.length === 0 ? (
                 <p className="py-6 text-center text-slate-400">도착한 편지가 없습니다.</p>

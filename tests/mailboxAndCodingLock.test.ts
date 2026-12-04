@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   ackMailboxMessage,
   approveMailboxMessage,
+  deliverPendingWithDot,
   listMailboxMessages,
   rejectMailboxMessage,
   resetMailboxStore,
   sendMailboxMessage,
+  setMailboxTestMode,
 } from '../server/controlCenter/mailboxService.ts';
 import {
   executeConnectorById,
@@ -20,6 +22,7 @@ import {
 test('mailbox enforces controlled freedom: qa/share/result deliver immediately, task_assign/file_op require admin approval', () => {
   resetMailboxStore();
   resetConnectorRuntimeStates();
+  setMailboxTestMode(false);
 
   const qa = sendMailboxMessage({
     from: 'gpt',
@@ -79,6 +82,20 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
   assert.equal(rejected?.status, 'rejected');
 
   assert.equal(listMailboxMessages().length, 3);
+
+  // Test mode opens all permissions and Dot postman delivers & acks pending mail
+  setMailboxTestMode(true);
+  const freeAssign = sendMailboxMessage({
+    from: 'gpt',
+    to: 'codex',
+    kind: 'task_assign',
+    subject: '테스트 전체권한 배정',
+    body: '테스트',
+  });
+  assert.equal(freeAssign.message.requiresAdminApproval, false);
+  const dotResult = deliverPendingWithDot();
+  assert.ok(dotResult.deliveredCount >= 1);
+  assert.match(dotResult.summary, /Dot 우체부/);
 });
 
 test('strict single-coder lock blocks concurrent coding tasks across coding services', async () => {
