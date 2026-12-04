@@ -36,17 +36,18 @@ interface DevVillageViewProps {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-const RABBIT_POSITIONS: Array<{ left: string; top: string }> = [
-  { left: '16%', top: '58%' },
-  { left: '38%', top: '64%' },
-  { left: '60%', top: '56%' },
-  { left: '80%', top: '62%' },
-  { left: '28%', top: '42%' },
-  { left: '70%', top: '40%' },
+const RABBIT_SLOTS: Array<{ slot: string; left: string; top: string }> = [
+  { slot: '01', left: '18%', top: '34%' }, // 좌측 상단 나무 책상 + 노트북
+  { slot: '02', left: '50%', top: '24%' }, // 중앙 상단 폭포 위 바위
+  { slot: '03', left: '84%', top: '28%' }, // 우측 상단 텐트 쿠션
+  { slot: '04', left: '16%', top: '65%' }, // 좌측 하단 돗자리 + 책
+  { slot: '05', left: '62%', top: '68%' }, // 중앙 하단 연못 앞 바위
+  { slot: '06', left: '90%', top: '56%' }, // 우측 하단 그루터기 + 홀로그램
 ];
 
 function getRabbitSprite(
   agent: AIAgentConfig,
+  slot: string,
   runtime?: DevVillageRuntimeState
 ): { src: string; label: string; tone: string } {
   if (agent.connectionStatus !== '연결됨') {
@@ -59,27 +60,27 @@ function getRabbitSprite(
   const phase = runtime?.workPhase ?? 'idle';
   if (phase === 'working') {
     return {
-      src: '/assets/dev-village/working.webp',
+      src: `/assets/dev-village/working_${slot}.webp`,
       label: '작업 중',
       tone: 'bg-emerald-600/90 text-white',
     };
   }
   if (phase === 'awaiting_ack') {
     return {
-      src: '/assets/dev-village/awaiting_ack.webp',
+      src: `/assets/dev-village/error_${slot}.webp`,
       label: '확인 필요',
       tone: 'bg-amber-500/95 text-slate-950',
     };
   }
   if (phase === 'error') {
     return {
-      src: '/assets/dev-village/awaiting_ack.webp',
+      src: `/assets/dev-village/error_${slot}.webp`,
       label: '오류 확인',
       tone: 'bg-rose-600/90 text-white',
     };
   }
   return {
-    src: '/assets/dev-village/idle.webp',
+    src: `/assets/dev-village/idle_${slot}.webp`,
     label: '대기 중',
     tone: 'bg-sky-600/90 text-white',
   };
@@ -338,9 +339,9 @@ export const DevVillageView = memo(function DevVillageView({
           </span>
         </button>
 
-        {agents.map((agent, idx) => {
-          const pos = RABBIT_POSITIONS[idx % RABBIT_POSITIONS.length];
-          const sprite = getRabbitSprite(agent, runtimeStates[agent.id]);
+        {agents.slice(0, RABBIT_SLOTS.length).map((agent, idx) => {
+          const pos = RABBIT_SLOTS[idx];
+          const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
           const isSelected = selectedAgentId === agent.id;
           return (
             <button
