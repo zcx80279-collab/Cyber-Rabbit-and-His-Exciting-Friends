@@ -25,7 +25,7 @@ export const AGENT_ICONS: Record<AIServiceId, string> = {
   gpt: '/assets/aistudio/gpt_115993f7.png',
   gemini: '/assets/aistudio/gemini_9a033ba3.png',
   antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
-  aider: '/assets/aistudio/codex_a157b9a6.png',
+  aider: '/assets/aistudio/team_dev_906a37b6.png',
   gemini_work: '/assets/aistudio/gemini_9a033ba3.png',
   claude: '/assets/aistudio/antigravity_235cd2ed.png',
   cezar: '/assets/aistudio/team_dev_906a37b6.png',
@@ -142,18 +142,25 @@ export function getTaskStatusMeta(status: TaskStatus): {
     case 'DELEGATED':
     case 'IN_PROGRESS':
       return {
-        label: '작업 중',
-        shortLabel: '작업 중',
+        label: '진행 중',
+        shortLabel: '진행 중',
         category: 'working',
         badge: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
+      };
+    case 'WORK_CONFIRMATION_REQUESTED':
+      return {
+        label: '업무 확인 요청',
+        shortLabel: '업무 확인 요청',
+        category: 'needs_confirmation',
+        badge: 'border-amber-400/60 bg-amber-500/20 text-amber-200',
       };
     case 'NEEDS_USER_CONFIRMATION':
     case 'PARTIAL':
       return {
-        label: '사용자 확인 필요',
-        shortLabel: '확인 필요',
+        label: '완료 보고·승인 대기',
+        shortLabel: '완료 보고·승인 대기',
         category: 'needs_confirmation',
-        badge: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+        badge: 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200',
       };
     case 'HANDOFF_WAITING':
       return {
@@ -169,13 +176,20 @@ export function getTaskStatusMeta(status: TaskStatus): {
         category: 'completed',
         badge: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
       };
+    case 'ERROR':
+      return {
+        label: '오류 보고',
+        shortLabel: '오류 보고',
+        category: 'stopped_error',
+        badge: 'border-rose-500/50 bg-rose-500/20 text-rose-200',
+      };
+    case 'PAUSED':
     case 'BLOCKED':
     case 'STOPPED':
-    case 'ERROR':
     default:
       return {
-        label: '중단 및 오류',
-        shortLabel: '중단/오류',
+        label: '업무 중단',
+        shortLabel: '업무 중단',
         category: 'stopped_error',
         badge: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
       };
@@ -199,9 +213,11 @@ export function getTaskDisplayGroup(status: TaskStatus): TaskDisplayGroup {
     case 'IN_PROGRESS':
     case 'HANDOFF_WAITING':
       return 'in_progress';
+    case 'WORK_CONFIRMATION_REQUESTED':
     case 'NEEDS_USER_CONFIRMATION':
     case 'PARTIAL':
     case 'COMPLETED':
+    case 'PAUSED':
     case 'BLOCKED':
     case 'STOPPED':
     case 'ERROR':
@@ -297,8 +313,6 @@ export function formatRecipientLabel(toId: string): string {
       return 'Gemini 팀장';
     case 'antigravity':
       return 'Antigravity 신입사원';
-    case 'aider':
-      return 'Aider 신입사원';
     case 'gemini_work':
       return 'Gemini Work 신입사원';
     case 'claude':

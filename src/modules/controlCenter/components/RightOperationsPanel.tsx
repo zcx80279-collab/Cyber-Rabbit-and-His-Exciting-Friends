@@ -19,6 +19,7 @@ import {
 import type {
   AIAgentConfig,
   AIServiceId,
+  ChatAttachment,
   ErrorRecord,
   HandoffRecord,
   ReferenceDocumentFormat,
@@ -106,6 +107,25 @@ interface RightOperationsPanelProps {
     autoDispatchInstruction?: string;
   }) => Promise<void>;
   onExecuteManualTask?: (taskId: string) => void;
+  onRestartTask?: (params: {
+    taskId: string;
+    nextAgentId?: AIServiceId;
+    additionalInstruction?: string;
+    attachments?: ChatAttachment[];
+  }) => Promise<{ ok: boolean; error?: string; queued?: boolean }>;
+  onAttachFilesToTask?: (params: {
+    taskId: string;
+    attachments: ChatAttachment[];
+    note?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onSubmitWorkConfirmation?: (params: {
+    taskId: string;
+    note?: string;
+    attachments?: ChatAttachment[];
+    permissionGranted?: boolean;
+    resumeAfter?: boolean;
+    nextAgentId?: AIServiceId;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onCollapseRight?: () => void;
   referenceProjects?: ReferenceProject[];
   defaultReportProjectId?: string | null;
@@ -149,6 +169,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onBackupWorkArchive,
   onCreateManualTask,
   onExecuteManualTask,
+  onRestartTask,
+  onAttachFilesToTask,
+  onSubmitWorkConfirmation,
   onCollapseRight,
   referenceProjects = [],
   defaultReportProjectId = null,
@@ -917,6 +940,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         onCompleteAndArchiveTask={onCompleteAndArchiveTask}
         onSignAndArchiveTask={onSignAndArchiveTask}
         onDiscardTask={onDiscardTask}
+        onRestartTask={onRestartTask}
+        onAttachFilesToTask={onAttachFilesToTask}
+        onSubmitWorkConfirmation={onSubmitWorkConfirmation}
         referenceProjects={referenceProjects}
         defaultReportProjectId={defaultReportProjectId}
         referenceStorageDir={referenceStorageDir}

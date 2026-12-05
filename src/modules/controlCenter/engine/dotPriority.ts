@@ -19,17 +19,18 @@ export const DOT_CATEGORY_LABELS: Record<DotWorkCategory, string> = {
 };
 
 export const DEFAULT_DOT_PRIORITY_ORDER: DotPriorityOrder = {
-  development: ['claude', 'antigravity', 'gpt', 'gemini_work'],
-  search_review_image: ['gpt', 'claude', 'antigravity', 'gemini_work'],
+  development: ['claude', 'antigravity', 'gpt'],
+  search_review_image: ['gpt', 'gemini_work', 'claude', 'antigravity'],
   google: ['gemini_work', 'gpt', 'claude', 'antigravity'],
 };
 
 const ASSIGNABLE_IDS = new Set<string>(DOT_ASSIGNABLE_AIS.map((a) => a.id));
+const DEV_EXCLUDED_IDS = new Set<string>(['gemini', 'gemini_work']);
 const CATEGORIES: DotWorkCategory[] = ['development', 'search_review_image', 'google'];
 
 /**
  * 외부(설정/요청 본문)에서 들어온 우선순위를 검증한다.
- * 잘못된 값은 버리고, 빠진 AI는 기본 순서대로 뒤에 붙여 항상 4명 전원이 포함되게 한다.
+ * 잘못된 값은 버리고, 개발 업무에서는 Gemini 계열을 자동 배정 대상에서 제외한다.
  */
 export function normalizeDotPriorityOrder(raw: unknown): DotPriorityOrder {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -38,7 +39,12 @@ export function normalizeDotPriorityOrder(raw: unknown): DotPriorityOrder {
     const list = Array.isArray(src[cat]) ? (src[cat] as unknown[]) : [];
     const picked: AIServiceId[] = [];
     for (const id of list) {
-      if (typeof id === 'string' && ASSIGNABLE_IDS.has(id) && !picked.includes(id as AIServiceId)) {
+      if (
+        typeof id === 'string' &&
+        ASSIGNABLE_IDS.has(id) &&
+        !(cat === 'development' && DEV_EXCLUDED_IDS.has(id)) &&
+        !picked.includes(id as AIServiceId)
+      ) {
         picked.push(id as AIServiceId);
       }
     }

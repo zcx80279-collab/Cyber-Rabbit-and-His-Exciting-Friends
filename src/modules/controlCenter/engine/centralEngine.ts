@@ -4,6 +4,7 @@ import {
   probeAllConnectors,
 } from '../connectors/aiConnectors.ts';
 import { evaluateAutoClockOut } from './autoClockOutPolicy.ts';
+import { buildPromptWithAttachments } from './attachmentHelper.ts';
 import { defaultRuntimeBridge, type RuntimeBridge } from '../runtime/runtimeBridge.ts';
 import { DEPARTMENTS, type SharedStorageProvider } from '../storage/sharedRepository.ts';
 import type {
@@ -11,6 +12,7 @@ import type {
   AIServiceId,
   AgentDetailedSettings,
   AgentPersonalGuideline,
+  ChatAttachment,
   ChatMode,
   CommandRecord,
   CommandTargetMode,
@@ -218,6 +220,7 @@ export class CentralControlEngine {
   private revisingWorkPlanIds = new Set<string>();
   private taskExecutionQueue: Array<{ taskId: string; userApprovedExecution: boolean }> = [];
   private isProcessingTaskQueue = false;
+  private activeManualTaskId: string | null = null;
   private onStoreChange: (next: SharedControlStore) => void;
   private readDiskReferenceDocument?: ReadDiskReferenceDocumentFn;
 
@@ -2062,6 +2065,7 @@ export class CentralControlEngine {
     userApprovedExecution: boolean;
     modelOverride?: string;
     contextMessages?: Array<{ from: string; content: string }>;
+    attachments?: ChatAttachment[];
     signal: AbortSignal;
   }): Promise<{
     ok: boolean;
@@ -2148,15 +2152,20 @@ export class CentralControlEngine {
           activeInstruction,
           params.prompt
         );
+      const promptWithAttachments =
+        params.attachments && params.attachments.length > 0
+          ? buildPromptWithAttachments(params.prompt, params.attachments)
+          : params.prompt;
       const res = await connector.execute(
         this.bridge,
         {
           serviceId: agent.id,
-          prompt: params.prompt,
+          prompt: promptWithAttachments,
           systemInstruction: enrichedSystemInstruction,
           model: preferredModel,
           userApprovedExecution: params.userApprovedExecution,
           contextMessages: params.contextMessages,
+          attachments: params.attachments,
         },
         signal
       );
@@ -3883,6 +3892,338 @@ export class CentralControlEngine {
     return task;
   }
 
+  private validateTaskAttachments(
+    attachments: ReadonlyArray<ChatAttachment>
+  ): { ok: true; valid: ChatAttachment[] } | { ok: false; error: string } {
+    const valid: ChatAttachment[] = [];
+    for (const att of attachments) {
+      const hasText = typeof att.textContent === 'string' && att.textContent.trim().length > 0;
+      const hasImage = typeof att.dataUrl === 'string' && att.dataUrl.startsWith('data:');
+      if (!hasText && !hasImage) {
+        return {
+          ok: false,
+          error: `첨부파일 '${att.name}'의 실제 내용을 읽지 못했습니다. 파일명이나 경로만으로는 첨부를 완료할 수 없습니다.`,
+        };
+      }
+      valid.push(att);
+    }
+    return { ok: true, valid };
+  }
+
+  private detectWorkConfirmationRequest(text: string): {
+    isConfirmation: boolean;
+    kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+    reason: string;
+  } {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return { isConfirmation: false, kind: 'clarification', reason: '' };
+    }
+    if (/(?:권한\s*(?:허락|승인|부족|필요)|추가\s*권한|permission\s*(?:denied|required))/i.test(trimmed)) {
+      return {
+        isConfirmation: true,
+        kind: 'permission',
+        reason: '추가 권한 허락이 필요합니다.',
+      };
+    }
+    if (/(?:첨부파일|파일을?\s*(?:첨부|전달|제공)|스크린샷|자료가?\s*필요)/i.test(trimmed) && /(?:필요|요청|전달해|첨부해|제공해|확인)/i.test(trimmed)) {
+      return {
+        isConfirmation: true,
+        kind: 'attachment',
+        reason: '추가 첨부파일 전달이 필요합니다.',
+      };
+    }
+    if (/(?:추가\s*설명|명확히|확인해\s*주|사용자\s*판단|선택해\s*주|수정\s*지시|확인\s*요청)/i.test(trimmed) && /(?:필요|요청|바랍니다|주세요|\?)/i.test(trimmed)) {
+      return {
+        isConfirmation: true,
+        kind: 'clarification',
+        reason: '추가 설명 또는 사용자 확인이 필요합니다.',
+      };
+    }
+    return { isConfirmation: false, kind: 'clarification', reason: '' };
+  }
+
+  /**
+   * 기존 업무에 첨부파일(실제 내용 포함)과 추가 설명/수정 지시를 연결한다.
+   * 첨부파일 전달만으로 업무를 완료 처리하지 않는다.
+   */
+  public async attachFilesToTask(params: {
+    taskId: string;
+    attachments: ChatAttachment[];
+    note?: string;
+  }): Promise<{ ok: boolean; error?: string; task?: TaskRecord }> {
+    const task = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!task) {
+      return { ok: false, error: '대상 업무를 찾을 수 없습니다.' };
+    }
+    const validation = this.validateTaskAttachments(params.attachments);
+    if (!validation.ok) {
+      return { ok: false, error: validation.error };
+    }
+    const now = new Date().toISOString();
+    const existing = task.attachments ?? [];
+    const existingIds = new Set(existing.map((a) => a.id));
+    const mergedAttachments = [
+      ...existing,
+      ...validation.valid.filter((a) => !existingIds.has(a.id)),
+    ];
+    const trimmedNote = params.note?.trim();
+    const nextNotes = trimmedNote
+      ? [
+          ...(task.followUpNotes ?? []),
+          {
+            id: uid('note'),
+            content: `[첨부파일 전달: ${validation.valid.map((a) => a.name).join(', ')}]\n${trimmedNote}`,
+            createdAt: now,
+          },
+        ]
+      : task.followUpNotes;
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === params.taskId
+          ? {
+              ...t,
+              attachments: mergedAttachments,
+              followUpNotes: nextNotes,
+              updatedAt: now,
+            }
+          : t
+      ),
+    }));
+
+    const updated = this.store.tasks.find((t) => t.id === params.taskId);
+    return { ok: true, task: updated };
+  }
+
+  /**
+   * 업무 확인 요청에 대한 사용자 응답(추가 설명, 수정 지시, 첨부파일, 권한 승인 여부)을 기록한다.
+   * 사용자 응답 및 첨부파일 전달만으로 업무를 완료 처리하지 않는다.
+   */
+  public async submitWorkConfirmationResponse(params: {
+    taskId: string;
+    note?: string;
+    attachments?: ChatAttachment[];
+    permissionGranted?: boolean;
+    resumeAfter?: boolean;
+    nextAgentId?: AIServiceId;
+  }): Promise<{ ok: boolean; error?: string; task?: TaskRecord }> {
+    const task = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!task) {
+      return { ok: false, error: '대상 업무를 찾을 수 없습니다.' };
+    }
+    if (params.attachments && params.attachments.length > 0) {
+      const attachRes = await this.attachFilesToTask({
+        taskId: params.taskId,
+        attachments: params.attachments,
+      });
+      if (!attachRes.ok) {
+        return attachRes;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const trimmedNote = params.note?.trim() ?? '';
+    const permissionLabel =
+      params.permissionGranted === true
+        ? '권한 승인됨'
+        : params.permissionGranted === false
+          ? '권한 거절됨'
+          : undefined;
+    const combinedNote = [
+      permissionLabel ? `[업무 확인 응답 · ${permissionLabel}]` : '[업무 확인 응답]',
+      trimmedNote,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === params.taskId
+          ? {
+              ...t,
+              followUpNotes: combinedNote
+                ? [
+                    ...(t.followUpNotes ?? []),
+                    { id: uid('note'), content: combinedNote, createdAt: now },
+                  ]
+                : t.followUpNotes,
+              confirmationRequest: t.confirmationRequest
+                ? {
+                    ...t.confirmationRequest,
+                    resolvedAt: now,
+                    userResponse: trimmedNote || undefined,
+                    permissionGranted: params.permissionGranted,
+                  }
+                : undefined,
+              updatedAt: now,
+            }
+          : t
+      ),
+    }));
+
+    if (params.resumeAfter) {
+      return this.restartTask({
+        taskId: params.taskId,
+        nextAgentId: params.nextAgentId,
+        additionalInstruction: trimmedNote || undefined,
+        userApprovedExecution: params.permissionGranted ?? true,
+      });
+    }
+
+    const updated = this.store.tasks.find((t) => t.id === params.taskId);
+    return { ok: true, task: updated };
+  }
+
+  /**
+   * 중단/오류/확인 요청 상태의 업무를 기존 AI 또는 다른 AI로 재시작한다.
+   * - 중복 실행 방지
+   * - 기존 업무 지시, 첨부파일, 보고서, 완료된 작업 단계(DONE) 유지
+   * - 담당 AI 변경 시 인수인계 기록 생성 및 이전 작업 내용 전달
+   */
+  public async restartTask(params: {
+    taskId: string;
+    nextAgentId?: AIServiceId;
+    additionalInstruction?: string;
+    attachments?: ChatAttachment[];
+    userApprovedExecution?: boolean;
+  }): Promise<{ ok: boolean; queued?: boolean; error?: string; task?: TaskRecord }> {
+    const task = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!task) {
+      return { ok: false, error: '재시작할 업무를 찾을 수 없습니다.' };
+    }
+    if (
+      this.activeManualTaskId === params.taskId ||
+      this.taskExecutionQueue.some((item) => item.taskId === params.taskId)
+    ) {
+      return {
+        ok: false,
+        error: '이미 실행 중이거나 대기열에 등록된 업무입니다. 중복 실행할 수 없습니다.',
+      };
+    }
+
+    if (params.attachments && params.attachments.length > 0) {
+      const attachRes = await this.attachFilesToTask({
+        taskId: params.taskId,
+        attachments: params.attachments,
+      });
+      if (!attachRes.ok) {
+        return attachRes;
+      }
+    }
+
+    const refreshedTask = this.store.tasks.find((t) => t.id === params.taskId)!;
+    const now = new Date().toISOString();
+    const prevPrimaryAgent =
+      refreshedTask.assignedAgentIds?.[0] ?? refreshedTask.targetAiId ?? refreshedTask.centralLeadAtCreation;
+    const targetAgentId = params.nextAgentId ?? prevPrimaryAgent;
+    const isAgentChanged = Boolean(params.nextAgentId && params.nextAgentId !== prevPrimaryAgent);
+
+    const baseWorkerItems =
+      refreshedTask.workerItems && refreshedTask.workerItems.length > 0
+        ? refreshedTask.workerItems
+        : [
+            {
+              agentId: targetAgentId,
+              instruction: refreshedTask.commandText,
+              status: 'WAITING' as const,
+            },
+          ];
+
+    const updatedWorkerItems = baseWorkerItems.map((w) => {
+      if (w.status === 'DONE') {
+        return w; // 이미 완료된 작업은 반복하지 않음
+      }
+      return {
+        ...w,
+        agentId: isAgentChanged ? targetAgentId : w.agentId,
+        status: 'WAITING' as const,
+        updatedAt: now,
+      };
+    });
+
+    // 모든 workerItem이 이미 DONE인데 재시작 요청(추가 지시/수정 등)이 들어온 경우 새 항목 1건 추가
+    const hasPendingWork = updatedWorkerItems.some((w) => w.status !== 'DONE');
+    const finalWorkerItems = hasPendingWork
+      ? updatedWorkerItems
+      : [
+          ...updatedWorkerItems,
+          {
+            agentId: targetAgentId,
+            instruction:
+              params.additionalInstruction?.trim() ||
+              `이전 작업 결과를 확인하고 미완료/추가 요청 사항을 이어서 처리하세요.`,
+            status: 'WAITING' as const,
+            updatedAt: now,
+          },
+        ];
+
+    const handoffRecord: HandoffRecord | null = isAgentChanged
+      ? {
+          id: uid('handoff'),
+          taskId: params.taskId,
+          fromAgentId: prevPrimaryAgent,
+          toAgentId: targetAgentId,
+          orderedBy: 'USER',
+          reason: '업무 재시작 및 담당 AI 변경',
+          summary: `${prevPrimaryAgent} → ${targetAgentId} 업무 재시작 인계 (기존 지시, 첨부파일, 이전 보고서 포함)`,
+          nextAction: '완료된 작업은 유지하고 미완료 작업부터 이어서 수행',
+          createdAt: now,
+        }
+      : null;
+
+    const trimmedExtra = params.additionalInstruction?.trim();
+    const nextNotes = trimmedExtra
+      ? [
+          ...(refreshedTask.followUpNotes ?? []),
+          {
+            id: uid('note'),
+            content: `[재시작 추가 지시]\n${trimmedExtra}`,
+            createdAt: now,
+          },
+        ]
+      : refreshedTask.followUpNotes;
+
+    await this.commit((prev) => ({
+      ...prev,
+      handoffRecords: handoffRecord
+        ? [...(prev.handoffRecords ?? []), handoffRecord]
+        : prev.handoffRecords,
+      tasks: prev.tasks.map((t) =>
+        t.id === params.taskId
+          ? {
+              ...t,
+              targetAiId: targetAgentId,
+              assignedAgentIds: Array.from(
+                new Set([...(t.assignedAgentIds ?? []), targetAgentId])
+              ),
+              workerItems: finalWorkerItems,
+              followUpNotes: nextNotes,
+              isPaused: false,
+              isLocked: false,
+              restartCount: (t.restartCount ?? 0) + 1,
+              lastRestartedAt: now,
+              lastErrorCode: undefined,
+              lastErrorMessage: undefined,
+              finalSummary: isAgentChanged
+                ? `${targetAgentId}로 담당 AI 변경 후 업무 재시작 준비 중...`
+                : '업무 재시작 준비 중...',
+              updatedAt: now,
+            }
+          : t
+      ),
+    }));
+
+    const enqueueRes = await this.enqueueAndExecuteTask(
+      params.taskId,
+      params.userApprovedExecution ?? true
+    );
+    const updatedTask = this.store.tasks.find((t) => t.id === params.taskId);
+    return { ok: true, queued: enqueueRes.queued, task: updatedTask };
+  }
+
   /**
    * 업무 지시서를 순차 실행 큐에 등록합니다.
    * 이미 다른 지시서가 실행 중이면 대기(PENDING) 상태로 쌓이고, 위 지시서가 끝나면 자동 실행됩니다.
@@ -3891,6 +4232,9 @@ export class CentralControlEngine {
     taskId: string,
     userApprovedExecution: boolean
   ): Promise<{ queued: boolean }> {
+    if (this.activeManualTaskId === taskId) {
+      return { queued: true };
+    }
     const alreadyQueued = this.taskExecutionQueue.some(
       (item) => item.taskId === taskId
     );
@@ -3940,6 +4284,7 @@ export class CentralControlEngine {
     const task = this.store.tasks.find((t) => t.id === taskId);
     if (!task) return;
 
+    this.activeManualTaskId = taskId;
     const controller = new AbortController();
     this.abortController = controller;
     const signal = controller.signal;
@@ -3965,10 +4310,11 @@ export class CentralControlEngine {
           ? {
               ...t,
               status: 'IN_PROGRESS',
-              workerItems: workerItems.map((w) => ({
-                ...w,
-                status: 'WAITING' as const,
-              })),
+              workerItems: workerItems.map((w) =>
+                w.status === 'DONE'
+                  ? w
+                  : { ...w, status: 'WAITING' as const }
+              ),
               finalSummary: '작업 진행 중...',
               updatedAt: new Date().toISOString(),
             }
@@ -3978,15 +4324,38 @@ export class CentralControlEngine {
 
     let successCount = 0;
     let failCount = 0;
+    let quotaExhausted = false;
+    let confirmationDetected: {
+      kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+      reason: string;
+      requestedBy?: AIServiceId;
+    } | null = null;
+    let lastErrorCode: string | undefined;
+    let lastErrorMessage: string | undefined;
     const collectedOutputs: string[] = [];
+
+    // 이미 완료된 이전 작업 결과 보존
+    for (const prevItem of workerItems) {
+      if (prevItem.status === 'DONE') {
+        successCount += 1;
+        if (prevItem.output) {
+          collectedOutputs.push(`[${prevItem.agentId} (이전 완료)]\n${prevItem.output}`);
+        }
+      }
+    }
 
     try {
       for (let idx = 0; idx < workerItems.length; idx += 1) {
         if (signal.aborted) break;
         const item = workerItems[idx];
+        if (item.status === 'DONE') {
+          continue; // 이미 완료된 작업은 불필요하게 반복하지 않음
+        }
         const agent = this.store.agents.find((a) => a.id === item.agentId);
         if (!agent) {
           failCount += 1;
+          lastErrorCode = 'AGENT_NOT_FOUND';
+          lastErrorMessage = `담당 AI(${item.agentId})를 찾을 수 없습니다.`;
           continue;
         }
 
@@ -4009,29 +4378,68 @@ export class CentralControlEngine {
           ),
         }));
 
+        const liveTask = this.store.tasks.find((t) => t.id === taskId) ?? task;
+        const followUpSection =
+          liveTask.followUpNotes && liveTask.followUpNotes.length > 0
+            ? `\n\n[추가 설명 · 수정 지시 기록]\n${liveTask.followUpNotes
+                .map((n, nIdx) => `${nIdx + 1}. ${n.content}`)
+                .join('\n')}`
+            : '';
+        const previousReportSection =
+          liveTask.finalReport && (liveTask.restartCount ?? 0) > 0
+            ? `\n\n[이전 작업 보고서 및 진행 상황 (완료된 작업은 반복하지 마세요)]\n${liveTask.finalReport}`
+            : '';
+
         const res = await this.executeSingleAgent({
           taskId,
           agent,
-          prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${item.instruction}`,
-          systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요.`,
+          prompt: `[업무 지시서: ${liveTask.title ?? liveTask.commandText}]\n${item.instruction}${followUpSection}${previousReportSection}`,
+          systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요. 추가 설명, 첨부파일, 권한 허락 또는 사용자 판단이 필요하면 임의로 완료 보고하지 말고 명확히 요청하세요.`,
           userApprovedExecution,
           modelOverride: 'model' in item ? item.model : undefined,
+          attachments: liveTask.attachments,
           signal,
         });
 
         const doneAt = new Date().toISOString();
-        const itemStatus = res.ok ? ('DONE' as const) : ('FAILED' as const);
         const itemOutput = res.ok
           ? res.text
           : res.blockedReason ?? '실행 불가';
 
         if (res.ok) {
-          successCount += 1;
+          const confirmCheck = this.detectWorkConfirmationRequest(res.text);
+          if (confirmCheck.isConfirmation) {
+            confirmationDetected = {
+              kind: confirmCheck.kind,
+              reason: confirmCheck.reason,
+              requestedBy: agent.id,
+            };
+          } else {
+            successCount += 1;
+          }
           collectedOutputs.push(`[${agent.name}]\n${res.text}`);
         } else {
           failCount += 1;
+          lastErrorCode = res.errorCode;
+          lastErrorMessage = itemOutput;
+          if (res.errorCode === 'QUOTA_EXHAUSTED' || res.errorCode === 'RATE_LIMITED') {
+            quotaExhausted = true;
+          } else if (res.errorCode === 'PERMISSION_DENIED' || res.errorCode === 'APPROVAL_REQUIRED') {
+            confirmationDetected = {
+              kind: 'permission',
+              reason: itemOutput,
+              requestedBy: agent.id,
+            };
+          }
           collectedOutputs.push(`[${agent.name} 오류]\n${itemOutput}`);
         }
+
+        const itemStatus =
+          res.ok && !confirmationDetected
+            ? ('DONE' as const)
+            : res.ok && confirmationDetected
+              ? ('WAITING' as const)
+              : ('FAILED' as const);
 
         const msg: CommonAIMessage = {
           id: uid('msg'),
@@ -4069,17 +4477,26 @@ export class CentralControlEngine {
         }));
       }
 
-      const finalStatus: TaskStatus = signal.aborted
+      const nowDone = new Date().toISOString();
+      const finalStatus: TaskStatus = signal.aborted || quotaExhausted
         ? 'STOPPED'
-        : failCount === 0 && successCount > 0
-          ? 'NEEDS_USER_CONFIRMATION'
-          : 'BLOCKED';
+        : confirmationDetected
+          ? 'WORK_CONFIRMATION_REQUESTED'
+          : failCount > 0
+            ? 'ERROR'
+            : successCount > 0
+              ? 'NEEDS_USER_CONFIRMATION'
+              : 'ERROR';
       const finalSummary =
         finalStatus === 'NEEDS_USER_CONFIRMATION'
-          ? `작업 완료 (${successCount}/${workerItems.length}명) — 관리자 서명 대기`
-          : finalStatus === 'STOPPED'
-            ? '사용자에 의해 중지됨'
-            : `오류 발생 (성공 ${successCount} / 실패 ${failCount})`;
+          ? `완료 보고·승인 대기 (${successCount}/${workerItems.length}명)`
+          : finalStatus === 'WORK_CONFIRMATION_REQUESTED'
+            ? `업무 확인 요청 — ${confirmationDetected?.reason ?? '사용자 확인 필요'}`
+            : finalStatus === 'STOPPED'
+              ? quotaExhausted
+                ? '한도 소진으로 업무 중단'
+                : '사용자에 의해 업무 중단됨'
+              : `오류 보고 (성공 ${successCount} / 실패 ${failCount})`;
 
       await this.commit((prev) => ({
         ...prev,
@@ -4090,7 +4507,17 @@ export class CentralControlEngine {
                 status: finalStatus,
                 finalSummary,
                 finalReport: collectedOutputs.join('\n\n---\n\n'),
-                updatedAt: new Date().toISOString(),
+                confirmationRequest: confirmationDetected
+                  ? {
+                      kind: confirmationDetected.kind,
+                      reason: confirmationDetected.reason,
+                      requestedBy: confirmationDetected.requestedBy,
+                      requestedAt: nowDone,
+                    }
+                  : t.confirmationRequest,
+                lastErrorCode,
+                lastErrorMessage,
+                updatedAt: nowDone,
               }
             : t
         ),
@@ -4108,6 +4535,9 @@ export class CentralControlEngine {
         // 보고 실패가 업무 실행 결과에 영향을 주지 않도록 한다
       }
     } finally {
+      if (this.activeManualTaskId === taskId) {
+        this.activeManualTaskId = null;
+      }
       if (this.abortController === controller) {
         this.abortController = null;
       }

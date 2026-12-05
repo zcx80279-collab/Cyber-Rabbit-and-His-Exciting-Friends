@@ -87,6 +87,7 @@ import type {
   AIServiceId,
   AgentDetailedSettings,
   AgentPersonalGuideline,
+  ChatAttachment,
   ChatMode,
   ControlCenterLayoutPreferences,
   DepartmentId,
@@ -1272,6 +1273,75 @@ export function CyberRabbitControlModule({
         setUiNotice(err instanceof Error ? err.message : '업무 실행 오류');
       });
   }, []);
+
+  const handleRestartTask = useCallback(
+    async (params: {
+      taskId: string;
+      nextAgentId?: AIServiceId;
+      additionalInstruction?: string;
+      attachments?: ChatAttachment[];
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      const res = await engine.restartTask(params);
+      if (res.ok) {
+        setUiNotice(
+          res.queued
+            ? '업무가 재시작 대기열에 등록되었습니다.'
+            : '기존 지시·첨부파일·진행 상황을 유지한 채 업무를 다시 시작했습니다.'
+        );
+      } else if (res.error) {
+        setUiNotice(res.error);
+      }
+      return res;
+    },
+    []
+  );
+
+  const handleAttachFilesToTask = useCallback(
+    async (params: {
+      taskId: string;
+      attachments: ChatAttachment[];
+      note?: string;
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      const res = await engine.attachFilesToTask(params);
+      if (res.ok) {
+        setUiNotice('첨부파일이 업무에 연결되었습니다.');
+      } else if (res.error) {
+        setUiNotice(res.error);
+      }
+      return res;
+    },
+    []
+  );
+
+  const handleSubmitWorkConfirmation = useCallback(
+    async (params: {
+      taskId: string;
+      note?: string;
+      attachments?: ChatAttachment[];
+      permissionGranted?: boolean;
+      resumeAfter?: boolean;
+      nextAgentId?: AIServiceId;
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      const res = await engine.submitWorkConfirmationResponse(params);
+      if (res.ok) {
+        setUiNotice(
+          params.resumeAfter
+            ? '업무 확인 응답을 전달하고 업무를 재시작했습니다.'
+            : '업무 확인 응답이 저장되었습니다.'
+        );
+      } else if (res.error) {
+        setUiNotice(res.error);
+      }
+      return res;
+    },
+    []
+  );
   const handleDiscardWorkPlan = useCallback(async (planId: string) => {
     await engineRef.current?.discardWorkPlan(planId);
   }, []);
@@ -1987,6 +2057,9 @@ export function CyberRabbitControlModule({
             onBackupWorkArchive={handleBackupWorkArchive}
             onCreateManualTask={handleCreateManualTask}
             onExecuteManualTask={handleExecuteManualTask}
+            onRestartTask={handleRestartTask}
+            onAttachFilesToTask={handleAttachFilesToTask}
+            onSubmitWorkConfirmation={handleSubmitWorkConfirmation}
             onCollapseRight={handleToggleRightPanel}
             referenceProjects={referenceLibrary}
             defaultReportProjectId={store.defaultReportProjectId ?? null}

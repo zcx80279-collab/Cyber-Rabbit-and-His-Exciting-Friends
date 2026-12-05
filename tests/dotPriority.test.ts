@@ -54,8 +54,8 @@ test('#4 custom priority order is respected and normalized', () => {
   assert.equal(r.assignee, 'gpt');
   assert.match(r.reason, /1순위/);
 
-  const norm = normalizeDotPriorityOrder({ development: ['bogus', 'antigravity', 'antigravity'] });
-  assert.deepEqual(norm.development, ['antigravity', 'claude', 'gpt', 'gemini_work']);
+  const norm = normalizeDotPriorityOrder({ development: ['bogus', 'antigravity', 'antigravity', 'gemini_work'] });
+  assert.deepEqual(norm.development, ['antigravity', 'claude', 'gpt']);
   assert.equal(norm.google.length, 4);
 });
 

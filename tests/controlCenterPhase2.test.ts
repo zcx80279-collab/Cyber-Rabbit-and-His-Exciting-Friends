@@ -319,12 +319,13 @@ test('Phase 2 [6]: 작업일지(9개 항목) + 인수인계 기록 + 완료 확�
 
 test('Phase 2 [6-states & 8]: 6개 진행 상태 매핑 및 기존 저장 데이터 무손실 호환', async () => {
   assert.equal(getTaskStatusMeta('QUEUED').label, '대기');
-  assert.equal(getTaskStatusMeta('IN_PROGRESS').label, '작업 중');
-  assert.equal(getTaskStatusMeta('NEEDS_USER_CONFIRMATION').label, '사용자 확인 필요');
+  assert.equal(getTaskStatusMeta('IN_PROGRESS').label, '진행 중');
+  assert.equal(getTaskStatusMeta('WORK_CONFIRMATION_REQUESTED').label, '업무 확인 요청');
+  assert.equal(getTaskStatusMeta('NEEDS_USER_CONFIRMATION').label, '완료 보고·승인 대기');
   assert.equal(getTaskStatusMeta('HANDOFF_WAITING').label, '인수인계 대기');
   assert.equal(getTaskStatusMeta('COMPLETED').label, '완료');
-  assert.equal(getTaskStatusMeta('ERROR').label, '중단 및 오류');
-  assert.equal(getTaskStatusMeta('STOPPED').label, '중단 및 오류');
+  assert.equal(getTaskStatusMeta('ERROR').label, '오류 보고');
+  assert.equal(getTaskStatusMeta('STOPPED').label, '업무 중단');
 
   assert.equal(isOpenWorkOrderStatus('NEEDS_USER_CONFIRMATION'), true);
   assert.equal(isOpenWorkOrderStatus('HANDOFF_WAITING'), true);

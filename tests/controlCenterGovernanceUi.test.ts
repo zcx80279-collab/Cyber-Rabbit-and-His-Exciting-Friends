@@ -332,7 +332,9 @@ test('getTaskDisplayGroup consolidates all internal TaskStatus values into 3 UI 
     assert.ok(getTaskStatusMeta(status).shortLabel.length > 0);
   }
   assert.equal(getTaskStatusMeta('HANDOFF_WAITING').shortLabel, '인수인계');
-  assert.equal(getTaskStatusMeta('ERROR').shortLabel, '중단/오류');
+  assert.equal(getTaskStatusMeta('ERROR').shortLabel, '오류 보고');
+  assert.equal(getTaskStatusMeta('STOPPED').shortLabel, '업무 중단');
+  assert.equal(getTaskStatusMeta('WORK_CONFIRMATION_REQUESTED').shortLabel, '업무 확인 요청');
 });
 
 test('formatCompactUsageSummary formats collapsed 1-line quota summaries honestly without fabricating data', () => {

@@ -326,6 +326,7 @@ export type TaskStatus =
   | 'DELEGATED'
   | 'IN_PROGRESS'
   | 'PAUSED'
+  | 'WORK_CONFIRMATION_REQUESTED'
   | 'NEEDS_USER_CONFIRMATION'
   | 'HANDOFF_WAITING'
   | 'COMPLETED'
@@ -546,6 +547,24 @@ export interface TaskRecord {
   pauseReason?: string;
   lastBackupPath?: string;
   lastBackupAt?: string;
+  /** 업무에 연결된 첨부파일 목록 (실제 텍스트/이미지 데이터 포함) */
+  attachments?: ChatAttachment[];
+  /** 업무 확인 요청 상태 상세 (추가 설명, 첨부파일, 수정 지시, 권한 허락, 사용자 판단 등) */
+  confirmationRequest?: {
+    kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+    reason: string;
+    requestedBy?: AIServiceId;
+    requestedAt: string;
+    resolvedAt?: string;
+    userResponse?: string;
+    permissionGranted?: boolean;
+  };
+  /** 업무 재시작 횟수 및 최근 재시작 시각 */
+  restartCount?: number;
+  lastRestartedAt?: string;
+  /** 최근 오류 코드 및 메시지 */
+  lastErrorCode?: string;
+  lastErrorMessage?: string;
 }
 
 export interface SavedDeliverable {

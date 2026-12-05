@@ -7,11 +7,15 @@ import {
   FileCode2,
   FolderArchive,
   Link2,
+  Paperclip,
   Plus,
+  RotateCcw,
+  ShieldAlert,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
+import { isTextLikeFile } from '../engine/attachmentHelper.ts';
 import {
   deriveTaskTitle,
   isOpenWorkOrderStatus,
@@ -22,6 +26,7 @@ import {
 import type {
   AIAgentConfig,
   AIServiceId,
+  ChatAttachment,
   HandoffRecord,
   ReferenceDocumentFormat,
   ReferenceProject,
@@ -118,6 +123,25 @@ export interface WorkOrderDetailModalProps {
   }) => void;
   onDiscardTask?: (taskId: string) => void;
   onRequestDeleteTask?: (task: TaskRecord) => void;
+  onRestartTask?: (params: {
+    taskId: string;
+    nextAgentId?: AIServiceId;
+    additionalInstruction?: string;
+    attachments?: ChatAttachment[];
+  }) => Promise<{ ok: boolean; error?: string; queued?: boolean }>;
+  onAttachFilesToTask?: (params: {
+    taskId: string;
+    attachments: ChatAttachment[];
+    note?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onSubmitWorkConfirmation?: (params: {
+    taskId: string;
+    note?: string;
+    attachments?: ChatAttachment[];
+    permissionGranted?: boolean;
+    resumeAfter?: boolean;
+    nextAgentId?: AIServiceId;
+  }) => Promise<{ ok: boolean; error?: string }>;
   referenceProjects?: ReferenceProject[];
   defaultReportProjectId?: string | null;
   referenceStorageDir?: string | null;
@@ -141,6 +165,9 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   onSignAndArchiveTask,
   onDiscardTask,
   onRequestDeleteTask,
+  onRestartTask,
+  onAttachFilesToTask,
+  onSubmitWorkConfirmation,
   referenceProjects = [],
   defaultReportProjectId = null,
   referenceStorageDir = null,
@@ -181,17 +208,99 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
     referenceReportFormat
   );
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Restart & Attachment & Work Confirmation state
+  const [restartAgentId, setRestartAgentId] = useState<AIServiceId | ''>('');
+  const [restartInstruction, setRestartInstruction] = useState('');
+  const [isRestarting, setIsRestarting] = useState(false);
+
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentNote, setAttachmentNote] = useState('');
+  const [isAttaching, setIsAttaching] = useState(false);
+
+  const [confirmNote, setConfirmNote] = useState('');
+  const [confirmPermissionGranted, setConfirmPermissionGranted] = useState(false);
+  const [confirmAttachments, setConfirmAttachments] = useState<ChatAttachment[]>([]);
+  const [isSubmittingConfirm, setIsSubmittingConfirm] = useState(false);
+
+  const readFileAsAttachment = async (file: File): Promise<ChatAttachment> => {
+    const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const mime = file.type || 'application/octet-stream';
+    if (mime.startsWith('image/')) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error(`이미지 파일 '${file.name}'을 읽을 수 없습니다.`));
+        reader.readAsDataURL(file);
+      });
+      if (!dataUrl.startsWith('data:')) {
+        throw new Error(`이미지 파일 '${file.name}'의 데이터가 비어 있습니다.`);
+      }
+      return {
+        id,
+        kind: 'image',
+        name: file.name,
+        mimeType: mime,
+        sizeBytes: file.size,
+        dataUrl,
+        createdAt: new Date().toISOString(),
+      };
+    }
+    if (isTextLikeFile(file.name, mime)) {
+      const textContent = await file.text();
+      if (!textContent.trim()) {
+        throw new Error(`파일 '${file.name}'의 내용이 비어 있어 전달할 수 없습니다.`);
+      }
+      return {
+        id,
+        kind: 'file',
+        name: file.name,
+        mimeType: mime,
+        sizeBytes: file.size,
+        textContent,
+        createdAt: new Date().toISOString(),
+      };
+    }
+    // Fallback: read as data URL for binary docs (PDF, etc.)
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error(`파일 '${file.name}'을 읽을 수 없습니다.`));
+      reader.readAsDataURL(file);
+    });
+    if (!dataUrl.startsWith('data:')) {
+      throw new Error(`파일 '${file.name}'의 내용을 읽지 못했습니다.`);
+    }
+    return {
+      id,
+      kind: 'file',
+      name: file.name,
+      mimeType: mime,
+      sizeBytes: file.size,
+      dataUrl,
+      createdAt: new Date().toISOString(),
+    };
+  };
 
   useEffect(() => {
     if (!task) return;
     setActiveTab('overview');
     setActionFeedback(null);
+    setActionError(null);
+    setRestartInstruction('');
+    setPendingAttachments([]);
+    setAttachmentNote('');
+    setConfirmNote('');
+    setConfirmPermissionGranted(false);
+    setConfirmAttachments([]);
     const defaultAgents: AIServiceId[] =
       task.assignedAgentIds && task.assignedAgentIds.length > 0
         ? task.assignedAgentIds
         : task.targetAiId
           ? [task.targetAiId]
           : [task.centralLeadAtCreation];
+    setRestartAgentId(defaultAgents[0] ?? '');
     setLogAgentIds(defaultAgents);
     setReceivedInstruction(task.commandText);
     setHandoffFrom(defaultAgents[0] ?? 'USER');
@@ -463,6 +572,18 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
             </button>
           </div>
         )}
+        {actionError && (
+          <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-rose-400/45 bg-rose-500/15 px-3 py-1.5 text-[11px] text-rose-200 shrink-0">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="text-rose-200/80 hover:text-white cursor-pointer"
+            >
+              닫기
+            </button>
+          </div>
+        )}
 
         {/* Body */}
         <div className="cc-scroll flex-1 min-h-0 space-y-3 p-4 text-xs">
@@ -571,6 +692,302 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* 업무 확인 요청 응답 패널 (승인과 분리된 사용자 확인/자료/권한 전달) */}
+              {task.status === 'WORK_CONFIRMATION_REQUESTED' && onSubmitWorkConfirmation && (
+                <div className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-3 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-amber-200">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                    <span>업무 확인 요청 응답</span>
+                  </div>
+                  {task.confirmationRequest?.reason && (
+                    <p className="text-[11px] text-amber-100/90">
+                      요청 사유: {task.confirmationRequest.reason}
+                    </p>
+                  )}
+                  <textarea
+                    rows={2}
+                    value={confirmNote}
+                    onChange={(e) => setConfirmNote(e.target.value)}
+                    placeholder="추가 설명, 수정 지시 또는 판단 내용을 입력하세요..."
+                    className="w-full rounded-md border border-amber-400/35 bg-[#120d22] px-2.5 py-1.5 text-[11px] text-white placeholder-slate-400 focus:border-amber-300 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-amber-100">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={confirmPermissionGranted}
+                        onChange={(e) => setConfirmPermissionGranted(e.target.checked)}
+                        className="rounded border-amber-400/50 bg-[#120d22]"
+                      />
+                      <span>추가 권한 허락 승인</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10.5px] text-amber-100 hover:bg-amber-500/25 cursor-pointer">
+                      <Paperclip className="h-3 w-3" />
+                      <span>확인용 첨부파일 선택</span>
+                      <input
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          if (files.length === 0) return;
+                          setActionError(null);
+                          try {
+                            const read = await Promise.all(files.map(readFileAsAttachment));
+                            setConfirmAttachments((prev) => [...prev, ...read]);
+                          } catch (err) {
+                            setActionError(err instanceof Error ? err.message : '첨부파일 읽기에 실패했습니다.');
+                          } finally {
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {confirmAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {confirmAttachments.map((att) => (
+                        <span
+                          key={att.id}
+                          className="inline-flex items-center gap-1 rounded border border-amber-400/35 bg-[#1a1330] px-2 py-0.5 text-[10px] text-amber-100"
+                        >
+                          {att.name} ({att.sizeBytes}B)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isSubmittingConfirm}
+                      onClick={async () => {
+                        setIsSubmittingConfirm(true);
+                        setActionError(null);
+                        try {
+                          const res = await onSubmitWorkConfirmation({
+                            taskId: task.id,
+                            note: confirmNote,
+                            attachments: confirmAttachments,
+                            permissionGranted: confirmPermissionGranted,
+                            resumeAfter: false,
+                          });
+                          if (!res.ok) {
+                            setActionError(res.error ?? '응답 저장에 실패했습니다.');
+                          } else {
+                            setConfirmNote('');
+                            setConfirmAttachments([]);
+                            setActionFeedback('업무 확인 응답이 저장되었습니다. (자동 완료되지 않음)');
+                          }
+                        } finally {
+                          setIsSubmittingConfirm(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50 cursor-pointer"
+                    >
+                      응답 저장
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmittingConfirm}
+                      onClick={async () => {
+                        setIsSubmittingConfirm(true);
+                        setActionError(null);
+                        try {
+                          const res = await onSubmitWorkConfirmation({
+                            taskId: task.id,
+                            note: confirmNote,
+                            attachments: confirmAttachments,
+                            permissionGranted: confirmPermissionGranted,
+                            resumeAfter: true,
+                            nextAgentId: restartAgentId || undefined,
+                          });
+                          if (!res.ok) {
+                            setActionError(res.error ?? '응답 전달 및 재시작에 실패했습니다.');
+                          } else {
+                            setConfirmNote('');
+                            setConfirmAttachments([]);
+                            setActionFeedback('응답을 전달하고 업무를 재시작했습니다.');
+                          }
+                        } finally {
+                          setIsSubmittingConfirm(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-cyan-400/55 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>응답 전달 후 다시 시작</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 첨부파일 전달 패널 (기존 업무에 추가 자료 및 수정 지시 전달) */}
+              {onAttachFilesToTask && (
+                <div className="rounded-lg border border-cyan-400/25 bg-[#101426] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-200">
+                      <Paperclip className="h-3.5 w-3.5" />
+                      <span>첨부파일 전달 ({task.attachments?.length ?? 0}건 연결됨)</span>
+                    </div>
+                    <label className="inline-flex items-center gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer">
+                      <Plus className="h-3 w-3" />
+                      <span>파일 선택</span>
+                      <input
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          if (files.length === 0) return;
+                          setActionError(null);
+                          try {
+                            const read = await Promise.all(files.map(readFileAsAttachment));
+                            setPendingAttachments((prev) => [...prev, ...read]);
+                          } catch (err) {
+                            setActionError(err instanceof Error ? err.message : '파일 읽기에 실패했습니다.');
+                          } finally {
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {(task.attachments?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {task.attachments!.map((att) => (
+                        <span
+                          key={att.id}
+                          className="rounded border border-cyan-400/30 bg-[#0d1020] px-2 py-0.5 text-[10px] text-cyan-100"
+                        >
+                          {att.name} ({att.sizeBytes}B)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {pendingAttachments.length > 0 && (
+                    <div className="space-y-1.5 rounded-md border border-cyan-400/30 bg-[#0d1122] p-2">
+                      <div className="text-[10.5px] text-cyan-200">
+                        전달 대기 파일 ({pendingAttachments.length}건):{' '}
+                        {pendingAttachments.map((a) => a.name).join(', ')}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={attachmentNote}
+                        onChange={(e) => setAttachmentNote(e.target.value)}
+                        placeholder="첨부파일에 대한 추가 설명이나 수정 지시를 입력하세요 (선택)..."
+                        className="w-full rounded border border-cyan-400/30 bg-[#120d22] px-2 py-1 text-[11px] text-white placeholder-slate-400 focus:border-cyan-300 focus:outline-none"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isAttaching}
+                          onClick={async () => {
+                            setIsAttaching(true);
+                            setActionError(null);
+                            try {
+                              const res = await onAttachFilesToTask({
+                                taskId: task.id,
+                                attachments: pendingAttachments,
+                                note: attachmentNote,
+                              });
+                              if (!res.ok) {
+                                setActionError(res.error ?? '첨부파일 전달에 실패했습니다.');
+                              } else {
+                                setPendingAttachments([]);
+                                setAttachmentNote('');
+                                setActionFeedback('첨부파일이 실제 내용과 함께 업무에 연결되었습니다.');
+                              }
+                            } finally {
+                              setIsAttaching(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-cyan-400/55 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Paperclip className="h-3 w-3" />
+                          <span>첨부파일 전달</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingAttachments([])}
+                          className="rounded-md border border-slate-500/40 px-2 py-1 text-[10.5px] text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 업무 다시 시작 패널 (중단/오류/확인요청 업무 재실행 · AI 변경 지원) */}
+              {onRestartTask && (
+                <div className="rounded-lg border border-purple-400/30 bg-[#140f28] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-purple-200">
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>업무 다시 시작</span>
+                    </div>
+                    {(task.restartCount ?? 0) > 0 && (
+                      <span className="text-[10px] text-purple-300/80">
+                        재시작 {task.restartCount}회
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-[10.5px] text-slate-300">담당 AI:</label>
+                    <select
+                      value={restartAgentId}
+                      onChange={(e) => setRestartAgentId(e.target.value as AIServiceId)}
+                      className="rounded border border-purple-400/40 bg-[#0f0b1d] px-2 py-1 text-[11px] text-white focus:border-purple-300 focus:outline-none"
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.connectionStatus})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isRestarting || task.status === 'IN_PROGRESS'}
+                      onClick={async () => {
+                        setIsRestarting(true);
+                        setActionError(null);
+                        try {
+                          const res = await onRestartTask({
+                            taskId: task.id,
+                            nextAgentId: restartAgentId || undefined,
+                            additionalInstruction: restartInstruction.trim() || undefined,
+                          });
+                          if (!res.ok) {
+                            setActionError(res.error ?? '업무 재시작에 실패했습니다.');
+                          } else {
+                            setRestartInstruction('');
+                            setActionFeedback(
+                              res.queued
+                                ? '재시작 대기열에 등록되었습니다.'
+                                : '기존 지시·첨부파일·진행 상황을 유지한 채 업무를 다시 시작했습니다.'
+                            );
+                          }
+                        } finally {
+                          setIsRestarting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-purple-400/60 bg-purple-600/30 px-2.5 py-1 text-[11px] font-semibold text-purple-100 hover:bg-purple-500/45 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>다시 시작</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={restartInstruction}
+                    onChange={(e) => setRestartInstruction(e.target.value)}
+                    placeholder="재시작 시 추가 전달할 지시 사항 (선택)..."
+                    className="w-full rounded border border-purple-400/30 bg-[#0f0b1d] px-2.5 py-1 text-[11px] text-white placeholder-slate-400 focus:border-purple-300 focus:outline-none"
+                  />
                 </div>
               )}
 
