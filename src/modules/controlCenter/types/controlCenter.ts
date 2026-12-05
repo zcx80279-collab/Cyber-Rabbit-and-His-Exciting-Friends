@@ -531,6 +531,8 @@ export interface TaskIndependentReviewRecord {
 
 export interface TaskRecord {
   id: string;
+  /** 업무 확인 요청에서 '추가 권한 허락 승인'을 체크한 업무 */
+  permissionGranted?: boolean;
   title?: string;
   commandText: string;
   targetMode: CommandTargetMode;
@@ -658,7 +660,7 @@ export interface ExecuteConnectorRequest {
   systemInstruction?: string;
   model?: string;
   userApprovedExecution: boolean;
-  /** 관리자가 우체통에서 [허락]한 업무에만 서버가 설정합니다. HTTP 요청 값은 받지 않습니다. */
+  /** 관리자가 [허락]하거나 '추가 권한 허락 승인'을 체크한 업무에만 설정합니다. */
   permissionGranted?: boolean;
   contextMessages?: Array<{
     from: string;

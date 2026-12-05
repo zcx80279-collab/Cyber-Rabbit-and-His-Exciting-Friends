@@ -14,3 +14,16 @@ test('허락 후에는 파일 수정과 git·gh·npm만 허용하고 전체 우�
   assert.ok(!args.join(' ').includes('dangerously'));
   assert.ok(timeoutMs > 180_000);
 });
+
+test('업무 화면의 허락 값은 서버까지 전달되고 true만 인정한다', () => {
+  const run = (permissionGranted: unknown) =>
+    validateExecuteConnectorRequest(
+      { prompt: 'x', userApprovedExecution: true, permissionGranted },
+      'claude'
+    );
+  const yes = run(true);
+  const no = run('true');
+  assert.ok(yes.ok && no.ok);
+  assert.equal(yes.payload.permissionGranted, true);
+  assert.equal(no.payload.permissionGranted, false);
+});

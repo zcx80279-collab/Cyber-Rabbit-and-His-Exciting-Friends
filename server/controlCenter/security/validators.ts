@@ -97,6 +97,7 @@ export function validateExecuteConnectorRequest(
       systemInstruction: body.systemInstruction,
       model,
       userApprovedExecution: body.userApprovedExecution === true,
+      permissionGranted: body.permissionGranted === true,
       contextMessages,
     },
   };

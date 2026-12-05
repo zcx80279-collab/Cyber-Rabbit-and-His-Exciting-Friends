@@ -2110,10 +2110,13 @@ export class CentralControlEngine {
       };
     }
 
+    // 업무별 허락은 직원 설정의 꺼진 권한보다 우선합니다. 역할상 제외 권한은 그대로 차단됩니다.
+    const permissionGranted =
+      this.store.tasks.find((t) => t.id === taskId)?.permissionGranted === true;
     const permissionCheck = evaluateAgentTaskPermission({
       serviceId: agent.id,
       prompt: params.prompt,
-      agentSettings: this.store.agentSettingsById?.[agent.id],
+      agentSettings: permissionGranted ? undefined : this.store.agentSettingsById?.[agent.id],
       contextMessages: params.contextMessages,
     });
     if (!permissionCheck.allowed) {
@@ -2167,6 +2170,7 @@ export class CentralControlEngine {
           systemInstruction: enrichedSystemInstruction,
           model: preferredModel,
           userApprovedExecution: params.userApprovedExecution,
+          permissionGranted,
           contextMessages: params.contextMessages,
           attachments: params.attachments,
         },
@@ -4089,6 +4093,7 @@ export class CentralControlEngine {
                     permissionGranted: params.permissionGranted,
                   }
                 : undefined,
+              permissionGranted: params.permissionGranted ?? t.permissionGranted,
               updatedAt: now,
             }
           : t
