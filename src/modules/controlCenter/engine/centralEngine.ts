@@ -60,6 +60,7 @@ import {
   shouldRegisterTaskForMode,
 } from './chatModePolicy.ts';
 import { evaluateAgentTaskPermission } from './aiRolePermissions.ts';
+import { takeNextByPriority } from './taskPriority.ts';
 import {
   buildSelectiveReferencePromptBlock,
   canCodingAgentStartWork,
@@ -3872,6 +3873,7 @@ export class CentralControlEngine {
   public async createManualTask(params: {
     title: string;
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
+    priority?: TaskRecord['priority'];
   }): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 업무 지시서';
@@ -3901,6 +3903,7 @@ export class CentralControlEngine {
     const task: TaskRecord = {
       id: uid('task'),
       title: cleanTitle,
+      priority: params.priority,
       commandText: summaryText || cleanTitle,
       targetMode: items.length === 1 ? 'individual' : 'broadcast_all',
       targetAiId: items[0]?.agentId,
@@ -4574,7 +4577,7 @@ export class CentralControlEngine {
     this.isProcessingTaskQueue = true;
     try {
       while (this.taskExecutionQueue.length > 0) {
-        const next = this.taskExecutionQueue.shift();
+        const next = takeNextByPriority(this.taskExecutionQueue, this.store.tasks);
         if (!next) break;
         await this.runSingleManualTask(next.taskId, next.userApprovedExecution);
       }

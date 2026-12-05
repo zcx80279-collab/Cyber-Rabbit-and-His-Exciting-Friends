@@ -529,8 +529,12 @@ export interface TaskIndependentReviewRecord {
   completedAt?: string;
 }
 
+export type TaskPriority = 'urgent' | 'normal' | 'low';
+
 export interface TaskRecord {
   id: string;
+  /** 대기열 실행 순서. 없으면 보통. */
+  priority?: TaskPriority;
   /** 업무 확인 요청에서 '추가 권한 허락 승인'을 체크한 업무 */
   permissionGranted?: boolean;
   title?: string;

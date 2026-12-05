@@ -105,6 +105,7 @@ interface RightOperationsPanelProps {
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
     /** 작업자 미지정 시: 우체통 접수 → Dot 우선순위 자동 배정 → 즉시 실행 */
     autoDispatchInstruction?: string;
+    priority?: 'urgent' | 'normal' | 'low';
   }) => Promise<void>;
   onExecuteManualTask?: (taskId: string) => void;
   onRestartTask?: (params: {
@@ -201,6 +202,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   const [showComposer, setShowComposer] = useState(false);
   const [composerTitle, setComposerTitle] = useState('');
   const [composerDirective, setComposerDirective] = useState('');
+  const [composerPriority, setComposerPriority] = useState<'urgent' | 'normal' | 'low'>('normal');
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<AIServiceId[]>([]);
   const [workerInstructions, setWorkerInstructions] = useState<
     Partial<Record<AIServiceId, string>>
@@ -403,6 +405,20 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     />
                   </div>
 
+                  <label className="flex items-center gap-2 text-xs font-semibold text-purple-200">
+                    우선순위
+                    <select
+                      value={composerPriority}
+                      onChange={(e) => setComposerPriority(e.target.value as 'urgent' | 'normal' | 'low')}
+                      className="rounded border border-purple-400/35 bg-[#0c091a] px-2 py-1 text-xs text-purple-100 focus:border-purple-400 focus:outline-none"
+                    >
+                      <option value="urgent">긴급</option>
+                      <option value="normal">보통</option>
+                      <option value="low">낮음</option>
+                    </select>
+                    <span className="font-normal text-slate-400">대기 중인 업무는 이 순서대로 전달됩니다.</span>
+                  </label>
+
                   <div className="space-y-2">
                     <div className="text-xs font-semibold text-purple-200">
                       작업자 선택 (선택 안 하면 우체통으로 접수 → Dot이 우선순위대로 자동 배정 · 2명 이상 선택 시 작업자별 개별 업무 입력)
@@ -515,9 +531,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                           title: composerTitle.trim(),
                           workerItems: [],
                           autoDispatchInstruction: composerDirective.trim(),
+                          priority: composerPriority,
                         });
                         setComposerTitle('');
                         setComposerDirective('');
+                        setComposerPriority('normal');
                         setShowComposer(false);
                         return;
                       }
@@ -537,9 +555,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                             model: workerModels[id] || undefined,
                           }))
                           .filter((w) => w.instruction.length > 0),
+                        priority: composerPriority,
                       });
                       setComposerTitle('');
                       setComposerDirective('');
+                        setComposerPriority('normal');
                       setSelectedWorkerIds([]);
                       setWorkerInstructions({});
                       setWorkerModels({});

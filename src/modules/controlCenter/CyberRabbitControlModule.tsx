@@ -1206,6 +1206,7 @@ export function CyberRabbitControlModule({
       title: string;
       workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
       autoDispatchInstruction?: string;
+      priority?: 'urgent' | 'normal' | 'low';
     }) => {
       const engine = engineRef.current;
       if (!engine) return;
@@ -1233,6 +1234,7 @@ export function CyberRabbitControlModule({
           const task = await engine.createManualTask({
             title,
             workerItems: [{ agentId: data.assignee, instruction }],
+            priority: params.priority,
           });
           const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
           setUiNotice(
