@@ -810,7 +810,7 @@ export function HandoffVerifyModal({
   onVerifyHandoff,
 }: HandoffVerifyModalProps) {
   const [handoffFrom, setHandoffFrom] = useState<AIServiceId>('gemini');
-  const [handoffTo, setHandoffTo] = useState<AIServiceId>('codex');
+  const [handoffTo, setHandoffTo] = useState<AIServiceId>('claude');
   const [handoffText, setHandoffText] = useState(
     '중앙 명령 분석 결과를 전달합니다. 개발팀 검토를 진행해 주세요.'
   );

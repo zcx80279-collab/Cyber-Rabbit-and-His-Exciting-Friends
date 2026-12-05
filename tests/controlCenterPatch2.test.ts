@@ -137,7 +137,7 @@ function createConnectedBridge(
         connectors: {
           gpt: makeProbe('gpt'),
           gemini: makeProbe('gemini'),
-          codex: makeProbe('codex'),
+          claude: makeProbe('claude'),
           antigravity: makeProbe('antigravity'),
           gemini_work: makeProbe('gemini_work'),
         },

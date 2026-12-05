@@ -64,11 +64,6 @@ const AGENT_TILE_ACCENT: Record<
     selectedBorder: 'border-amber-400 ring-1 ring-amber-400/50',
     selectedBg: 'bg-amber-500/18',
   },
-  codex: {
-    idleBorder: 'border-cyan-400/30 hover:border-cyan-400/70',
-    selectedBorder: 'border-cyan-400 ring-1 ring-cyan-400/50',
-    selectedBg: 'bg-cyan-500/18',
-  },
   antigravity: {
     idleBorder: 'border-fuchsia-400/30 hover:border-fuchsia-400/70',
     selectedBorder: 'border-fuchsia-400 ring-1 ring-fuchsia-400/50',

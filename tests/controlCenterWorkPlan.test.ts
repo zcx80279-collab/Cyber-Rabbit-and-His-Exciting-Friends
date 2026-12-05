@@ -66,7 +66,7 @@ function createWorkPlanTestHarness(options?: {
   const probes: Record<AIServiceId, ConnectorProbeResult> = {
     gpt: makeProbe('gpt', options?.gptConnectionStatus ?? '연결됨'),
     gemini: makeProbe('gemini'),
-    codex: makeProbe('codex'),
+    claude: makeProbe('claude'),
     antigravity: makeProbe('antigravity'),
     gemini_work: makeProbe('gemini_work'),
   };

@@ -52,7 +52,7 @@ function createHarness(seedStore?: SharedControlStore) {
   const probes: Record<AIServiceId, ConnectorProbeResult> = {
     gpt: makeProbe('gpt'),
     gemini: makeProbe('gemini'),
-    codex: makeProbe('codex', { connectionStatus: '미연결', activeChannel: null }),
+    claude: makeProbe('claude', { connectionStatus: '미연결', activeChannel: null }),
     antigravity: makeProbe('antigravity', {
       connectionStatus: '미연결',
       activeChannel: null,
@@ -337,10 +337,10 @@ test('getTaskDisplayGroup consolidates all internal TaskStatus values into 3 UI 
 
 test('formatCompactUsageSummary formats collapsed 1-line quota summaries honestly without fabricating data', () => {
   const base: EmployeeUsageLimitStatus = {
-    employeeId: 'codex',
+    employeeId: 'claude',
     supported: true,
     schedulerStatus: 'running',
-    schedulerTaskName: 'CyberRabbitCodexUsageUpdater',
+    schedulerTaskName: 'CyberRabbitClaudeUsageUpdater',
     intervalMinutes: 5,
     isStale: false,
     data: null,
@@ -352,7 +352,7 @@ test('formatCompactUsageSummary formats collapsed 1-line quota summaries honestl
     formatCompactUsageSummary({
       ...base,
       data: {
-        provider: 'codex',
+        provider: 'claude',
         updatedAt: new Date().toISOString(),
         success: true,
         shortTerm: { label: '5h', remainingPercent: 82, usedPercent: 18 },
@@ -366,7 +366,7 @@ test('formatCompactUsageSummary formats collapsed 1-line quota summaries honestl
     formatCompactUsageSummary({
       ...base,
       data: {
-        provider: 'codex',
+        provider: 'claude',
         updatedAt: new Date().toISOString(),
         success: false,
         lastError: 'token expired',

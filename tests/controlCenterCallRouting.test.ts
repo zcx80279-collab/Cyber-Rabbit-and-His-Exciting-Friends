@@ -78,12 +78,12 @@ test('Default conversation routes to GPT 부장 and clicking a left-roster emplo
   });
   assert.equal(defaultSpeaker?.id, 'gpt');
 
-  // Clicking Codex in left roster -> Codex solo conversation
-  const soloCodex = resolvePrimaryConversationAgent(store.agents, {
+  // Clicking Claude in left roster -> Claude solo conversation
+  const soloClaude = resolvePrimaryConversationAgent(store.agents, {
     scope: 'agent',
-    agentId: 'codex',
+    agentId: 'claude',
   });
-  assert.equal(soloCodex?.id, 'codex');
+  assert.equal(soloClaude?.id, 'claude');
 
   // Default call UI removes legacy buttons and keeps only '부장 호출'
   const cmdPanelSrc = fs.readFileSync(
@@ -101,9 +101,9 @@ test('@직원명 parser distinguishes @Gemini Work vs @Gemini, supports Korean a
   const store = createInitialStore();
 
   assert.deepEqual(
-    parseAgentMentions('@Gemini Work 자료 확인 부탁해 @Codex', store.agents)
+    parseAgentMentions('@Gemini Work 자료 확인 부탁해 @Claude', store.agents)
       .mentionedAgentIds,
-    ['gemini_work', 'codex']
+    ['gemini_work', 'claude']
   );
 
   assert.deepEqual(
@@ -134,31 +134,31 @@ test('@직원명 parser distinguishes @Gemini Work vs @Gemini, supports Korean a
 test('Inviting and excluding participants preserves existing participants and never escalates command authority', () => {
   const store = createInitialStore();
 
-  // Start solo with Codex, invite Gemini, then mention Antigravity
-  const withGemini = mergeConversationParticipants('codex', [], ['gemini']);
-  assert.deepEqual(withGemini, ['codex', 'gemini']);
+  // Start solo with Claude, invite Gemini, then mention Antigravity
+  const withGemini = mergeConversationParticipants('claude', [], ['gemini']);
+  assert.deepEqual(withGemini, ['claude', 'gemini']);
 
   const withAntigravity = mergeConversationParticipants(
-    'codex',
+    'claude',
     ['gemini'],
     ['antigravity']
   );
-  assert.deepEqual(withAntigravity, ['codex', 'gemini', 'antigravity']);
+  assert.deepEqual(withAntigravity, ['claude', 'gemini', 'antigravity']);
 
-  // Excluding Gemini leaves Codex & Antigravity intact
+  // Excluding Gemini leaves Claude & Antigravity intact
   const excluded = excludeConversationParticipant({
     targetToExclude: 'gemini',
-    primaryId: 'codex',
+    primaryId: 'claude',
     invitedIds: ['gemini', 'antigravity'],
     chiefId: 'gpt',
   });
-  assert.equal(excluded.nextPrimaryId, 'codex');
+  assert.equal(excluded.nextPrimaryId, 'claude');
   assert.deepEqual(excluded.nextInvitedIds, ['antigravity']);
 
   // Excluding primary promotes next invited or returns to chief
   const excludedPrimary = excludeConversationParticipant({
-    targetToExclude: 'codex',
-    primaryId: 'codex',
+    targetToExclude: 'claude',
+    primaryId: 'claude',
     invitedIds: ['antigravity'],
     chiefId: 'gpt',
   });
@@ -191,22 +191,22 @@ test('Token-saving dispatch calls ONLY @mentioned employee or primary target—n
     onStoreChange: () => {},
   });
 
-  // Scenario A: Group chat with 'gpt' + invited 'codex' & 'gemini', NO @mention -> all group participants respond!
+  // Scenario A: Group chat with 'gpt' + invited 'claude' & 'gemini', NO @mention -> all group participants respond!
   const planWithoutMention = resolveConversationDispatchPlan({
     agents: store.agents,
     chatMode: 'chat',
     primaryTargetId: 'gpt',
-    invitedAgentIds: ['codex', 'gemini'],
+    invitedAgentIds: ['claude', 'gemini'],
     commandText: '현재 진행 상황 정리해줘',
   });
   assert.deepEqual(planWithoutMention.explicitTargetAgentIds, [
     'gpt',
-    'codex',
+    'claude',
     'gemini',
   ]);
   assert.deepEqual(planWithoutMention.nextParticipantIds, [
     'gpt',
-    'codex',
+    'claude',
     'gemini',
   ]);
 
@@ -220,20 +220,20 @@ test('Token-saving dispatch calls ONLY @mentioned employee or primary target—n
     explicitTargetAgentIds: planWithoutMention.explicitTargetAgentIds,
     participantAgentIds: planWithoutMention.nextParticipantIds,
   });
-  assert.deepEqual(calledIds, ['gpt', 'gemini']);
+  assert.deepEqual(calledIds, ['gpt', 'claude', 'gemini']);
 
-  // Scenario B: Solo conversation with 'codex', invite 'gemini', mention '@Gemini' -> ONLY 'gemini' is called, conversationOwnerId='codex'
+  // Scenario B: Solo conversation with 'claude', invite 'gemini', mention '@Gemini' -> ONLY 'gemini' is called, conversationOwnerId='claude'
   calledIds.length = 0;
   const planWithMention = resolveConversationDispatchPlan({
     agents: store.agents,
     chatMode: 'chat',
-    primaryTargetId: 'codex',
+    primaryTargetId: 'claude',
     invitedAgentIds: ['gemini'],
     commandText: '@Gemini 이 부분 검토 의견 부탁해',
   });
   assert.deepEqual(planWithMention.explicitTargetAgentIds, ['gemini']);
   assert.deepEqual(planWithMention.mentionedAgentIds, ['gemini']);
-  assert.deepEqual(planWithMention.nextParticipantIds, ['codex', 'gemini']);
+  assert.deepEqual(planWithMention.nextParticipantIds, ['claude', 'gemini']);
 
   await engine.dispatchCommand({
     commandText: '@Gemini 이 부분 검토 의견 부탁해',
@@ -244,7 +244,7 @@ test('Token-saving dispatch calls ONLY @mentioned employee or primary target—n
     userApprovedExecution: true,
     explicitTargetAgentIds: planWithMention.explicitTargetAgentIds,
     participantAgentIds: planWithMention.nextParticipantIds,
-    conversationOwnerId: 'codex',
+    conversationOwnerId: 'claude',
     mentionedAgentIds: planWithMention.mentionedAgentIds,
   });
   assert.deepEqual(calledIds, ['gemini']);
@@ -253,9 +253,9 @@ test('Token-saving dispatch calls ONLY @mentioned employee or primary target—n
   const savedMessages = engine.getStore().messages;
   assert.ok(savedMessages.length >= 4);
   const geminiReply = savedMessages.find(
-    (m) => m.fromId === 'gemini' && m.messageType === 'AI_RESPONSE' && m.conversationOwnerId === 'codex'
+    (m) => m.fromId === 'gemini' && m.messageType === 'AI_RESPONSE' && m.conversationOwnerId === 'claude'
   );
-  assert.equal(geminiReply?.conversationOwnerId, 'codex');
+  assert.equal(geminiReply?.conversationOwnerId, 'claude');
   assert.deepEqual(geminiReply?.mentionedAgentIds, ['gemini']);
   // Chat mode never registers tasks
   assert.equal(engine.getStore().tasks.length, 0);

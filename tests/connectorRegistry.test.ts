@@ -21,22 +21,22 @@ import {
 test('registerBuiltInConnectors registers all 8 AI services', () => {
   registerBuiltInConnectors();
   const ids = listConnectors().map((c) => c.serviceId);
-  for (const expected of ['gpt', 'gemini', 'codex', 'antigravity', 'aider', 'gemini_work', 'claude', 'cezar'] as const) {
+  for (const expected of ['gpt', 'gemini', 'claude', 'antigravity', 'aider', 'gemini_work', 'claude', 'cezar'] as const) {
     assert.ok(ids.includes(expected), `Expected ${expected} to be registered`);
     assert.ok(getConnector(expected), `Expected getConnector(${expected}) to return connector`);
   }
 });
 
 test('probeConnectorWithCache caches results and deduplicates in-flight probes', async () => {
-  clearProbeCache('codex');
+  clearProbeCache('claude');
   let probeCalls = 0;
   const mockConnector: AIConnector = {
-    serviceId: 'codex',
+    serviceId: 'claude',
     probe: async () => {
       probeCalls += 1;
       await new Promise((r) => setTimeout(r, 20));
       return {
-        serviceId: 'codex',
+        serviceId: 'claude',
         connectionStatus: '연결됨',
         activeChannel: 'mock',
         officialMethods: [],
@@ -47,7 +47,7 @@ test('probeConnectorWithCache caches results and deduplicates in-flight probes',
     },
     execute: async () => ({
       ok: true,
-      serviceId: 'codex',
+      serviceId: 'claude',
       channelUsed: 'mock',
       text: 'ok',
       executedAt: new Date().toISOString(),

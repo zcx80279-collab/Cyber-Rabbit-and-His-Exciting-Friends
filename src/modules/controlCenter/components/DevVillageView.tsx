@@ -542,7 +542,7 @@ export const DevVillageView = memo(function DevVillageView({
           {(() => {
             // Slot 01: GPT, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work, Slot 05: Aider
             const gptAgent = agents.find((a) => a.id === 'gpt');
-            const otherAgents = agents.filter((a) => a.id !== 'gpt' && a.id !== 'codex');
+            const otherAgents = agents.filter((a) => a.id !== 'gpt');
             const orderedBySlot: Array<
               { kind: 'agent'; agent: AIAgentConfig; slotIdx: number } | { kind: 'dot'; slotIdx: number }
             > = [];

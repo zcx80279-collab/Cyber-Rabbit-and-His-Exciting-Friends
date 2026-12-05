@@ -44,7 +44,7 @@ function createPromptTestHarness(seedStore?: SharedControlStore) {
   const probes: Record<AIServiceId, ConnectorProbeResult> = {
     gpt: makeProbe('gpt'),
     gemini: makeProbe('gemini'),
-    codex: makeProbe('codex'),
+    claude: makeProbe('claude'),
     antigravity: makeProbe('antigravity'),
     aider: makeProbe('aider'),
     gemini_work: makeProbe('gemini_work'),

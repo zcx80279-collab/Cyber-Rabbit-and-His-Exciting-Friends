@@ -52,7 +52,7 @@ export interface AgentQuotaReferenceEntry {
   workStatus: WorkStatus;
   /** 커넥터 상태 점검(probe) 및 실행 응답 헤더 기반 실시간 한도 정보 */
   probeQuota: QuotaInfo | null;
-  /** 5분 주기 백그라운드 스케줄러 + 30초 UI 폴링 기반 한도 정보 (현재 codex 연동, 타 직원 확장 가능) */
+  /** 5분 주기 백그라운드 스케줄러 + 30초 UI 폴링 기반 한도 정보 (현재 claude 연동, 타 직원 확장 가능) */
   scheduledUsageLimit: EmployeeUsageLimitStatus | null;
   /** 한도 소진 또는 퇴근 상태 여부 */
   isExhausted: boolean;
@@ -115,7 +115,7 @@ export interface ControlCenterDataReferenceSnapshot
   centralLeadAgentId: AIServiceId | null;
   /** 명령 권한(부장 직급)을 보유한 직원 ID 목록 */
   commandAuthorityAgentIds: AIServiceId[];
-  /** 직원별 한도 조회 정규화 맵 (`gpt`, `gemini`, `codex`, `antigravity`, `gemini_work`) */
+  /** 직원별 한도 조회 정규화 맵 (`gpt`, `gemini`, `claude`, `antigravity`, `gemini_work`) */
   quotaByAgentId: Record<AIServiceId, AgentQuotaReferenceEntry>;
   /** 직원별 업무 배정 가능 여부 및 잠금·권한 상태 맵 */
   assignmentByAgentId: Record<AIServiceId, AgentAssignmentEligibility>;
@@ -139,11 +139,11 @@ export function resolveAgentJobTrack(agent: {
  * ============================================================================
  * [후속 담당자 연동 가이드 — 미구현 항목 1: 실시간 및 백그라운드 한도 조회 확장]
  * ============================================================================
- * 대상 직원: `gpt`, `gemini`, `antigravity`, `gemini_work` (`codex`는 연동 완료)
+ * 대상 직원: `gpt`, `gemini`, `antigravity`, `gemini_work` (`claude`는 연동 완료)
  *
  * 연동 절차:
  * 1. 백엔드 한도 서비스 추가 (`server/controlCenter/`):
- *    - `codexUsageService.ts`와 동일한 `EmployeeUsageLimitStatus` 규격
+ *    - `claudeUsageService.ts`와 동일한 `EmployeeUsageLimitStatus` 규격
  *      (`src/modules/controlCenter/types/usageLimits.ts`)으로 각 직원의 조회·스케줄러 함수를 구현합니다.
  * 2. Express API 라우트 연결 (`server/controlCenter/router.ts`):
  *    - `GET /api/control-center/usage-limits`의 `employees` 객체에 직원 키(`gpt`, `gemini` 등)를 추가합니다.

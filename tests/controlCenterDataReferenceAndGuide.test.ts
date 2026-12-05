@@ -79,7 +79,7 @@ test('ControlCenterWindow re-exports modularized data reference helpers and docu
 test('buildControlCenterDataReference normalizes quota lookup from both connector probe and scheduled usageLimits', () => {
   const store = createInitialStore();
 
-  // Connect GPT, Codex, and Gemini with different quota states
+  // Connect GPT, Claude, and Gemini with different quota states
   store.agents = store.agents.map((agent) => {
     if (agent.id === 'gpt') {
       return {
@@ -108,7 +108,7 @@ test('buildControlCenterDataReference normalizes quota lookup from both connecto
         },
       };
     }
-    if (agent.id === 'codex') {
+    if (agent.id === 'claude') {
       return {
         ...agent,
         connectionStatus: '연결됨',
@@ -145,15 +145,15 @@ test('buildControlCenterDataReference normalizes quota lookup from both connecto
   });
 
   const usageLimits: EmployeeUsageLimitsMap = {
-    codex: {
-      employeeId: 'codex',
-      employeeName: 'Codex',
+    claude: {
+      employeeId: 'claude',
+      employeeName: 'Claude',
       supported: true,
       schedulerStatus: 'RUNNING',
       intervalMinutes: 5,
       isStale: false,
       data: {
-        employeeName: 'Codex',
+        employeeName: 'Claude',
         queriedBy: 'GPT',
         queriedAtKST: '2026-04-20 12:00:00 KST',
         lastAttemptAtKST: '2026-04-20 12:00:00 KST',
@@ -183,12 +183,12 @@ test('buildControlCenterDataReference normalizes quota lookup from both connecto
   assert.equal(snapshot.quotaByAgentId.gpt.isQuotaAvailableForDispatch, true);
   assert.equal(snapshot.quotaByAgentId.gpt.quotaBlockReason, null);
 
-  // Codex is connected and approaching limit (12% remaining <= 15% threshold)
-  assert.equal(snapshot.quotaByAgentId.codex.isExhausted, false);
-  assert.equal(snapshot.quotaByAgentId.codex.isApproachingLimit, true);
-  assert.equal(snapshot.quotaByAgentId.codex.isQuotaAvailableForDispatch, true);
+  // Claude is connected and approaching limit (12% remaining <= 15% threshold)
+  assert.equal(snapshot.quotaByAgentId.claude.isExhausted, false);
+  assert.equal(snapshot.quotaByAgentId.claude.isApproachingLimit, true);
+  assert.equal(snapshot.quotaByAgentId.claude.isQuotaAvailableForDispatch, true);
   assert.equal(
-    snapshot.quotaByAgentId.codex.scheduledUsageLimit?.data?.shortTerm
+    snapshot.quotaByAgentId.claude.scheduledUsageLimit?.data?.shortTerm
       ?.remainingPercent,
     12
   );
@@ -218,9 +218,9 @@ test('buildControlCenterDataReference evaluates command authority, coding team l
     workStatus: '근무 중',
   }));
 
-  // Lock coding team to 'codex'
+  // Lock coding team to 'claude'
   store.codingTeamLock = {
-    activeAgentId: 'codex',
+    activeAgentId: 'claude',
     activeTaskId: 'task-coding-1',
     lockedAt: '2026-04-20T00:00:00.000Z',
     lastHandedOffBy: null,
@@ -261,7 +261,7 @@ test('buildControlCenterDataReference evaluates command authority, coding team l
   assert.deepEqual(snapshot.commandAuthorityAgentIds, ['gpt']);
   assert.equal(snapshot.assignmentByAgentId.gpt.hasCommandAuthority, true);
   assert.equal(snapshot.assignmentByAgentId.gemini.hasCommandAuthority, false);
-  assert.equal(snapshot.assignmentByAgentId.codex.hasCommandAuthority, false);
+  assert.equal(snapshot.assignmentByAgentId.claude.hasCommandAuthority, false);
   assert.equal(
     snapshot.assignmentByAgentId.antigravity.hasCommandAuthority,
     false
@@ -271,9 +271,9 @@ test('buildControlCenterDataReference evaluates command authority, coding team l
     false
   );
 
-  // Coding team lock: codex can work on active task, antigravity is blocked by sequential lock
-  assert.equal(snapshot.assignmentByAgentId.codex.canAssign, true);
-  assert.equal(snapshot.assignmentByAgentId.codex.canAssignCodingWork, true);
+  // Coding team lock: claude can work on active task, antigravity is blocked by sequential lock
+  assert.equal(snapshot.assignmentByAgentId.claude.canAssign, true);
+  assert.equal(snapshot.assignmentByAgentId.claude.canAssignCodingWork, true);
   assert.equal(snapshot.assignmentByAgentId.antigravity.canAssign, false);
   assert.equal(
     snapshot.assignmentByAgentId.antigravity.canAssignCodingWork,
@@ -285,7 +285,7 @@ test('buildControlCenterDataReference evaluates command authority, coding team l
     )
   );
 
-  // Multi-track unified team employee ('gemini_work'): can do general work, blocked on coding work while codex holds lock
+  // Multi-track unified team employee ('gemini_work'): can do general work, blocked on coding work while claude holds lock
   assert.equal(snapshot.assignmentByAgentId.gemini_work.jobTrack, 'multi');
   assert.equal(
     snapshot.assignmentByAgentId.gemini_work.canAssignGeneralWork,

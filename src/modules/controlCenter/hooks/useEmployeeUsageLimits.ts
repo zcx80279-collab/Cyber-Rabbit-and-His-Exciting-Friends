@@ -65,7 +65,7 @@ function areUsageLimitsEqual(
  *   `POST /api/control-center/usage-limits/:employeeId/start|stop`을 호출하여 백그라운드 스케줄러(기본 5분 주기)를 제어합니다.
  * - `checkNow(employeeId)`는 `POST /api/control-center/usage-limits/:employeeId/refresh`로 즉시 조회합니다 (현재 `claude`).
  * - `enabled: false`이면 폴링하지 않습니다. 중앙통제실은 한도 탭이 열려 있을 때만 켭니다.
- * - 현재 `codex`, `claude`가 활성화되어 있으며, 백엔드 `/api/control-center/usage-limits`의 `employees` 맵에
+ * - 현재 `claude`가 활성화되어 있으며, 백엔드 `/api/control-center/usage-limits`의 `employees` 맵에
  *   `gpt`, `gemini`, `antigravity`, `gemini_work` 상태를 추가하면 본 훅과 `ControlCenterWindow`의
  *   `buildControlCenterDataReference()`에 자동 반영됩니다.
  */

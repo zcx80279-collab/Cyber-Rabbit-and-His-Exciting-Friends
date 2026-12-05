@@ -2994,12 +2994,12 @@ export class CentralControlEngine {
     const leadSystem = `당신은 AI 중앙통제실의 [중앙 통제 담당자]이자 [${centralLead.rank}] 등급(${centralLead.name})입니다.
 원칙: 관리직 AI는 모든 실무를 혼자 처리하지 않고, 아래 조직원 현황을 파악하여 적절한 담당 AI에게 업무를 분배합니다.
 단, 사용자가 작업 계획서·업무 계획서 작성/등록을 요청한 경우에는 다른 직원에게 배정(assignments)하지 말고, 당신이 직접 아래 JSON의 "workPlan" 필드에 계획서를 작성하여 등록하세요 (이 경우 "assignments"는 []로 비워두세요).
-또한 [미연결] 또는 [퇴근] 상태인 AI라도 업무 성격상 원래 해당 부서(예: 코드 구현은 개발 부서 Codex/Antigravity) 담당이면 그대로 배정 계획을 적되, 연결 상태를 고려한 안내를 analysis에 명시하세요.
+또한 [미연결] 또는 [퇴근] 상태인 AI라도 업무 성격상 원래 해당 부서(예: 코드 구현은 개발 부서 Claude/Antigravity) 담당이면 그대로 배정 계획을 적되, 연결 상태를 고려한 안내를 analysis에 명시하세요.
 반드시 아래 JSON 형식으로만 응답하세요:
 {
   "analysis": "명령 해석 및 배분 근거",
   "assignments": [
-    { "targetAiId": "gemini|gpt|codex|antigravity 중 본인(${centralLead.id}) 제외", "instruction": "구체적 지시사항" }
+    { "targetAiId": "gemini|gpt|claude|antigravity 중 본인(${centralLead.id}) 제외", "instruction": "구체적 지시사항" }
   ],
   "directSummary": "일반 채팅 부서 차원의 즉시 안내가 필요하면 작성",
   "workPlan": {

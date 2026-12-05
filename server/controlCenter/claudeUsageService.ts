@@ -45,7 +45,7 @@ let inFlightProbe: Promise<void> | null = null;
 
 function formatKst(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms)) return '';
-  // `YYYY-MM-DD HH:mm:ss` in KST, matching the Codex usage JSON format.
+  // `YYYY-MM-DD HH:mm:ss` in KST, shared usage JSON format.
   return new Date(ms + 9 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
 }
 

@@ -7,10 +7,6 @@ export const OFFICIAL_QUOTA_PAGE_URLS: Record<AIServiceId, { label: string; url:
     label: 'ChatGPT / OpenAI 사용량 페이지',
     url: 'https://platform.openai.com/usage',
   },
-  codex: {
-    label: 'OpenAI Codex / API 사용량 페이지',
-    url: 'https://platform.openai.com/usage',
-  },
   gemini: {
     label: 'Google AI Studio 사용량·한도 페이지',
     url: 'https://aistudio.google.com/usage',

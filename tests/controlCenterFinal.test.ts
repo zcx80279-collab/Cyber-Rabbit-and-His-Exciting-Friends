@@ -62,7 +62,7 @@ function createFinalHarness(seedStore?: SharedControlStore) {
   const probes: Record<AIServiceId, ConnectorProbeResult> = {
     gpt: makeProbe('gpt'),
     gemini: makeProbe('gemini'),
-    codex: makeProbe('codex'),
+    claude: makeProbe('claude'),
     antigravity: makeProbe('antigravity'),
   };
 
@@ -289,7 +289,7 @@ test('Final [5]: 직원별 세부 설정·개인 지침서 저장 및 실제 지
   const { engine, storage } = createFinalHarness();
 
   await engine.updateAgentDetailedConfig({
-    agentId: 'codex',
+    agentId: 'claude',
     rank: '팀장',
     responsibilities: ['핵심 코딩', '테스트 검증'],
     settings: {
@@ -318,13 +318,13 @@ test('Final [5]: 직원별 세부 설정·개인 지침서 저장 및 실제 지
   });
 
   const reloaded = await storage.load();
-  const codexSettings = reloaded.agentSettingsById?.codex;
-  const codexPersonal = reloaded.personalGuidelinesById?.codex;
-  assert.equal(codexSettings?.workPermissions.noSmallTalk, true);
-  assert.equal(codexSettings?.externalAccess.github, true);
-  assert.equal(codexSettings?.externalAccess.driveD, true);
-  assert.equal(codexPersonal?.assignedWork, '프론트엔드 및 타입 안정성 검증');
-  assert.equal(codexPersonal?.personalRole, '코딩팀 순차 작업 1번 주자');
+  const claudeSettings = reloaded.agentSettingsById?.claude;
+  const claudePersonal = reloaded.personalGuidelinesById?.claude;
+  assert.equal(claudeSettings?.workPermissions.noSmallTalk, true);
+  assert.equal(claudeSettings?.externalAccess.github, true);
+  assert.equal(claudeSettings?.externalAccess.driveD, true);
+  assert.equal(claudePersonal?.assignedWork, '프론트엔드 및 타입 안정성 검증');
+  assert.equal(claudePersonal?.personalRole, '코딩팀 순차 작업 1번 주자');
 
   // Actual runtime support descriptors remain honestly separated from admin toggles
   const githubDesc = EXTERNAL_ACCESS_DESCRIPTORS.find((d) => d.key === 'github');
@@ -377,7 +377,7 @@ test('Final [6]: 직급 체계(관리자>부장>팀장>일반사원>신입사원
       engine.addHandoffRecord({
         taskId,
         fromAgentId: 'gemini',
-        toAgentId: 'codex',
+        toAgentId: 'claude',
         orderedBy: 'gemini',
         summary: '임의 인수인계 시도',
         nextAction: '넘김',
@@ -389,7 +389,7 @@ test('Final [6]: 직급 체계(관리자>부장>팀장>일반사원>신입사원
   const handoff = await engine.addHandoffRecord({
     taskId,
     fromAgentId: 'gemini',
-    toAgentId: 'codex',
+    toAgentId: 'claude',
     orderedBy: 'gpt',
     reason: '기획 완료 후 코딩팀 이관',
     summary: '요구사항 확정 완료',
@@ -404,12 +404,12 @@ test('Final [7]: 코딩팀 순차 작업(동시 실행 방지), 이전 작업일
   const { engine, executedRequests } = createFinalHarness();
   await engine.refreshConnectorProbes();
 
-  // Enable noSmallTalk for codex -> chat mode must emit BLOCKED and NOT execute connector
+  // Enable noSmallTalk for claude -> chat mode must emit BLOCKED and NOT execute connector
   await engine.updateAgentDetailedConfig({
-    agentId: 'codex',
+    agentId: 'claude',
     settings: {
       workPermissions: {
-        ...engine.getStore().agentSettingsById!.codex!.workPermissions,
+        ...engine.getStore().agentSettingsById!.claude!.workPermissions,
         noSmallTalk: true,
       },
     },
@@ -418,7 +418,7 @@ test('Final [7]: 코딩팀 순차 작업(동시 실행 방지), 이전 작업일
   await engine.dispatchCommand({
     commandText: '안녕 코덱스 잡담하자',
     targetMode: 'individual',
-    targetAiId: 'codex',
+    targetAiId: 'claude',
     chatMode: 'chat',
     userApprovedExecution: true,
   });
@@ -432,19 +432,19 @@ test('Final [7]: 코딩팀 순차 작업(동시 실행 방지), 이전 작업일
     true
   );
 
-  // Coding team work order 1: Codex acquires sequential lock
+  // Coding team work order 1: Claude acquires sequential lock
   await engine.dispatchCommand({
     commandText: '로그인 모듈 타입 정리',
     targetMode: 'individual',
-    targetAiId: 'codex',
+    targetAiId: 'claude',
     chatMode: 'work_order',
     userApprovedExecution: true,
   });
   const task1 = engine.getStore().tasks[0];
-  assert.equal(engine.getStore().codingTeamLock?.activeAgentId, 'codex');
+  assert.equal(engine.getStore().codingTeamLock?.activeAgentId, 'claude');
   assert.equal(executedRequests.length, 1);
 
-  // While Codex holds lock, Antigravity MUST be blocked from concurrent coding execution
+  // While Claude holds lock, Antigravity MUST be blocked from concurrent coding execution
   await engine.dispatchCommand({
     commandText: '동시 코드 수정 시도',
     targetMode: 'individual',
@@ -479,10 +479,10 @@ test('Final [7]: 코딩팀 순차 작업(동시 실행 방지), 이전 작업일
   assert.equal(gateCheck.allowed, false);
   assert.match(gateCheck.reason ?? '', /작업일지/);
 
-  // Record 10-field work log for Codex -> satisfies prior work log gate for Antigravity
+  // Record 10-field work log for Claude -> satisfies prior work log gate for Antigravity
   const wl = await engine.addWorkLog({
     taskId: task1.id,
-    agentIds: ['codex'],
+    agentIds: ['claude'],
     receivedInstruction: '로그인 모듈 타입 정리',
     workSummary: '타입 인터페이스 정리 및 strict 검증 완료',
     modifiedFiles: ['src/modules/controlCenter/types/controlCenter.ts'],

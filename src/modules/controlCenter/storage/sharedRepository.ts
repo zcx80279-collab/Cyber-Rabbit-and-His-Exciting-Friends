@@ -62,6 +62,9 @@ export const DEPARTMENTS: Record<
   },
 };
 
+// 삭제된 직원: 저장된 데이터에 남아 있어도 불러올 때 제외한다
+const RETIRED_AGENT_IDS = new Set(['ollama', 'codex']);
+
 export function createInitialAgents(): AIAgentConfig[] {
   return [
     {
@@ -86,18 +89,6 @@ export function createInitialAgents(): AIAgentConfig[] {
       workStatus: '미연결',
       connectionStatus: '미연결',
       responsibilities: DEPARTMENTS.general_chat.responsibilities,
-      probe: null,
-    },
-    {
-      id: 'codex',
-      name: 'Codex',
-      department: 'development',
-      rank: '팀장',
-      hasCommandAuthority: false,
-      isCentralLead: false,
-      workStatus: '미연결',
-      connectionStatus: '미연결',
-      responsibilities: DEPARTMENTS.development.responsibilities,
       probe: null,
     },
     {
@@ -260,7 +251,7 @@ export function createSharedRepository(
       const existing = await bridge.loadStore();
       if (existing) {
         const normalizedAgents: AIAgentConfig[] = existing.agents
-          .filter((agent) => (agent.id as string) !== 'ollama')
+          .filter((agent) => !RETIRED_AGENT_IDS.has(agent.id as string))
           .map((agent) => {
           const normalizedRank = normalizeRank(agent.rank);
           return {
@@ -281,6 +272,13 @@ export function createSharedRepository(
         const defaultGuidelines = createDefaultUnifiedGuidelines();
         const defaultGeneralPolicy = createDefaultGeneralTeamPolicy();
         const defaultCodingLock = createDefaultCodingTeamLock();
+
+        // 삭제된 직원이 코딩 잠금을 쥔 채로 남지 않도록 해제
+        const savedLock = existing.codingTeamLock;
+        const usableLock =
+          savedLock && RETIRED_AGENT_IDS.has(savedLock.activeAgentId as string)
+            ? undefined
+            : savedLock;
 
         return {
           ...existing,
@@ -339,15 +337,15 @@ export function createSharedRepository(
                 }
               : defaultGeneralPolicy,
           codingTeamLock:
-            existing.codingTeamLock &&
-            typeof existing.codingTeamLock === 'object'
+            usableLock &&
+            typeof usableLock === 'object'
               ? {
                   ...defaultCodingLock,
-                  ...existing.codingTeamLock,
+                  ...usableLock,
                   waitingAgentIds: Array.isArray(
-                    existing.codingTeamLock.waitingAgentIds
+                    usableLock.waitingAgentIds
                   )
-                    ? existing.codingTeamLock.waitingAgentIds
+                    ? usableLock.waitingAgentIds
                     : [],
                 }
               : defaultCodingLock,

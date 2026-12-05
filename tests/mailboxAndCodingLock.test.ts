@@ -26,7 +26,7 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
 
   const qa = sendMailboxMessage({
     from: 'gpt',
-    to: 'codex',
+    to: 'claude',
     kind: 'qa',
     subject: 'API 질문',
     body: '이 함수 반환 타입이 뭔가요?',
@@ -35,12 +35,12 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
   assert.equal(qa.deduplicated, false);
   assert.equal(qa.message.requiresAdminApproval, false);
   assert.equal(qa.message.status, 'delivered');
-  assert.equal(getConnectorRuntimeState('codex').workPhase, 'awaiting_ack');
+  assert.equal(getConnectorRuntimeState('claude').workPhase, 'awaiting_ack');
 
   // Deduplication check
   const qaDup = sendMailboxMessage({
     from: 'gpt',
-    to: 'codex',
+    to: 'claude',
     kind: 'qa',
     subject: 'API 질문',
     body: '중복',
@@ -52,7 +52,7 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
   // Ack transitions awaiting_ack -> idle
   const acked = ackMailboxMessage(qa.message.id);
   assert.equal(acked?.status, 'acked');
-  assert.equal(getConnectorRuntimeState('codex').workPhase, 'idle');
+  assert.equal(getConnectorRuntimeState('claude').workPhase, 'idle');
 
   // task_assign requires admin approval
   const assign = sendMailboxMessage({
@@ -71,7 +71,7 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
 
   // file_op requires admin approval and can be rejected
   const fileOp = sendMailboxMessage({
-    from: 'codex',
+    from: 'claude',
     to: 'antigravity',
     kind: 'file_op',
     subject: '파일 삭제 요청',
@@ -87,7 +87,7 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
   setMailboxTestMode(true);
   const freeAssign = sendMailboxMessage({
     from: 'gpt',
-    to: 'codex',
+    to: 'claude',
     kind: 'task_assign',
     subject: '테스트 전체권한 배정',
     body: '테스트',
@@ -101,15 +101,15 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
 test('strict single-coder lock blocks concurrent coding tasks across coding services', async () => {
   resetConnectorRuntimeStates();
 
-  let releaseCodex!: () => void;
-  const codexBlocker = new Promise<void>((resolve) => {
-    releaseCodex = resolve;
+  let releaseClaude!: () => void;
+  const claudeBlocker = new Promise<void>((resolve) => {
+    releaseClaude = resolve;
   });
 
   registerConnector({
-    serviceId: 'codex',
+    serviceId: 'claude',
     probe: async () => ({
-      serviceId: 'codex',
+      serviceId: 'claude',
       connectionStatus: '연결됨',
       activeChannel: 'mock',
       officialMethods: [],
@@ -118,12 +118,12 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
       probedAt: new Date().toISOString(),
     }),
     execute: async () => {
-      await codexBlocker;
+      await claudeBlocker;
       return {
         ok: true,
-        serviceId: 'codex',
+        serviceId: 'claude',
         channelUsed: 'mock',
-        text: 'codex done',
+        text: 'claude done',
         executedAt: new Date().toISOString(),
       };
     },
@@ -149,9 +149,9 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
     }),
   });
 
-  // Start codex coding task
-  const codexPromise = executeConnectorById('codex', {
-    serviceId: 'codex',
+  // Start claude coding task
+  const claudePromise = executeConnectorById('claude', {
+    serviceId: 'claude',
     prompt: 'build feature',
     mode: 'work_order',
     department: 'development',
@@ -168,14 +168,14 @@ test('strict single-coder lock blocks concurrent coding tasks across coding serv
   assert.equal(blocked.errorCode, 'EXECUTION_FAILED');
   assert.match(blocked.errorMessage ?? '', /동시 코딩 금지 락/);
 
-  // Release codex -> antigravity should now succeed
-  releaseCodex();
-  const codexResult = await codexPromise;
-  assert.equal(codexResult.ok, true);
+  // Release claude -> antigravity should now succeed
+  releaseClaude();
+  const claudeResult = await claudePromise;
+  assert.equal(claudeResult.ok, true);
 
   const afterLock = await executeConnectorById('antigravity', {
     serviceId: 'antigravity',
-    prompt: 'edit after codex finished',
+    prompt: 'edit after claude finished',
     mode: 'work_order',
     department: 'development',
   });

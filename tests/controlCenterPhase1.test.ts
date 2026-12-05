@@ -91,9 +91,9 @@ function createHarness(options?: {
           supportsRuntimeSelection: false,
         },
       }),
-    codex:
-      options?.probes?.codex ??
-      makeProbe('codex', {
+    claude:
+      options?.probes?.claude ??
+      makeProbe('claude', {
         connectionStatus: '미연결',
         activeChannel: null,
         accountTier: 'unknown',
@@ -315,7 +315,7 @@ test('partial/incomplete work orders and intermediate replies are NOT auto-archi
     false
   );
 
-  // broadcast_all includes disconnected codex/antigravity -> NEEDS_USER_CONFIRMATION -> must NOT archive
+  // broadcast_all includes disconnected claude/antigravity -> NEEDS_USER_CONFIRMATION -> must NOT archive
   const { engine } = createHarness();
   await engine.refreshConnectorProbes();
 
@@ -368,11 +368,11 @@ test('paid badge & independent per-agent model selection without fabricated mode
   const agents = engine.getStore().agents;
   const gpt = agents.find((a) => a.id === 'gpt')!;
   const gemini = agents.find((a) => a.id === 'gemini')!;
-  const codex = agents.find((a) => a.id === 'codex')!;
+  const claude = agents.find((a) => a.id === 'claude')!;
 
   assert.equal(isAgentPaidConnected(gpt), true);
   assert.equal(isAgentPaidConnected(gemini), true);
-  assert.equal(isAgentPaidConnected(codex), false);
+  assert.equal(isAgentPaidConnected(claude), false);
 
   // Select model for GPT independently; Gemini must remain on its own model
   await engine.setSelectedModelForAgent('gpt', 'gpt-5');
@@ -506,4 +506,16 @@ test('Korean IME Enter guard prevents premature submit during or right after com
     }),
     true
   );
+});
+
+test('retired codex employee is dropped from a saved store and releases its coding lock', async () => {
+  const saved = createInitialStore();
+  saved.agents.push({ ...saved.agents[0], id: 'codex' as AIServiceId, name: 'Codex' });
+  saved.codingTeamLock = { ...saved.codingTeamLock!, activeAgentId: 'codex' as AIServiceId };
+  const loaded = await createSharedRepository({
+    loadStore: async () => saved,
+  } as unknown as Parameters<typeof createSharedRepository>[0]).load();
+  assert.equal(loaded.agents.some((a) => (a.id as string) === 'codex'), false);
+  assert.ok(loaded.agents.some((a) => a.id === 'gemini'));
+  assert.notEqual(loaded.codingTeamLock?.activeAgentId as string, 'codex');
 });

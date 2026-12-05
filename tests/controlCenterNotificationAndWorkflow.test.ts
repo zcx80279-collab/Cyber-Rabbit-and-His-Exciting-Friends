@@ -36,8 +36,8 @@ function makeSampleTask(): TaskRecord {
     title: '중앙 통제실 개선',
     commandText: '1단계부터 3단계까지 진행',
     targetMode: 'individual',
-    targetAiId: 'codex',
-    assignedAgentIds: ['codex'],
+    targetAiId: 'claude',
+    assignedAgentIds: ['claude'],
     centralLeadAtCreation: 'gpt',
     status: 'IN_PROGRESS',
     finalSummary: '',
@@ -58,7 +58,7 @@ test('2단계: 번호별 작업 완료, 보고서 생성, 인증정보 마스킹
 
   const stepRes = completeTaskStep(task, {
     stepNumber: 1,
-    agentId: 'codex',
+    agentId: 'claude',
     workSummary: '검증 완료. token=sk-secret1234567890123456 노출 방지 확인',
     modifiedFiles: ['server/controlCenter/router.ts'],
     testVerificationResult: 'npm test 통과',
@@ -120,7 +120,7 @@ test('2단계: 업무 보류/잠금 6단계 절차, 자동 재개 차단, 관리
 
   // 업무 인계 (백업 검증 필수)
   const handoffFail = prepareTaskHandoff(adminResume.task, {
-    fromAgentId: 'codex',
+    fromAgentId: 'claude',
     toAgentId: 'antigravity',
     reason: '한도 소진',
     backupVerified: false,
@@ -128,7 +128,7 @@ test('2단계: 업무 보류/잠금 6단계 절차, 자동 재개 차단, 관리
   assert.equal(handoffFail.ok, false);
 
   const handoffOk = prepareTaskHandoff(adminResume.task, {
-    fromAgentId: 'codex',
+    fromAgentId: 'claude',
     toAgentId: 'antigravity',
     reason: '한도 소진',
     backupVerified: true,

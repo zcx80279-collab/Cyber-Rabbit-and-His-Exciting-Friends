@@ -24,7 +24,6 @@ export const DEPARTMENT_DISPLAY_NAMES: Record<DepartmentId, string> = {
 export const AGENT_ICONS: Record<AIServiceId, string> = {
   gpt: '/assets/aistudio/gpt_115993f7.png',
   gemini: '/assets/aistudio/gemini_9a033ba3.png',
-  codex: '/assets/aistudio/codex_a157b9a6.png',
   antigravity: '/assets/aistudio/antigravity_235cd2ed.png',
   aider: '/assets/aistudio/codex_a157b9a6.png',
   gemini_work: '/assets/aistudio/gemini_9a033ba3.png',
@@ -296,8 +295,6 @@ export function formatRecipientLabel(toId: string): string {
       return 'GPT 부장';
     case 'gemini':
       return 'Gemini 팀장';
-    case 'codex':
-      return 'Codex 팀장';
     case 'antigravity':
       return 'Antigravity 신입사원';
     case 'aider':

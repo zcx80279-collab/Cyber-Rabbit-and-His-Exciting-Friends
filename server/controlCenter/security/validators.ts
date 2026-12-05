@@ -7,7 +7,6 @@ import type {
 export const ALLOWED_SERVICES = new Set<AIServiceId>([
   'gpt',
   'gemini',
-  'codex',
   'antigravity',
   'aider',
   'gemini_work',

@@ -54,7 +54,7 @@ function createPhase2Harness(seedStore?: SharedControlStore) {
   const probes: Record<AIServiceId, ConnectorProbeResult> = {
     gpt: makeProbe('gpt'),
     gemini: makeProbe('gemini'),
-    codex: makeProbe('codex', { connectionStatus: '미연결', activeChannel: null }),
+    claude: makeProbe('claude', { connectionStatus: '미연결', activeChannel: null }),
     antigravity: makeProbe('antigravity', {
       connectionStatus: '미연결',
       activeChannel: null,
@@ -265,7 +265,7 @@ test('Phase 2 [6]: 작업일지(9개 항목) + 인수인계 기록 + 완료 확�
   const handoff = await engine.addHandoffRecord({
     taskId,
     fromAgentId: 'gemini',
-    toAgentId: 'codex',
+    toAgentId: 'claude',
     summary: 'UI 분리 완료',
     nextAction: '후속 코딩팀 테스트 검토',
     artifactPath: 'tests/controlCenterPhase2.test.ts',

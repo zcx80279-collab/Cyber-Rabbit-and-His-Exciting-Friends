@@ -54,10 +54,6 @@ const MENTION_ALIAS_RULES: ReadonlyArray<MentionAliasRule> = [
     pattern: /(?:^|[\s(])@(aider(?:\s*(?:신입사원|신입))?|에이더)/gi,
   },
   {
-    agentId: 'codex',
-    pattern: /(?:^|[\s(])@(codex(?:\s*팀장)?|코덱스(?:\s*팀장)?)/gi,
-  },
-  {
     agentId: 'gemini',
     pattern: /(?:^|[\s(])@(gemini(?:\s*팀장)?|제미니(?:\s*팀장)?)(?![_\s-]?work)/gi,
   },
@@ -161,7 +157,6 @@ export function filterMentionCandidates(
   const aliasMap: Record<AIServiceId, string[]> = {
     gpt: ['gpt', 'gpt부장', '지피티', '부장'],
     gemini: ['gemini', 'gemini팀장', '제미니', '팀장'],
-    codex: ['codex', 'codex팀장', '코덱스', '팀장'],
     antigravity: ['antigravity', 'antigravity신입사원', '안티그래비티', '신입'],
     aider: ['aider', 'aider신입사원', '에이더', '신입'],
     gemini_work: ['geminiwork', 'gemini_work', '제미니워크', '통합팀', '멀티'],

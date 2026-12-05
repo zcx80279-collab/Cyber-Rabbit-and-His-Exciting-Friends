@@ -39,7 +39,6 @@ function createConnectorModule(
 export const AI_CONNECTORS: Record<AIServiceId, AIConnectorModule> = {
   gpt: createConnectorModule('gpt', 'GPT (OpenAI)'),
   gemini: createConnectorModule('gemini', 'Gemini (Google)'),
-  codex: createConnectorModule('codex', 'Codex (OpenAI CLI)'),
   antigravity: createConnectorModule('antigravity', 'Antigravity (Google IDE/CLI)'),
   aider: createConnectorModule('aider', 'Aider (AI Pair Programmer CLI)'),
   gemini_work: createConnectorModule('gemini_work', 'Gemini Work (통합팀 · 멀티)'),

@@ -59,11 +59,6 @@ import {
   writeLocalStore,
 } from './storage/localFileStore.ts';
 import {
-  getCodexUsageLimitStatus,
-  startCodexAutoUpdater,
-  stopCodexAutoUpdater,
-} from './codexUsageService.ts';
-import {
   getClaudeUsageLimitStatus,
   refreshClaudeUsageNow,
   startClaudeUsageAutoRefresh,
@@ -517,8 +512,6 @@ export function installControlCenterRoutes(app: Express): void {
   /**
    * [후속 담당자 연동 가이드 — AI 직원 한도 조회 (Usage Limits) 확장]
    * ----------------------------------------------------------------------------
-   * 현재 `codex` 직원은 `codexUsageService.ts`를 통해 로컬 JSON 및 Windows 작업 스케줄러
-   * (5분 주기 자동 갱신)와 연동되어 있습니다.
    * `claude` 직원은 `claudeUsageService.ts`가 Claude Code CLI의 `rate_limit_event`
    * (5시간·주간 사용률)를 기록하며, `POST /:employeeId/refresh`로 즉시 확인할 수 있습니다.
    *
@@ -534,10 +527,8 @@ export function installControlCenterRoutes(app: Express): void {
    */
   app.get('/api/control-center/usage-limits', async (_req, res) => {
     try {
-      const codex = await getCodexUsageLimitStatus();
       res.json({
         employees: {
-          codex,
           claude: getClaudeUsageLimitStatus(),
           // [미구현 후속 연동 위치]
           // gpt: await getGptUsageLimitStatus(),
@@ -594,18 +585,13 @@ export function installControlCenterRoutes(app: Express): void {
         : 5;
 
       switch (employeeId) {
-        case 'codex': {
-          const codex = await startCodexAutoUpdater(intervalMinutes);
-          res.json({ employee: codex });
-          return;
-        }
         case 'claude': {
           const claude = await startClaudeUsageAutoRefresh(intervalMinutes);
           res.json({ employee: claude });
           return;
         }
         default: {
-          // [미구현 안내] codex 외 직원(gpt, gemini, antigravity, gemini_work)의 자동 한도 갱신 스케줄러 연결 위치
+          // [미구현 안내] claude 외 직원(gpt, gemini, antigravity, gemini_work)의 자동 한도 갱신 스케줄러 연결 위치
           res.status(501).json({
             errorCode: 'USAGE_UPDATER_NOT_INTEGRATED',
             error: `${employeeId} 직원의 자동 한도 갱신 스케줄러는 후속 연동 예정입니다.`,
@@ -634,11 +620,6 @@ export function installControlCenterRoutes(app: Express): void {
 
     try {
       switch (employeeId) {
-        case 'codex': {
-          const codex = await stopCodexAutoUpdater();
-          res.json({ employee: codex });
-          return;
-        }
         case 'claude': {
           res.json({ employee: stopClaudeUsageAutoRefresh() });
           return;

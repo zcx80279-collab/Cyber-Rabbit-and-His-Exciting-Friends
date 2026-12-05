@@ -3,7 +3,6 @@ import { executeAiderConnector, probeAiderConnector } from './aiderAdapter.ts';
 import { executeAntigravityConnector, probeAntigravityConnector } from './antigravityAdapter.ts';
 import { executeCezarConnector, probeCezarConnector } from './cezarAdapter.ts';
 import { executeClaudeConnector, probeClaudeConnector } from './claudeAdapter.ts';
-import { executeCodexConnector, probeCodexConnector } from './codexAdapter.ts';
 import { executeGeminiConnector, probeGeminiConnector } from './geminiAdapter.ts';
 import { executeGeminiWorkConnector, probeGeminiWorkConnector } from './geminiWorkAdapter.ts';
 import { executeGptConnector, probeGptConnector } from './gptAdapter.ts';
@@ -26,11 +25,6 @@ export function registerBuiltInConnectors(): void {
     execute: (req, ctx) => executeGeminiConnector(req, ctx?.geminiKey),
   });
 
-  registerConnector({
-    serviceId: 'codex',
-    probe: () => probeCodexConnector(),
-    execute: (req) => executeCodexConnector(req),
-  });
 
   registerConnector({
     serviceId: 'antigravity',

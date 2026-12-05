@@ -1918,9 +1918,8 @@ export function CyberRabbitControlModule({
             <DevVillageView
               agents={store.agents.filter(
                 (a: AIAgentConfig) =>
-                  a.id !== 'codex' &&
-                  (a.department === 'development' ||
-                    ['gpt', 'claude', 'cezar', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
+                  a.department === 'development' ||
+                  ['gpt', 'claude', 'cezar', 'antigravity', 'aider', 'gemini_work'].includes(a.id)
               )}
               messages={store.messages}
               isRunning={isRunning}
