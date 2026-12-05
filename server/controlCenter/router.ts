@@ -40,12 +40,14 @@ import {
   createAndDispatchWorkOrder,
   denyWorkOrderPermission,
   dispatchWorkLetter,
+  getWorkOrder,
   grantWorkOrderPermission,
   listApprovedWorkArchive,
   listWorkOrders,
   requestCrossReview,
   restartWorkOrder,
 } from './workOrderService.ts';
+import { appendRawRecord } from './rawRecordService.ts';
 import {
   safeServerLog,
   sanitizeUserError,
@@ -80,6 +82,10 @@ import {
 import { execFile } from 'node:child_process';
 import type { ChatAttachment, NotificationEventType } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { buildPromptWithAttachments } from '../../src/modules/controlCenter/engine/attachmentHelper.ts';
+
+function recordDecision(taskId: string, title: string | undefined, text: string): void {
+  appendRawRecord({ kind: 'decision', source: 'work_order', taskId, title, text });
+}
 
 export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/runtime', (_req, res) => {
@@ -148,8 +154,17 @@ export function installControlCenterRoutes(app: Express): void {
           }
         : validated.payload;
 
+      appendRawRecord({ kind: 'request', source: 'connector', agent: serviceId, text: validated.payload.prompt });
       const result = await executeConnectorById(serviceId, enrichedPayload, {
         geminiKey: getGeminiKey(req),
+      });
+      appendRawRecord({
+        kind: 'report',
+        source: 'connector',
+        agent: serviceId,
+        ok: result.ok,
+        errorCode: result.errorCode,
+        text: result.ok ? result.text : result.errorMessage || result.text,
       });
       res.json(result);
     } catch (err: unknown) {
@@ -272,6 +287,7 @@ export function installControlCenterRoutes(app: Express): void {
       res.status(400).json({ ok: false, error: '지시사항 내용을 입력해 주세요.' });
       return;
     }
+    appendRawRecord({ kind: 'instruction', source: 'work_order', title, text: instruction });
     try {
       const result = await dispatchWorkLetter(
         { title, instruction },
@@ -302,6 +318,13 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
 
+    appendRawRecord({
+      kind: 'instruction',
+      source: 'work_order',
+      title,
+      agent: assignee,
+      text: instruction || title,
+    });
     const job = createAndDispatchWorkOrder({
       title: title || instruction.slice(0, 40),
       instruction: instruction || title,
@@ -344,11 +367,14 @@ export function installControlCenterRoutes(app: Express): void {
 
   app.post('/api/control-center/work-orders/:id/approve', (req, res) => {
     const result = approveWorkOrder(req.params.id);
+    if (result.ok) recordDecision(req.params.id, result.order?.title, '최종 승인');
     res.status(result.ok ? 200 : 400).json(result);
   });
 
   app.post('/api/control-center/work-orders/:id/permission/grant', async (req, res) => {
     try {
+      const target = getWorkOrder(req.params.id);
+      if (target?.status === 'pending_permission') recordDecision(target.id, target.title, '권한 허락');
       const result = await grantWorkOrderPermission(req.params.id);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
@@ -364,6 +390,10 @@ export function installControlCenterRoutes(app: Express): void {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
     try {
+      const target = getWorkOrder(req.params.id);
+      if (target?.status === 'pending_permission') {
+        recordDecision(target.id, target.title, `권한 거부 ${reason ?? ''}`.trim());
+      }
       const result = await denyWorkOrderPermission(req.params.id, reason);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
@@ -381,6 +411,16 @@ export function installControlCenterRoutes(app: Express): void {
     const reviewers = Array.isArray(body.reviewers)
       ? body.reviewers.filter((r): r is AIServiceId => typeof r === 'string' && ALLOWED_SERVICES.has(r as AIServiceId))
       : [];
+    const target = getWorkOrder(req.params.id);
+    if (target?.status === 'pending_approval') {
+      appendRawRecord({
+        kind: 'instruction',
+        source: 'work_order',
+        taskId: target.id,
+        title: target.title,
+        text: revisionRequest,
+      });
+    }
     try {
       const result = await requestCrossReview(req.params.id, {
         revisionRequest,

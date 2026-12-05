@@ -11,6 +11,7 @@ import {
   sendMailboxMessage,
 } from './mailboxService.ts';
 import { readLocalStore } from './storage/localFileStore.ts';
+import { appendRawRecord } from './rawRecordService.ts';
 import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 
 import type { MailClassifier } from './mailClassifier.ts';
@@ -126,6 +127,8 @@ export interface WorkOrderDependencies {
     prompt: string;
     systemInstruction?: string;
     permissionGranted?: boolean;
+    taskId?: string;
+    title?: string;
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
 }
 
@@ -151,6 +154,8 @@ async function defaultExecuteAgent(params: {
   prompt: string;
   systemInstruction?: string;
   permissionGranted?: boolean;
+  taskId?: string;
+  title?: string;
 }) {
   // 환경설정에서 고른 모델을 업무 지시 작업에도 적용 (미선택이면 어댑터 기본값)
   const model = (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
@@ -161,6 +166,16 @@ async function defaultExecuteAgent(params: {
     systemInstruction: params.systemInstruction,
     userApprovedExecution: true,
     permissionGranted: params.permissionGranted,
+  });
+  appendRawRecord({
+    kind: 'report',
+    source: 'work_order',
+    taskId: params.taskId,
+    title: params.title,
+    agent: params.serviceId,
+    ok: res.ok,
+    errorCode: res.errorCode,
+    text: res.ok ? res.text : res.errorMessage || res.text,
   });
   return {
     ok: res.ok,
@@ -460,6 +475,8 @@ async function runInitialExecution(
 
   const res = await executeAgent({
     serviceId: assignee,
+    taskId: order.id,
+    title: order.title,
     permissionGranted: order.permissionGranted,
     prompt,
     systemInstruction: [
@@ -844,6 +861,8 @@ async function runCrossReviewQueue(
 
     const res = await executeAgent({
       serviceId: targetAi,
+      taskId: order.id,
+      title: order.title,
       permissionGranted: order.permissionGranted,
       prompt,
       systemInstruction: `당신은 교차 검증 ${step.order}단계 담당 직원(${targetAi})입니다.`,
