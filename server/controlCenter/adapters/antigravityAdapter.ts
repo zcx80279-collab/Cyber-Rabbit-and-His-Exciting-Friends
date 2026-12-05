@@ -14,6 +14,53 @@ const execFileAsync = promisify(execFile);
 
 let sessionCallCount = 0;
 
+/** Real development work takes minutes, not seconds. */
+const AGY_TIMEOUT_MS = 10 * 60 * 1000;
+
+const PERMISSION_DENIED_MESSAGE =
+  'Antigravity가 명령 실행 권한을 얻지 못해 작업을 마치지 못했습니다. ~/.gemini/antigravity-cli/settings.json의 permissions.allow에 필요한 명령을 등록해 주세요.';
+
+/** MAGIC_RABBIT_AGY_WORKSPACE selects the project folder agy works in. */
+export function resolveAgyWorkspace(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const dir = env.MAGIC_RABBIT_AGY_WORKSPACE?.trim();
+  return dir && fs.existsSync(dir) ? dir : undefined;
+}
+
+export function buildAgyArgs(prompt: string, model?: string, workspace?: string): string[] {
+  return [
+    '-p',
+    prompt,
+    '--mode',
+    'accept-edits',
+    '--print-timeout',
+    `${AGY_TIMEOUT_MS / 1000 - 10}s`,
+    ...(workspace ? ['--add-dir', workspace] : []),
+    ...(model && model !== 'default' ? ['--model', model] : []),
+  ];
+}
+
+/**
+ * Headless agy exits 0 even when a tool was auto-denied, so the exit code alone
+ * does not mean the work was done.
+ */
+export function interpretAgyOutput(
+  stdout: string,
+  stderr: string
+): { ok: boolean; text: string; errorMessage?: string } {
+  const text = stdout.trim();
+  const denied = /auto-denied/i.test(stderr);
+  if (!text) {
+    return {
+      ok: false,
+      text: '',
+      errorMessage: denied
+        ? PERMISSION_DENIED_MESSAGE
+        : 'Antigravity가 아무 응답 없이 종료했습니다. 작업이 수행되지 않았을 수 있습니다.',
+    };
+  }
+  return { ok: true, text: denied ? `${text}\n\n[주의] ${PERMISSION_DENIED_MESSAGE}` : text };
+}
+
 export async function resolveAgyBinary(): Promise<string | null> {
   const cmd = process.platform === 'win32' ? 'where' : 'which';
   try {
@@ -178,18 +225,26 @@ export async function executeAntigravityConnector(
         executedAt: now,
       };
     }
-    const args = ['-p', safePrompt, ...(model && model !== 'default' ? ['--model', model] : [])];
-    const { stdout } = await execFileAsync(agyBinary, args, {
-      timeout: 60000,
+    const workspace = resolveAgyWorkspace();
+    const running = execFileAsync(agyBinary, buildAgyArgs(safePrompt, model, workspace), {
+      cwd: workspace,
+      timeout: AGY_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
+      windowsHide: true,
     });
+    running.child.stdin?.end();
+    const { stdout, stderr } = await running;
 
     sessionCallCount += 1;
+    const outcome = interpretAgyOutput(stdout, stderr);
     return {
-      ok: true,
+      ok: outcome.ok,
       serviceId: 'antigravity',
       channelUsed: 'Google Antigravity CLI (agy -p)',
-      text: stdout.trim(),
+      text: outcome.text,
+      ...(outcome.ok
+        ? {}
+        : { errorCode: 'EXECUTION_FAILED' as const, errorMessage: outcome.errorMessage }),
       modelUsed: model && model !== 'default' ? model : undefined,
       quotaUpdate: {
         sessionCallCount,
@@ -199,7 +254,9 @@ export async function executeAntigravityConnector(
     };
   } catch (err: unknown) {
     safeServerLog('antigravityAdapter/execute', err);
-    const msg = err instanceof Error ? err.message : String(err);
+    // err.message repeats the whole command line (prompt included), so judge by stderr.
+    const failure = err as { stderr?: string; killed?: boolean };
+    const msg = failure.stderr ?? '';
     const isQuota =
       msg.includes('429') ||
       msg.toLowerCase().includes('rate limit') ||
@@ -212,7 +269,9 @@ export async function executeAntigravityConnector(
       errorCode: isQuota ? 'QUOTA_EXHAUSTED' : 'EXECUTION_FAILED',
       errorMessage: isQuota
         ? sanitizeUserError('Antigravity CLI 사용 한도가 소진되었습니다.')
-        : sanitizeUserError('Antigravity CLI 실행 중 오류가 발생했습니다.'),
+        : failure.killed
+          ? 'Antigravity 작업이 제한시간(10분)을 넘겨 중단되었습니다.'
+          : sanitizeUserError('Antigravity CLI 실행 중 오류가 발생했습니다.'),
       executedAt: new Date().toISOString(),
     };
   }
