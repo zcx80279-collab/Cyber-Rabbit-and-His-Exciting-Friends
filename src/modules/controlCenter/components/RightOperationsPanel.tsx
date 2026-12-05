@@ -362,7 +362,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
 
                   <div className="space-y-2">
                     <div className="text-xs font-semibold text-purple-200">
-                      작업자 선택 (2명 이상 선택 시 작업자별 개별 업무 입력)
+                      작업자 선택 (선택 안 하면 우체통으로 접수 → Dot이 우선순위대로 자동 배정 · 2명 이상 선택 시 작업자별 개별 업무 입력)
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {agents.map((agent) => {
@@ -456,8 +456,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     type="button"
                     disabled={
                       composerBusy ||
-                      selectedWorkerIds.length === 0 ||
-                      (!composerDirective.trim() &&
+                      (selectedWorkerIds.length === 0 && !composerDirective.trim()) ||
+                      (selectedWorkerIds.length > 0 &&
+                        !composerDirective.trim() &&
                         selectedWorkerIds.every(
                           (id) => !(workerInstructions[id] ?? '').trim()
                         ))
@@ -465,6 +466,23 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                   onClick={async () => {
                     setComposerBusy(true);
                     try {
+                      if (selectedWorkerIds.length === 0) {
+                        // 지정 AI 없음 → 우체통 접수, Dot이 우선순위에 따라 자동 배정·배달
+                        void fetch('/api/control-center/dot-workflow/orders', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'same-origin',
+                          body: JSON.stringify({
+                            title: composerTitle.trim(),
+                            instruction: composerDirective.trim(),
+                            manualAssignee: null,
+                          }),
+                        }).catch(() => {});
+                        setComposerTitle('');
+                        setComposerDirective('');
+                        setShowComposer(false);
+                        return;
+                      }
                       await onCreateManualTask({
                         title: composerTitle.trim() || '업무 지시서',
                         workerItems: selectedWorkerIds
@@ -494,7 +512,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                   }}
                   className="rounded border border-emerald-400/60 bg-emerald-600/75 px-3 py-1 text-[10.5px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
                 >
-                  예약 등록
+                  {selectedWorkerIds.length === 0 ? '우체통 접수 (Dot 자동 배정)' : '예약 등록'}
                 </button>
               </div>
             </div>
