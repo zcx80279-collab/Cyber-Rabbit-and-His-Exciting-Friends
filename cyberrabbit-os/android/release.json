@@ -1,15 +1,15 @@
 {
-  "version": "1.0.123",
-  "tag_name": "cyberrabbit-os/android/v1.0.123",
-  "name": "CyberRabbit OS Android v1.0.123",
+  "version": "1.0.124",
+  "tag_name": "cyberrabbit-os/android/v1.0.124",
+  "name": "CyberRabbit OS Android v1.0.124",
   "body": "CyberRabbit OS Android",
-  "published_at": "2026-12-05T08:01:30Z",
-  "source_sha": "1fa09a3230d63b54ff48565b49b3fec83d7733ad",
+  "published_at": "2026-12-05T18:11:00Z",
+  "source_sha": "2b2740871da696974e29d8fbbd6bbcf0e4520e6a",
   "assets": [
     {
-      "name": "CyberRabbitOS-Android-1.0.123.apk",
-      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fandroid%2Fv1.0.123/CyberRabbitOS-Android-1.0.123.apk",
-      "sha256": "76138feb2433e396af8ac8231da8f27a6d5ec1975a51b516cbfa0d21ce7c6360"
+      "name": "CyberRabbitOS-Android-1.0.124.apk",
+      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fandroid%2Fv1.0.124/CyberRabbitOS-Android-1.0.124.apk",
+      "sha256": "d4ea15466b23d694499e98a8dcd6cc50fc8fbc6767e14a79f8eb1a683acbf43e"
     }
   ]
 }
