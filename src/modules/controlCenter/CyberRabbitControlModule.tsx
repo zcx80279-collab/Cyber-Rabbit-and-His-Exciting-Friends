@@ -1,3 +1,4 @@
+import { loadDotPriorityOrder } from './engine/dotPriority.ts';
 import {
   useCallback,
   useEffect,
@@ -132,6 +133,28 @@ const EMPTY_WORK_PLANS: WorkPlanRecord[] = [];
 const ENGINE_USAGE_LIMITS: EmployeeUsageLimitsMap = {};
 const CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
+async function postMailboxLetter(letter: {
+  from: AIServiceId | 'admin';
+  to: AIServiceId | 'admin';
+  kind: 'task_assign' | 'result';
+  subject: string;
+  body: string;
+  dedupeKey?: string;
+}): Promise<void> {
+  try {
+    await fetch('/api/control-center/mailbox/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(letter),
+    });
+  } catch {
+    // offline / preview
+  } finally {
+    window.dispatchEvent(new Event('cc-mailbox-updated'));
+  }
+}
+
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
   storageProvider,
@@ -247,6 +270,17 @@ export function CyberRabbitControlModule({
           },
         });
         engineRef.current = engine;
+        // 업무 완료/오류 시 Dot이 보고서를 우체통에 배달
+        engine.onManualTaskFinished = (info) => {
+          void postMailboxLetter({
+            from: info.agentIds[0] ?? 'admin',
+            to: 'admin',
+            kind: 'result',
+            subject: `[${info.status === 'NEEDS_USER_CONFIRMATION' ? '완료 보고' : info.status === 'STOPPED' ? '중지 보고' : '오류 보고'}] ${info.title}`,
+            body: `${info.summary}\n\n${info.report}`,
+            dedupeKey: `report_${info.taskId}_${Date.now()}`,
+          });
+        };
         await engine.runScheduledChatCleanup();
         setStore(engine.getStore());
         await engine.refreshConnectorProbes();
@@ -1170,10 +1204,56 @@ export function CyberRabbitControlModule({
     async (params: {
       title: string;
       workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
+      autoDispatchInstruction?: string;
     }) => {
       const engine = engineRef.current;
       if (!engine) return;
+
+      // 작업자 미지정: 우체통 접수 → Dot 우선순위 자동 배정 → 바로 실행
+      if (params.autoDispatchInstruction) {
+        const instruction = params.autoDispatchInstruction;
+        const title = params.title || instruction.slice(0, 40);
+        setUiNotice('업무 지시서를 우체통에 접수했습니다. Dot이 담당 AI를 배정합니다...');
+        try {
+          const res = await fetch('/api/control-center/dot-workflow/assign', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ title, instruction, priorityOrder: loadDotPriorityOrder() }),
+          });
+          const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; assignee?: AIServiceId | null; reason?: string; error?: string }
+            | null;
+          window.dispatchEvent(new Event('cc-mailbox-updated'));
+          if (!data?.ok || !data.assignee) {
+            setUiNotice(`Dot 배정 불가: ${data?.reason || data?.error || '담당 AI를 찾지 못했습니다.'}`);
+            return;
+          }
+          const task = await engine.createManualTask({
+            title,
+            workerItems: [{ agentId: data.assignee, instruction }],
+          });
+          const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
+          setUiNotice(
+            `Dot이 ${data.assignee}에게 배달했습니다 (${data.reason}).${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
+          );
+        } catch {
+          setUiNotice('업무 지시서 접수 중 서버 통신 오류가 발생했습니다.');
+        }
+        return;
+      }
+
+      // 작업자 수동 지정: 예약 등록 + Dot이 지시서를 각 작업자에게 배달 기록
       await engine.createManualTask(params);
+      for (const w of params.workerItems) {
+        await postMailboxLetter({
+          from: 'admin',
+          to: w.agentId,
+          kind: 'task_assign',
+          subject: `[업무 지시 · 수동 지정] ${params.title || '업무 지시서'}`,
+          body: w.instruction,
+        });
+      }
       setUiNotice('업무 지시서가 예약(대기) 상태로 등록되었습니다. [실행] 버튼을 누르면 시작됩니다.');
     },
     []

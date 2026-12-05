@@ -102,6 +102,8 @@ interface RightOperationsPanelProps {
   onCreateManualTask?: (params: {
     title: string;
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
+    /** 작업자 미지정 시: 우체통 접수 → Dot 우선순위 자동 배정 → 즉시 실행 */
+    autoDispatchInstruction?: string;
   }) => Promise<void>;
   onExecuteManualTask?: (taskId: string) => void;
   onCollapseRight?: () => void;
@@ -468,21 +470,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     try {
                       if (selectedWorkerIds.length === 0) {
                         // 지정 AI 없음 → 우체통 접수, Dot이 우선순위에 따라 자동 배정·배달
-                        const notifyMailbox = () =>
-                          window.dispatchEvent(new Event('cc-mailbox-updated'));
-                        await fetch('/api/control-center/dot-workflow/orders', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          credentials: 'same-origin',
-                          body: JSON.stringify({
-                            title: composerTitle.trim(),
-                            instruction: composerDirective.trim(),
-                            manualAssignee: null,
-                            waitForResult: false,
-                          }),
-                        })
-                          .then(notifyMailbox)
-                          .catch(() => {});
+                        void onCreateManualTask({
+                          title: composerTitle.trim(),
+                          workerItems: [],
+                          autoDispatchInstruction: composerDirective.trim(),
+                        });
                         setComposerTitle('');
                         setComposerDirective('');
                         setShowComposer(false);

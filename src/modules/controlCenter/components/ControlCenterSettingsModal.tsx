@@ -57,6 +57,7 @@ import {
   type PickLocalFolderResult,
 } from './ReferenceLibrarySection.tsx';
 import { formatDateTimeCompact } from './WorkDetailModals.tsx';
+import { DotPrioritySettings } from './DotPrioritySettings.tsx';
 
 export type ControlCenterSettingsTab =
   | 'connections'
@@ -64,6 +65,7 @@ export type ControlCenterSettingsTab =
   | 'quota'
   | 'guidelines'
   | 'library'
+  | 'dot_priority'
   | 'agent_settings'
   | 'organization';
 
@@ -184,6 +186,7 @@ const SETTINGS_TABS: ReadonlyArray<{
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
   { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
   { id: 'library', label: '통합 자료실', icon: FolderOpen },
+  { id: 'dot_priority', label: 'Dot 배정 우선순위', icon: ArrowRightLeft },
 ];
 
 const TEAM_PROMPT_EDITORS: ReadonlyArray<{
@@ -1100,6 +1103,8 @@ export const ControlCenterSettingsModal = memo(
               )}
 
               {/* 4-2. 직원 한도 관리 (자동 갱신 + 유료 사원) */}
+              {activeTab === 'dot_priority' && <DotPrioritySettings />}
+
               {activeTab === 'quota' && (
                 <section className="space-y-4">
                   <div className="border-b border-purple-400/20 pb-2.5">

@@ -10,6 +10,13 @@ import {
   readdressMailboxMessage,
   sendMailboxMessage,
 } from './mailboxService.ts';
+import {
+  DEFAULT_DOT_PRIORITY_ORDER,
+  DOT_CATEGORY_LABELS,
+  normalizeDotPriorityOrder,
+  type DotPriorityOrder,
+  type DotWorkCategory,
+} from '../../src/modules/controlCenter/engine/dotPriority.ts';
 
 export type DotWorkStatus =
   | 'pending_delivery'
@@ -98,18 +105,21 @@ export interface DotAgentAvailability {
 
 export type AvailabilityMap = Partial<Record<AIServiceId, DotAgentAvailability>>;
 
-const SEARCH_REVIEW_IMAGE_RE =
-  /검색|자료\s*조사|조사|검수|리뷰|검토|이미지|그림|배너|일러스트|썸네일/i;
+// 구글 업무: 구글 서비스가 명확히 언급된 경우만 (단독 '문서'·'시트'·'drive'·'docs'는 개발 문서/코드일 수 있어 제외)
 const GOOGLE_WORKSPACE_RE =
-  /구글|google|드라이브|drive|스프레드시트|시트|sheets|문서|docs|슬라이드|slides|gmail|지메일|캘린더|calendar/i;
+  /구글|google|gmail|지메일|캘린더|calendar|스프레드\s*시트|spreadsheet|슬라이드|slides|구글\s*(드라이브|문서|시트)|google\s*(drive|docs|sheets)/i;
+// 검색·이미지: 분야가 명확한 키워드
+const SEARCH_IMAGE_RE = /검색|자료\s*조사|리서치|research|이미지|그림|배너|일러스트|썸네일|image/i;
+// 검수·리뷰: 개발 키워드와 함께 나오면 개발 업무로 본다 (예: "코드 검토 후 수정")
+const REVIEW_RE = /검수|리뷰|검토|review/i;
+const DEVELOPMENT_RE =
+  /코드|코딩|개발|구현|버그|디버그|debug|수정|빌드|build|테스트|test|리팩터|refactor|함수|컴포넌트|component|api|배포|deploy|커밋|commit|readme|스크립트|script|프로그램|앱|서버|server|\.(ts|tsx|js|py|json|md)\b/i;
 
-export function detectWorkCategory(
-  title: string,
-  instruction: string
-): 'search_review_image' | 'google' | 'development' {
+export function detectWorkCategory(title: string, instruction: string): DotWorkCategory {
   const combined = `${title}\n${instruction}`;
   if (GOOGLE_WORKSPACE_RE.test(combined)) return 'google';
-  if (SEARCH_REVIEW_IMAGE_RE.test(combined)) return 'search_review_image';
+  if (SEARCH_IMAGE_RE.test(combined)) return 'search_review_image';
+  if (REVIEW_RE.test(combined) && !DEVELOPMENT_RE.test(combined)) return 'search_review_image';
   return 'development';
 }
 
@@ -119,12 +129,14 @@ export function resolveAutoAssignee(params: {
   manualAssignee?: AIServiceId | null;
   excludeAi?: AIServiceId | null;
   availability?: AvailabilityMap;
+  priorityOrder?: Partial<DotPriorityOrder> | null;
 }): { assignee: AIServiceId | null; mode: 'manual' | 'auto'; reason: string } {
   const isAvailable = (id: AIServiceId): boolean => {
     if (params.excludeAi && id === params.excludeAi) return false;
     if (!params.availability) return true;
+    // 연결 상태 정보가 없는 AI는 작업 불가로 본다 (미연결 AI에게 배정 방지)
     const entry = params.availability[id];
-    return entry ? entry.available : true;
+    return entry ? entry.available : false;
   };
 
   if (params.manualAssignee) {
@@ -143,26 +155,19 @@ export function resolveAutoAssignee(params: {
   }
 
   const category = detectWorkCategory(params.title, params.instruction);
-  const priorityOrder: AIServiceId[] =
-    category === 'search_review_image'
-      ? ['gpt', 'claude', 'antigravity', 'gemini_work']
-      : category === 'google'
-        ? ['gemini_work', 'gpt', 'claude', 'antigravity']
-        : ['claude', 'antigravity', 'gpt', 'gemini_work'];
+  const order = params.priorityOrder
+    ? normalizeDotPriorityOrder(params.priorityOrder)
+    : DEFAULT_DOT_PRIORITY_ORDER;
+  const priorityOrder = order[category];
 
-  for (const candidate of priorityOrder) {
+  for (let i = 0; i < priorityOrder.length; i += 1) {
+    const candidate = priorityOrder[i];
     if (isAvailable(candidate)) {
-      const label =
-        category === 'search_review_image'
-          ? '검색·검수·이미지 분야 자동 배정'
-          : category === 'google'
-            ? '구글 관련 업무 자동 배정'
-            : candidate === 'claude'
-              ? '개발 업무 1순위(Claude Code) 자동 배정'
-              : candidate === 'antigravity'
-                ? '개발 업무 2순위(Antigravity) 차순위 배정'
-                : '대체 인력 자동 배정';
-      return { assignee: candidate, mode: 'auto', reason: label };
+      return {
+        assignee: candidate,
+        mode: 'auto',
+        reason: `${DOT_CATEGORY_LABELS[category]} ${i + 1}순위(${candidate}) 자동 배정`,
+      };
     }
   }
 
@@ -244,6 +249,70 @@ export function listApprovedWorkArchive(): DotWorkOrder[] {
 export function resetDotWorkflowStore(): void {
   workOrders.length = 0;
   approvedArchive.length = 0;
+}
+
+/**
+ * 업무 지시서를 우체통에 접수하고 Dot이 우선순위에 따라 담당 AI를 정해 배달한다.
+ * 실제 작업 실행은 업무 지시 패널(엔진)이 맡는다.
+ */
+export async function dispatchWorkLetter(
+  input: {
+    title: string;
+    instruction: string;
+    manualAssignee?: AIServiceId | null;
+    priorityOrder?: Partial<DotPriorityOrder> | null;
+  },
+  deps?: Pick<DotWorkflowDependencies, 'probeAvailability'>
+): Promise<{ ok: boolean; assignee: AIServiceId | null; reason: string; mailId: string }> {
+  const probeAvailability = deps?.probeAvailability ?? defaultProbeAvailability;
+  const title = input.title.trim() || input.instruction.trim().slice(0, 40) || '업무 지시서';
+
+  let availability: AvailabilityMap = {};
+  try {
+    availability = await probeAvailability();
+  } catch {
+    availability = {};
+  }
+  const assigned = resolveAutoAssignee({
+    title,
+    instruction: input.instruction,
+    manualAssignee: input.manualAssignee,
+    availability,
+    priorityOrder: input.priorityOrder,
+  });
+
+  if (!assigned.assignee) {
+    const { message } = sendMailboxMessage({
+      from: 'admin',
+      to: 'admin',
+      kind: 'task_assign',
+      subject: `[배정 불가] ${title}`,
+      body: `${input.instruction}\n\n— Dot: ${assigned.reason}`,
+    });
+    await notifyUserViaDot({
+      eventType: 'ANOMALY_OR_ERROR',
+      title: `업무 배정 불가: ${title}`,
+      body: assigned.reason,
+    }).catch(() => {});
+    return { ok: false, assignee: null, reason: assigned.reason, mailId: message.id };
+  }
+
+  const sent = sendMailboxMessage({
+    from: 'admin',
+    to: assigned.assignee,
+    kind: 'task_assign',
+    subject: `[업무 지시] ${title}`,
+    body: `${input.instruction}\n\n— Dot: ${assigned.reason}`,
+  });
+  if (sent.blockedByPermission) {
+    return {
+      ok: false,
+      assignee: null,
+      reason: sent.blockedReason || '권한이 없는 AI에게 배정할 수 없습니다.',
+      mailId: sent.message.id,
+    };
+  }
+  return { ok: true, assignee: assigned.assignee, reason: assigned.reason, mailId: sent.message.id };
 }
 
 export async function createAndDispatchWorkOrder(

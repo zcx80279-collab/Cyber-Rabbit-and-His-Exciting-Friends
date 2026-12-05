@@ -39,7 +39,7 @@ const APPROVAL_REQUIRED_KINDS = new Set<MailboxMessageKind>(['task_assign', 'fil
 const MAX_MAILBOX_ITEMS = 200;
 
 let mailboxItems: MailboxMessage[] = [];
-let fullPermissionTestMode = true;
+let fullPermissionTestMode = false;
 
 export function setMailboxTestMode(enabled: boolean): boolean {
   fullPermissionTestMode = enabled;
@@ -316,5 +316,5 @@ export async function notifyUserViaDot(params: {
 export function resetMailboxStore(): void {
   mailboxItems = [];
   collectedDeliverables = [];
-  fullPermissionTestMode = true;
+  fullPermissionTestMode = false;
 }

@@ -204,6 +204,17 @@ export class CentralControlEngine {
   private storage: SharedStorageProvider;
   private bridge: RuntimeBridge;
   private abortController: AbortController | null = null;
+  /** 업무 지시서 실행이 끝났을 때 (우체통 보고서 등록용) */
+  public onManualTaskFinished:
+    | ((info: {
+        taskId: string;
+        title: string;
+        status: TaskStatus;
+        summary: string;
+        report: string;
+        agentIds: AIServiceId[];
+      }) => void)
+    | null = null;
   private revisingWorkPlanIds = new Set<string>();
   private taskExecutionQueue: Array<{ taskId: string; userApprovedExecution: boolean }> = [];
   private isProcessingTaskQueue = false;
@@ -4084,6 +4095,18 @@ export class CentralControlEngine {
             : t
         ),
       }));
+      try {
+        this.onManualTaskFinished?.({
+          taskId,
+          title: task.title ?? task.commandText,
+          status: finalStatus,
+          summary: finalSummary,
+          report: collectedOutputs.join('\n\n---\n\n'),
+          agentIds: workerItems.map((w) => w.agentId),
+        });
+      } catch {
+        // 보고 실패가 업무 실행 결과에 영향을 주지 않도록 한다
+      }
     } finally {
       if (this.abortController === controller) {
         this.abortController = null;

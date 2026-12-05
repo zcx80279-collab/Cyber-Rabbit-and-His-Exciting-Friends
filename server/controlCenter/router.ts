@@ -37,6 +37,7 @@ import {
   approveWorkOrder,
   cancelWorkOrderDelivery,
   createAndDispatchWorkOrder,
+  dispatchWorkLetter,
   listApprovedWorkArchive,
   listDotWorkOrders,
   requestCrossReview,
@@ -259,6 +260,40 @@ export function installControlCenterRoutes(app: Express): void {
       orders: listDotWorkOrders(),
       approvedArchive: listApprovedWorkArchive(),
     });
+  });
+
+  // 업무 지시서 우체통 접수 → Dot 우선순위 자동 배정(또는 수동 지정) → 배달 기록
+  app.post('/api/control-center/dot-workflow/assign', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = String(body.title || '').trim();
+    const instruction = String(body.instruction || '').trim();
+    const rawAssignee = typeof body.manualAssignee === 'string' ? body.manualAssignee.trim() : '';
+    const manualAssignee =
+      rawAssignee && ALLOWED_SERVICES.has(rawAssignee as AIServiceId)
+        ? (rawAssignee as AIServiceId)
+        : null;
+    if (!instruction) {
+      res.status(400).json({ ok: false, error: '지시사항 내용을 입력해 주세요.' });
+      return;
+    }
+    try {
+      const result = await dispatchWorkLetter({
+        title,
+        instruction,
+        manualAssignee,
+        priorityOrder:
+          body.priorityOrder && typeof body.priorityOrder === 'object'
+            ? (body.priorityOrder as Record<string, never>)
+            : null,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/dot-workflow/assign', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('업무 지시서 접수 중 오류가 발생했습니다.'),
+      });
+    }
   });
 
   app.post('/api/control-center/dot-workflow/orders', async (req, res) => {
