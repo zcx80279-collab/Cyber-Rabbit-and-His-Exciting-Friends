@@ -1,6 +1,7 @@
 import {creativeReviewInstruction} from './src/utils/creativeAiReview';
 import {getGeminiKey, installGeminiTools, callGeminiWithRetry} from './server/geminiTools';
 import {installControlCenterRoutes} from './server/controlCenter/router';
+import {createCompanionApp} from './server/controlCenter/security/companionAuth';
 import {enableMailboxPersistence} from './server/controlCenter/mailboxService';
 import 'dotenv/config';
 import express from 'express';
@@ -118,9 +119,21 @@ function buildSystemInstruction(reviewType: string, categoryLabel: string): stri
   ].join('\n');
 }
 
-export async function startServer(options: { port?: number; host?: string; distPath?: string; desktopToken?: string } = {}) {
+export async function startServer(options: {
+  port?: number;
+  host?: string;
+  distPath?: string;
+  desktopToken?: string;
+  companionPort?: number;
+  companionHost?: string;
+  companionToken?: string;
+} = {}) {
   const app = express();
   const PORT = options.port ?? (Number(process.env.PORT) || 3000);
+  const companionToken = (options.companionToken ?? process.env.CYBERRABBIT_COMPANION_TOKEN ?? '').trim();
+  const shouldStartCompanion = Boolean(companionToken) || options.companionPort !== undefined;
+  const COMPANION_PORT = options.companionPort ?? (Number(process.env.CYBERRABBIT_COMPANION_PORT) || 3001);
+  const COMPANION_HOST = options.companionHost ?? (process.env.CYBERRABBIT_COMPANION_HOST || '127.0.0.1');
 
   // Desktop requests carry a per-launch secret injected by the app's network session.
   if (options.desktopToken) {
@@ -461,20 +474,45 @@ export async function startServer(options: { port?: number; host?: string; distP
     }
   });
 
+  let companionServer: ReturnType<typeof createServer> | null = null;
+  if (shouldStartCompanion) {
+    const companionApp = createCompanionApp({
+      companionToken,
+      getExtraSecrets: () => [process.env.GEMINI_API_KEY || '', options.desktopToken || ''].filter(Boolean),
+    });
+    installControlCenterRoutes(companionApp);
+    companionServer = createServer(companionApp);
+    (httpServer as ReturnType<typeof createServer> & { companionServer?: ReturnType<typeof createServer> }).companionServer =
+      companionServer;
+  }
+
   httpServer.on('close', () => {
     for (const client of wss.clients) {
       client.terminate();
     }
     wss.close();
+    companionServer?.close();
   });
 
-  return new Promise<ReturnType<typeof createServer>>((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
     httpServer.listen(PORT, options.host || '0.0.0.0', () => {
       httpServer.off('error', reject);
-      resolve(httpServer);
+      resolve();
     });
   });
+
+  if (companionServer) {
+    await new Promise<void>((resolve, reject) => {
+      companionServer!.once('error', reject);
+      companionServer!.listen(COMPANION_PORT, COMPANION_HOST, () => {
+        companionServer!.off('error', reject);
+        resolve();
+      });
+    });
+  }
+
+  return httpServer;
 }
 
 if (process.env.CYBERRABBIT_DESKTOP !== '1') {

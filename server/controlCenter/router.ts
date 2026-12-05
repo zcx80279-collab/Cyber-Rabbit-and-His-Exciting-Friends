@@ -63,6 +63,7 @@ import {
   safeServerLog,
   sanitizeUserError,
 } from './security/errorSanitizer.ts';
+import { sanitizeSecretPayload } from './security/secretSanitizer.ts';
 import {
   ALLOWED_SERVICES,
   validateExecuteConnectorRequest,
@@ -114,6 +115,8 @@ function scheduleMemoryClassification(geminiKey: string): void {
   void classifyPendingRecords(createGeminiMemoryGenerator(geminiKey));
 }
 
+const inFlightWorkOrderActions = new Set<string>();
+
 export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/runtime', (_req, res) => {
     const info: RuntimeInfo = {
@@ -124,6 +127,102 @@ export function installControlCenterRoutes(app: Express): void {
       appVersion: '1.0.1',
     };
     res.json(info);
+  });
+
+  app.get('/api/control-center/companion/summary', async (_req, res) => {
+    try {
+      const store = await readLocalStore().catch(() => null);
+      const runtimeStates = getAllConnectorRuntimeStates();
+      const activeCodingService = getActiveCodingService();
+      const usageLimits = {
+        claude: getClaudeUsageLimitStatus(),
+        antigravity: getAntigravityUsageLimitStatus(),
+      };
+      const workOrders = listWorkOrders();
+      const mailboxMessages = listMailboxMessages();
+
+      const activeStatuses = new Set(['in_progress', 'restarting', 'revising', 'cross_reviewing', 'pending_delivery']);
+      const pendingApprovalStatuses = new Set(['pending_approval', 'pending_permission']);
+      const errorStatuses = new Set(['failed', 'interrupted']);
+
+      const counts = {
+        inProgress: workOrders.filter((o) => activeStatuses.has(o.status)).length,
+        pendingApproval: workOrders.filter((o) => pendingApprovalStatuses.has(o.status)).length,
+        error: workOrders.filter((o) => errorStatuses.has(o.status)).length,
+        completed: workOrders.filter((o) => o.status === 'approved').length,
+        total: workOrders.length,
+      };
+
+      const registeredAgents = Array.isArray(store?.agents) && store.agents.length > 0
+        ? store.agents.map((a) => ({
+            id: a.id as AIServiceId,
+            displayName: a.name || a.id,
+            departmentId: a.department || 'development',
+            rank: a.rank || '일반사원',
+            connectionStatus: a.connectionStatus,
+          }))
+        : [
+            { id: 'claude' as AIServiceId, displayName: 'Claude', departmentId: 'development', rank: '팀장', connectionStatus: '연결됨' },
+            { id: 'antigravity' as AIServiceId, displayName: 'Antigravity', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
+            { id: 'gemini_work' as AIServiceId, displayName: 'Gemini Work', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
+            { id: 'gemini' as AIServiceId, displayName: 'Gemini', departmentId: 'general_chat', rank: '부장', connectionStatus: '연결됨' },
+          ];
+
+      const employees = registeredAgents.map((agent) => {
+        const id = agent.id;
+        const runtime = runtimeStates[id] ?? null;
+        const usage = id === 'claude'
+          ? usageLimits.claude
+          : id === 'antigravity'
+            ? usageLimits.antigravity
+            : null;
+        const activeOrders = workOrders.filter(
+          (o) => o.currentAssignee === id && activeStatuses.has(o.status)
+        );
+        const status: 'working' | 'error' | 'idle' =
+          activeOrders.length > 0 || activeCodingService === id || (runtime?.activeTaskCount ?? 0) > 0
+            ? 'working'
+            : runtime?.workPhase === 'error' || agent.connectionStatus === '오류'
+              ? 'error'
+              : 'idle';
+
+        return {
+          id,
+          displayName: agent.displayName,
+          departmentId: agent.departmentId,
+          rank: agent.rank,
+          status,
+          isCodingLocked: activeCodingService === id,
+          activeWorkCount: activeOrders.length,
+          runtimeError: runtime?.workPhase === 'error' ? (runtime.lastErrorAt || '오류 발생') : null,
+          usageLimit: usage,
+        };
+      });
+
+      const mailboxUnreadCount = mailboxMessages.filter(
+        (m) => m.status === 'pending_approval' || (m.status === 'delivered' && !m.ackedAt)
+      ).length;
+
+      res.json(
+        sanitizeSecretPayload({
+          ok: true,
+          serverTime: new Date().toISOString(),
+          appVersion: '1.0.1',
+          activeCodingService,
+          counts,
+          employees,
+          workOrders,
+          mailboxUnreadCount,
+          mailboxRecentCount: mailboxMessages.length,
+        })
+      );
+    } catch (err: unknown) {
+      safeServerLog('control-center/companion/summary', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('요약 정보를 불러오지 못했습니다.'),
+      });
+    }
   });
 
   registerBuiltInConnectors();
@@ -456,11 +555,32 @@ export function installControlCenterRoutes(app: Express): void {
   });
 
   app.post('/api/control-center/work-orders/:id/cancel', (req, res) => {
-    const result = cancelWorkOrderDelivery(req.params.id);
-    res.status(result.ok ? 200 : 400).json(result);
+    const lockKey = `${req.params.id}:cancel`;
+    if (inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 취소 처리 중인 업무입니다.' });
+      return;
+    }
+    inFlightWorkOrderActions.add(lockKey);
+    try {
+      const result = cancelWorkOrderDelivery(req.params.id);
+      res.status(result.ok ? 200 : 400).json(result);
+    } finally {
+      inFlightWorkOrderActions.delete(lockKey);
+    }
   });
 
   app.post('/api/control-center/work-orders/:id/restart', async (req, res) => {
+    const lockKey = `${req.params.id}:restart`;
+    if (inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 재시작 처리 중인 업무입니다.' });
+      return;
+    }
+    const existing = getWorkOrder(req.params.id);
+    if (existing && (existing.status === 'restarting' || existing.status === 'in_progress')) {
+      res.status(409).json({ ok: false, error: '이미 실행 또는 재시작 중인 업무입니다.' });
+      return;
+    }
+    inFlightWorkOrderActions.add(lockKey);
     try {
       const result = await restartWorkOrder(req.params.id);
       res.status(result.ok ? 200 : 400).json(result);
@@ -470,16 +590,39 @@ export function installControlCenterRoutes(app: Express): void {
         ok: false,
         error: sanitizeUserError('업무 재시작 중 오류가 발생했습니다.'),
       });
+    } finally {
+      inFlightWorkOrderActions.delete(lockKey);
     }
   });
 
   app.post('/api/control-center/work-orders/:id/approve', (req, res) => {
-    const result = approveWorkOrder(req.params.id);
-    if (result.ok) recordDecision(req.params.id, result.order?.title, '최종 승인');
-    res.status(result.ok ? 200 : 400).json(result);
+    const lockKey = `${req.params.id}:approve`;
+    if (inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 승인 처리 중인 업무입니다.' });
+      return;
+    }
+    const existing = getWorkOrder(req.params.id);
+    if (existing?.status === 'approved') {
+      res.status(409).json({ ok: false, error: '이미 최종 승인된 업무입니다.' });
+      return;
+    }
+    inFlightWorkOrderActions.add(lockKey);
+    try {
+      const result = approveWorkOrder(req.params.id);
+      if (result.ok) recordDecision(req.params.id, result.order?.title, '최종 승인');
+      res.status(result.ok ? 200 : 400).json(result);
+    } finally {
+      inFlightWorkOrderActions.delete(lockKey);
+    }
   });
 
   app.post('/api/control-center/work-orders/:id/permission/grant', async (req, res) => {
+    const lockKey = `${req.params.id}:permission`;
+    if (inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 권한 처리 중인 업무입니다.' });
+      return;
+    }
+    inFlightWorkOrderActions.add(lockKey);
     try {
       const target = getWorkOrder(req.params.id);
       if (target?.status === 'pending_permission') recordDecision(target.id, target.title, '권한 허락');
@@ -491,10 +634,18 @@ export function installControlCenterRoutes(app: Express): void {
         ok: false,
         error: sanitizeUserError('권한 허락 처리 중 오류가 발생했습니다.'),
       });
+    } finally {
+      inFlightWorkOrderActions.delete(lockKey);
     }
   });
 
   app.post('/api/control-center/work-orders/:id/permission/deny', async (req, res) => {
+    const lockKey = `${req.params.id}:permission`;
+    if (inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 권한 처리 중인 업무입니다.' });
+      return;
+    }
+    inFlightWorkOrderActions.add(lockKey);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
     try {
@@ -510,10 +661,18 @@ export function installControlCenterRoutes(app: Express): void {
         ok: false,
         error: sanitizeUserError('권한 거부 처리 중 오류가 발생했습니다.'),
       });
+    } finally {
+      inFlightWorkOrderActions.delete(lockKey);
     }
   });
 
   app.post('/api/control-center/work-orders/:id/revise', async (req, res) => {
+    const lockKey = `${req.params.id}:revise`;
+    if (inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 수정 요청 처리 중인 업무입니다.' });
+      return;
+    }
+    inFlightWorkOrderActions.add(lockKey);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const revisionRequest = String(body.revisionRequest || '').trim();
     const reviewers = Array.isArray(body.reviewers)
@@ -541,6 +700,8 @@ export function installControlCenterRoutes(app: Express): void {
         ok: false,
         error: sanitizeUserError('수정 및 교차 검증 요청 중 오류가 발생했습니다.'),
       });
+    } finally {
+      inFlightWorkOrderActions.delete(lockKey);
     }
   });
 
