@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Mail, RefreshCw, Send, X } from 'lucide-react';
 import { getGeminiApiKey } from '../../../utils/geminiApiKeyStorage.ts';
 import type {
@@ -117,6 +117,32 @@ export const DevVillageView = memo(function DevVillageView({
     savedToArchive?: boolean;
   }>>([]);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
+  // Background natural aspect ratio (1672x941 asset); refined from the loaded image.
+  const [bgAspect, setBgAspect] = useState(1672 / 941);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const measure = () => {
+      const { width, height } = el.getBoundingClientRect();
+      if (width <= 0 || height <= 0) return;
+      // object-fit: contain — the largest rect with the image's ratio that fits.
+      const w = Math.min(width, height * bgAspect);
+      const next = { width: Math.floor(w), height: Math.floor(w / bgAspect) };
+      setStageSize((prev) =>
+        prev.width === next.width && prev.height === next.height ? prev : next,
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [bgAspect]);
   const [openedMail, setOpenedMail] = useState<DevVillageMailItem | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [orderTitle, setOrderTitle] = useState('');
@@ -401,11 +427,32 @@ export const DevVillageView = memo(function DevVillageView({
       )}
 
       {/* Village Canvas (16:9 aspect-locked so sprites always align with background furniture) */}
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-slate-950">
+      <div
+        ref={canvasRef}
+        className="relative flex flex-1 items-center justify-center overflow-hidden bg-slate-950"
+      >
+        {/* Stage = the background image's actual rendered rect. Background, hotspots,
+            name tags and status badges all position in this one coordinate system. */}
         <div
-          className="relative aspect-video w-full max-h-full bg-contain bg-center bg-no-repeat"
-          style={{ backgroundImage: "url('/assets/dev-village/background.webp')" }}
+          className="relative shrink-0"
+          style={{
+            width: stageSize.width,
+            height: stageSize.height,
+            visibility: stageSize.width > 0 ? 'visible' : 'hidden',
+          }}
         >
+          <img
+            src="/assets/dev-village/background.webp"
+            alt=""
+            draggable={false}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setBgAspect(img.naturalWidth / img.naturalHeight);
+              }
+            }}
+            className="pointer-events-none absolute inset-0 h-full w-full select-none"
+          />
           <div className="absolute inset-0 bg-slate-950/15" />
 
           {/* Interactive Mailbox Hotspot (Monitor on the upper-left wooden desk) */}
