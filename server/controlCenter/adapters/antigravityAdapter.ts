@@ -14,7 +14,7 @@ const execFileAsync = promisify(execFile);
 
 let sessionCallCount = 0;
 
-async function resolveAgyBinary(): Promise<string | null> {
+export async function resolveAgyBinary(): Promise<string | null> {
   const cmd = process.platform === 'win32' ? 'where' : 'which';
   try {
     await execFileAsync(cmd, ['agy'], { timeout: 2000, windowsHide: true });

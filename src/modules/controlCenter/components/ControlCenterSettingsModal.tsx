@@ -343,7 +343,7 @@ export const ControlCenterSettingsModal = memo(
       const pending = Boolean(usageActionPendingById?.[agentId]);
       const actionError = usageActionErrorById?.[agentId];
       const isRunning = limit.schedulerStatus === 'running';
-      const canCheckNow = agentId === 'claude';
+      const canCheckNow = agentId === 'claude' || agentId === 'antigravity';
       const windows = [
         { key: 'short', label: '5시간', value: limit.data?.shortTerm ?? null },
         { key: 'weekly', label: '주간', value: limit.data?.weekly ?? null },
@@ -362,7 +362,11 @@ export const ControlCenterSettingsModal = memo(
                   type="button"
                   onClick={() => onCheckUsageNow?.(agentId)}
                   disabled={pending}
-                  title="Haiku로 짧게 1회 호출해 현재 한도를 확인합니다 (약 1천 토큰)"
+                  title={
+                    agentId === 'antigravity'
+                      ? 'Antigravity CLI(agy usage)로 토큰 소모 없이 현재 한도를 확인합니다'
+                      : 'Haiku로 짧게 1회 호출해 현재 한도를 확인합니다 (약 1천 토큰)'
+                  }
                   className="rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-1 text-[10.5px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer disabled:opacity-40"
                 >
                   {pending ? '확인 중…' : '지금 확인'}
@@ -1114,7 +1118,7 @@ export const ControlCenterSettingsModal = memo(
                       AI별 한도 페이지 바로가기 · 자동 퇴근 설정
                     </h3>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                      각 AI 공식 한도 확인 페이지로 바로 이동합니다. Claude는 남은 한도(5시간·주간)를 이 탭에서 바로 볼 수 있으며, 이 탭이 열려 있을 때만 갱신합니다.
+                      각 AI 공식 한도 확인 페이지로 바로 이동합니다. Claude와 Antigravity(Gemini 계열)는 남은 한도(5시간·주간)를 이 탭에서 바로 볼 수 있으며, 이 탭이 열려 있을 때만 갱신합니다.
                       직원별 세션 호출 한도를 입력해 두면 90% 도달(10% 여유) 또는 실제 한도 초과(429) 시 자동으로 작업보고서를 작성하고 퇴근 처리합니다.
                     </p>
                   </div>

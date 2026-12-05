@@ -15,6 +15,10 @@ import { appendRawRecord } from './rawRecordService.ts';
 import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 
 import type { MailClassifier } from './mailClassifier.ts';
+import {
+  createGeminiMailAutoReviewer,
+  type MailAutoReviewer,
+} from './mailAutoApprover.ts';
 import type { TaskPriority } from '../../src/modules/controlCenter/types/controlCenter.ts';
 
 export type WorkOrderStatus =
@@ -97,6 +101,14 @@ export interface WorkOrder {
     requestedAction?: string;
     requestedAt: string;
   };
+  autoReviewCount?: number;
+  autoReviewNotes?: Array<{
+    at: string;
+    kind: 'permission' | 'proposal';
+    decision: 'approve' | 'reject';
+    requestSummary: string;
+    reason: string;
+  }>;
   history: WorkHistoryEntry[];
   approvedAt?: string;
   approvedBy?: '관리자';
@@ -130,6 +142,7 @@ export interface WorkOrderDependencies {
     taskId?: string;
     title?: string;
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
+  autoReview?: MailAutoReviewer;
 }
 
 const workOrders: WorkOrder[] = [];
@@ -451,13 +464,14 @@ export async function createAndDispatchWorkOrder(
     return { ok: true, order };
   }
 
-  return runInitialExecution(order, executeAgent);
+  return runInitialExecution(order, executeAgent, undefined, deps?.autoReview);
 }
 
 async function runInitialExecution(
   order: WorkOrder,
   executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>,
-  handoffContext?: string
+  handoffContext?: string,
+  autoReview: MailAutoReviewer = createGeminiMailAutoReviewer()
 ): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
   const assignee = order.currentAssignee;
   if (!assignee) {
@@ -498,7 +512,7 @@ async function runInitialExecution(
       '- 사이버 다이어리: 작업 저장소 수정 및 커밋·Push → 공개 저장소 반영 → "Diary System Android" 워크플로 실행 → 실행 ID 및 결과 확인.',
       '- 러비러비톡: 작업 저장소 수정 및 커밋·Push (별도 워크플로 실행 없음).',
       '- OS와 다이어리는 커밋만으로 완료 처리하지 않으며, 워크플로 실행을 임의로 생략하거나 사용자에게 실행 지시를 반복 요구하지 마세요. 빌드가 진행 중이면 완료가 아닌 진행 중으로 보고하세요.',
-      '[상태 처리 규칙] 실제 작업이 완료된 경우에만 완료로 보고하세요. 권한 부족이나 사용자 승인이 필요한 경우 임의로 실행하거나 승인하지 말고 반드시 [PERMISSION_REQUIRED] 태그와 함께 사유를 적어 보고하고 대기하세요. 오류나 실패를 숨기거나 누락하지 마세요.',
+      '[상태 처리 규칙] 실제 작업이 완료된 경우에만 완료로 보고하세요. 권한 부족이나 사용자 승인이 필요한 경우 임의로 실행하거나 승인하지 말고 반드시 [PERMISSION_REQUIRED] 태그와 함께 사유를 적어 보고하고 대기하세요. 추가 개선 방법이나 작업 방식 변경을 제안할 때는 [PROPOSAL] 태그와 함께 제안 내용과 기대 효과를 적어 보고하세요. 오류나 실패를 숨기거나 누락하지 마세요.',
     ].join('\n'),
   });
 
@@ -514,14 +528,75 @@ async function runInitialExecution(
   }
 
   const permissionMarkerMatch = res.text?.match(/\[PERMISSION_REQUIRED\]\s*([\s\S]*)/i);
-  if (
-    (!res.ok && res.errorCode === 'PERMISSION_REQUIRED') ||
-    permissionMarkerMatch
-  ) {
-    const reason =
-      (permissionMarkerMatch?.[1]?.trim() ||
-        res.errorMessage ||
-        '관리자의 권한 승인이 필요한 작업이 감지되었습니다.').slice(0, 500);
+  const proposalMarkerMatch = res.text?.match(/\[PROPOSAL(?:_REVIEW)?\]\s*([\s\S]*)/i);
+  const isPermissionEvent =
+    (!res.ok && res.errorCode === 'PERMISSION_REQUIRED') || Boolean(permissionMarkerMatch);
+  const isProposalEvent = !isPermissionEvent && res.ok && Boolean(proposalMarkerMatch);
+
+  if (isPermissionEvent || isProposalEvent) {
+    const requestDetail = (
+      (isProposalEvent ? proposalMarkerMatch?.[1] : permissionMarkerMatch?.[1])?.trim() ||
+      res.errorMessage ||
+      '관리자의 권한 승인 또는 제안 검토가 필요한 사항이 감지되었습니다.'
+    ).slice(0, 1200);
+
+    let escalationNote = '';
+    if ((order.autoReviewCount ?? 0) < 2) {
+      const review = await autoReview({
+        reviewKind: isProposalEvent ? 'proposal' : 'permission',
+        title: order.title,
+        originalInstruction: order.instruction,
+        currentWorkContext: order.latestOutput || res.text,
+        proposalOrRequest: requestDetail,
+        requester: assignee,
+      });
+
+      if (review.decision === 'approve' || review.decision === 'reject') {
+        const nowIso = new Date().toISOString();
+        order.autoReviewCount = (order.autoReviewCount ?? 0) + 1;
+        order.autoReviewNotes = order.autoReviewNotes ?? [];
+        order.autoReviewNotes.push({
+          at: nowIso,
+          kind: isProposalEvent ? 'proposal' : 'permission',
+          decision: review.decision,
+          requestSummary: requestDetail.slice(0, 200),
+          reason: review.reason,
+        });
+
+        const actionLabel =
+          review.decision === 'approve' ? '우체통 AI 자동 승인' : '우체통 AI 제안 반려';
+        appendHistory(order, 'system', actionLabel, `${assignee}: ${review.reason}`);
+        appendRawRecord({
+          kind: 'decision',
+          source: 'work_order',
+          taskId: order.id,
+          title: order.title,
+          agent: assignee,
+          text: `[${actionLabel}] ${review.reason} (요청: ${requestDetail.slice(0, 160)})`,
+        });
+
+        if (review.decision === 'approve') {
+          order.permissionGranted = true;
+          return runInitialExecution(
+            order,
+            executeAgent,
+            `[우체통 AI 자동 승인됨]\n승인 근거: ${review.reason}\n요청 사항: ${requestDetail}\n사용자 승인 없이 진행 가능하므로 중단된 지점부터 이어서 완료한 뒤 결과물과 보고서를 제출해 주세요.`,
+            autoReview
+          );
+        }
+
+        return runInitialExecution(
+          order,
+          executeAgent,
+          `[우체통 AI 제안 반려됨]\n반려 근거: ${review.reason}\n반려된 제안: ${requestDetail}\n제안된 추가·변경 작업은 진행하지 말고, 최초 업무 지시의 원래 범위만 계속 진행하여 완료해 주세요.`,
+          autoReview
+        );
+      }
+
+      escalationNote = `\n우체통 AI 검토 결과: ${review.reason}`;
+    }
+
+    const reason = requestDetail.slice(0, 500);
     order.status = 'pending_permission';
     order.pendingPermission = {
       reason,
@@ -534,14 +609,14 @@ async function runInitialExecution(
       from: assignee,
       to: 'admin',
       kind: 'file_op',
-      subject: `[권한 승인 필요] ${order.title}`,
-      body: `담당자: ${assignee}\n요청 사유: ${reason}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.\n[허락]하면 이 업무에 파일 수정과 git · gh · npm 명령 실행을 허용합니다. (현재 Claude 담당 업무에 적용)`,
+      subject: `[${isProposalEvent ? '제안 검토 필요' : '권한 승인 필요'}] ${order.title}`,
+      body: `담당자: ${assignee}\n요청 사유: ${reason}${escalationNote}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.\n[허락]하면 이 업무에 파일 수정과 git · gh · npm 명령 실행을 허용합니다. (현재 Claude 담당 업무에 적용)`,
       workOrderId: order.id,
     });
     await notifyUser({
       eventType: 'ANOMALY_OR_ERROR',
-      title: `권한 승인 필요 (작업 일시 정지): ${order.title}`,
-      body: `${assignee}가 권한 승인을 요청했습니다: ${reason}`,
+      title: `${isProposalEvent ? '제안 검토 필요' : '권한 승인 필요'} (작업 일시 정지): ${order.title}`,
+      body: `${assignee}가 승인을 요청했습니다: ${reason}`,
       dedupeKey: `work-permission-${order.id}-${epoch}`,
     }).catch(() => {});
     return { ok: true, order };
@@ -572,9 +647,23 @@ async function runInitialExecution(
     return { ok: false, order, error: order.failureReason };
   }
 
-  order.latestOutput = res.text;
+  const autoReviewSection =
+    order.autoReviewNotes && order.autoReviewNotes.length > 0
+      ? [
+          '',
+          '---',
+          '[우체통 AI 자동 검토 내역]',
+          ...order.autoReviewNotes.map(
+            (n, idx) =>
+              `${idx + 1}. [${n.decision === 'approve' ? '자동 승인' : '제안 반려'}] (${n.kind === 'proposal' ? '제안' : '권한'}) ${n.reason} — 요청: ${n.requestSummary}`
+          ),
+        ].join('\n')
+      : '';
+  const finalReportText = `${res.text}${autoReviewSection}`;
+
+  order.latestOutput = finalReportText;
   if (!order.initialReport) {
-    order.initialReport = res.text;
+    order.initialReport = finalReportText;
   }
   order.status = 'pending_approval';
   appendHistory(order, 'system', '결과물 수거 및 우체통 등록', `${assignee} 작업 완료 → 승인 대기`);
@@ -582,14 +671,14 @@ async function runInitialExecution(
   collectDeliverable({
     sourceAi: assignee,
     title: order.title,
-    summary: res.text,
+    summary: finalReportText,
   });
   sendMailboxMessage({
     from: assignee,
     to: 'admin',
     kind: 'result',
     subject: `[완료 보고 · 승인 대기] ${order.title}`,
-    body: res.text,
+    body: finalReportText,
   });
   await notifyUser({
     eventType: 'TASK_ALL_COMPLETED',

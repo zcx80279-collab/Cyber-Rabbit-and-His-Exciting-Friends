@@ -6,6 +6,12 @@ import type {
 import { getGeminiKey } from '../geminiTools.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
+  createGeminiMailAutoReviewer,
+  isMailAutoApproveEnabled,
+  rememberMailboxGeminiKey,
+  setMailAutoApproveEnabled,
+} from './mailAutoApprover.ts';
+import {
   checkGeminiQuota,
   resumeGeminiAfterLimit,
 } from './adapters/geminiAdapter.ts';
@@ -73,6 +79,12 @@ import {
   startClaudeUsageAutoRefresh,
   stopClaudeUsageAutoRefresh,
 } from './claudeUsageService.ts';
+import {
+  getAntigravityUsageLimitStatus,
+  refreshAntigravityUsageNow,
+  startAntigravityUsageAutoRefresh,
+  stopAntigravityUsageAutoRefresh,
+} from './antigravityUsageService.ts';
 import {
   dispatchNotification,
   getNotificationDeliveryLogs,
@@ -235,7 +247,21 @@ export function installControlCenterRoutes(app: Express): void {
     res.json({ ok: true });
   });
 
-  app.post('/api/control-center/mailbox/send', (req, res) => {
+  app.get('/api/control-center/mailbox/auto-approve', (_req, res) => {
+    res.json({ ok: true, enabled: isMailAutoApproveEnabled() });
+  });
+
+  app.post('/api/control-center/mailbox/auto-approve', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.enabled !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'enabled(boolean) 값을 지정해 주세요.' });
+      return;
+    }
+    const enabled = setMailAutoApproveEnabled(body.enabled);
+    res.json({ ok: true, enabled });
+  });
+
+  app.post('/api/control-center/mailbox/send', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const from = String(body.from || 'admin') as AIServiceId | 'admin';
     const to = String(body.to || 'admin') as AIServiceId | 'admin';
@@ -269,6 +295,42 @@ export function installControlCenterRoutes(app: Express): void {
     }
     if (from === 'admin' && kind === 'task_assign' && !deduplicated) {
       appendRawRecord({ kind: 'instruction', source: 'work_order', title: subject, agent: to, text });
+    }
+    const geminiKey = getGeminiKey(req);
+    rememberMailboxGeminiKey(geminiKey);
+    if (message.status === 'pending_approval' && !deduplicated) {
+      const reviewer = createGeminiMailAutoReviewer(geminiKey);
+      const review = await reviewer({
+        reviewKind: 'mailbox',
+        title: message.subject,
+        originalInstruction: message.subject,
+        proposalOrRequest: message.body,
+        requester: String(from),
+      });
+      if (review.decision === 'approve') {
+        const updated = approveMailboxMessage(message.id) ?? message;
+        appendRawRecord({
+          kind: 'decision',
+          source: 'work_order',
+          title: message.subject,
+          agent: String(from),
+          text: `[우체통 AI 자동 승인] ${review.reason}`,
+        });
+        res.json({ ok: true, message: updated, deduplicated, autoApproved: true, reviewReason: review.reason });
+        return;
+      }
+      if (review.decision === 'reject') {
+        const updated = rejectMailboxMessage(message.id) ?? message;
+        appendRawRecord({
+          kind: 'decision',
+          source: 'work_order',
+          title: message.subject,
+          agent: String(from),
+          text: `[우체통 AI 제안 반려] ${review.reason}`,
+        });
+        res.json({ ok: true, message: updated, deduplicated, autoRejected: true, reviewReason: review.reason });
+        return;
+      }
     }
     res.json({ ok: true, message, deduplicated });
   });
@@ -328,9 +390,11 @@ export function installControlCenterRoutes(app: Express): void {
     }
     appendRawRecord({ kind: 'instruction', source: 'work_order', title, text: instruction });
     try {
+      const geminiKey = getGeminiKey(req);
+      rememberMailboxGeminiKey(geminiKey);
       const result = await dispatchWorkLetter(
         { title, instruction },
-        { classify: createGeminiMailClassifier(getGeminiKey(req)) }
+        { classify: createGeminiMailClassifier(geminiKey) }
       );
       res.json(result);
     } catch (err: unknown) {
@@ -364,11 +428,16 @@ export function installControlCenterRoutes(app: Express): void {
       agent: assignee,
       text: instruction || title,
     });
-    const job = createAndDispatchWorkOrder({
-      title: title || instruction.slice(0, 40),
-      instruction: instruction || title,
-      assignee,
-    });
+    const geminiKey = getGeminiKey(req);
+    rememberMailboxGeminiKey(geminiKey);
+    const job = createAndDispatchWorkOrder(
+      {
+        title: title || instruction.slice(0, 40),
+        instruction: instruction || title,
+        assignee,
+      },
+      { autoReview: createGeminiMailAutoReviewer(geminiKey) }
+    );
     if (body.waitForResult === false) {
       // 우체통 접수만 확인하고 즉시 응답, 작업은 백그라운드에서 진행
       job.catch((err: unknown) => safeServerLog('control-center/work-orders', err));
@@ -624,10 +693,10 @@ export function installControlCenterRoutes(app: Express): void {
       res.json({
         employees: {
           claude: getClaudeUsageLimitStatus(),
+          antigravity: getAntigravityUsageLimitStatus(),
           // [미구현 후속 연동 위치]
           // gpt: await getGptUsageLimitStatus(),
           // gemini: await getGeminiUsageLimitStatus(),
-          // antigravity: await getAntigravityUsageLimitStatus(),
           // gemini_work: await getGeminiWorkUsageLimitStatus(),
         },
         checkedAt: new Date().toISOString(),
@@ -643,7 +712,7 @@ export function installControlCenterRoutes(app: Express): void {
 
   app.post('/api/control-center/usage-limits/:employeeId/refresh', async (req, res) => {
     const employeeId = req.params.employeeId as AIServiceId;
-    if (employeeId !== 'claude') {
+    if (employeeId !== 'claude' && employeeId !== 'antigravity') {
       res.status(501).json({
         errorCode: 'USAGE_REFRESH_NOT_INTEGRATED',
         error: `${employeeId} 직원의 즉시 한도 확인은 지원하지 않습니다.`,
@@ -651,12 +720,16 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
     try {
-      res.json({ employee: await refreshClaudeUsageNow() });
+      const employee =
+        employeeId === 'antigravity'
+          ? await refreshAntigravityUsageNow()
+          : await refreshClaudeUsageNow();
+      res.json({ employee });
     } catch (err: unknown) {
-      safeServerLog('control-center/usage-limits/claude/refresh', err);
+      safeServerLog(`control-center/usage-limits/${employeeId}/refresh`, err);
       res.status(500).json({
         errorCode: 'USAGE_REFRESH_FAILED',
-        error: sanitizeUserError('Claude 한도 확인에 실패했습니다.'),
+        error: sanitizeUserError(`${employeeId === 'antigravity' ? 'Antigravity' : 'Claude'} 한도 확인에 실패했습니다.`),
       });
     }
   });
@@ -684,8 +757,13 @@ export function installControlCenterRoutes(app: Express): void {
           res.json({ employee: claude });
           return;
         }
+        case 'antigravity': {
+          const antigravity = await startAntigravityUsageAutoRefresh(intervalMinutes);
+          res.json({ employee: antigravity });
+          return;
+        }
         default: {
-          // [미구현 안내] claude 외 직원(gpt, gemini, antigravity, gemini_work)의 자동 한도 갱신 스케줄러 연결 위치
+          // [미구현 안내] gpt, gemini, gemini_work 직원의 자동 한도 갱신 스케줄러 연결 위치
           res.status(501).json({
             errorCode: 'USAGE_UPDATER_NOT_INTEGRATED',
             error: `${employeeId} 직원의 자동 한도 갱신 스케줄러는 후속 연동 예정입니다.`,
@@ -716,6 +794,10 @@ export function installControlCenterRoutes(app: Express): void {
       switch (employeeId) {
         case 'claude': {
           res.json({ employee: stopClaudeUsageAutoRefresh() });
+          return;
+        }
+        case 'antigravity': {
+          res.json({ employee: stopAntigravityUsageAutoRefresh() });
           return;
         }
         default: {
