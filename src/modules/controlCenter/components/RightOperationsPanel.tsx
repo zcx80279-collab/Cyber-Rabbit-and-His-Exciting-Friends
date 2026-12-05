@@ -468,7 +468,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     try {
                       if (selectedWorkerIds.length === 0) {
                         // 지정 AI 없음 → 우체통 접수, Dot이 우선순위에 따라 자동 배정·배달
-                        void fetch('/api/control-center/dot-workflow/orders', {
+                        const notifyMailbox = () =>
+                          window.dispatchEvent(new Event('cc-mailbox-updated'));
+                        await fetch('/api/control-center/dot-workflow/orders', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           credentials: 'same-origin',
@@ -476,8 +478,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                             title: composerTitle.trim(),
                             instruction: composerDirective.trim(),
                             manualAssignee: null,
+                            waitForResult: false,
                           }),
-                        }).catch(() => {});
+                        })
+                          .then(notifyMailbox)
+                          .catch(() => {});
                         setComposerTitle('');
                         setComposerDirective('');
                         setShowComposer(false);

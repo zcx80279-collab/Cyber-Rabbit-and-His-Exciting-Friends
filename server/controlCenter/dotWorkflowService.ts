@@ -7,6 +7,7 @@ import {
 import {
   collectDeliverableWithDot,
   notifyUserViaDot,
+  readdressMailboxMessage,
   sendMailboxMessage,
 } from './mailboxService.ts';
 
@@ -257,7 +258,21 @@ export async function createAndDispatchWorkOrder(
   const probeAvailability = deps?.probeAvailability ?? defaultProbeAvailability;
   const executeAgent = deps?.executeAgent ?? defaultExecuteAgent;
 
-  const availability = await probeAvailability();
+  // 지시서는 접수 즉시 우체통에 보관된다 (배정·배달은 Dot이 이어서 처리)
+  const receipt = sendMailboxMessage({
+    from: 'admin',
+    to: 'admin',
+    kind: 'task_assign',
+    subject: `[업무 지시서 접수] ${input.title}`,
+    body: input.instruction,
+  }).message;
+
+  let availability: Awaited<ReturnType<typeof probeAvailability>> = {};
+  try {
+    availability = await probeAvailability();
+  } catch {
+    availability = {};
+  }
   const assigned = resolveAutoAssignee({
     title: input.title,
     instruction: input.instruction,
@@ -314,13 +329,7 @@ export async function createAndDispatchWorkOrder(
     return { ok: false, order, error: assigned.reason };
   }
 
-  sendMailboxMessage({
-    from: 'admin',
-    to: assigned.assignee,
-    kind: 'task_assign',
-    subject: `[업무 지시] ${order.title}`,
-    body: order.instruction,
-  });
+  readdressMailboxMessage(receipt.id, assigned.assignee, `[업무 지시] ${order.title}`);
   appendHistory(order, 'dot', '우체통 접수', `담당 AI: ${assigned.assignee} (${assigned.reason})`);
 
   if (input.deferDelivery) {

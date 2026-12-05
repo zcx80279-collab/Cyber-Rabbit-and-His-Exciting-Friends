@@ -147,6 +147,22 @@ export function listMailboxMessages(filter?: {
   });
 }
 
+/** 접수된 지시서를 Dot이 담당 AI에게 배달할 때 수신자를 갱신한다. */
+export function readdressMailboxMessage(
+  id: string,
+  to: AIServiceId,
+  subject: string
+): MailboxMessage | null {
+  const item = mailboxItems.find((m) => m.id === id);
+  if (!item) return null;
+  item.to = to;
+  item.subject = subject.trim().slice(0, 120);
+  item.status = 'delivered';
+  item.updatedAt = new Date().toISOString();
+  markConnectorAwaitingAck(to, item.id);
+  return item;
+}
+
 export function approveMailboxMessage(id: string): MailboxMessage | null {
   const item = mailboxItems.find((m) => m.id === id);
   if (!item || item.status !== 'pending_approval') return null;

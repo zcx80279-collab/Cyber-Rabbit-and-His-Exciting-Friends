@@ -187,6 +187,20 @@ export const DevVillageView = memo(function DevVillageView({
     void refreshVillage();
   }, [refreshVillage, isRunning, uiNotice]);
 
+  // 업무 지시서 접수 시 즉시 우체통 갱신
+  useEffect(() => {
+    const onUpdated = () => void refreshVillage();
+    window.addEventListener('cc-mailbox-updated', onUpdated);
+    return () => window.removeEventListener('cc-mailbox-updated', onUpdated);
+  }, [refreshVillage]);
+
+  // 우체통이 열려 있는 동안 Dot 배달 상황 갱신
+  useEffect(() => {
+    if (!isMailboxOpen) return;
+    const timer = window.setInterval(() => void refreshVillage(), 3000);
+    return () => window.clearInterval(timer);
+  }, [isMailboxOpen, refreshVillage]);
+
   // Lightweight polling ONLY while an AI task is actively running
   useEffect(() => {
     if (!isRunning) return;

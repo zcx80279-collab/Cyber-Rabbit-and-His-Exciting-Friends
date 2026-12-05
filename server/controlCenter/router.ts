@@ -276,13 +276,19 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
 
+    const job = createAndDispatchWorkOrder({
+      title: title || instruction.slice(0, 40),
+      instruction: instruction || title,
+      manualAssignee,
+    });
+    if (body.waitForResult === false) {
+      // 우체통 접수만 확인하고 즉시 응답, 배정·작업은 Dot이 백그라운드에서 진행
+      job.catch((err: unknown) => safeServerLog('control-center/dot-workflow/orders', err));
+      res.json({ ok: true, accepted: true });
+      return;
+    }
     try {
-      const result = await createAndDispatchWorkOrder({
-        title: title || instruction.slice(0, 40),
-        instruction: instruction || title,
-        manualAssignee,
-      });
-      res.json(result);
+      res.json(await job);
     } catch (err: unknown) {
       safeServerLog('control-center/dot-workflow/orders', err);
       res.status(500).json({
