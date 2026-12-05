@@ -8,6 +8,9 @@ on:
       - 'companion-app/**'
       - '.github/workflows/companion-android.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -39,9 +42,15 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cyberrabbit-companion-debug-apk
-          path: companion-app/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
+      - name: Upload APK to Private Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="companion-app/android/app/build/outputs/apk/debug/app-debug.apk"
+          TAG="companion-debug-latest"
+          gh release delete "$TAG" --yes || true
+          gh release create "$TAG" "$APK" \
+            --draft \
+            --prerelease \
+            --title "사이버토끼 모니터 Debug APK" \
+            --notes "컴패니언 앱 비공개 테스트용 Debug APK (${GITHUB_SHA::7})"
