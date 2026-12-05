@@ -93,6 +93,8 @@ export interface DotWorkOrder {
   currentReviewIndex: number;
   handoffRecords: DotHandoffRecord[];
   failureReason?: string;
+  /** 관리자가 [허락]한 업무. 이 업무의 이후 실행에 CLI 권한을 전달합니다. */
+  permissionGranted?: boolean;
   pendingPermission?: {
     reason: string;
     requestedAction?: string;
@@ -192,6 +194,7 @@ export interface DotWorkflowDependencies {
     serviceId: AIServiceId;
     prompt: string;
     systemInstruction?: string;
+    permissionGranted?: boolean;
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
 }
 
@@ -216,6 +219,7 @@ async function defaultExecuteAgent(params: {
   serviceId: AIServiceId;
   prompt: string;
   systemInstruction?: string;
+  permissionGranted?: boolean;
 }) {
   // 환경설정에서 고른 모델을 Dot 배정 작업에도 적용 (미선택이면 어댑터 기본값)
   const model = (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
@@ -225,6 +229,7 @@ async function defaultExecuteAgent(params: {
     prompt: params.prompt,
     systemInstruction: params.systemInstruction,
     userApprovedExecution: true,
+    permissionGranted: params.permissionGranted,
   });
   return {
     ok: res.ok,
@@ -467,6 +472,7 @@ async function runInitialExecution(
 
   const res = await executeAgent({
     serviceId: assignee,
+    permissionGranted: order.permissionGranted,
     prompt,
     systemInstruction: [
       '당신은 사이버 토끼 OS 중앙통제실의 담당 직원입니다.',
@@ -524,7 +530,7 @@ async function runInitialExecution(
       to: 'admin',
       kind: 'file_op',
       subject: `[권한 승인 필요] ${order.title}`,
-      body: `담당자: ${assignee}\n요청 사유: ${reason}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.`,
+      body: `담당자: ${assignee}\n요청 사유: ${reason}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.\n[허락]하면 이 업무에 파일 수정과 git · gh · npm 명령 실행을 허용합니다. (현재 Claude 담당 업무에 적용)`,
       workOrderId: order.id,
     });
     await notifyUserViaDot({
@@ -634,6 +640,7 @@ export async function grantWorkOrderPermission(
   const executeAgent = deps?.executeAgent ?? defaultExecuteAgent;
   const requestedReason = order.pendingPermission?.reason || '요청된 권한';
   order.pendingPermission = undefined;
+  order.permissionGranted = true;
   appendHistory(order, 'admin', '권한 허락', `관리자가 권한을 허락했습니다: ${requestedReason}`);
 
   return runInitialExecution(
@@ -850,6 +857,7 @@ async function runCrossReviewQueue(
 
     const res = await executeAgent({
       serviceId: targetAi,
+      permissionGranted: order.permissionGranted,
       prompt,
       systemInstruction: `당신은 교차 검증 ${step.order}단계 담당 직원(${targetAi})입니다.`,
     });

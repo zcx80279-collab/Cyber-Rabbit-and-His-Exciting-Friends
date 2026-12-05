@@ -658,6 +658,8 @@ export interface ExecuteConnectorRequest {
   systemInstruction?: string;
   model?: string;
   userApprovedExecution: boolean;
+  /** 관리자가 우체통에서 [허락]한 업무에만 서버가 설정합니다. HTTP 요청 값은 받지 않습니다. */
+  permissionGranted?: boolean;
   contextMessages?: Array<{
     from: string;
     content: string;

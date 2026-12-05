@@ -1,4 +1,6 @@
+import os from 'node:os';
 import path from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type {
@@ -125,8 +127,36 @@ export function extractClaudeStreamResult(output: string): ClaudeStreamResult | 
 function quoteForWindowsShell(arg: string): string {
   if (process.platform !== 'win32') return arg;
   if (arg === '') return '""';
-  if (!/[\s"&|<>^]/.test(arg)) return arg;
+  if (!/[\s"&|<>^()]/.test(arg)) return arg;
   return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+/** 설치 폴더가 아닌 전용 폴더에서 작업합니다. 저장소는 이 안에 복제됩니다. */
+export function resolveClaudeWorkspaceDir(): string {
+  return (
+    (process.env.CYBERRABBIT_WORKSPACE_DIR || '').trim() ||
+    path.join(os.homedir(), 'CyberRabbitWorkspace')
+  );
+}
+
+// Windows의 Claude Code는 PowerShell 도구도 쓰므로 두 도구 모두 허용합니다.
+const CLAUDE_GRANTED_TOOLS = ['Bash', 'PowerShell']
+  .flatMap((tool) => ['git', 'gh', 'npm'].map((cmd) => `${tool}(${cmd}:*)`))
+  .join(',');
+
+/** [허락]된 업무에 적용하는 CLI 권한: 파일 수정과 git · gh · npm 명령 */
+export const CLAUDE_GRANTED_ARGS = [
+  '--permission-mode',
+  'acceptEdits',
+  '--allowedTools',
+  CLAUDE_GRANTED_TOOLS,
+];
+
+export function buildClaudeExecutionOptions(model: string, permissionGranted: boolean) {
+  return {
+    args: ['--model', model, ...(permissionGranted ? CLAUDE_GRANTED_ARGS : [])],
+    timeoutMs: permissionGranted ? 1_800_000 : 180_000,
+  };
 }
 
 /**
@@ -137,14 +167,15 @@ export function runClaudeStreamJson(
   cli: string,
   args: string[],
   input: string,
-  timeoutMs: number
+  timeoutMs: number,
+  cwd: string = process.cwd()
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const fullArgs = ['-p', '--output-format', 'stream-json', '--verbose', ...args].map(
       quoteForWindowsShell
     );
     const child = spawn(cli, fullArgs, {
-      cwd: process.cwd(),
+      cwd,
       env: { ...process.env },
       shell: process.platform === 'win32',
       windowsHide: true,
@@ -343,7 +374,10 @@ export async function executeClaudeConnector(
   }
 
   try {
-    const stdout = await runClaudeStreamJson(cli, ['--model', model], finalPrompt, 180_000);
+    const { args, timeoutMs } = buildClaudeExecutionOptions(model, req.permissionGranted === true);
+    const workspaceDir = resolveClaudeWorkspaceDir();
+    mkdirSync(workspaceDir, { recursive: true });
+    const stdout = await runClaudeStreamJson(cli, args, finalPrompt, timeoutMs, workspaceDir);
 
     const text = stdout.trim();
     if (!text) {
