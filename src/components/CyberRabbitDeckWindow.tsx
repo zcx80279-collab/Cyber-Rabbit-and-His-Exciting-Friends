@@ -28,16 +28,8 @@ import {
   STREAM_DECK_THEME_LAYOUTS,
   STREAM_DECK_WINDOW_CONTROL_LAYOUTS,
 } from '../utils/streamDeckLayouts';
-const CyberRabbitDeckSettingsModal = React.lazy(() =>
-  import('./CyberRabbitDeckSettingsModal').then((m) => ({
-    default: m.CyberRabbitDeckSettingsModal,
-  }))
-);
-const CyberRabbitStreamingView = React.lazy(() =>
-  import('./CyberRabbitStreamingView').then((m) => ({
-    default: m.CyberRabbitStreamingView,
-  }))
-);
+import { CyberRabbitDeckSettingsModal } from './CyberRabbitDeckSettingsModal';
+import { CyberRabbitStreamingView } from './CyberRabbitStreamingView';
 import { StreamDeckButtonIcon } from './StreamDeckIcons';
 import { detectAppPlatform } from '../utils/crossPlatformStorage';
 import './streamDeck.css';

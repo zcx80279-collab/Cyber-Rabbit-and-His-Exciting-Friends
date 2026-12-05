@@ -204,10 +204,14 @@ export async function runLocalComputerCommand(
   }
   try {
     const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
+    const effectiveCommand =
+      process.platform === 'win32'
+        ? trimmed
+        : trimmed.replace(/^Write-Output\b/i, 'echo');
     const args =
       process.platform === 'win32'
-        ? ['-NoProfile', '-NonInteractive', '-Command', trimmed]
-        : ['-c', trimmed];
+        ? ['-NoProfile', '-NonInteractive', '-Command', effectiveCommand]
+        : ['-c', effectiveCommand];
     const { stdout, stderr } = await execFileAsync(shell, args, {
       cwd: cwd ? path.resolve(cwd) : process.cwd(),
       timeout: 30_000,

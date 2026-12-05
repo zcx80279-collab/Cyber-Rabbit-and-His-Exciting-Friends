@@ -1,13 +1,9 @@
-const StartupScreen = React.lazy(() =>
-  import('./components/StartupScreen').then((m) => ({ default: m.StartupScreen }))
-);
+import { StartupScreen } from './components/StartupScreen';
 import {clearRetiredBrowserStorage, isRetiredFolder} from './utils/retiredFeatures';
 import {sanitizeLegacyStorage} from './utils/storageSanitizer';
 import {sanitizeSlides, sanitizeTracks, sanitizeDashboard, storeAudioFile} from './utils/mediaState';
 import {useStoredMediaUrl} from './hooks/useStoredMediaUrl';
-const CyberRabbitSettingsModal = React.lazy(() =>
-  import('./components/SettingsWindowV4').then((m) => ({ default: m.CyberRabbitSettingsModal }))
-);
+import { CyberRabbitSettingsModal } from './components/SettingsWindowV4';
 import {hydrateCharacterStorage} from './utils/characterArchiveStorage';
 import {DesktopIcon} from './components/DesktopTools';
 import { MemoryCleanupToast } from './components/MemoryCleanupToast';
@@ -49,21 +45,19 @@ import {
   NeonEcgWaveform,
   NeonSakuraFlower,
 } from './components/CyberDashboardHud';
-const FolderWindowModal = React.lazy(() =>
-  import('./components/FolderWindowModal').then((m) => ({ default: m.FolderWindowModal }))
-);
+import { FolderWindowModal } from './components/FolderWindowModal';
 import { CyberTargetingCursor } from './components/CyberTargetingCursor';
 import { saveAppState, loadAppState, ZoneImages, FolderType, BookmarkLink, MediaDashboardState, type LoreEntry } from './utils/idbStorage';
 import { useImageGallery } from './context/ImageGalleryContext';
 import { useWindowManager } from './context/WindowManagerContext';
 import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
-const MechanicalImageViewerModal = React.lazy(() => import('./components/MechanicalImageViewerModal').then((m) => ({ default: m.MechanicalImageViewerModal })));
-const ConvenienceWindow = React.lazy(() => import('./components/ConvenienceWindowV4').then((m) => ({ default: m.ConvenienceWindow })));
-const ControlCenterWindow = React.lazy(() => import('./components/ControlCenterWindow'));
-const CyberRabbitDeckWindow = React.lazy(() => import('./components/CyberRabbitDeckWindow').then((m) => ({ default: m.CyberRabbitDeckWindow })));
+import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
+import { ConvenienceWindow } from './components/ConvenienceWindowV4';
+import ControlCenterWindow from './components/ControlCenterWindow';
+import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
 import { StoredImage } from './components/StoredImage';
-const StorageSummaryOverlay = React.lazy(() => import('./components/StorageSummaryOverlay').then((m) => ({ default: m.StorageSummaryOverlay })));
+import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
 import { deleteImage, persistImageToIdb } from './utils/imageStorage';
 import {
   isAutoMemoryOptimizationEnabled,
