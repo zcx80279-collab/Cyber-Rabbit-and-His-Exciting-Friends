@@ -16,7 +16,8 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { isTextLikeFile } from '../engine/attachmentHelper.ts';
+import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
+import { IndependentReviewPanel } from './IndependentReviewPanel.tsx';
 import {
   deriveTaskTitle,
   isOpenWorkOrderStatus,
@@ -247,63 +248,24 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   const [reviewModifyNote, setReviewModifyNote] = useState('');
   const [isResolvingReview, setIsResolvingReview] = useState(false);
 
-  const readFileAsAttachment = async (file: File): Promise<ChatAttachment> => {
-    const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const mime = file.type || 'application/octet-stream';
-    if (mime.startsWith('image/')) {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ''));
-        reader.onerror = () => reject(new Error(`이미지 파일 '${file.name}'을 읽을 수 없습니다.`));
-        reader.readAsDataURL(file);
-      });
-      if (!dataUrl.startsWith('data:')) {
-        throw new Error(`이미지 파일 '${file.name}'의 데이터가 비어 있습니다.`);
+  const triggerIndependentReview = async () => {
+    if (!onRunIndependentReview || !task) return;
+    setIsRunningReview(true);
+    setActionError(null);
+    try {
+      const res = await onRunIndependentReview(task.id);
+      if (!res.ok) {
+        setActionError(res.error ?? '독립 검수 실행에 실패했습니다.');
+      } else if (res.review) {
+        setActionFeedback(
+          res.review.reviewerChangedFromDefault
+            ? `검수 완료 (${res.review.reviewerSelectionReason})`
+            : `독립 검수가 완료되었습니다. (담당: ${res.review.reviewerId})`
+        );
       }
-      return {
-        id,
-        kind: 'image',
-        name: file.name,
-        mimeType: mime,
-        sizeBytes: file.size,
-        dataUrl,
-        createdAt: new Date().toISOString(),
-      };
+    } finally {
+      setIsRunningReview(false);
     }
-    if (isTextLikeFile(file.name, mime)) {
-      const textContent = await file.text();
-      if (!textContent.trim()) {
-        throw new Error(`파일 '${file.name}'의 내용이 비어 있어 전달할 수 없습니다.`);
-      }
-      return {
-        id,
-        kind: 'file',
-        name: file.name,
-        mimeType: mime,
-        sizeBytes: file.size,
-        textContent,
-        createdAt: new Date().toISOString(),
-      };
-    }
-    // Fallback: read as data URL for binary docs (PDF, etc.)
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ''));
-      reader.onerror = () => reject(new Error(`파일 '${file.name}'을 읽을 수 없습니다.`));
-      reader.readAsDataURL(file);
-    });
-    if (!dataUrl.startsWith('data:')) {
-      throw new Error(`파일 '${file.name}'의 내용을 읽지 못했습니다.`);
-    }
-    return {
-      id,
-      kind: 'file',
-      name: file.name,
-      mimeType: mime,
-      sizeBytes: file.size,
-      dataUrl,
-      createdAt: new Date().toISOString(),
-    };
   };
 
   useEffect(() => {
@@ -508,6 +470,19 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onRunIndependentReview && (
+              <button
+                type="button"
+                disabled={isRunningReview || task.status === 'IN_PROGRESS'}
+                onClick={triggerIndependentReview}
+                title="완료 보고서 독립 검수 실행"
+                aria-label="완료 보고서 독립 검수 실행"
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-400/60 bg-indigo-500/25 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/40 disabled:opacity-50 cursor-pointer"
+              >
+                <SearchCheck className="h-3.5 w-3.5" />
+                <span>{isRunningReview ? '검수 중...' : '검수'}</span>
+              </button>
+            )}
             {onRequestDeleteTask && (
               <button
                 type="button"
@@ -1725,22 +1700,51 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
 
 export interface SavedDeliverableDetailModalProps {
   deliverable: SavedDeliverable | null;
+  relatedTask?: TaskRecord | null;
   agents: AIAgentConfig[];
   relatedWorkLogs: WorkLogEntry[];
   relatedHandoffs: HandoffRecord[];
   onClose: () => void;
   onRequestDeleteDeliverable?: (deliverable: SavedDeliverable) => void;
+  onRunIndependentReview?: (taskId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    review?: {
+      reviewerId: AIServiceId;
+      reviewerSelectionReason: string;
+      reviewerChangedFromDefault: boolean;
+      needsFollowUp: boolean;
+    };
+  }>;
+  onResolveReviewDecision?: (params: {
+    taskId: string;
+    reviewId: string;
+    decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
+    modifiedInstruction?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const SavedDeliverableDetailModal = memo(
   function SavedDeliverableDetailModal({
     deliverable,
+    relatedTask = null,
     agents,
     relatedWorkLogs,
     relatedHandoffs,
     onClose,
     onRequestDeleteDeliverable,
+    onRunIndependentReview,
+    onResolveReviewDecision,
   }: SavedDeliverableDetailModalProps) {
+    const [isRunningReview, setIsRunningReview] = useState(false);
+    const [reviewFeedback, setReviewFeedback] = useState<string | null>(null);
+    const [reviewError, setReviewError] = useState<string | null>(null);
+
+    useEffect(() => {
+      setReviewFeedback(null);
+      setReviewError(null);
+    }, [deliverable?.id]);
+
     useEffect(() => {
       if (!deliverable) return;
       const handleKeyDown = (e: KeyboardEvent) => {
@@ -1816,6 +1820,37 @@ export const SavedDeliverableDetailModal = memo(
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {onRunIndependentReview && (
+                <button
+                  type="button"
+                  disabled={isRunningReview}
+                  onClick={async () => {
+                    setIsRunningReview(true);
+                    setReviewError(null);
+                    setReviewFeedback(null);
+                    try {
+                      const res = await onRunIndependentReview(deliverable.taskId);
+                      if (!res.ok) {
+                        setReviewError(res.error ?? '독립 검수 실행에 실패했습니다.');
+                      } else if (res.review) {
+                        setReviewFeedback(
+                          res.review.reviewerChangedFromDefault
+                            ? `검수 완료 (${res.review.reviewerSelectionReason})`
+                            : `독립 검수가 완료되었습니다. (담당: ${res.review.reviewerId})`
+                        );
+                      }
+                    } finally {
+                      setIsRunningReview(false);
+                    }
+                  }}
+                  title="완료 보고서 독립 검수 실행"
+                  aria-label="완료 보고서 독립 검수 실행"
+                  className="inline-flex items-center gap-1 rounded-md border border-indigo-400/60 bg-indigo-500/25 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/40 disabled:opacity-50 cursor-pointer"
+                >
+                  <SearchCheck className="h-3.5 w-3.5" />
+                  <span>{isRunningReview ? '검수 중...' : '검수'}</span>
+                </button>
+              )}
               {onRequestDeleteDeliverable && (
                 <button
                   type="button"
@@ -1841,6 +1876,22 @@ export const SavedDeliverableDetailModal = memo(
 
           {/* Body */}
           <div className="cc-scroll flex-1 min-h-0 space-y-3 p-4 text-xs">
+            {reviewFeedback && (
+              <div className="rounded-lg border border-emerald-400/40 bg-emerald-500/12 px-3 py-1.5 text-[11px] text-emerald-200">
+                {reviewFeedback}
+              </div>
+            )}
+            {reviewError && (
+              <div className="rounded-lg border border-rose-400/45 bg-rose-500/15 px-3 py-1.5 text-[11px] text-rose-200">
+                {reviewError}
+              </div>
+            )}
+
+            <IndependentReviewPanel
+              task={relatedTask}
+              onResolveReviewDecision={onResolveReviewDecision}
+            />
+
             {/* 1. 최종 결과 / 최종 보고서 */}
             <section className="rounded-lg border border-emerald-400/25 bg-[#0c1322] p-3 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-200">

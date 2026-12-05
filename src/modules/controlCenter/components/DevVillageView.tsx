@@ -5,7 +5,14 @@ import type {
   AIAgentConfig,
   AIServiceId,
   CommonAIMessage,
+  TaskRecord,
 } from '../types/controlCenter.ts';
+import {
+  findReportTask,
+  isAwaitingPlanApproval,
+  MailReportActions,
+  type MailReportActionHandlers,
+} from './MailReportActions.tsx';
 
 export interface DevVillageRuntimeState {
   serviceId: AIServiceId;
@@ -27,9 +34,11 @@ export interface DevVillageMailItem {
   status: 'delivered' | 'pending_approval' | 'approved' | 'rejected' | 'acked';
   createdAt: string;
   workOrderId?: string;
+  dedupeKey?: string;
 }
 
-interface DevVillageViewProps {
+interface DevVillageViewProps extends Partial<MailReportActionHandlers> {
+  tasks?: TaskRecord[];
   agents: AIAgentConfig[];
   messages?: CommonAIMessage[];
   isRunning?: boolean;
@@ -100,6 +109,12 @@ export const DevVillageView = memo(function DevVillageView({
   isRunning = false,
   uiNotice = null,
   onDispatchToAgent,
+  tasks = [],
+  onRestartTask,
+  onAttachFiles,
+  onSubmitWorkConfirmation,
+  onRunIndependentReview,
+  onResolveReviewDecision,
 }: DevVillageViewProps) {
   const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
   const [commandInput, setCommandInput] = useState('');
@@ -311,6 +326,13 @@ export const DevVillageView = memo(function DevVillageView({
       setDotNotice('메시지 삭제 요청 중 오류가 발생했습니다.');
     }
   };
+
+  const openedReportTask = findReportTask(openedMail, tasks);
+  const reportHandlers =
+    onRestartTask && onAttachFiles && onSubmitWorkConfirmation && onRunIndependentReview && onResolveReviewDecision
+      ? { onRestartTask, onAttachFiles, onSubmitWorkConfirmation, onRunIndependentReview, onResolveReviewDecision }
+      : null;
+  const planApprovalPending = openedReportTask ? isAwaitingPlanApproval(openedReportTask) : false;
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
 
@@ -906,6 +928,14 @@ export const DevVillageView = memo(function DevVillageView({
               <div className="flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words px-4 py-3 text-sm leading-relaxed text-slate-200">
                 {openedMail.body || '(내용 없음)'}
               </div>
+              {openedReportTask && reportHandlers && (
+                <MailReportActions
+                  key={openedMail.id}
+                  task={openedReportTask}
+                  agents={agents}
+                  {...reportHandlers}
+                />
+              )}
               <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-4 py-2.5">
                 {openedMail.workOrderId &&
                   (openedMail.subject.startsWith('[작업 실패]') || openedMail.subject.startsWith('[작업 중단]')) && (
@@ -918,7 +948,7 @@ export const DevVillageView = memo(function DevVillageView({
                       <span>재시작</span>
                     </button>
                   )}
-                {openedMail.status !== 'acked' && (
+                {openedMail.status !== 'acked' && !planApprovalPending && (
                   <button
                     type="button"
                     onClick={() => void handleCompleteMail(openedMail)}

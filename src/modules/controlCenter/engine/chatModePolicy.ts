@@ -206,6 +206,24 @@ export function derivePostExecutionTaskStatus(params: {
   return params.hasError ? 'ERROR' : 'BLOCKED';
 }
 
+export const PLAN_APPROVAL_REASON = '업무 계획서 승인 요청 (작업 미완료)';
+
+/**
+ * AI 응답이 실제 작업 완료 보고가 아니라 "계획서를 승인해 달라"는 요청인지 판별한다.
+ * 작업을 마쳤다고 명시한 보고는 완료 보고로 취급한다.
+ */
+export function detectPlanApprovalRequest(text: string): boolean {
+  if (!/(계획서|계획안|(작업|업무|실행|구현|수정)\s*계획|implementation plan)/i.test(text)) {
+    return false;
+  }
+  if (/(작업|구현|수정|개발)(을|를)?\s*(모두\s*)?(완료(했|하였|되었|됐)|마쳤)/.test(text)) {
+    return false;
+  }
+  return /승인\s*(을\s*)?(요청|부탁|바랍|바람|대기|해\s*주|하시면)|승인\s*(후|받은\s*후|되면)[^\n]{0,40}(진행|착수|시작)|(진행|착수)해도\s*(될까|되겠|괜찮)/.test(
+    text
+  );
+}
+
 export function shouldArchiveDeliverable(params: {
   chatMode: ChatMode;
   taskStatus: TaskStatus;

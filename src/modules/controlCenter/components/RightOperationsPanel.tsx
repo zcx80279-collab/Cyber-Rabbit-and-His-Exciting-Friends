@@ -979,10 +979,17 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
       {/* Saved Deliverable Detail Modal */}
       <SavedDeliverableDetailModal
         deliverable={selectedDeliverable}
+        relatedTask={
+          selectedDeliverable
+            ? tasks.find((t) => t.id === selectedDeliverable.taskId) ?? null
+            : null
+        }
         agents={agents}
         relatedWorkLogs={selectedDeliverableWorkLogs}
         relatedHandoffs={selectedDeliverableHandoffs}
         onClose={() => setSelectedDeliverableId(null)}
+        onRunIndependentReview={onRunIndependentReview}
+        onResolveReviewDecision={onResolveReviewDecision}
         onRequestDeleteDeliverable={(deliverable) =>
           setPendingDeleteTarget({
             kind: 'deliverable',

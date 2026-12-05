@@ -48,6 +48,8 @@ import {
   buildTaskDedupeKey,
   DEFAULT_CHAT_MODE,
   derivePostExecutionTaskStatus,
+  detectPlanApprovalRequest,
+  PLAN_APPROVAL_REASON,
   deriveTaskTitle,
   evaluateCollaborationChatAutoCleanup,
   findDuplicateWorkOrderTask,
@@ -2920,6 +2922,9 @@ export class CentralControlEngine {
 
         const updatedAt = new Date().toISOString();
         const respondingAgentIds = collectedOutputs.map((o) => o.agentId);
+        const awaitsPlanApproval =
+          postStatus === 'NEEDS_USER_CONFIRMATION' &&
+          detectPlanApprovalRequest(latestOutputText);
 
         await this.commit((prev) => ({
           ...prev,
@@ -2927,7 +2932,15 @@ export class CentralControlEngine {
             t.id === taskId
               ? {
                   ...t,
-                  status: postStatus,
+                  status: awaitsPlanApproval ? 'WORK_CONFIRMATION_REQUESTED' : postStatus,
+                  confirmationRequest: awaitsPlanApproval
+                    ? {
+                        kind: 'decision' as const,
+                        reason: PLAN_APPROVAL_REASON,
+                        requestedBy: respondingAgentIds[0],
+                        requestedAt: updatedAt,
+                      }
+                    : t.confirmationRequest,
                   assignedAgentIds: Array.from(
                     new Set([
                       ...(t.assignedAgentIds ?? []),
@@ -2935,8 +2948,9 @@ export class CentralControlEngine {
                     ])
                   ),
                   totalAiCalls: (linkedExistingTask ? t.totalAiCalls : 0) + callCount,
-                  finalSummary:
-                    postStatus === 'NEEDS_USER_CONFIRMATION'
+                  finalSummary: awaitsPlanApproval
+                    ? `업무 확인 요청 — ${PLAN_APPROVAL_REASON}`
+                    : postStatus === 'NEEDS_USER_CONFIRMATION'
                       ? `응답 수신 완료 (성공 ${successCount}건 / 미실행·차단 ${blockedCount}건) — 사용자 확인 후 완료 확정 필요`
                       : `대상 ${targets.length}개 중 성공 ${successCount}건 / 미실행·차단 ${blockedCount}건`,
                   latestOutput: latestOutputText || t.latestOutput,
@@ -3296,6 +3310,10 @@ export class CentralControlEngine {
       ])
     );
 
+    const awaitsPlanApproval =
+      postStatus === 'NEEDS_USER_CONFIRMATION' &&
+      detectPlanApprovalRequest(latestOutputText || plan?.directSummary || '');
+
     // Phase 2 rule: Never auto-complete or auto-archive solely because AI replied
     await this.commit((prev) => ({
       ...prev,
@@ -3303,13 +3321,22 @@ export class CentralControlEngine {
         t.id === taskId
           ? {
               ...t,
-              status: postStatus,
+              status: awaitsPlanApproval ? 'WORK_CONFIRMATION_REQUESTED' : postStatus,
+              confirmationRequest: awaitsPlanApproval
+                ? {
+                    kind: 'decision' as const,
+                    reason: PLAN_APPROVAL_REASON,
+                    requestedBy: centralLead.id,
+                    requestedAt: updatedAt,
+                  }
+                : t.confirmationRequest,
               assignedAgentIds: Array.from(
                 new Set([...(t.assignedAgentIds ?? []), ...involvedAgents])
               ),
               totalAiCalls: totalCalls,
-              finalSummary:
-                collectedResults.length > 0
+              finalSummary: awaitsPlanApproval
+                ? `업무 확인 요청 — ${PLAN_APPROVAL_REASON}`
+                : collectedResults.length > 0
                   ? `중앙 통제(${centralLead.name}) 응답 수신 (수행 ${okCount}건 / 차단 ${failCount}건) — 사용자 확인 필요`
                   : `중앙 통제(${centralLead.name}) 분석 완료 — 실무 대상 ${failCount}건 미연결/차단`,
               latestOutput: latestOutputText || plan?.directSummary || t.latestOutput,
@@ -3919,6 +3946,9 @@ export class CentralControlEngine {
     const trimmed = text.trim();
     if (!trimmed) {
       return { isConfirmation: false, kind: 'clarification', reason: '' };
+    }
+    if (detectPlanApprovalRequest(trimmed)) {
+      return { isConfirmation: true, kind: 'decision', reason: PLAN_APPROVAL_REASON };
     }
     if (/(?:권한\s*(?:허락|승인|부족|필요)|추가\s*권한|permission\s*(?:denied|required))/i.test(trimmed)) {
       return {

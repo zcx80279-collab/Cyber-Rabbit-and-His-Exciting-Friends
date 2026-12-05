@@ -51,3 +51,63 @@ export function buildPromptWithAttachments(
   if (!attachmentSection) return prompt;
   return `${prompt}${attachmentSection}`;
 }
+
+/** 브라우저 File을 실제 내용이 담긴 첨부 객체로 변환한다. */
+export async function readFileAsAttachment(file: File): Promise<ChatAttachment> {
+  const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const mime = file.type || 'application/octet-stream';
+  if (mime.startsWith('image/')) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error(`이미지 파일 '${file.name}'을 읽을 수 없습니다.`));
+      reader.readAsDataURL(file);
+    });
+    if (!dataUrl.startsWith('data:')) {
+      throw new Error(`이미지 파일 '${file.name}'의 데이터가 비어 있습니다.`);
+    }
+    return {
+      id,
+      kind: 'image',
+      name: file.name,
+      mimeType: mime,
+      sizeBytes: file.size,
+      dataUrl,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  if (isTextLikeFile(file.name, mime)) {
+    const textContent = await file.text();
+    if (!textContent.trim()) {
+      throw new Error(`파일 '${file.name}'의 내용이 비어 있어 전달할 수 없습니다.`);
+    }
+    return {
+      id,
+      kind: 'file',
+      name: file.name,
+      mimeType: mime,
+      sizeBytes: file.size,
+      textContent,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  // Fallback: read as data URL for binary docs (PDF, etc.)
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error(`파일 '${file.name}'을 읽을 수 없습니다.`));
+    reader.readAsDataURL(file);
+  });
+  if (!dataUrl.startsWith('data:')) {
+    throw new Error(`파일 '${file.name}'의 내용을 읽지 못했습니다.`);
+  }
+  return {
+    id,
+    kind: 'file',
+    name: file.name,
+    mimeType: mime,
+    sizeBytes: file.size,
+    dataUrl,
+    createdAt: new Date().toISOString(),
+  };
+}

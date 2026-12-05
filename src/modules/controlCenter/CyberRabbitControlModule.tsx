@@ -30,6 +30,7 @@ import {
 import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
 import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
 import type { EmployeeUsageLimitsMap } from './types/usageLimits.ts';
+import { PLAN_APPROVAL_REASON } from './engine/chatModePolicy.ts';
 import { DevVillageView } from './components/DevVillageView.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
@@ -276,7 +277,7 @@ export function CyberRabbitControlModule({
             from: info.agentIds[0] ?? 'admin',
             to: 'admin',
             kind: 'result',
-            subject: `[${info.status === 'NEEDS_USER_CONFIRMATION' ? '완료 보고' : info.status === 'STOPPED' ? '중지 보고' : '오류 보고'}] ${info.title}`,
+            subject: `[${info.status === 'NEEDS_USER_CONFIRMATION' ? '완료 보고' : info.status === 'WORK_CONFIRMATION_REQUESTED' ? (info.summary.includes(PLAN_APPROVAL_REASON) ? '계획 승인 요청' : '업무 확인 요청') : info.status === 'STOPPED' ? '중지 보고' : '오류 보고'}] ${info.title}`,
             body: `${info.summary}\n\n${info.report}`,
             dedupeKey: `report_${info.taskId}_${Date.now()}`,
           });
@@ -2034,6 +2035,12 @@ export function CyberRabbitControlModule({
               messages={store.messages}
               isRunning={isRunning}
               uiNotice={uiNotice}
+              tasks={store.tasks}
+              onRestartTask={handleRestartTask}
+              onAttachFiles={handleAttachFilesToTask}
+              onSubmitWorkConfirmation={handleSubmitWorkConfirmation}
+              onRunIndependentReview={handleRunIndependentReview}
+              onResolveReviewDecision={handleResolveReviewDecision}
               onDispatchToAgent={(agentId: AIServiceId, text: string) => {
                 const target = store.agents.find((a: AIAgentConfig) => a.id === agentId);
                 const mention = target ? `@${target.name} ` : '';
