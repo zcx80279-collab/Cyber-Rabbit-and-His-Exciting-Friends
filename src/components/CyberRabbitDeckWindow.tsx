@@ -685,6 +685,15 @@ export function CyberRabbitDeckWindow() {
               setIsSettingsOpen(false);
               setDeckState(loadStreamDeckState());
             }}
+            onSave={(nextState) => {
+              // deckState 는 설정창을 닫을 때 다시 읽는다. 여기서 바꾸면 편집 위치가 초기화된다.
+              try {
+                saveStreamDeckState(nextState);
+                return null;
+              } catch (error) {
+                return error instanceof Error ? error.message : String(error);
+              }
+            }}
             onApply={(nextState) => {
               try {
                 saveStreamDeckState(nextState);

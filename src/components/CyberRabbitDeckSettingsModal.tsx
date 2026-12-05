@@ -70,12 +70,15 @@ import {
   type StreamDeckIconTheme,
   type ZipThemeConflictPolicy,
 } from '../utils/streamDeckIconLibrary';
+import { HotkeyRecorderDialog } from './HotkeyRecorderDialog';
 
 interface CyberRabbitDeckSettingsModalProps {
   isOpen: boolean;
   state: StreamDeckState;
   onClose: () => void;
   onApply: (nextState: StreamDeckState) => string | null;
+  /** 설정창을 닫지 않고 저장한다. */
+  onSave: (nextState: StreamDeckState) => string | null;
 }
 
 export function CyberRabbitDeckSettingsModal({
@@ -83,6 +86,7 @@ export function CyberRabbitDeckSettingsModal({
   state,
   onClose,
   onApply,
+  onSave,
 }: CyberRabbitDeckSettingsModalProps) {
   const [draft, setDraft] = useState<StreamDeckState>(() => structuredClone(state));
   const [pageIndex, setPageIndex] = useState(state.activePageIndex);
@@ -98,6 +102,7 @@ export function CyberRabbitDeckSettingsModal({
   const [activeActionType, setActiveActionType] = useState<MacroActionType | null>(null);
   const [actionFields, setActionFields] = useState<Record<string, string>>({});
   const [editingMacroId, setEditingMacroId] = useState<string | null>(null);
+  const [isRecordingHotkey, setIsRecordingHotkey] = useState(false);
   const [draggedMacroId, setDraggedMacroId] = useState<string | null>(null);
   const [uiFeedback, setUiFeedback] = useState<string>('');
   const [iconThemes, setIconThemes] = useState<StreamDeckIconTheme[]>(() => loadIconThemes());
@@ -133,6 +138,7 @@ export function CyberRabbitDeckSettingsModal({
       setShowPageCustom(false);
       setShowIconLibrary(false);
       setActiveActionType(null);
+      setIsRecordingHotkey(false);
       setEditingMacroId(null);
       setUiFeedback('');
       setIconThemes(loadIconThemes());
@@ -166,6 +172,7 @@ export function CyberRabbitDeckSettingsModal({
 
   useEffect(() => {
     setActiveActionType(null);
+    setIsRecordingHotkey(false);
     setEditingMacroId(null);
   }, [pageIndex, internalPageIndex, selectedSlot]);
 
@@ -590,7 +597,8 @@ export function CyberRabbitDeckSettingsModal({
       initialFields[f.key] = existing?.config[f.key] ?? f.defaultValue;
     }
     Object.assign(initialFields, existing?.config);
-    if (type === 'keyboard') { initialFields.mode ||= 'press'; initialFields.keys ||= ''; }
+    if (type === 'keyboard') { initialFields.mode ||= 'press'; if (!existing) initialFields.keys = ''; }
+    setIsRecordingHotkey(false);
     if (type === 'mouse') { initialFields.action = ['left','right','double','scroll'].includes(initialFields.action) ? initialFields.action : 'left'; initialFields.direction ||= 'up'; initialFields.amount ||= '1'; }
     if (type === 'system') { initialFields.command = ['volume-up','volume-down','set-volume','mute','unmute','play-pause','previous','next'].includes(initialFields.command) ? initialFields.command : 'play-pause'; initialFields.volume ||= '50'; }
     if (type === 'delay') { const old = initialFields.duration.match(/^([\d.]+)\s*(초|ms)$/); if (old) { initialFields.duration = old[1]; initialFields.unit = old[2] === '초' ? 's' : 'ms'; } else { initialFields.duration = existing ? initialFields.duration : '500'; initialFields.unit ||= 'ms'; } }
@@ -623,6 +631,32 @@ export function CyberRabbitDeckSettingsModal({
       }));
       setUiFeedback(`"${newItem.label}" 동작을 추가했습니다.`);
     }
+    setActiveActionType(null);
+    setEditingMacroId(null);
+  };
+
+  // 단축키 확인: 매크로 목록에 반영하고 바로 저장한 뒤 입력창만 닫는다.
+  const handleConfirmHotkey = (keys: string) => {
+    const created = createMacroAction('keyboard', { ...actionFields, keys });
+    const validation = validateMacroAction(created);
+    if (validation) { setUiFeedback(validation); return; }
+    const nextDraft: StreamDeckState = {
+      ...draft,
+      pages: draft.pages.map((p, idx) =>
+        idx === pageIndex
+          ? updateCustomPageButton(p, selectedSlot, (btn) => ({
+              ...btn,
+              macros: editingMacroId
+                ? btn.macros.map((m) => (m.id === editingMacroId ? { ...created, id: editingMacroId } : m))
+                : [...btn.macros, created],
+            }), safeInternalIndex)
+          : p
+      ),
+    };
+    setDraft(nextDraft);
+    const error = onSave({ ...nextDraft, activePageIndex: Math.min(pageIndex, nextDraft.pages.length - 1) });
+    setUiFeedback(error ? `저장 실패: ${error}` : `단축키 "${keys}" 매크로를 저장했습니다.`);
+    setIsRecordingHotkey(false);
     setActiveActionType(null);
     setEditingMacroId(null);
   };
@@ -2218,7 +2252,7 @@ export function CyberRabbitDeckSettingsModal({
                         <MacroActionTypeIcon type={macro.type} className="w-4 h-4" />
                       </span>
                       <span className="w-[72px] shrink-0 truncate font-semibold text-[#efe6ff] text-[11px]">
-                        {macro.label}
+                        {macro.label === '단축기 입력' ? '단축키 입력' : macro.label}
                       </span>
                       <span className="flex-1 min-w-0 h-6 flex items-center truncate rounded border border-[#b085cd33] bg-[#0b0918] px-2 font-mono text-[10.5px] text-[#c7b9e8]">
                         {macro.summary}
@@ -2315,7 +2349,7 @@ export function CyberRabbitDeckSettingsModal({
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                {activeActionType === 'keyboard' && <>{field('keys','키 또는 조합키 (예: Ctrl + S)')}{choice('mode','입력 방식',[['press','누름 후 해제'],['down','키 누름'],['up','키 해제']])}</>}
+                {activeActionType === 'keyboard' && <><button type="button" onClick={(e) => { e.currentTarget.blur(); setIsRecordingHotkey(true); }} className="w-full rounded border border-dashed border-[#00f3ff] bg-[#0b0e1e] px-2.5 py-2 text-xs font-semibold text-[#d9f7ff] hover:bg-[#142033] cursor-pointer">{actionFields.keys ? `${actionFields.keys} (눌러서 변경)` : '여기를 누르고 단축키를 등록하세요'}</button>{choice('mode','입력 방식',[['press','누름 후 해제'],['down','키 누름'],['up','키 해제']])}</>}
                 {activeActionType === 'mouse' && <>{choice('action','마우스 동작',[['left','좌클릭'],['right','우클릭'],['double','더블클릭'],['scroll','스크롤']])}{actionFields.action === 'scroll' && <>{choice('direction','방향',[['up','위'],['down','아래']])}{field('amount','스크롤 이동량 (칸)','number')}</>}</>}
                 {activeActionType === 'program' && <>{field('path','실행 파일 (.exe)')}{field('cwd','실행 경로 (비우면 실행 파일 폴더)')}<button type="button" onClick={() => void pickPath('program')} className="text-xs text-[#80e5ee]">실행 파일 선택…</button></>}
                 {activeActionType === 'file' && <>{field('target','파일 또는 폴더 경로')}<button type="button" onClick={() => void pickPath('file')} className="text-xs text-[#80e5ee]">파일 또는 폴더 선택…</button></>}
@@ -2324,7 +2358,7 @@ export function CyberRabbitDeckSettingsModal({
                 {activeActionType === 'system' && <>{choice('command','시스템 명령',[['volume-up','음량 증가'],['volume-down','음량 감소'],['set-volume','지정 음량'],['mute','음소거'],['unmute','음소거 해제'],['play-pause','재생 / 일시정지'],['previous','이전 곡'],['next','다음 곡']])}{actionFields.command === 'set-volume' && field('volume','음량 (0~100%)','number')}</>}
                 {activeActionType === 'delay' && <>{field('duration','대기 시간','number')}{choice('unit','단위',[['ms','밀리초'],['s','초']])}</>}
                 {activeActionType === 'multi' && field('commands','단축키 및 명령 시퀀스 (줄바꿈 구분)','textarea')}
-                <div className="flex justify-end gap-1.5">
+                <div className={`flex justify-end gap-1.5 ${activeActionType === 'keyboard' && !editingMacroId ? 'hidden' : ''}`}>
                   <button
                     type="button"
                     onClick={handleConfirmAction}
@@ -2391,6 +2425,13 @@ export function CyberRabbitDeckSettingsModal({
           onChange={(e) => void handleCustomIconUpload(e)}
         />
       </div>
+      {isRecordingHotkey && activeActionType === 'keyboard' && (
+        <HotkeyRecorderDialog
+          initialKeys={actionFields.keys ?? ''}
+          onConfirm={handleConfirmHotkey}
+          onCancel={() => setIsRecordingHotkey(false)}
+        />
+      )}
     </div>
   );
 }

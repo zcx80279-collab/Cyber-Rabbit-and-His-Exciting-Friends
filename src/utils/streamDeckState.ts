@@ -158,7 +158,7 @@ export const MACRO_ACTION_CATALOG: ReadonlyArray<{
 }> = [
   {
     type: 'keyboard',
-    title: '단축기 입력',
+    title: '단축키 입력',
     description: '키 입력 또는 단축키를 전송합니다.',
     defaultSummary: 'Ctrl + S',
     fields: [
@@ -254,7 +254,7 @@ function createDefaultButtons(ownerId: string, seedSampleMacros = false): Stream
             {
               id: createUid('act'),
               type: 'keyboard',
-              label: '단축기 입력',
+              label: '단축키 입력',
               summary: 'Ctrl + S',
               config: { keys: 'Ctrl + S' },
             },
@@ -268,7 +268,7 @@ function createDefaultButtons(ownerId: string, seedSampleMacros = false): Stream
             {
               id: createUid('act'),
               type: 'keyboard',
-              label: '단축기 입력',
+              label: '단축키 입력',
               summary: 'Ctrl + Z',
               config: { keys: 'Ctrl + Z' },
             },
