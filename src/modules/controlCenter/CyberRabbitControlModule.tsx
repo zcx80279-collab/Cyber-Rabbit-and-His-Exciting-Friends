@@ -171,7 +171,6 @@ export function CyberRabbitControlModule({
   const [pendingApproval, setPendingApproval] =
     useState<PendingApprovalAction | null>(null);
   const [uiNotice, setUiNotice] = useState<string | null>(null);
-  const [devRoomViewMode, setDevRoomViewMode] = useState<'village' | 'chat'>('village');
   const [personalityAgentId, setPersonalityAgentId] = useState<AIServiceId | null>(null);
   const [personalityDraft, setPersonalityDraft] = useState<string>('');
   const [personalitySaving, setPersonalitySaving] = useState(false);
@@ -1908,91 +1907,35 @@ export function CyberRabbitControlModule({
               <span className="inline-flex overflow-hidden rounded-md border border-cyan-500/35 bg-[#121024]">
                 <button
                   type="button"
-                  onClick={() => setDevRoomViewMode('village')}
-                  className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                    devRoomViewMode === 'village'
-                      ? 'bg-cyan-500 text-slate-950'
-                      : 'text-slate-300 hover:bg-slate-800'
-                  }`}
+                  className="px-2 py-0.5 text-[11px] font-medium bg-cyan-500 text-slate-950"
                 >
                   그림 개발실
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDevRoomViewMode('chat')}
-                  className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                    devRoomViewMode === 'chat'
-                      ? 'bg-cyan-500 text-slate-950'
-                      : 'text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  기존 채팅
                 </button>
               </span>
             </span>
           </div>
-          {devRoomViewMode === 'village' ? (
-            <div className="flex-1 overflow-hidden p-2">
-              <DevVillageView
-                agents={store.agents.filter(
-                  (a) =>
-                    a.id !== 'codex' &&
-                    (a.department === 'development' ||
-                      ['gpt', 'claude', 'cezar', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
-                )}
-                messages={store.messages}
-                isRunning={isRunning}
-                uiNotice={uiNotice}
-                onDispatchToAgent={(agentId, text) => {
-                  const target = store.agents.find((a) => a.id === agentId);
-                  const mention = target ? `@${target.name} ` : '';
-                  handleDispatchRequest({
-                    commandText: `${mention}${text}`,
-                    chatMode: 'work_order',
-                    maxHops: 2,
-                  });
-                }}
-              />
-            </div>
-          ) : (
-          <>
-          <MessageFlowLogPanel
-            agents={store.agents}
-            messages={store.messages}
-            selection={selection}
-            primaryTargetAgent={primaryTargetAgent}
-            chiefAgentId={chiefAgent?.id}
-            participantAgentIds={participantAgentIds}
-            reviewPendingTaskIds={reviewPendingTaskIds}
-            signedTaskIds={signedTaskIds}
-            onSelect={handleMessageFilterSelect}
-            onResetRecords={handleResetRecords}
-            onInviteParticipant={handleInviteParticipant}
-            onExcludeParticipant={handleExcludeParticipant}
-            onFocusParticipant={handleFocusParticipant}
-            onSignTask={handleSignTaskFromChat}
-            onDiscardTask={handleDiscardTask}
-            onToggleManualWorkStatus={handleToggleManualWorkStatus}
-            debugMode={import.meta.env.DEV}
-          />
-
-          <CentralCommandPanel
-            agents={store.agents}
-            primaryTargetAgent={primaryTargetAgent}
-            chiefAgentId={chiefAgent?.id}
-            isRunning={isRunning}
-            sessionApproved={sessionApproved}
-            selectedModelsByAgent={store.selectedModelsByAgent}
-            linkedTask={linkedTask}
-            onClearLinkedTask={handleClearLinkedTask}
-            onCallChief={handleCallChief}
-            onSelectAgentModel={handleSelectAgentModel}
-            onToggleSessionApproved={setSessionApproved}
-            onDispatch={handleDispatchRequest}
-            onAbort={handleAbort}
-          />
-          </>
-          )}
+          <div className="flex-1 overflow-hidden p-2">
+            <DevVillageView
+              agents={store.agents.filter(
+                (a: AIAgentConfig) =>
+                  a.id !== 'codex' &&
+                  (a.department === 'development' ||
+                    ['gpt', 'claude', 'cezar', 'antigravity', 'aider', 'gemini_work'].includes(a.id))
+              )}
+              messages={store.messages}
+              isRunning={isRunning}
+              uiNotice={uiNotice}
+              onDispatchToAgent={(agentId: AIServiceId, text: string) => {
+                const target = store.agents.find((a: AIAgentConfig) => a.id === agentId);
+                const mention = target ? `@${target.name} ` : '';
+                handleDispatchRequest({
+                  commandText: `${mention}${text}`,
+                  chatMode: 'work_order',
+                  maxHops: 2,
+                });
+              }}
+            />
+          </div>
         </div>
 
         {/* Center-Right Resize Handle */}
