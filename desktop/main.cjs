@@ -5,6 +5,7 @@ const { createDesktopLocalBackup } = require('./localBackup.cjs');
 const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const { createDesktopStreamDeck } = require('./streamDeck.cjs');
+const { createDesktopMailboxDrive, DOC_NAME: MAILBOX_DOC_NAME } = require('./mailboxDrive.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -22,6 +23,7 @@ let server;
 let quitting = false;
 let desktopUpdater;
 let desktopGoogleAuth;
+let desktopMailboxDrive;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -66,6 +68,11 @@ function makeMenu() {
       { role: 'resetZoom', label: '기본 배율' }, { role: 'zoomIn', label: '확대' },
       { role: 'zoomOut', label: '축소' }, { role: 'toggleDevTools', label: '문제 확인 도구' },
     ] },
+    { label: 'Dot 우체통', submenu: [
+      { id: 'mailbox-drive-enabled', label: 'Google Drive로 우체통 보내기', type: 'checkbox',
+        checked: Boolean(desktopMailboxDrive?.isEnabled()), click: item => void toggleMailboxDrive(item.checked) },
+      { label: '지금 보내기', click: () => void sendMailboxNow() },
+    ] },
     { label: '업데이트', submenu: [
       { label: '새 버전 확인', click: () => void desktopUpdater.check(true) },
       { label: '업데이트 연결 설정…', click: () => desktopUpdater.openSettings() },
@@ -78,6 +85,39 @@ function makeMenu() {
       }) },
     ] },
   ]));
+}
+
+function showMailboxNotice(type, message, detail) {
+  return dialog.showMessageBox(mainWindow, { type, title: 'Dot 우체통', message, detail });
+}
+
+async function sendMailboxNow() {
+  const result = await desktopMailboxDrive.syncNow({ force: true });
+  if (result.ok) {
+    await showMailboxNotice('info', `Google Drive의 "${MAILBOX_DOC_NAME}" 문서에 보냈어요.`,
+      `편지 ${result.count}건\nDot에게 "내 Google Drive에서 ${MAILBOX_DOC_NAME} 문서를 읽어줘"라고 물어보세요.`);
+  } else {
+    await showMailboxNotice('warning', '우체통을 보내지 못했어요.', result.error);
+  }
+}
+
+async function toggleMailboxDrive(enabled) {
+  if (!enabled) {
+    desktopMailboxDrive.setEnabled(false);
+    await showMailboxNotice('info', '우체통 보내기를 껐어요.', '이미 만든 Drive 문서는 남아 있으니 필요 없으면 Drive에서 삭제해 주세요.');
+    return;
+  }
+  const answer = await dialog.showMessageBox(mainWindow, {
+    type: 'question', title: 'Dot 우체통', buttons: ['켜기', '취소'], defaultId: 1, cancelId: 1,
+    message: '우체통 내용을 Google Drive에 보낼까요?',
+    detail: `편지 제목과 본문이 "${MAILBOX_DOC_NAME}" 문서로 저장되고, Drive를 연결한 Dot(OpenAI)이 읽을 수 있어요.`,
+  });
+  if (answer.response !== 0) {
+    Menu.getApplicationMenu().getMenuItemById('mailbox-drive-enabled').checked = false;
+    return;
+  }
+  desktopMailboxDrive.setEnabled(true);
+  await sendMailboxNow();
 }
 
 async function smokeTest() {
@@ -208,6 +248,21 @@ async function start() {
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
   });
+  desktopMailboxDrive = createDesktopMailboxDrive({
+    settingsPath: path.join(app.getPath('userData'), 'private', 'mailbox-drive-sync.json'),
+    fetchFn: (...args) => net.fetch(...args),
+    getAccessToken: async () => {
+      const snapshot = await desktopGoogleAuth.getStatus();
+      return snapshot.status === 'connected' ? snapshot.vaultToken?.accessToken || null : null;
+    },
+    fetchMailbox: async () => {
+      const response = await fetch(`http://127.0.0.1:${PORT}/api/control-center/mailbox`, {
+        headers: { 'X-Magic-Rabbit-Desktop': token }, signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error(`우체통을 읽지 못했어요. (HTTP ${response.status})`);
+      return (await response.json()).messages;
+    },
+  });
   const isTrustedGitHubUrl = (raw) => {
     try {
       const parsed = new URL(raw);
@@ -313,7 +368,10 @@ async function start() {
   });
   await mainWindow.loadURL(ORIGIN);
   if (smokeDir) await smokeTest();
-  else desktopUpdater.start();
+  else {
+    desktopUpdater.start();
+    desktopMailboxDrive.start();
+  }
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -323,7 +381,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; desktopGoogleAuth?.dispose?.(); desktopMailboxDrive?.stop(); server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });

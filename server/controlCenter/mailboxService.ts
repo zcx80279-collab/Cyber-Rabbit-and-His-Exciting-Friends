@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import {
@@ -42,6 +44,50 @@ const MAX_MAILBOX_ITEMS = 200;
 
 let mailboxItems: MailboxMessage[] = [];
 let fullPermissionTestMode = false;
+let storePath: string | null = null;
+let storeLoaded = false;
+
+/**
+ * PC 앱이 명시적으로 켤 때만 우체통을 파일로 보관한다.
+ * 환경 변수만으로 켜지 않아야 테스트나 하위 프로세스가 실제 사용자 우체통을 건드리지 않는다.
+ */
+export function enableMailboxPersistence(dir: string | null): void {
+  storePath = dir ? path.resolve(dir, 'dot-mailbox.json') : null;
+  storeLoaded = false;
+}
+
+function ensureLoaded(): void {
+  const file = storePath;
+  if (!file || storeLoaded) return;
+  storeLoaded = true;
+  if (!fs.existsSync(file)) return;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    if (!Array.isArray(parsed)) throw new Error('mailbox store is not an array');
+    mailboxItems = (parsed as MailboxMessage[])
+      .filter((m) => m && typeof m.id === 'string' && typeof m.status === 'string')
+      .slice(0, MAX_MAILBOX_ITEMS);
+  } catch (err) {
+    console.error('[mailbox] 저장 파일을 읽지 못해 따로 보관합니다.', err);
+    try {
+      fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+    } catch {
+      // 보관에 실패해도 우체통은 빈 상태로 계속 동작한다.
+    }
+  }
+}
+
+function persist(): void {
+  const file = storePath;
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(mailboxItems), 'utf-8');
+    fs.renameSync(`${file}.tmp`, file);
+  } catch (err) {
+    console.error('[mailbox] 우체통 저장에 실패했습니다.', err);
+  }
+}
 
 export function setMailboxTestMode(enabled: boolean): boolean {
   fullPermissionTestMode = enabled;
@@ -64,6 +110,7 @@ export function sendMailboxMessage(input: SendMailboxInput): {
   blockedByPermission?: boolean;
   blockedReason?: string;
 } {
+  ensureLoaded();
   if (input.dedupeKey) {
     const existing = mailboxItems.find((m) => m.dedupeKey === input.dedupeKey);
     if (existing) {
@@ -101,6 +148,7 @@ export function sendMailboxMessage(input: SendMailboxInput): {
       if (mailboxItems.length > MAX_MAILBOX_ITEMS) {
         mailboxItems = mailboxItems.slice(0, MAX_MAILBOX_ITEMS);
       }
+      persist();
       return {
         message: blockedMessage,
         deduplicated: false,
@@ -131,6 +179,7 @@ export function sendMailboxMessage(input: SendMailboxInput): {
   if (mailboxItems.length > MAX_MAILBOX_ITEMS) {
     mailboxItems = mailboxItems.slice(0, MAX_MAILBOX_ITEMS);
   }
+  persist();
 
   if (!needsApproval && message.to !== 'admin') {
     markConnectorAwaitingAck(message.to, message.id);
@@ -143,6 +192,7 @@ export function listMailboxMessages(filter?: {
   status?: MailboxStatus;
   to?: AIServiceId | 'admin';
 }): MailboxMessage[] {
+  ensureLoaded();
   return mailboxItems.filter((item) => {
     if (filter?.status && item.status !== filter.status) return false;
     if (filter?.to && item.to !== filter.to) return false;
@@ -156,21 +206,25 @@ export function readdressMailboxMessage(
   to: AIServiceId,
   subject: string
 ): MailboxMessage | null {
+  ensureLoaded();
   const item = mailboxItems.find((m) => m.id === id);
   if (!item) return null;
   item.to = to;
   item.subject = subject.trim().slice(0, 120);
   item.status = 'delivered';
   item.updatedAt = new Date().toISOString();
+  persist();
   markConnectorAwaitingAck(to, item.id);
   return item;
 }
 
 export function approveMailboxMessage(id: string): MailboxMessage | null {
+  ensureLoaded();
   const item = mailboxItems.find((m) => m.id === id);
   if (!item || item.status !== 'pending_approval') return null;
   item.status = 'approved';
   item.updatedAt = new Date().toISOString();
+  persist();
   if (item.to !== 'admin') {
     markConnectorAwaitingAck(item.to, item.id);
   }
@@ -178,20 +232,24 @@ export function approveMailboxMessage(id: string): MailboxMessage | null {
 }
 
 export function rejectMailboxMessage(id: string): MailboxMessage | null {
+  ensureLoaded();
   const item = mailboxItems.find((m) => m.id === id);
   if (!item || item.status !== 'pending_approval') return null;
   item.status = 'rejected';
   item.updatedAt = new Date().toISOString();
+  persist();
   return item;
 }
 
 export function ackMailboxMessage(id: string): MailboxMessage | null {
+  ensureLoaded();
   const item = mailboxItems.find((m) => m.id === id);
   if (!item) return null;
   const now = new Date().toISOString();
   item.status = 'acked';
   item.ackedAt = now;
   item.updatedAt = now;
+  persist();
   if (item.to !== 'admin') {
     markConnectorAck(item.to, item.id);
   }
@@ -207,6 +265,7 @@ export function deliverPendingWithDot(): {
   let deliveredCount = 0;
   let pendingApprovalCount = 0;
   const subjects: string[] = [];
+  ensureLoaded();
 
   for (const item of mailboxItems) {
     if (item.status === 'pending_approval') {
@@ -225,6 +284,8 @@ export function deliverPendingWithDot(): {
       subjects.push(`[${item.from}→${item.to}] ${item.subject}`);
     }
   }
+
+  if (deliveredCount > 0) persist();
 
   const pendingNote =
     pendingApprovalCount > 0
@@ -260,6 +321,7 @@ export function getDotProgressSummary(): {
   completedReportsCount: number;
   collectedDeliverablesCount: number;
 } {
+  ensureLoaded();
   const states = getAllConnectorRuntimeStates();
   const activeAgents: AIServiceId[] = [];
   const awaitingAckAgents: AIServiceId[] = [];
@@ -317,13 +379,17 @@ export async function notifyUserViaDot(params: {
 }
 
 export function deleteMailboxMessage(id: string): boolean {
+  ensureLoaded();
   const idx = mailboxItems.findIndex((m) => m.id === id);
   if (idx === -1) return false;
   mailboxItems.splice(idx, 1);
+  persist();
   return true;
 }
 
+/** 메모리 상태만 초기화한다. 저장 파일은 남고 다음 접근 때 다시 읽는다. */
 export function resetMailboxStore(): void {
+  storeLoaded = false;
   mailboxItems = [];
   collectedDeliverables = [];
   fullPermissionTestMode = false;
