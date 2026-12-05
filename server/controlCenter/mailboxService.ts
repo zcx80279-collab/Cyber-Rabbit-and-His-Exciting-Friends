@@ -24,6 +24,7 @@ export interface MailboxMessage {
   updatedAt: string;
   ackedAt: string | null;
   dedupeKey?: string;
+  workOrderId?: string;
 }
 
 export interface SendMailboxInput {
@@ -33,6 +34,7 @@ export interface SendMailboxInput {
   subject: string;
   body: string;
   dedupeKey?: string;
+  workOrderId?: string;
 }
 
 const APPROVAL_REQUIRED_KINDS = new Set<MailboxMessageKind>(['task_assign', 'file_op']);
@@ -122,6 +124,7 @@ export function sendMailboxMessage(input: SendMailboxInput): {
     updatedAt: now,
     ackedAt: null,
     dedupeKey: input.dedupeKey,
+    workOrderId: input.workOrderId,
   };
 
   mailboxItems.unshift(message);
@@ -311,6 +314,13 @@ export async function notifyUserViaDot(params: {
     body: params.body,
     dedupeKey: params.dedupeKey,
   });
+}
+
+export function deleteMailboxMessage(id: string): boolean {
+  const idx = mailboxItems.findIndex((m) => m.id === id);
+  if (idx === -1) return false;
+  mailboxItems.splice(idx, 1);
+  return true;
 }
 
 export function resetMailboxStore(): void {

@@ -460,6 +460,7 @@ async function runInitialExecution(
       kind: 'result',
       subject: `[${isInterrupted ? '작업 중단' : '작업 실패'}] ${order.title}`,
       body: `담당자: ${assignee}\n사유: ${order.failureReason}\n우체통에서 [재시작] 버튼으로 다른 AI에게 인계할 수 있습니다.`,
+      workOrderId: order.id,
     });
     await notifyUserViaDot({
       eventType: 'ANOMALY_OR_ERROR',

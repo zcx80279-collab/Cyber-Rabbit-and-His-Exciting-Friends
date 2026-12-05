@@ -25,6 +25,7 @@ import { registerBuiltInConnectors } from './adapters/registerBuiltInConnectors.
 import {
   ackMailboxMessage,
   approveMailboxMessage,
+  deleteMailboxMessage,
   deliverPendingWithDot,
   getMailboxTestMode,
   listMailboxMessages,
@@ -251,6 +252,14 @@ export function installControlCenterRoutes(app: Express): void {
       return;
     }
     res.json({ ok: true, message: updated });
+  });
+
+  app.delete('/api/control-center/mailbox/:id', (req, res) => {
+    const deleted = deleteMailboxMessage(req.params.id);
+    res.status(deleted ? 200 : 404).json({
+      ok: deleted,
+      error: deleted ? undefined : '메시지를 찾을 수 없습니다.',
+    });
   });
 
   // Dot Automated Mailbox Workflow Endpoints

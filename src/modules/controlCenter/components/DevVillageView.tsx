@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useState } from 'react';
-import { Check, Mail, RefreshCw, Send, X } from 'lucide-react';
+import { Check, CheckCircle2, Mail, RefreshCw, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { getGeminiApiKey } from '../../../utils/geminiApiKeyStorage.ts';
 import type {
   AIAgentConfig,
@@ -26,6 +26,7 @@ export interface DevVillageMailItem {
   requiresAdminApproval: boolean;
   status: 'delivered' | 'pending_approval' | 'approved' | 'rejected' | 'acked';
   createdAt: string;
+  workOrderId?: string;
 }
 
 interface DevVillageViewProps {
@@ -219,6 +220,70 @@ export const DevVillageView = memo(function DevVillageView({
     acked: '수신 확인 · 저장',
   };
   const pendingCount = mailbox.filter((m) => m.status === 'pending_approval').length;
+  const handleRestartMail = async (mail: DevVillageMailItem) => {
+    if (!mail.workOrderId) {
+      setDotNotice('재시작할 수 있는 작업 지시 ID가 없습니다.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/control-center/dot-workflow/orders/${mail.workOrderId}/restart`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setDotNotice('작업을 다른 AI에게 인계하여 재시작했습니다.');
+        setOpenedMail(null);
+        await refreshVillage();
+      } else {
+        setDotNotice(data.error || '작업 재시작에 실패했습니다.');
+      }
+    } catch {
+      setDotNotice('작업 재시작 요청 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleCompleteMail = async (mail: DevVillageMailItem) => {
+    try {
+      if (mail.workOrderId) {
+        await fetch(`/api/control-center/dot-workflow/orders/${mail.workOrderId}/approve`, {
+          method: 'POST',
+        });
+      }
+      const res = await fetch(`/api/control-center/mailbox/${mail.id}/ack`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setDotNotice('업무를 완료 처리했습니다.');
+        setOpenedMail(null);
+        await refreshVillage();
+      } else {
+        setDotNotice(data.error || '완료 처리에 실패했습니다.');
+      }
+    } catch {
+      setDotNotice('완료 처리 요청 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleDeleteMail = async (mailId: string) => {
+    try {
+      const res = await fetch(`/api/control-center/mailbox/${mailId}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        if (openedMail?.id === mailId) {
+          setOpenedMail(null);
+        }
+        setMailbox((prev) => prev.filter((m) => m.id !== mailId));
+      } else {
+        setDotNotice(data.error || '메시지 삭제에 실패했습니다.');
+      }
+    } catch {
+      setDotNotice('메시지 삭제 요청 중 오류가 발생했습니다.');
+    }
+  };
+
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
 
   const selectedAgentRecentMessages = selectedAgent
@@ -484,8 +549,7 @@ export const DevVillageView = memo(function DevVillageView({
               const { agent } = entry;
               const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
               const isSelected = selectedAgentId === agent.id;
-              const useFullOverlay =
-                Boolean(pos.fullCanvasOverlay) && agent.connectionStatus === '연결됨';
+              const useFullOverlay = Boolean(pos.fullCanvasOverlay);
 
               if (useFullOverlay) {
                 return (
@@ -631,25 +695,41 @@ export const DevVillageView = memo(function DevVillageView({
                     업무 지시서 · 보고서 보관함 ({letters.length})
                   </div>
                   {letters.map((mail) => (
-                    <button
+                    <div
                       key={mail.id}
-                      type="button"
-                      onClick={() => setOpenedMail(mail)}
-                      className="block w-full cursor-pointer rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-left hover:border-amber-400/60"
+                      className="group relative flex items-stretch rounded-lg border border-slate-800 bg-slate-950/70 hover:border-amber-400/60"
                     >
-                      <div className="flex items-center justify-between text-[10px] text-slate-400">
-                        <span>
-                          {mail.kind === 'task_assign' ? '📋 지시서' : '📨 보고서'} · {mail.from} → {mail.to}
-                        </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-300">
-                          {MAIL_STATUS_LABEL[mail.status] ?? mail.status}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 font-medium text-slate-200">{mail.subject}</div>
-                      <div className="mt-0.5 text-[10px] text-slate-500">
-                        {new Date(mail.createdAt).toLocaleString()}
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setOpenedMail(mail)}
+                        className="flex-1 cursor-pointer p-2 text-left"
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-slate-400">
+                          <span>
+                            {mail.kind === 'task_assign' ? '📋 지시서' : '📨 보고서'} · {mail.from} → {mail.to}
+                          </span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-300">
+                            {MAIL_STATUS_LABEL[mail.status] ?? mail.status}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-medium text-slate-200">{mail.subject}</div>
+                        <div className="mt-0.5 text-[10px] text-slate-500">
+                          {new Date(mail.createdAt).toLocaleString()}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteMail(mail.id);
+                        }}
+                        title="메시지 삭제"
+                        aria-label="메시지 삭제"
+                        className="flex items-center justify-center px-2 text-slate-500 hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -690,6 +770,37 @@ export const DevVillageView = memo(function DevVillageView({
               </div>
               <div className="flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words px-4 py-3 text-sm leading-relaxed text-slate-200">
                 {openedMail.body || '(내용 없음)'}
+              </div>
+              <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-4 py-2.5">
+                {openedMail.workOrderId &&
+                  (openedMail.subject.startsWith('[작업 실패]') || openedMail.subject.startsWith('[작업 중단]')) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRestartMail(openedMail)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-500/30"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>재시작</span>
+                    </button>
+                  )}
+                {openedMail.status !== 'acked' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCompleteMail(openedMail)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>완료</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteMail(openedMail.id)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 ring-1 ring-rose-400/35 hover:bg-rose-500/25"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>삭제</span>
+                </button>
               </div>
             </div>
           </div>
