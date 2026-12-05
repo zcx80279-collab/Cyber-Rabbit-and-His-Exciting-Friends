@@ -12,6 +12,9 @@ files:
   - package.json
   - firebase-applet-config.json
 asar: true
+# powershell.exe 는 app.asar 안의 파일을 읽을 수 없어 실행 스크립트는 풀어 둔다.
+asarUnpack:
+  - desktop/streamDeckInput.ps1
 npmRebuild: false
 publish:
   provider: github

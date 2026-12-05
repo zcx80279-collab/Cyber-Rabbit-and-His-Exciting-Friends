@@ -6,6 +6,10 @@ const runFile = promisify(execFile);
 
 const MAX_ZIP_FILE_BYTES = 50 * 1024 * 1024;
 
+// 설치본에서는 __dirname 이 app.asar 안이므로 asarUnpack 으로 풀린 실제 파일을 가리켜야 한다.
+const inputScriptPath = (directory = __dirname) =>
+  path.join(directory, 'streamDeckInput.ps1').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+
 function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow, isAuthorized, platform = process.platform}) {
   let streamWebView = null;
 
@@ -209,10 +213,10 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
         if (action.type === 'text' && (typeof c.text !== 'string' || !c.text || c.text.length > 10000)) throw Error('텍스트를 1~10000자로 입력하세요.');
         if (action.type === 'system' && (!/^(volume-up|volume-down|set-volume|mute|unmute|play-pause|previous|next)$/.test(c.command) || (c.command === 'set-volume' && (!Number.isInteger(Number(c.volume)) || Number(c.volume) < 0 || Number(c.volume) > 100)))) throw Error('시스템 명령과 음량을 확인하세요.');
         const payload = Buffer.from(JSON.stringify({type:action.type,config:c})).toString('base64');
-        await runFile('powershell.exe',['-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'streamDeckInput.ps1'),'-Payload',payload],{windowsHide:true,timeout:15000,maxBuffer:1024*1024});
+        await runFile('powershell.exe',['-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','Bypass','-File',inputScriptPath(),'-Payload',payload],{windowsHide:true,timeout:15000,maxBuffer:1024*1024});
       }
       return {ok:true,value:true};
     } catch (error) {return {ok:false,error:error?.message || String(error)};}
   });
 }
-module.exports = {createDesktopStreamDeck};
+module.exports = {createDesktopStreamDeck, inputScriptPath};

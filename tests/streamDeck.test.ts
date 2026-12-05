@@ -3,7 +3,14 @@ import {test} from 'node:test';
 import {createRequire} from 'node:module';
 import {activateStreamDeckPage, addCustomPage, createDefaultStreamDeckState, deleteCustomPage, executeMacroActions, getActiveInternalPage, getActiveInternalPageIndex, getCustomPageInternalPages, loadStreamDeckState, MAX_CUSTOM_PAGES, MAX_INTERNAL_PAGES, MIN_CUSTOM_PAGES, MIN_INTERNAL_PAGES, resizeInternalPagesForCustomPage, resizeStreamDeckPages, saveStreamDeckState, setCustomPageInternalIndex, STREAM_DECK_STORAGE_KEY, updateCustomPageButton, validateMacroAction, type MacroActionItem} from '../src/utils/streamDeckState';
 import {STREAM_DECK_OFFICIAL_LAYOUTS, STREAM_DECK_WINDOW_CONTROL_LAYOUTS} from '../src/utils/streamDeckLayouts';
-const {createDesktopStreamDeck} = createRequire(import.meta.url)('../desktop/streamDeck.cjs');
+const {createDesktopStreamDeck, inputScriptPath} = createRequire(import.meta.url)('../desktop/streamDeck.cjs');
+
+test('packaged app runs the input script from app.asar.unpacked', async () => {
+  assert.match(inputScriptPath('C:\\app\\resources\\app.asar\\desktop'), /app\.asar\.unpacked[\\/]desktop[\\/]streamDeckInput\.ps1$/);
+  assert.doesNotMatch(inputScriptPath('C:\\source\\desktop'), /unpacked/);
+  const config = (await import('node:fs')).readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8');
+  assert.match(config, /asarUnpack:\r?\n\s+- desktop\/streamDeckInput\.ps1/);
+});
 
 const action = (type: MacroActionItem['type'], config: Record<string,string>): MacroActionItem => ({id:type,type,label:type,summary:'',config});
 
