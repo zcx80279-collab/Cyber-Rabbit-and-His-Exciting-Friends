@@ -1,0 +1,47 @@
+name: Companion Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'companion-app/**'
+      - '.github/workflows/companion-android.yml'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: companion-app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install companion-app dependencies
+        working-directory: companion-app
+        run: npm ci
+
+      - name: Build web bundle and sync Capacitor
+        working-directory: companion-app
+        run: npm run cap:sync
+
+      - name: Build Debug APK
+        working-directory: companion-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyberrabbit-companion-debug-apk
+          path: companion-app/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
