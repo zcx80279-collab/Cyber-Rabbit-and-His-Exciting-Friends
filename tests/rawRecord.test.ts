@@ -75,3 +75,17 @@ test('원본 기록: 프로젝트를 알 수 없으면 null', () => {
   assert.equal(detectRecordProject('사이버 토끼 OS 창 수정'), 'os');
   assert.equal(detectRecordProject('오늘 일정 정리'), null);
 });
+
+test('원본 기록: 보고에는 양식을 지켰는지 표시한다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raw-record-'));
+  try {
+    withControlDir(dir, () => {
+      appendRawRecord({ kind: 'report', source: 'connector', text: '끝\n[업무 보고] 완료' });
+      const file = appendRawRecord({ kind: 'report', source: 'connector', text: '네 알겠습니다' });
+      const rows = fs.readFileSync(file!, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.deepEqual(rows.map((r) => r.reported), [true, false]);
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

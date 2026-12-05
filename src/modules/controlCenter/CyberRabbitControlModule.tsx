@@ -134,6 +134,17 @@ const EMPTY_WORK_PLANS: WorkPlanRecord[] = [];
 const ENGINE_USAGE_LIMITS: EmployeeUsageLimitsMap = {};
 const CHAT_AUTO_CLEANUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
+/** 사용자가 직접 입력한 지시를 공용 기억의 원본 기록에 남깁니다. 실패해도 업무는 진행합니다. */
+function recordUserInstruction(text: string | undefined, taskId?: string): void {
+  if (!text?.trim()) return;
+  void fetch('/api/control-center/records/instruction', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ text, taskId }),
+  }).catch(() => {});
+}
+
 async function postMailboxLetter(letter: {
   from: AIServiceId | 'admin';
   to: AIServiceId | 'admin';
@@ -619,6 +630,7 @@ export function CyberRabbitControlModule({
           });
         }
 
+        recordUserInstruction(params.commandText, params.linkedTaskId ?? undefined);
         const result = await engineRef.current.dispatchCommand({
           commandText: params.commandText,
           targetMode: plan.targetMode,
@@ -1285,6 +1297,7 @@ export function CyberRabbitControlModule({
     }) => {
       const engine = engineRef.current;
       if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      recordUserInstruction(params.additionalInstruction, params.taskId);
       const res = await engine.restartTask(params);
       if (res.ok) {
         setUiNotice(
@@ -1308,6 +1321,7 @@ export function CyberRabbitControlModule({
     }) => {
       const engine = engineRef.current;
       if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      recordUserInstruction(params.note, params.taskId);
       const res = await engine.attachFilesToTask(params);
       if (res.ok) {
         setUiNotice('첨부파일이 업무에 연결되었습니다.');
@@ -1330,6 +1344,7 @@ export function CyberRabbitControlModule({
     }) => {
       const engine = engineRef.current;
       if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      recordUserInstruction(params.note, params.taskId);
       const res = await engine.submitWorkConfirmationResponse(params);
       if (res.ok) {
         setUiNotice(

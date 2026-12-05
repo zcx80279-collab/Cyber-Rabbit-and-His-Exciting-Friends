@@ -42,6 +42,8 @@ const EXTRA_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   /(?:비밀번호|패스워드|암호)\s*[:=]\s*\S+/g,
 ];
 
+const REPORT_MARKER_RE = /\[업무 보고\]|- 담당 AI:/;
+
 export function redactSecrets(text: string): string {
   return EXTRA_SECRET_PATTERNS.reduce(
     (acc, pattern) => acc.replace(pattern, '[REDACTED_CREDENTIAL]'),
@@ -80,6 +82,8 @@ export function appendRawRecord(input: RawRecordInput, now: Date = new Date()): 
       project: detectRecordProject(`${title ?? ''}\n${text}`),
       ok: input.ok,
       errorCode: input.errorCode,
+      // 요구한 양식의 보고가 실제로 들어왔는지 표시합니다.
+      reported: input.kind === 'report' ? REPORT_MARKER_RE.test(text) : undefined,
       truncated: text.length > MAX_RECORD_TEXT || undefined,
       text: text.slice(0, MAX_RECORD_TEXT),
     };

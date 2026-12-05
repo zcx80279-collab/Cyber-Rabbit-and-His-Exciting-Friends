@@ -88,6 +88,10 @@ import {
   parseWorkPlanRevisionResponse,
 } from './workPlanRevision.ts';
 
+/** 모든 업무 실행에 붙는 의무 보고 규칙 */
+export const MANDATORY_REPORT_RULE =
+  '[의무 보고] 성공·실패와 관계없이 답변 끝에 반드시 "[업무 보고]" 제목을 달고 결과(완료/실패/보류), 한 일, 발생한 오류와 원인, 해결 방법을 짧게 적으세요. 해당이 없으면 "없음"으로 적고, 실제로 하지 않은 일을 완료로 쓰지 마세요.';
+
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -2151,7 +2155,9 @@ export class CentralControlEngine {
             .filter((block): block is [string, string] => Boolean(block[1]?.trim()))
             .map(([label, content]) => `[${label}]\n${content.trim()}`)
         : [];
-      const activeInstruction = [...promptBlocks, params.systemInstruction]
+      // 업무 실행(대화·회의 제외)은 반드시 보고를 남기게 합니다.
+      const reportRule = params.generalChatPrompt ? '' : MANDATORY_REPORT_RULE;
+      const activeInstruction = [...promptBlocks, params.systemInstruction, reportRule]
         .filter(Boolean)
         .join('\n\n');
       const enrichedSystemInstruction =

@@ -175,7 +175,7 @@ async function defaultExecuteAgent(params: {
     agent: params.serviceId,
     ok: res.ok,
     errorCode: res.errorCode,
-    text: res.ok ? res.text : res.errorMessage || res.text,
+    text: (res.ok ? res.text : res.errorMessage || res.text) || '보고 없음: AI가 빈 응답을 보냈습니다.',
   });
   return {
     ok: res.ok,

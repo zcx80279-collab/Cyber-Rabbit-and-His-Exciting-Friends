@@ -180,12 +180,20 @@ export function installControlCenterRoutes(app: Express): void {
         agent: serviceId,
         ok: result.ok,
         errorCode: result.errorCode,
-        text: result.ok ? result.text : result.errorMessage || result.text,
+        text: (result.ok ? result.text : result.errorMessage || result.text) || '보고 없음: AI가 빈 응답을 보냈습니다.',
       });
       res.json(result);
       scheduleMemoryClassification(getGeminiKey(req));
     } catch (err: unknown) {
       safeServerLog(`control-center/connectors/${serviceId}/execute`, err);
+      appendRawRecord({
+        kind: 'report',
+        source: 'connector',
+        agent: serviceId,
+        ok: false,
+        errorCode: 'EXECUTION_FAILED',
+        text: `실행 실패: ${err instanceof Error ? err.message : '서버 실행 중 오류'}`,
+      });
       res.status(500).json({
         ok: false,
         serviceId,
@@ -214,6 +222,17 @@ export function installControlCenterRoutes(app: Express): void {
   app.post('/api/control-center/mailbox/test-mode', (req, res) => {
     const enabled = Boolean((req.body as { enabled?: unknown } | undefined)?.enabled);
     res.json({ ok: true, testMode: setMailboxTestMode(enabled) });
+  });
+
+  app.post('/api/control-center/records/instruction', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    appendRawRecord({
+      kind: 'instruction',
+      source: 'work_order',
+      taskId: typeof body.taskId === 'string' ? body.taskId.slice(0, 80) : undefined,
+      text: String(body.text || ''),
+    });
+    res.json({ ok: true });
   });
 
   app.post('/api/control-center/mailbox/send', (req, res) => {
@@ -247,6 +266,9 @@ export function installControlCenterRoutes(app: Express): void {
         deduplicated,
       });
       return;
+    }
+    if (from === 'admin' && kind === 'task_assign' && !deduplicated) {
+      appendRawRecord({ kind: 'instruction', source: 'work_order', title: subject, agent: to, text });
     }
     res.json({ ok: true, message, deduplicated });
   });
