@@ -2106,6 +2106,8 @@ export function CyberRabbitControlModule({
         onTabChange={setSettingsTab}
         onClose={handleCloseModal}
         onRefreshProbe={handleRefreshProbeAction}
+        selectedModelsByAgent={store.selectedModelsByAgent}
+        onSelectAgentModel={handleSelectAgentModel}
         onOpenHandoffVerifyModal={handleOpenHandoffModal}
         onSaveUnifiedGuidelines={handleSaveUnifiedGuidelines}
         onSaveTeamPrompt={handleSaveTeamPrompt}

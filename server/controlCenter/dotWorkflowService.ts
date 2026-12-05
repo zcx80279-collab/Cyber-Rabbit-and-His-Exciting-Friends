@@ -10,6 +10,7 @@ import {
   readdressMailboxMessage,
   sendMailboxMessage,
 } from './mailboxService.ts';
+import { readLocalStore } from './storage/localFileStore.ts';
 import {
   DEFAULT_DOT_PRIORITY_ORDER,
   DOT_CATEGORY_LABELS,
@@ -209,8 +210,11 @@ async function defaultExecuteAgent(params: {
   prompt: string;
   systemInstruction?: string;
 }) {
+  // 환경설정에서 고른 모델을 Dot 배정 작업에도 적용 (미선택이면 어댑터 기본값)
+  const model = (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
   const res = await executeConnectorById(params.serviceId, {
     serviceId: params.serviceId,
+    model,
     prompt: params.prompt,
     systemInstruction: params.systemInstruction,
     userApprovedExecution: true,

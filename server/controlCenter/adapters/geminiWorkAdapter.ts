@@ -9,6 +9,8 @@ import {
   probeGeminiConnector,
 } from './geminiAdapter.ts';
 
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+
 function resolveEffectiveGeminiKey(resolvedApiKey?: string): string {
   const candidate = (resolvedApiKey || process.env.GEMINI_API_KEY || '').trim();
   if (!candidate || candidate === 'MY_GEMINI_API_KEY') return '';
@@ -29,6 +31,15 @@ export async function probeGeminiWorkConnector(
   return {
     ...base,
     serviceId: 'gemini_work',
+    modelCatalog: hasApiKey
+      ? {
+          source: 'configured',
+          models: [{ id: DEFAULT_MODEL, label: DEFAULT_MODEL }],
+          defaultModelId: DEFAULT_MODEL,
+          supportsRuntimeSelection: false,
+          note: 'Gemini Work는 현재 이 모델로 고정되어 있습니다.',
+        }
+      : base.modelCatalog,
     connectionStatus: hasApiKey ? '연결됨' : base.connectionStatus,
     activeChannel: hasApiKey ? '@google/genai SDK (GEMINI_API_KEY)' : base.activeChannel,
     reason: hasApiKey
@@ -64,7 +75,7 @@ export async function executeGeminiWorkConnector(
     }
     try {
       const ai = new GoogleGenAI({ apiKey });
-      const model = req.model?.trim() || 'gemini-2.5-flash';
+      const model = req.model?.trim() || DEFAULT_MODEL;
       const promptText = req.systemInstruction
         ? `[시스템 지시]\n${req.systemInstruction}\n\n${req.prompt}`
         : req.prompt;

@@ -108,6 +108,8 @@ export interface ControlCenterSettingsModalProps {
   onTabChange?: (tab: ControlCenterSettingsTab) => void;
   onClose: () => void;
   onRefreshProbe: () => void;
+  selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
+  onSelectAgentModel?: (agentId: AIServiceId, modelId: string) => void;
   onOpenHandoffVerifyModal: () => void;
   onSaveUnifiedGuidelines: (content: string) => Promise<void>;
   onSaveTeamPrompt?: (teamId: TeamPromptId, content: string) => Promise<void>;
@@ -247,6 +249,8 @@ export const ControlCenterSettingsModal = memo(
     onTabChange,
     onClose,
     onRefreshProbe,
+    selectedModelsByAgent,
+    onSelectAgentModel,
     onOpenHandoffVerifyModal,
     onSaveUnifiedGuidelines,
     onSaveTeamPrompt,
@@ -773,6 +777,8 @@ export const ControlCenterSettingsModal = memo(
                     runtimeInfo={runtimeInfo}
                     probing={probing}
                     onRefreshProbe={onRefreshProbe}
+                    selectedModelsByAgent={selectedModelsByAgent}
+                    onSelectAgentModel={onSelectAgentModel}
                   />
 
                   <div className="rounded-xl border border-purple-400/25 bg-[#17122d] p-3.5 text-xs space-y-3">

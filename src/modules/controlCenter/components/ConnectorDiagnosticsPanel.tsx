@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { LogIn, LogOut, RefreshCw, RotateCcw } from 'lucide-react';
-import { isAgentPaidConnected } from '../engine/chatModePolicy.ts';
+import { isAgentPaidConnected, resolveAgentSelectedModel } from '../engine/chatModePolicy.ts';
 import { defaultRuntimeBridge } from '../runtime/runtimeBridge.ts';
-import type { AIAgentConfig, RuntimeInfo } from '../types/controlCenter.ts';
+import type { AIAgentConfig, AIServiceId, RuntimeInfo } from '../types/controlCenter.ts';
 import {
   AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
@@ -14,6 +14,8 @@ interface ConnectorDiagnosticsPanelProps {
   runtimeInfo: RuntimeInfo | null;
   probing: boolean;
   onRefreshProbe: () => void;
+  selectedModelsByAgent?: Partial<Record<AIServiceId, string>>;
+  onSelectAgentModel?: (agentId: AIServiceId, modelId: string) => void;
 }
 
 export function ConnectorDiagnosticsPanel({
@@ -21,6 +23,8 @@ export function ConnectorDiagnosticsPanel({
   runtimeInfo,
   probing,
   onRefreshProbe,
+  selectedModelsByAgent,
+  onSelectAgentModel,
 }: ConnectorDiagnosticsPanelProps) {
   const [gptBusy, setGptBusy] = useState(false);
   const [gptNotice, setGptNotice] = useState<string | null>(null);
@@ -67,6 +71,12 @@ export function ConnectorDiagnosticsPanel({
         {agents.map((agent) => {
           const probe = agent.probe;
           const connTone = getConnectionTone(agent.connectionStatus);
+          const catalog = probe?.modelCatalog;
+          const modelId = resolveAgentSelectedModel(agent, selectedModelsByAgent);
+          const modelLabel = catalog?.models.find((m) => m.id === modelId)?.label;
+          const canSelectModel = Boolean(
+            onSelectAgentModel && catalog?.supportsRuntimeSelection && catalog.models.length > 0
+          );
 
           return (
             <div
@@ -109,6 +119,33 @@ export function ConnectorDiagnosticsPanel({
                 >
                   {agent.connectionStatus}
                 </span>
+              </div>
+
+              <div className="mt-2 rounded-lg border border-amber-400/25 bg-[#191430] p-2 text-[11px]">
+                <label className="flex items-center justify-between gap-2">
+                  <span className="shrink-0 font-semibold text-amber-200">작업 모델</span>
+                  {canSelectModel ? (
+                    <select
+                      aria-label={`${agent.name} 작업 모델 선택`}
+                      value={modelId ?? ''}
+                      onChange={(e) => onSelectAgentModel?.(agent.id, e.target.value)}
+                      className="min-w-0 max-w-[240px] rounded border border-amber-400/35 bg-[#100c20] px-2 py-1 font-mono text-[11px] text-amber-100 focus:border-amber-400 focus:outline-none cursor-pointer"
+                    >
+                      {catalog?.models.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-right font-mono text-slate-300">
+                      {modelLabel ? `${modelLabel} (변경 불가)` : '확인 불가 (모델 선택 미지원)'}
+                    </span>
+                  )}
+                </label>
+                {catalog?.note && (
+                  <div className="mt-1 text-[10.5px] text-slate-400">{catalog.note}</div>
+                )}
               </div>
 
               <div className="mt-2 space-y-1 text-[11px] text-slate-200">
