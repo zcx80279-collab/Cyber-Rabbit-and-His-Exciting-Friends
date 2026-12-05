@@ -25,6 +25,7 @@ export type DotWorkStatus =
   | 'interrupted'
   | 'failed'
   | 'restarting'
+  | 'pending_permission'
   | 'pending_approval'
   | 'revising'
   | 'cross_reviewing'
@@ -36,6 +37,7 @@ export const DOT_WORK_STATUS_LABELS: Record<DotWorkStatus, string> = {
   interrupted: '작업 중단',
   failed: '작업 실패',
   restarting: '재시작 및 인계 중',
+  pending_permission: '권한 승인 대기',
   pending_approval: '승인 대기',
   revising: '수정 중',
   cross_reviewing: '교차 검증 중',
@@ -91,6 +93,11 @@ export interface DotWorkOrder {
   currentReviewIndex: number;
   handoffRecords: DotHandoffRecord[];
   failureReason?: string;
+  pendingPermission?: {
+    reason: string;
+    requestedAction?: string;
+    requestedAt: string;
+  };
   history: DotWorkHistoryEntry[];
   approvedAt?: string;
   approvedBy?: '관리자';
@@ -236,6 +243,33 @@ function appendHistory(
   const now = new Date().toISOString();
   order.history.push({ at: now, actor, action, detail });
   order.updatedAt = now;
+}
+
+export function formatMandatoryWorkReport(params: {
+  assignee: AIServiceId | string;
+  title: string;
+  status: DotWorkStatus;
+  progress: string;
+  completedWork?: string;
+  remainingWork?: string;
+  errorAndCause?: string;
+  requiredPermissions?: string;
+  approvalRequest?: string;
+  followUpPlan?: string;
+}): string {
+  const val = (v?: string) => (v && v.trim() ? v.trim() : '없음');
+  return [
+    `- 담당 AI: ${val(params.assignee)}`,
+    `- 업무명: ${val(params.title)}`,
+    `- 현재 상태: ${DOT_WORK_STATUS_LABELS[params.status] ?? params.status}`,
+    `- 작업 진행 내용: ${val(params.progress)}`,
+    `- 완료된 작업: ${val(params.completedWork)}`,
+    `- 남은 작업: ${val(params.remainingWork)}`,
+    `- 발생한 오류 및 원인: ${val(params.errorAndCause)}`,
+    `- 필요한 권한: ${val(params.requiredPermissions)}`,
+    `- 사용자 승인 요청 사항: ${val(params.approvalRequest)}`,
+    `- 후속 처리 계획: ${val(params.followUpPlan)}`,
+  ].join('\n');
 }
 
 export function listDotWorkOrders(): DotWorkOrder[] {
@@ -434,8 +468,27 @@ async function runInitialExecution(
   const res = await executeAgent({
     serviceId: assignee,
     prompt,
-    systemInstruction:
-      '당신은 사이버 토끼 OS 중앙통제실의 담당 직원입니다. 업무 완료 후 결과물과 간결한 작업 보고서를 제출하세요.',
+    systemInstruction: [
+      '당신은 사이버 토끼 OS 중앙통제실의 담당 직원입니다.',
+      '[의무 보고 규칙] 작업 완료, 작업 실패, 오류 발생, 권한 부족, 추가 권한/사용자 승인 필요, 인증/연결 실패, 한도 소진, 작업 중단/보류, 타 직원 인계 필요, 사용자 판단 필요 시 반드시 아래 양식으로 보고서를 작성하세요. 해당 사항이 없는 항목은 "없음"으로 표시합니다.',
+      '[보고서 작성 양식]',
+      '- 담당 AI:',
+      '- 업무명:',
+      '- 현재 상태:',
+      '- 작업 진행 내용:',
+      '- 완료된 작업:',
+      '- 남은 작업:',
+      '- 발생한 오류 및 원인:',
+      '- 필요한 권한:',
+      '- 사용자 승인 요청 사항:',
+      '- 후속 처리 계획:',
+      '[프로젝트 스킬(project-workflow) 및 워크플로 실행 의무]',
+      '- 사이버 토끼 OS: 작업 저장소 수정 및 커밋·Push → 공개 저장소 반영 → "CyberRabbit OS Windows" 워크플로 실행 → 실행 ID 및 결과 확인.',
+      '- 사이버 다이어리: 작업 저장소 수정 및 커밋·Push → 공개 저장소 반영 → "Diary System Android" 워크플로 실행 → 실행 ID 및 결과 확인.',
+      '- 러비러비톡: 작업 저장소 수정 및 커밋·Push (별도 워크플로 실행 없음).',
+      '- OS와 다이어리는 커밋만으로 완료 처리하지 않으며, 워크플로 실행을 임의로 생략하거나 사용자에게 실행 지시를 반복 요구하지 마세요. 빌드가 진행 중이면 완료가 아닌 진행 중으로 보고하세요.',
+      '[상태 처리 규칙] 실제 작업이 완료된 경우에만 완료로 보고하세요. 권한 부족이나 사용자 승인이 필요한 경우 임의로 실행하거나 승인하지 말고 반드시 [PERMISSION_REQUIRED] 태그와 함께 사유를 적어 보고하고 대기하세요. 오류나 실패를 숨기거나 누락하지 마세요.',
+    ].join('\n'),
   });
 
   // Guard against stale/late responses from a previous interrupted assignee
@@ -447,6 +500,40 @@ async function runInitialExecution(
       `이전 담당자(${assignee}, epoch ${epoch})의 지연 응답이 최신 결과물을 덮어쓰지 않도록 차단함`
     );
     return { ok: false, order, error: '이전 담당자의 지연 응답이 차단되었습니다.' };
+  }
+
+  const permissionMarkerMatch = res.text?.match(/\[PERMISSION_REQUIRED\]\s*([\s\S]*)/i);
+  if (
+    (!res.ok && res.errorCode === 'PERMISSION_REQUIRED') ||
+    permissionMarkerMatch
+  ) {
+    const reason =
+      (permissionMarkerMatch?.[1]?.trim() ||
+        res.errorMessage ||
+        '관리자의 권한 승인이 필요한 작업이 감지되었습니다.').slice(0, 500);
+    order.status = 'pending_permission';
+    order.pendingPermission = {
+      reason,
+      requestedAction: order.title,
+      requestedAt: new Date().toISOString(),
+    };
+    appendHistory(order, 'dot', '권한 승인 대기 (작업 일시 정지)', `${assignee}: ${reason}`);
+
+    sendMailboxMessage({
+      from: assignee,
+      to: 'admin',
+      kind: 'file_op',
+      subject: `[권한 승인 필요] ${order.title}`,
+      body: `담당자: ${assignee}\n요청 사유: ${reason}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.`,
+      workOrderId: order.id,
+    });
+    await notifyUserViaDot({
+      eventType: 'ANOMALY_OR_ERROR',
+      title: `권한 승인 필요 (작업 일시 정지): ${order.title}`,
+      body: `${assignee}가 권한 승인을 요청했습니다: ${reason}`,
+      dedupeKey: `dot-permission-${order.id}-${epoch}`,
+    }).catch(() => {});
+    return { ok: true, order };
   }
 
   if (!res.ok) {
@@ -531,6 +618,54 @@ export function approveWorkOrder(id: string): { ok: boolean; order?: DotWorkOrde
   if (!approvedArchive.some((a) => a.id === order.id)) {
     approvedArchive.unshift(order);
   }
+  return { ok: true, order };
+}
+
+export async function grantWorkOrderPermission(
+  id: string,
+  deps?: DotWorkflowDependencies
+): Promise<{ ok: boolean; order?: DotWorkOrder; error?: string }> {
+  const order = getDotWorkOrder(id);
+  if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
+  if (order.status !== 'pending_permission') {
+    return { ok: false, order, error: '권한 승인 대기 상태의 업무만 허락할 수 있습니다.' };
+  }
+
+  const executeAgent = deps?.executeAgent ?? defaultExecuteAgent;
+  const requestedReason = order.pendingPermission?.reason || '요청된 권한';
+  order.pendingPermission = undefined;
+  appendHistory(order, 'admin', '권한 허락', `관리자가 권한을 허락했습니다: ${requestedReason}`);
+
+  return runInitialExecution(
+    order,
+    executeAgent,
+    `[관리자 권한 허락됨]\n요청 사유: ${requestedReason}\n관리자가 해당 작업에 대한 권한을 허락했습니다. 중단된 지점부터 작업을 이어서 진행한 뒤 결과물과 작업 보고서를 제출해 주세요.`
+  );
+}
+
+export async function denyWorkOrderPermission(
+  id: string,
+  reason?: string
+): Promise<{ ok: boolean; order?: DotWorkOrder; error?: string }> {
+  const order = getDotWorkOrder(id);
+  if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
+  if (order.status !== 'pending_permission') {
+    return { ok: false, order, error: '권한 승인 대기 상태의 업무만 거부할 수 있습니다.' };
+  }
+
+  const denyReason = reason?.trim() || '관리자가 권한 요청을 거부했습니다.';
+  order.pendingPermission = undefined;
+  order.status = 'interrupted';
+  order.failureReason = denyReason;
+  appendHistory(order, 'admin', '권한 거부', denyReason);
+
+  await notifyUserViaDot({
+    eventType: 'ANOMALY_OR_ERROR',
+    title: `권한 거부로 작업 중단: ${order.title}`,
+    body: denyReason,
+    dedupeKey: `dot-permission-deny-${order.id}-${order.executionEpoch}`,
+  }).catch(() => {});
+
   return { ok: true, order };
 }
 

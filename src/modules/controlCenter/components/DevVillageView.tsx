@@ -113,6 +113,7 @@ export const DevVillageView = memo(function DevVillageView({
     status: string;
     latestOutput?: string;
     failureReason?: string;
+    pendingPermission?: { reason: string; requestedAction?: string; requestedAt: string };
     reviewQueue?: Array<{ order: number; assignedAi: AIServiceId; replacedByAi?: AIServiceId; status: string }>;
     handoffRecords?: Array<{ fromAi: AIServiceId; toAi: AIServiceId; reason: string }>;
     savedToArchive?: boolean;
@@ -161,6 +162,7 @@ export const DevVillageView = memo(function DevVillageView({
     interrupted: '작업 중단',
     failed: '작업 실패',
     restarting: '재시작 및 인계 중',
+    pending_permission: '권한 승인 대기',
     pending_approval: '승인 대기',
     revising: '수정 중',
     cross_reviewing: '교차 검증 중',
@@ -353,7 +355,11 @@ export const DevVillageView = memo(function DevVillageView({
       });
       const data = await res.json().catch(() => null);
       if (data?.ok) {
-        setDotNotice(`Dot가 업무를 배달·처리했습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
+        if (data.order?.status === 'pending_permission') {
+          setDotNotice(`🔔 [Dot 알람] 권한 승인이 필요하여 작업이 일시 정지되었습니다: ${data.order?.pendingPermission?.reason || data.order?.title}`);
+        } else {
+          setDotNotice(`Dot가 업무를 배달·처리했습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
+        }
         setOrderTitle('');
         setOrderInstruction('');
       } else {
@@ -364,6 +370,46 @@ export const DevVillageView = memo(function DevVillageView({
       setDotNotice('서버 통신 중 오류가 발생했습니다.');
     } finally {
       setOrderSubmitting(false);
+    }
+  };
+
+  const handleGrantPermission = async (workOrderId: string) => {
+    setDotNotice('관리자 권한을 허락했습니다. Dot가 중단된 작업을 재개합니다...');
+    try {
+      const res = await fetch(`/api/control-center/dot-workflow/orders/${workOrderId}/permission/grant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        setDotNotice(`권한 허락 후 작업이 재개되었습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
+      } else {
+        setDotNotice(data?.error || '권한 허락 처리 중 오류가 발생했습니다.');
+      }
+      await refreshVillage();
+    } catch {
+      setDotNotice('서버 통신 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleDenyPermission = async (workOrderId: string) => {
+    try {
+      const res = await fetch(`/api/control-center/dot-workflow/orders/${workOrderId}/permission/deny`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ reason: '관리자가 권한 요청을 거부했습니다.' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        setDotNotice('권한 요청을 거부하여 작업을 중단했습니다.');
+      } else {
+        setDotNotice(data?.error || '권한 거부 처리 중 오류가 발생했습니다.');
+      }
+      await refreshVillage();
+    } catch {
+      setDotNotice('서버 통신 중 오류가 발생했습니다.');
     }
   };
 
@@ -539,8 +585,49 @@ export const DevVillageView = memo(function DevVillageView({
             </span>
           </button>
 
+          {workOrders.some((o) => o.status === 'pending_permission') && (
+            <div className="absolute left-1/2 top-3 z-40 w-[min(92%,460px)] -translate-x-1/2 space-y-2">
+              {workOrders
+                .filter((o) => o.status === 'pending_permission')
+                .map((order) => (
+                  <div
+                    key={order.id}
+                    className="rounded-xl border border-amber-400/70 bg-slate-950/92 p-3 text-xs text-slate-100 shadow-[0_10px_30px_rgba(245,158,11,0.35)] backdrop-blur-md"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-300">
+                        🔔 Dot 권한 승인 알람 · {order.title}
+                      </span>
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                        {order.currentAssignee || '담당 AI'} 일시 정지
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-200">
+                      {order.pendingPermission?.reason || '관리자의 허락이 필요한 작업이 감지되어 승인될 때까지 멈춰 있습니다.'}
+                    </p>
+                    <div className="mt-2.5 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleDenyPermission(order.id)}
+                        className="rounded-lg border border-rose-400/50 bg-rose-500/20 px-3 py-1 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/35"
+                      >
+                        거부
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGrantPermission(order.id)}
+                        className="rounded-lg border border-emerald-400/60 bg-emerald-500/25 px-3 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/40"
+                      >
+                        허락
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
           {(() => {
-            // Slot 01: GPT, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work, Slot 05: Aider
+            // Slot 01: GPT, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work
             const gptAgent = agents.find((a) => a.id === 'gpt');
             const otherAgents = agents.filter((a) => a.id !== 'gpt');
             const orderedBySlot: Array<
@@ -557,8 +644,9 @@ export const DevVillageView = memo(function DevVillageView({
               if (!pos) return null;
 
               if (entry.kind === 'dot') {
+                const pendingPermissionOrders = workOrders.filter((o) => o.status === 'pending_permission');
                 const dotSrc =
-                  pendingCount > 0
+                  pendingCount > 0 || pendingPermissionOrders.length > 0
                     ? `/assets/dev-village/working_${pos.slot}.webp`
                     : `/assets/dev-village/idle_${pos.slot}.webp`;
                 return (

@@ -1342,6 +1342,46 @@ export function CyberRabbitControlModule({
     },
     []
   );
+
+  const handleRunIndependentReview = useCallback(async (taskId: string) => {
+    const engine = engineRef.current;
+    if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+    const res = await engine.runIndependentReview({ taskId, userApprovedExecution: true });
+    if (res.ok && res.review) {
+      setUiNotice(
+        res.review.reviewerChangedFromDefault
+          ? `독립 검수 완료: ${res.review.reviewerSelectionReason}`
+          : `독립 검수 완료 (담당: ${res.review.reviewerId})`
+      );
+    } else if (res.error) {
+      setUiNotice(res.error);
+    }
+    return res;
+  }, []);
+
+  const handleResolveReviewDecision = useCallback(
+    async (params: {
+      taskId: string;
+      reviewId: string;
+      decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
+      modifiedInstruction?: string;
+    }) => {
+      const engine = engineRef.current;
+      if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+      const res = await engine.resolveIndependentReviewDecision(params);
+      if (res.ok) {
+        setUiNotice(
+          params.decision === 'CLOSE_WITHOUT_FOLLOWUP'
+            ? '추가 작업 없이 검수를 종료했습니다.'
+            : '검수 결과를 반영한 추가 작업을 기존 업무에 연결해 시작했습니다.'
+        );
+      } else if (res.error) {
+        setUiNotice(res.error);
+      }
+      return res;
+    },
+    []
+  );
   const handleDiscardWorkPlan = useCallback(async (planId: string) => {
     await engineRef.current?.discardWorkPlan(planId);
   }, []);
@@ -2060,6 +2100,8 @@ export function CyberRabbitControlModule({
             onRestartTask={handleRestartTask}
             onAttachFilesToTask={handleAttachFilesToTask}
             onSubmitWorkConfirmation={handleSubmitWorkConfirmation}
+            onRunIndependentReview={handleRunIndependentReview}
+            onResolveReviewDecision={handleResolveReviewDecision}
             onCollapseRight={handleToggleRightPanel}
             referenceProjects={referenceLibrary}
             defaultReportProjectId={store.defaultReportProjectId ?? null}

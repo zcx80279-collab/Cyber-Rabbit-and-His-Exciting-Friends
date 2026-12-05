@@ -10,6 +10,7 @@ import {
   Paperclip,
   Plus,
   RotateCcw,
+  SearchCheck,
   ShieldAlert,
   Trash2,
   X,
@@ -142,6 +143,22 @@ export interface WorkOrderDetailModalProps {
     resumeAfter?: boolean;
     nextAgentId?: AIServiceId;
   }) => Promise<{ ok: boolean; error?: string }>;
+  onRunIndependentReview?: (taskId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    review?: {
+      reviewerId: AIServiceId;
+      reviewerSelectionReason: string;
+      reviewerChangedFromDefault: boolean;
+      needsFollowUp: boolean;
+    };
+  }>;
+  onResolveReviewDecision?: (params: {
+    taskId: string;
+    reviewId: string;
+    decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
+    modifiedInstruction?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   referenceProjects?: ReferenceProject[];
   defaultReportProjectId?: string | null;
   referenceStorageDir?: string | null;
@@ -168,6 +185,8 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   onRestartTask,
   onAttachFilesToTask,
   onSubmitWorkConfirmation,
+  onRunIndependentReview,
+  onResolveReviewDecision,
   referenceProjects = [],
   defaultReportProjectId = null,
   referenceStorageDir = null,
@@ -223,6 +242,10 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   const [confirmPermissionGranted, setConfirmPermissionGranted] = useState(false);
   const [confirmAttachments, setConfirmAttachments] = useState<ChatAttachment[]>([]);
   const [isSubmittingConfirm, setIsSubmittingConfirm] = useState(false);
+
+  const [isRunningReview, setIsRunningReview] = useState(false);
+  const [reviewModifyNote, setReviewModifyNote] = useState('');
+  const [isResolvingReview, setIsResolvingReview] = useState(false);
 
   const readFileAsAttachment = async (file: File): Promise<ChatAttachment> => {
     const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -988,6 +1011,182 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                     placeholder="재시작 시 추가 전달할 지시 사항 (선택)..."
                     className="w-full rounded border border-purple-400/30 bg-[#0f0b1d] px-2.5 py-1 text-[11px] text-white placeholder-slate-400 focus:border-purple-300 focus:outline-none"
                   />
+                </div>
+              )}
+
+              {/* 완료 보고서 독립 검수 패널 (기본 1순위 GPT, 자기 검수 금지, 수정 필요 시 사용자 선택) */}
+              {onRunIndependentReview && (
+                <div className="rounded-lg border border-indigo-400/35 bg-[#12102b] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-200">
+                      <SearchCheck className="h-3.5 w-3.5" />
+                      <span>완료 보고서 독립 검수 ({task.independentReviews?.length ?? 0}건)</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isRunningReview || task.status === 'IN_PROGRESS'}
+                      onClick={async () => {
+                        setIsRunningReview(true);
+                        setActionError(null);
+                        try {
+                          const res = await onRunIndependentReview(task.id);
+                          if (!res.ok) {
+                            setActionError(res.error ?? '독립 검수 실행에 실패했습니다.');
+                          } else if (res.review) {
+                            setActionFeedback(
+                              res.review.reviewerChangedFromDefault
+                                ? `검수 완료 (${res.review.reviewerSelectionReason})`
+                                : `독립 검수가 완료되었습니다. (담당: ${res.review.reviewerId})`
+                            );
+                          }
+                        } finally {
+                          setIsRunningReview(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-400/60 bg-indigo-500/25 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/40 disabled:opacity-50 cursor-pointer"
+                    >
+                      <SearchCheck className="h-3.5 w-3.5" />
+                      <span>{isRunningReview ? '검수 중...' : '검수'}</span>
+                    </button>
+                  </div>
+
+                  {(task.independentReviews?.length ?? 0) > 0 && (
+                    <div className="space-y-2">
+                      {task.independentReviews!.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="rounded-md border border-indigo-400/25 bg-[#0d0b20] p-2.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px]">
+                            <span className="font-semibold text-indigo-200">
+                              최초 담당: {rev.originalAssigneeId} → 검수: {rev.reviewerId}
+                            </span>
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                rev.status === 'PASSED'
+                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                                  : rev.status === 'NEEDS_REVISION'
+                                    ? 'border-amber-400/55 bg-amber-500/15 text-amber-200'
+                                    : 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                              }`}
+                            >
+                              {rev.status === 'PASSED'
+                                ? '검수 통과'
+                                : rev.status === 'NEEDS_REVISION'
+                                  ? '수정 필요 · 사용자 확인 대기'
+                                  : '검수 실패'}
+                            </span>
+                          </div>
+                          {rev.reviewerChangedFromDefault && (
+                            <p className="text-[10.5px] text-amber-200/90">
+                              담당자 변경 사유: {rev.reviewerSelectionReason}
+                            </p>
+                          )}
+                          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200">
+                            {rev.reportText}
+                          </p>
+
+                          {rev.needsFollowUp && !rev.userDecision && onResolveReviewDecision && (
+                            <div className="space-y-2 border-t border-indigo-400/20 pt-2">
+                              <div className="text-[11px] font-semibold text-amber-200">
+                                수정이 필요한 항목이 발견되었습니다. 추가 작업을 진행할까요?
+                              </div>
+                              <input
+                                type="text"
+                                value={reviewModifyNote}
+                                onChange={(e) => setReviewModifyNote(e.target.value)}
+                                placeholder="수정 내용 변경 시 지시할 내용을 입력하세요..."
+                                className="w-full rounded border border-indigo-400/35 bg-[#14102b] px-2.5 py-1 text-[11px] text-white placeholder-slate-400 focus:border-indigo-300 focus:outline-none"
+                              />
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isResolvingReview}
+                                  onClick={async () => {
+                                    setIsResolvingReview(true);
+                                    setActionError(null);
+                                    try {
+                                      const res = await onResolveReviewDecision({
+                                        taskId: task.id,
+                                        reviewId: rev.id,
+                                        decision: 'PROCEED_FOLLOWUP',
+                                      });
+                                      if (!res.ok) setActionError(res.error ?? '추가 작업 시작 실패');
+                                      else setActionFeedback('검수 보고서를 반영하여 기존 업무에 연결된 추가 작업을 시작했습니다.');
+                                    } finally {
+                                      setIsResolvingReview(false);
+                                    }
+                                  }}
+                                  className="rounded-md border border-cyan-400/55 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50 cursor-pointer"
+                                >
+                                  추가 작업 진행
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isResolvingReview || !reviewModifyNote.trim()}
+                                  onClick={async () => {
+                                    setIsResolvingReview(true);
+                                    setActionError(null);
+                                    try {
+                                      const res = await onResolveReviewDecision({
+                                        taskId: task.id,
+                                        reviewId: rev.id,
+                                        decision: 'MODIFY_REVISION',
+                                        modifiedInstruction: reviewModifyNote.trim(),
+                                      });
+                                      if (!res.ok) setActionError(res.error ?? '수정 내용 변경 실패');
+                                      else {
+                                        setReviewModifyNote('');
+                                        setActionFeedback('변경된 수정 지시로 기존 업무에 연결된 추가 작업을 시작했습니다.');
+                                      }
+                                    } finally {
+                                      setIsResolvingReview(false);
+                                    }
+                                  }}
+                                  className="rounded-md border border-amber-400/55 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/35 disabled:opacity-50 cursor-pointer"
+                                >
+                                  수정 내용 변경
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isResolvingReview}
+                                  onClick={async () => {
+                                    setIsResolvingReview(true);
+                                    setActionError(null);
+                                    try {
+                                      const res = await onResolveReviewDecision({
+                                        taskId: task.id,
+                                        reviewId: rev.id,
+                                        decision: 'CLOSE_WITHOUT_FOLLOWUP',
+                                      });
+                                      if (!res.ok) setActionError(res.error ?? '종료 처리 실패');
+                                      else setActionFeedback('추가 작업 없이 검수 확인을 종료했습니다.');
+                                    } finally {
+                                      setIsResolvingReview(false);
+                                    }
+                                  }}
+                                  className="rounded-md border border-slate-400/45 bg-slate-500/20 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-500/35 disabled:opacity-50 cursor-pointer"
+                                >
+                                  추가 작업 없이 종료
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {rev.userDecision && (
+                            <div className="border-t border-indigo-400/15 pt-1 text-[10.5px] text-emerald-200">
+                              사용자 결정:{' '}
+                              {rev.userDecision === 'PROCEED_FOLLOWUP'
+                                ? '추가 작업 진행'
+                                : rev.userDecision === 'MODIFY_REVISION'
+                                  ? '수정 내용 변경 후 진행'
+                                  : '추가 작업 없이 종료'}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

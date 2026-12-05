@@ -126,6 +126,22 @@ interface RightOperationsPanelProps {
     resumeAfter?: boolean;
     nextAgentId?: AIServiceId;
   }) => Promise<{ ok: boolean; error?: string }>;
+  onRunIndependentReview?: (taskId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    review?: {
+      reviewerId: AIServiceId;
+      reviewerSelectionReason: string;
+      reviewerChangedFromDefault: boolean;
+      needsFollowUp: boolean;
+    };
+  }>;
+  onResolveReviewDecision?: (params: {
+    taskId: string;
+    reviewId: string;
+    decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
+    modifiedInstruction?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onCollapseRight?: () => void;
   referenceProjects?: ReferenceProject[];
   defaultReportProjectId?: string | null;
@@ -172,6 +188,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onRestartTask,
   onAttachFilesToTask,
   onSubmitWorkConfirmation,
+  onRunIndependentReview,
+  onResolveReviewDecision,
   onCollapseRight,
   referenceProjects = [],
   defaultReportProjectId = null,
@@ -943,6 +961,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         onRestartTask={onRestartTask}
         onAttachFilesToTask={onAttachFilesToTask}
         onSubmitWorkConfirmation={onSubmitWorkConfirmation}
+        onRunIndependentReview={onRunIndependentReview}
+        onResolveReviewDecision={onResolveReviewDecision}
         referenceProjects={referenceProjects}
         defaultReportProjectId={defaultReportProjectId}
         referenceStorageDir={referenceStorageDir}

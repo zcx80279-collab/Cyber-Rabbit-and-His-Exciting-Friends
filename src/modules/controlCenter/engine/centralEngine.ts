@@ -34,6 +34,7 @@ import type {
   StorageDriveKey,
   StorageVaultKind,
   TaskAssignment,
+  TaskIndependentReviewRecord,
   TaskRecord,
   TaskStatus,
   TeamPromptId,
@@ -4075,6 +4076,276 @@ export class CentralControlEngine {
 
     const updated = this.store.tasks.find((t) => t.id === params.taskId);
     return { ok: true, task: updated };
+  }
+
+  /**
+   * 독립 검수 담당자 선정 규칙:
+   * - 1순위: GPT (단, 최초 작업 담당자이거나 미연결/오류/한도 소진이면 제외)
+   * - 최초 작업 담당자의 자기 검수 금지
+   * - 개발 업무 검수는 실제 코드 접근·검증 가능한 AI만 허용 (Gemini 계열 제외)
+   * - Gemini는 Google 서비스 및 검색·자료 조사 업무에 한해 검수 참여
+   */
+  public selectIndependentReviewer(task: TaskRecord):
+    | {
+        ok: true;
+        reviewer: AIAgentConfig;
+        originalAssigneeId: AIServiceId;
+        reason: string;
+        changedFromDefault: boolean;
+      }
+    | { ok: false; error: string } {
+    const originalAssigneeId: AIServiceId =
+      task.assignedAgentIds?.[0] ?? task.targetAiId ?? task.centralLeadAtCreation;
+    const combinedText = `${task.title ?? ''}\n${task.commandText}`;
+    const isGoogleOrSearch =
+      /구글|google|gmail|캘린더|드라이브|스프레드시트|슬라이드|검색|자료\s*조사|리서치|research/i.test(
+        combinedText
+      ) &&
+      !/코드|코딩|개발|구현|버그|디버그|빌드|테스트|리팩터|컴포넌트|커밋|워크플로|\.(ts|tsx|js|py|json)\b/i.test(
+        combinedText
+      );
+
+    const candidateOrder: AIServiceId[] = isGoogleOrSearch
+      ? ['gpt', 'gemini_work', 'gemini', 'claude', 'antigravity']
+      : ['gpt', 'claude', 'antigravity', 'cezar', 'aider'];
+
+    const isAgentAvailable = (agent: AIAgentConfig | undefined): agent is AIAgentConfig => {
+      if (!agent) return false;
+      if (agent.id === originalAssigneeId) return false;
+      if (agent.connectionStatus !== '연결됨') return false;
+      if (agent.workStatus === '오류' || agent.workStatus === '퇴근' || agent.workStatus === '미연결') {
+        return false;
+      }
+      if (agent.probe?.quota?.isExhausted) return false;
+      return true;
+    };
+
+    const gptAgent = this.store.agents.find((a) => a.id === 'gpt');
+    let gptSkipReason = '';
+    if (originalAssigneeId === 'gpt') {
+      gptSkipReason = 'GPT가 최초 작업 담당자이므로 자기 검수를 방지하기 위해';
+    } else if (!gptAgent || gptAgent.connectionStatus !== '연결됨') {
+      gptSkipReason = 'GPT가 미연결/연결 오류 상태이므로';
+    } else if (gptAgent.probe?.quota?.isExhausted || gptAgent.workStatus === '퇴근') {
+      gptSkipReason = 'GPT가 한도 소진/퇴근 상태이므로';
+    }
+
+    for (const candidateId of candidateOrder) {
+      const agent = this.store.agents.find((a) => a.id === candidateId);
+      if (isAgentAvailable(agent)) {
+        const changedFromDefault = candidateId !== 'gpt';
+        const reason = changedFromDefault
+          ? `${gptSkipReason || '기본 검수 담당자(GPT)를 사용할 수 없어'} ${agent.name}(${agent.id})로 검수 담당자를 변경했습니다.`
+          : '기본 검수 담당자 1순위(GPT)로 배정되었습니다.';
+        return {
+          ok: true,
+          reviewer: agent,
+          originalAssigneeId,
+          reason,
+          changedFromDefault,
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      error:
+        '최초 작업 담당자를 제외하고 현재 검수 권한과 사용 가능 상태를 갖춘 AI가 없습니다.',
+    };
+  }
+
+  /**
+   * 완료 보고서 독립 검수 실행 (읽기 전용 검수 — 소스 코드 임의 수정 금지, 자동 수정 시작 금지)
+   */
+  public async runIndependentReview(params: {
+    taskId: string;
+    userApprovedExecution?: boolean;
+  }): Promise<{ ok: boolean; review?: TaskIndependentReviewRecord; error?: string }> {
+    const task = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!task) {
+      return { ok: false, error: '검수할 업무를 찾을 수 없습니다.' };
+    }
+
+    const selection = this.selectIndependentReviewer(task);
+    if (!selection.ok) {
+      return { ok: false, error: selection.error };
+    }
+
+    const { reviewer, originalAssigneeId, reason, changedFromDefault } = selection;
+    const now = new Date().toISOString();
+    const reviewId = uid('review');
+    const taskLogs = (this.store.workLogs ?? []).filter((w) => w.taskId === task.id);
+    const modifiedFiles = Array.from(
+      new Set(taskLogs.flatMap((w) => w.modifiedFiles ?? []))
+    );
+    const commitHashes = taskLogs
+      .map((w) => w.gitCommitHash)
+      .filter((h): h is string => Boolean(h));
+    const testResults = taskLogs
+      .map((w) => w.testVerificationResult)
+      .filter((r): r is string => Boolean(r));
+
+    const reviewPrompt = [
+      `[독립 검수 요청 — 읽기 전용, 소스 코드 임의 수정 금지]`,
+      `- 업무명: ${task.title ?? task.commandText}`,
+      `- 최초 작업 담당자: ${originalAssigneeId}`,
+      `- 검수 담당자: ${reviewer.name} (${reviewer.id})`,
+      `- 배정 사유: ${reason}`,
+      '',
+      '## 1. 원본 업무 지시',
+      task.commandText,
+      '',
+      '## 2. 완료 보고서 / 최근 작업 결과',
+      task.finalReport ?? task.latestOutput ?? '(보고서 내용 없음)',
+      '',
+      '## 3. 실제 수정 파일 · 커밋 · 테스트 결과',
+      `- 수정 파일: ${modifiedFiles.length > 0 ? modifiedFiles.join(', ') : '기록 없음'}`,
+      `- 커밋 해시: ${commitHashes.length > 0 ? commitHashes.join(', ') : '기록 없음'}`,
+      `- 테스트/빌드 결과: ${testResults.length > 0 ? testResults.join(' / ') : '기록 없음'}`,
+      '',
+      '## 검수 필수 규칙',
+      '1. 완료 보고서 내용만 읽고 정상 여부를 판단하지 마세요. 실제 작업 결과와 최초 업무 지시가 일치하는지 확인하세요.',
+      '2. 기능 누락, 오류, 기존 기능 훼손, 임의 수정, 스킬 및 업무 규칙 위반 여부를 점검하세요.',
+      '3. 검수 과정에서 소스 코드를 임의로 수정하지 마세요.',
+      '4. 아래 8개 항목을 빠짐없이 포함한 검수 보고서를 작성하세요:',
+      '   - 최초 작업 담당자',
+      '   - 검수 담당자',
+      '   - 검수 결과 (정상 / 수정 필요)',
+      '   - 정상적으로 구현된 항목',
+      '   - 누락 및 오류 항목',
+      '   - 추가 수정이 필요한 부분',
+      '   - 권장 수정 방법',
+      '   - 실제 검증하지 못한 항목',
+    ].join('\n');
+
+    const controller = new AbortController();
+    const res = await this.executeSingleAgent({
+      taskId: task.id,
+      agent: reviewer,
+      prompt: reviewPrompt,
+      systemInstruction: `당신은 AI 중앙통제실의 독립 검수 담당자(${reviewer.name})입니다. 소스 코드를 임의로 수정하지 말고, 원본 업무 지시·첨부파일·완료 보고서·수정 코드·커밋·테스트 결과를 객관적으로 검수하여 8개 필수 항목 보고서를 제출하세요.`,
+      userApprovedExecution: params.userApprovedExecution ?? true,
+      attachments: task.attachments,
+      signal: controller.signal,
+    });
+
+    const completedAt = new Date().toISOString();
+    const reportText = res.ok
+      ? res.text
+      : `검수 실행 실패: ${res.blockedReason ?? '알 수 없는 오류'}`;
+    const needsFollowUp =
+      res.ok &&
+      /(?:수정\s*필요|누락\s*및\s*오류\s*항목\s*[:：]\s*(?!없음)|추가\s*수정이\s*필요한\s*부분\s*[:：]\s*(?!없음)|권장\s*수정\s*방법\s*[:：]\s*(?!없음)|오류\s*발견|훼손\s*발견)/i.test(
+        reportText
+      );
+
+    const record: TaskIndependentReviewRecord = {
+      id: reviewId,
+      taskId: task.id,
+      originalAssigneeId,
+      reviewerId: reviewer.id,
+      reviewerSelectionReason: reason,
+      reviewerChangedFromDefault: changedFromDefault,
+      status: !res.ok ? 'FAILED' : needsFollowUp ? 'NEEDS_REVISION' : 'PASSED',
+      reportText,
+      needsFollowUp,
+      createdAt: now,
+      completedAt,
+    };
+
+    const reviewMsg: CommonAIMessage = {
+      id: uid('msg'),
+      taskId: task.id,
+      fromId: reviewer.id,
+      toId: 'CENTRAL_ENGINE',
+      fromRank: reviewer.rank,
+      department: reviewer.department,
+      messageType: 'REVIEW',
+      chatMode: 'work_order',
+      modelUsed: res.modelUsed ?? undefined,
+      content: `[독립 검수 보고서 — ${reviewer.name}]\n(${reason})\n\n${reportText}`,
+      hopCount: 1,
+      timestamp: completedAt,
+    };
+
+    await this.commit((prev) => ({
+      ...prev,
+      messages: [...prev.messages, reviewMsg],
+      tasks: prev.tasks.map((t) =>
+        t.id === task.id
+          ? {
+              ...t,
+              independentReviews: [...(t.independentReviews ?? []), record],
+              updatedAt: completedAt,
+            }
+          : t
+      ),
+    }));
+
+    return { ok: res.ok, review: record, error: res.ok ? undefined : reportText };
+  }
+
+  /**
+   * 검수 결과에 대한 사용자 결정 처리:
+   * - PROCEED_FOLLOWUP: 추가 작업 진행 (기존 업무에 연결, 원본 지시·검수 보고서 유지)
+   * - MODIFY_REVISION: 수정 내용 변경 후 추가 작업 진행
+   * - CLOSE_WITHOUT_FOLLOWUP: 추가 작업 없이 종료 (임의 수정 없음)
+   */
+  public async resolveIndependentReviewDecision(params: {
+    taskId: string;
+    reviewId: string;
+    decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
+    modifiedInstruction?: string;
+  }): Promise<{ ok: boolean; error?: string; task?: TaskRecord }> {
+    const task = this.store.tasks.find((t) => t.id === params.taskId);
+    if (!task) {
+      return { ok: false, error: '대상 업무를 찾을 수 없습니다.' };
+    }
+    const review = (task.independentReviews ?? []).find((r) => r.id === params.reviewId);
+    if (!review) {
+      return { ok: false, error: '해당 검수 보고서를 찾을 수 없습니다.' };
+    }
+
+    const now = new Date().toISOString();
+    const note = params.modifiedInstruction?.trim();
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === params.taskId
+          ? {
+              ...t,
+              independentReviews: (t.independentReviews ?? []).map((r) =>
+                r.id === params.reviewId
+                  ? {
+                      ...r,
+                      userDecision: params.decision,
+                      userDecisionNote: note,
+                      userDecidedAt: now,
+                    }
+                  : r
+              ),
+              updatedAt: now,
+            }
+          : t
+      ),
+    }));
+
+    if (params.decision === 'CLOSE_WITHOUT_FOLLOWUP') {
+      const updated = this.store.tasks.find((t) => t.id === params.taskId);
+      return { ok: true, task: updated };
+    }
+
+    const followUpInstruction =
+      params.decision === 'MODIFY_REVISION' && note
+        ? `[독립 검수 후 사용자 수정 지시]\n${note}\n\n[참고 검수 보고서 (${review.reviewerId})]\n${review.reportText}`
+        : `[독립 검수 보고서 기반 추가 수정 작업]\n검수 담당자(${review.reviewerId})가 지적한 누락·오류·수정 필요 항목을 반영하세요.\n\n${review.reportText}`;
+
+    return this.restartTask({
+      taskId: params.taskId,
+      additionalInstruction: followUpInstruction,
+      userApprovedExecution: true,
+    });
   }
 
   /**

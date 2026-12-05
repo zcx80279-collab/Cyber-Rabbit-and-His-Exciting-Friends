@@ -318,3 +318,75 @@ test('DOT live test message delivery verifies send, receive, and notification', 
   });
   assert.ok(notifyRes);
 });
+
+test('Independent review prioritizes GPT, forbids self-review, excludes Gemini from dev review, and waits for user decision', async () => {
+  const initial = createInitialStore();
+  initial.agents = initial.agents.map((a) => ({
+    ...a,
+    connectionStatus: '연결됨',
+    workStatus: '근무 중',
+  }));
+  const storage = createMemoryStorage(initial);
+  const reviewCalls: Array<{ serviceId: string; prompt: string }> = [];
+
+  const engine = new CentralControlEngine({
+    initialStore: initial,
+    storage,
+    bridge: createMockBridge(async (req) => {
+      reviewCalls.push({ serviceId: req.serviceId, prompt: req.prompt });
+      return {
+        ok: true,
+        serviceId: req.serviceId,
+        channelUsed: 'mock',
+        text: [
+          '- 최초 작업 담당자: claude',
+          '- 검수 담당자: ' + req.serviceId,
+          '- 검수 결과: 수정 필요',
+          '- 정상적으로 구현된 항목: 기본 기능',
+          '- 누락 및 오류 항목: 예외 처리 누락',
+          '- 추가 수정이 필요한 부분: 에러 핸들링 보완',
+          '- 권장 수정 방법: try/catch 추가',
+          '- 실제 검증하지 못한 항목: 없음',
+        ].join('\n'),
+        executedAt: new Date().toISOString(),
+      };
+    }),
+    onStoreChange: () => {},
+  });
+
+  // 1. Dev task assigned to claude -> GPT is Priority 1 reviewer
+  const devTask = await engine.createManualTask({
+    title: '개발 기능 구현',
+    workerItems: [{ agentId: 'claude', instruction: '코드 수정 및 테스트 구현' }],
+  });
+  const rev1 = await engine.runIndependentReview({ taskId: devTask.id });
+  assert.equal(rev1.ok, true);
+  assert.equal(rev1.review?.reviewerId, 'gpt');
+  assert.equal(rev1.review?.reviewerChangedFromDefault, false);
+  assert.equal(rev1.review?.needsFollowUp, true);
+  assert.equal(rev1.review?.status, 'NEEDS_REVISION');
+  // Must NOT auto-start follow-up edits before user decision
+  assert.equal(reviewCalls.length, 1);
+
+  // 2. Dev task assigned to GPT -> self-review forbidden, falls back to claude with reason
+  const gptTask = await engine.createManualTask({
+    title: 'GPT 개발 작업',
+    workerItems: [{ agentId: 'gpt', instruction: '코드 리팩터링 구현' }],
+  });
+  const rev2 = await engine.runIndependentReview({ taskId: gptTask.id });
+  assert.equal(rev2.ok, true);
+  assert.notEqual(rev2.review?.reviewerId, 'gpt');
+  assert.notEqual(rev2.review?.reviewerId, 'gemini');
+  assert.notEqual(rev2.review?.reviewerId, 'gemini_work');
+  assert.equal(rev2.review?.reviewerChangedFromDefault, true);
+  assert.match(rev2.review?.reviewerSelectionReason ?? '', /최초 작업 담당자/);
+
+  // 3. User chooses CLOSE_WITHOUT_FOLLOWUP -> no extra execution
+  const closeRes = await engine.resolveIndependentReviewDecision({
+    taskId: devTask.id,
+    reviewId: rev1.review!.id,
+    decision: 'CLOSE_WITHOUT_FOLLOWUP',
+  });
+  assert.equal(closeRes.ok, true);
+  assert.equal(reviewCalls.length, 2);
+});

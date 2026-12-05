@@ -4,10 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  executeAiderConnector,
-  probeAiderConnector,
-} from '../server/controlCenter/adapters/aiderAdapter.ts';
-import {
   executeGeminiWorkTool,
 } from '../server/controlCenter/adapters/geminiWorkTools.ts';
 import {
@@ -30,33 +26,6 @@ import {
   setMailboxTestMode,
 } from '../server/controlCenter/mailboxService.ts';
 import { resetConnectorRuntimeStates } from '../server/controlCenter/adapters/connectorState.ts';
-
-test('Aider preserves probe connection while blocking all coding/execution and Dot assignments (standby hold)', async () => {
-  resetMailboxStore();
-  resetConnectorRuntimeStates();
-  setMailboxTestMode(false);
-
-  const probe = await probeAiderConnector();
-  assert.equal(probe.serviceId, 'aider');
-
-  const execRes = await executeAiderConnector({
-    serviceId: 'aider',
-    prompt: 'math.mjs 버그 수정해줘',
-    userApprovedExecution: true,
-  });
-  assert.equal(execRes.ok, false);
-  assert.equal(execRes.errorCode, 'PERMISSION_DENIED');
-
-  const dotAssign = sendMailboxMessage({
-    from: 'admin',
-    to: 'aider',
-    kind: 'task_assign',
-    subject: '코드 수정',
-    body: '운영 프로젝트 파일 수정',
-  });
-  assert.equal(dotAssign.blockedByPermission, true);
-  assert.equal(dotAssign.message.status, 'rejected');
-});
 
 test('GPT live web search fetches real results and Google Drive requires OAuth token cleanly', async () => {
   assert.equal(shouldRunWebSearchForGpt('TypeScript 자료 조사해줘'), true);

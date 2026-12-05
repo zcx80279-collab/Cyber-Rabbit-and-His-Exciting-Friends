@@ -512,6 +512,23 @@ export interface TaskWorkerItem {
   updatedAt?: string;
 }
 
+export interface TaskIndependentReviewRecord {
+  id: string;
+  taskId: string;
+  originalAssigneeId: AIServiceId;
+  reviewerId: AIServiceId;
+  reviewerSelectionReason: string;
+  reviewerChangedFromDefault: boolean;
+  status: 'IN_PROGRESS' | 'PASSED' | 'NEEDS_REVISION' | 'FAILED';
+  reportText: string;
+  needsFollowUp: boolean;
+  userDecision?: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
+  userDecisionNote?: string;
+  userDecidedAt?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
 export interface TaskRecord {
   id: string;
   title?: string;
@@ -565,6 +582,8 @@ export interface TaskRecord {
   /** 최근 오류 코드 및 메시지 */
   lastErrorCode?: string;
   lastErrorMessage?: string;
+  /** 완료 보고서 독립 검수 이력 */
+  independentReviews?: TaskIndependentReviewRecord[];
 }
 
 export interface SavedDeliverable {

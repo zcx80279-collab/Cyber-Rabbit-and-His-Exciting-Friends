@@ -38,7 +38,9 @@ import {
   approveWorkOrder,
   cancelWorkOrderDelivery,
   createAndDispatchWorkOrder,
+  denyWorkOrderPermission,
   dispatchWorkLetter,
+  grantWorkOrderPermission,
   listApprovedWorkArchive,
   listDotWorkOrders,
   requestCrossReview,
@@ -358,6 +360,34 @@ export function installControlCenterRoutes(app: Express): void {
   app.post('/api/control-center/dot-workflow/orders/:id/approve', (req, res) => {
     const result = approveWorkOrder(req.params.id);
     res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/control-center/dot-workflow/orders/:id/permission/grant', async (req, res) => {
+    try {
+      const result = await grantWorkOrderPermission(req.params.id);
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/dot-workflow/permission/grant', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('권한 허락 처리 중 오류가 발생했습니다.'),
+      });
+    }
+  });
+
+  app.post('/api/control-center/dot-workflow/orders/:id/permission/deny', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
+    try {
+      const result = await denyWorkOrderPermission(req.params.id, reason);
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/dot-workflow/permission/deny', err);
+      res.status(500).json({
+        ok: false,
+        error: sanitizeUserError('권한 거부 처리 중 오류가 발생했습니다.'),
+      });
+    }
   });
 
   app.post('/api/control-center/dot-workflow/orders/:id/revise', async (req, res) => {
