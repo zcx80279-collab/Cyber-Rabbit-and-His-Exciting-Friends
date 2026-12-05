@@ -52,7 +52,7 @@ let storeLoaded = false;
  * 환경 변수만으로 켜지 않아야 테스트나 하위 프로세스가 실제 사용자 우체통을 건드리지 않는다.
  */
 export function enableMailboxPersistence(dir: string | null): void {
-  storePath = dir ? path.resolve(dir, 'dot-mailbox.json') : null;
+  storePath = dir ? path.resolve(dir, 'mailbox.json') : null;
   storeLoaded = false;
 }
 
@@ -60,6 +60,15 @@ function ensureLoaded(): void {
   const file = storePath;
   if (!file || storeLoaded) return;
   storeLoaded = true;
+  // 이전 버전의 저장 파일은 새 이름으로 옮겨 기존 편지를 유지한다.
+  const legacy = path.join(path.dirname(file), 'dot-mailbox.json');
+  if (!fs.existsSync(file) && fs.existsSync(legacy)) {
+    try {
+      fs.renameSync(legacy, file);
+    } catch (err) {
+      console.error('[mailbox] 이전 저장 파일을 옮기지 못했습니다.', err);
+    }
+  }
   if (!fs.existsSync(file)) return;
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'));
@@ -120,7 +129,7 @@ export function sendMailboxMessage(input: SendMailboxInput): {
 
   const now = new Date().toISOString();
 
-  // Dot rule: never assign a task or file operation to an AI that lacks permission
+  // Mailbox rule: never assign a task or file operation to an AI that lacks permission
   if (
     (input.kind === 'task_assign' || input.kind === 'file_op') &&
     input.to !== 'admin'
@@ -200,7 +209,7 @@ export function listMailboxMessages(filter?: {
   });
 }
 
-/** 접수된 지시서를 Dot이 담당 AI에게 배달할 때 수신자를 갱신한다. */
+/** 접수된 지시서를 담당 AI에게 전달할 때 수신자를 갱신한다. */
 export function readdressMailboxMessage(
   id: string,
   to: AIServiceId,
@@ -256,53 +265,7 @@ export function ackMailboxMessage(id: string): MailboxMessage | null {
   return item;
 }
 
-export function deliverPendingWithDot(): {
-  deliveredCount: number;
-  pendingApprovalCount: number;
-  summary: string;
-} {
-  const now = new Date().toISOString();
-  let deliveredCount = 0;
-  let pendingApprovalCount = 0;
-  const subjects: string[] = [];
-  ensureLoaded();
-
-  for (const item of mailboxItems) {
-    if (item.status === 'pending_approval') {
-      // Preserve user approval procedure: Dot never auto-approves pending_approval items
-      pendingApprovalCount += 1;
-      continue;
-    }
-    if (item.status === 'delivered' || item.status === 'approved') {
-      item.status = 'acked';
-      item.ackedAt = now;
-      item.updatedAt = now;
-      if (item.to !== 'admin') {
-        markConnectorAck(item.to, item.id);
-      }
-      deliveredCount += 1;
-      subjects.push(`[${item.from}→${item.to}] ${item.subject}`);
-    }
-  }
-
-  if (deliveredCount > 0) persist();
-
-  const pendingNote =
-    pendingApprovalCount > 0
-      ? ` (사용자 승인 대기 ${pendingApprovalCount}건 유지)`
-      : '';
-
-  return {
-    deliveredCount,
-    pendingApprovalCount,
-    summary:
-      deliveredCount > 0
-        ? `Dot 우체부가 ${deliveredCount}건의 편지를 배달·수신확인 완료했습니다: ${subjects.slice(0, 3).join(', ')}${pendingNote}`
-        : `Dot 우체부: 새로 배달할 편지가 없습니다.${pendingNote}`,
-  };
-}
-
-export interface DotCollectedDeliverable {
+export interface CollectedDeliverable {
   id: string;
   sourceAi: AIServiceId;
   title: string;
@@ -311,9 +274,9 @@ export interface DotCollectedDeliverable {
   collectedAt: string;
 }
 
-let collectedDeliverables: DotCollectedDeliverable[] = [];
+let collectedDeliverables: CollectedDeliverable[] = [];
 
-export function getDotProgressSummary(): {
+export function getProgressSummary(): {
   activeAgents: AIServiceId[];
   awaitingAckAgents: AIServiceId[];
   pendingApprovalCount: number;
@@ -339,13 +302,13 @@ export function getDotProgressSummary(): {
   };
 }
 
-export function collectDeliverableWithDot(input: {
+export function collectDeliverable(input: {
   sourceAi: AIServiceId;
   title: string;
   filePath?: string;
   summary: string;
-}): DotCollectedDeliverable {
-  const entry: DotCollectedDeliverable = {
+}): CollectedDeliverable {
+  const entry: CollectedDeliverable = {
     id: `deliv_${crypto.randomBytes(6).toString('hex')}`,
     sourceAi: input.sourceAi,
     title: input.title.trim().slice(0, 120),
@@ -360,11 +323,11 @@ export function collectDeliverableWithDot(input: {
   return entry;
 }
 
-export function listDotDeliverables(): DotCollectedDeliverable[] {
+export function listCollectedDeliverables(): CollectedDeliverable[] {
   return [...collectedDeliverables];
 }
 
-export async function notifyUserViaDot(params: {
+export async function notifyUser(params: {
   eventType: 'TASK_ALL_COMPLETED' | 'ANOMALY_OR_ERROR';
   title: string;
   body: string;
@@ -372,7 +335,7 @@ export async function notifyUserViaDot(params: {
 }) {
   return dispatchNotification({
     eventType: params.eventType,
-    title: `[Dot] ${params.title}`,
+    title: params.title,
     body: params.body,
     dedupeKey: params.dedupeKey,
   });

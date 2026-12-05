@@ -6,62 +6,27 @@ import {
   createAndDispatchWorkOrder,
   listApprovedWorkArchive,
   requestCrossReview,
-  resetDotWorkflowStore,
-  resolveAutoAssignee,
+  resetWorkOrderStore,
   restartWorkOrder,
-} from '../server/controlCenter/dotWorkflowService.ts';
+} from '../server/controlCenter/workOrderService.ts';
 import { listMailboxMessages, resetMailboxStore } from '../server/controlCenter/mailboxService.ts';
 
-test('Auto-assignment respects manual override, domain priorities, and Claude -> Antigravity fallback', () => {
-  const manual = resolveAutoAssignee({
-    title: '코드 수정',
-    instruction: '버튼 색 변경',
-    manualAssignee: 'gpt',
-  });
-  assert.equal(manual.assignee, 'gpt');
-  assert.equal(manual.mode, 'manual');
-
-  const search = resolveAutoAssignee({
-    title: '경쟁사 자료 조사',
-    instruction: '인터넷 검색 후 검수해줘',
-  });
-  assert.equal(search.assignee, 'gpt');
-
-  const google = resolveAutoAssignee({
-    title: '구글 드라이브 정리',
-    instruction: '스프레드시트 업데이트',
-  });
-  assert.equal(google.assignee, 'gemini_work');
-
-  const devPrimary = resolveAutoAssignee({
-    title: '로그인 API 구현',
-    instruction: '토큰 검증 로직 작성',
-    availability: { claude: { available: true }, antigravity: { available: true } },
-  });
-  assert.equal(devPrimary.assignee, 'claude');
-
-  const devFallback = resolveAutoAssignee({
-    title: '로그인 API 구현',
-    instruction: '토큰 검증 로직 작성',
-    availability: { claude: { available: false, reason: '한도 소진' }, antigravity: { available: true } },
-  });
-  assert.equal(devFallback.assignee, 'antigravity');
-
-  const devNone = resolveAutoAssignee({
-    title: '로그인 API 구현',
-    instruction: '토큰 검증 로직 작성',
-    availability: {
-      claude: { available: false },
-      antigravity: { available: false },
-      gpt: { available: false },
-      gemini_work: { available: false },
-    },
-  });
-  assert.equal(devNone.assignee, null);
+test('an unavailable assignee is not replaced automatically', async () => {
+  resetWorkOrderStore();
+  resetMailboxStore();
+  const result = await createAndDispatchWorkOrder(
+    { title: '버그 수정', instruction: '코드 수정', assignee: 'claude' },
+    {
+      probeAvailability: async () => ({ antigravity: { available: true } }),
+      executeAgent: async () => assert.fail('must not execute'),
+    }
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.order.currentAssignee, null);
 });
 
-test('Dot workflow: dispatch -> pending_approval -> cross-review (4 AIs in click order) -> admin approval saves to archive', async () => {
-  resetDotWorkflowStore();
+test('work order: dispatch -> pending_approval -> cross-review (4 AIs in click order) -> admin approval saves to archive', async () => {
+  resetWorkOrderStore();
   resetMailboxStore();
 
   const calls: Array<{ ai: string; prompt: string }> = [];
@@ -69,6 +34,7 @@ test('Dot workflow: dispatch -> pending_approval -> cross-review (4 AIs in click
     {
       title: '결제 모듈 버그 수정',
       instruction: '결제 실패 시 재시도 로직 추가',
+      assignee: 'claude',
     },
     {
       probeAvailability: async () => ({
@@ -88,7 +54,7 @@ test('Dot workflow: dispatch -> pending_approval -> cross-review (4 AIs in click
   assert.equal(created.order.currentAssignee, 'claude');
   assert.equal(created.order.status, 'pending_approval');
   assert.equal(listApprovedWorkArchive().length, 0, 'Must not save to archive before admin approval');
-  assert.ok(listMailboxMessages().length >= 2, 'Dot should record assignment and result in mailbox');
+  assert.ok(listMailboxMessages().length >= 2, 'assignment and result should be recorded in mailbox');
 
   // Cross-review with 4 AIs in exact click order
   const reviewed = await requestCrossReview(
@@ -125,7 +91,7 @@ test('Dot workflow: dispatch -> pending_approval -> cross-review (4 AIs in click
 });
 
 test('Interruption & Restart: hands off to another AI, preserves context, and resumes interrupted cross-review step', async () => {
-  resetDotWorkflowStore();
+  resetWorkOrderStore();
   resetMailboxStore();
 
   // 1. Initial task interrupted on Claude due to quota exhaustion
@@ -133,6 +99,7 @@ test('Interruption & Restart: hands off to another AI, preserves context, and re
     {
       title: '신규 대시보드 구현',
       instruction: '차트 컴포넌트 작성',
+      assignee: 'claude',
     },
     {
       probeAvailability: async () => ({
@@ -214,11 +181,12 @@ test('Interruption & Restart: hands off to another AI, preserves context, and re
 });
 
 test('Delivery cancel works only in pending_delivery state', async () => {
-  resetDotWorkflowStore();
+  resetWorkOrderStore();
   const deferred = await createAndDispatchWorkOrder(
     {
       title: '대기 취소 테스트',
       instruction: '테스트',
+      assignee: 'claude',
       deferDelivery: true,
     },
     {

@@ -1,4 +1,3 @@
-import { loadDotPriorityOrder } from './engine/dotPriority.ts';
 import {
   useCallback,
   useEffect,
@@ -271,7 +270,7 @@ export function CyberRabbitControlModule({
           },
         });
         engineRef.current = engine;
-        // 업무 완료/오류 시 Dot이 보고서를 우체통에 배달
+        // 업무 완료/오류 시 보고서를 우체통에 등록
         engine.onManualTaskFinished = (info) => {
           void postMailboxLetter({
             from: info.agentIds[0] ?? 'admin',
@@ -1211,24 +1210,24 @@ export function CyberRabbitControlModule({
       const engine = engineRef.current;
       if (!engine) return;
 
-      // 작업자 미지정: 우체통 접수 → Dot 우선순위 자동 배정 → 바로 실행
+      // 작업자 미지정: 우체통 접수 → 자동 배정 → 바로 실행
       if (params.autoDispatchInstruction) {
         const instruction = params.autoDispatchInstruction;
         const title = params.title || instruction.slice(0, 40);
-        setUiNotice('업무 지시서를 우체통에 접수했습니다. Dot이 담당 AI를 배정합니다...');
+        setUiNotice('업무 지시서를 우체통에 접수했습니다. 담당 AI를 배정합니다...');
         try {
-          const res = await fetch('/api/control-center/dot-workflow/assign', {
+          const res = await fetch('/api/control-center/work-orders/assign', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ title, instruction, priorityOrder: loadDotPriorityOrder() }),
+            body: JSON.stringify({ title, instruction }),
           });
           const data = (await res.json().catch(() => null)) as
             | { ok?: boolean; assignee?: AIServiceId | null; reason?: string; error?: string; priority?: 'urgent' | 'normal' | 'low' }
             | null;
           window.dispatchEvent(new Event('cc-mailbox-updated'));
           if (!data?.ok || !data.assignee) {
-            setUiNotice(`Dot 배정 불가: ${data?.reason || data?.error || '담당 AI를 찾지 못했습니다.'}`);
+            setUiNotice(`배정 불가:${data?.reason || data?.error || '담당 AI를 찾지 못했습니다.'}`);
             return;
           }
           const task = await engine.createManualTask({
@@ -1238,7 +1237,7 @@ export function CyberRabbitControlModule({
           });
           const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
           setUiNotice(
-            `Dot이 ${data.assignee}에게 배달했습니다 (${data.reason}).${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
+            `${data.assignee}에게 배달했습니다 (${data.reason}).${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
           );
         } catch {
           setUiNotice('업무 지시서 접수 중 서버 통신 오류가 발생했습니다.');
@@ -1246,7 +1245,7 @@ export function CyberRabbitControlModule({
         return;
       }
 
-      // 작업자 수동 지정: 예약 등록 + Dot이 지시서를 각 작업자에게 배달 기록
+      // 작업자 수동 지정: 예약 등록 + 각 작업자에게 보낸 지시서를 우체통에 기록
       await engine.createManualTask(params);
       for (const w of params.workerItems) {
         await postMailboxLetter({

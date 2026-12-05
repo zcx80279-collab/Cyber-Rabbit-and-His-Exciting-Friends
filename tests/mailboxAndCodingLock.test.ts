@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   ackMailboxMessage,
   approveMailboxMessage,
-  deliverPendingWithDot,
   listMailboxMessages,
   rejectMailboxMessage,
   resetMailboxStore,
@@ -83,7 +82,7 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
 
   assert.equal(listMailboxMessages().length, 3);
 
-  // Test mode opens all permissions and Dot postman delivers & acks pending mail
+  // Test mode opens all permissions
   setMailboxTestMode(true);
   const freeAssign = sendMailboxMessage({
     from: 'gpt',
@@ -93,9 +92,6 @@ test('mailbox enforces controlled freedom: qa/share/result deliver immediately, 
     body: '테스트',
   });
   assert.equal(freeAssign.message.requiresAdminApproval, false);
-  const dotResult = deliverPendingWithDot();
-  assert.ok(dotResult.deliveredCount >= 1);
-  assert.match(dotResult.summary, /Dot 우체부/);
 });
 
 test('strict single-coder lock blocks concurrent coding tasks across coding services', async () => {

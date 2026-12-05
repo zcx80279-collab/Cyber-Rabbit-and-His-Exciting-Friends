@@ -103,7 +103,7 @@ interface RightOperationsPanelProps {
   onCreateManualTask?: (params: {
     title: string;
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
-    /** 작업자 미지정 시: 우체통 접수 → Dot 우선순위 자동 배정 → 즉시 실행 */
+    /** 작업자 미지정 시: 우체통 접수 → 자동 배정 → 즉시 실행 */
     autoDispatchInstruction?: string;
     priority?: 'urgent' | 'normal' | 'low';
   }) => Promise<void>;
@@ -422,7 +422,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
 
                   <div className="space-y-2">
                     <div className="text-xs font-semibold text-purple-200">
-                      작업자 선택 (선택 안 하면 우체통으로 접수 → Dot이 우선순위대로 자동 배정 · 2명 이상 선택 시 작업자별 개별 업무 입력)
+                      작업자 선택 (선택 안 하면 우체통으로 접수 → 자동 배정 ·2명 이상 선택 시 작업자별 개별 업무 입력)
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {agents.map((agent) => {
@@ -527,7 +527,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     setComposerBusy(true);
                     try {
                       if (selectedWorkerIds.length === 0) {
-                        // 지정 AI 없음 → 우체통 접수, Dot이 우선순위에 따라 자동 배정·배달
+                        // 지정 AI 없음 → 우체통 접수 후 자동 배정·배달
                         void onCreateManualTask({
                           title: composerTitle.trim(),
                           workerItems: [],
@@ -571,7 +571,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                   }}
                   className="rounded border border-emerald-400/60 bg-emerald-600/75 px-3 py-1 text-[10.5px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
                 >
-                  {selectedWorkerIds.length === 0 ? '우체통 접수 (Dot 자동 배정)' : '예약 등록'}
+                  {selectedWorkerIds.length === 0 ? '우체통 접수 (자동 배정)' : '예약 등록'}
                 </button>
               </div>
             </div>

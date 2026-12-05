@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   AI_ROLE_POLICIES,
-  DOT_ROLE_POLICY,
+  MAILBOX_ROLE_POLICY,
   evaluateAgentTaskPermission,
 } from '../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import { createDefaultAgentDetailedSettings } from '../src/modules/controlCenter/engine/governancePolicy.ts';
@@ -11,7 +11,6 @@ import {
   registerConnector,
 } from '../server/controlCenter/adapters/connectorRegistry.ts';
 import {
-  deliverPendingWithDot,
   resetMailboxStore,
   sendMailboxMessage,
   setMailboxTestMode,
@@ -60,14 +59,13 @@ test('Priority-based role policy allows GPT, Gemini Task, Antigravity, and Claud
   assert.ok(AI_ROLE_POLICIES.claude);
 });
 
-test('Dot mailbox preserves pending user approvals', () => {
+test('mailbox keeps agent task assignments pending until user approval', () => {
   resetMailboxStore();
   resetConnectorRuntimeStates();
   setMailboxTestMode(false);
 
-  assert.equal(DOT_ROLE_POLICY.roleTitle, '업무 전달 및 관리');
+  assert.equal(MAILBOX_ROLE_POLICY.roleTitle, '업무 전달 및 관리');
 
-  // Dot must NOT auto-approve pending_approval items when delivering
   const pending = sendMailboxMessage({
     from: 'gpt',
     to: 'claude',
@@ -75,10 +73,5 @@ test('Dot mailbox preserves pending user approvals', () => {
     subject: '정상 코딩 배정',
     body: '테스트 케이스 보완',
   });
-  assert.equal(pending.message.status, 'pending_approval');
-
-  const dotResult = deliverPendingWithDot();
-  assert.equal(dotResult.deliveredCount, 0);
-  assert.equal(dotResult.pendingApprovalCount, 1);
   assert.equal(pending.message.status, 'pending_approval');
 });

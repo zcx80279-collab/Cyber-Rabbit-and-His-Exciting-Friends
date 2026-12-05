@@ -16,11 +16,10 @@ import {
   shouldRunWebSearchForGpt,
 } from '../server/controlCenter/adapters/gptTools.ts';
 import {
-  collectDeliverableWithDot,
-  deliverPendingWithDot,
-  getDotProgressSummary,
-  listDotDeliverables,
-  notifyUserViaDot,
+  collectDeliverable,
+  getProgressSummary,
+  listCollectedDeliverables,
+  notifyUser,
   resetMailboxStore,
   sendMailboxMessage,
   setMailboxTestMode,
@@ -98,7 +97,7 @@ test('Gemini Task real local file, auxiliary edit, and computer command tools wo
   }
 });
 
-test('Dot full workflow: intake, verbatim delivery, progress tracking, report receipt, deliverable collection, and notification', async () => {
+test('mailbox workflow: intake, verbatim delivery, progress tracking, report receipt, deliverable collection, and notification', async () => {
   resetMailboxStore();
   resetConnectorRuntimeStates();
   setMailboxTestMode(false);
@@ -114,11 +113,7 @@ test('Dot full workflow: intake, verbatim delivery, progress tracking, report re
   assert.equal(cmd.blockedByPermission, undefined);
   assert.equal(cmd.message.body, '최신 AI 동향 자료 조사'); // Verbatim, never mutated
 
-  // 2. Deliver with Dot
-  const delivery = deliverPendingWithDot();
-  assert.equal(delivery.deliveredCount, 1);
-
-  // 3. Receive AI report
+  // 2-3. Receive AI report
   const report = sendMailboxMessage({
     from: 'gpt',
     to: 'admin',
@@ -129,26 +124,26 @@ test('Dot full workflow: intake, verbatim delivery, progress tracking, report re
   assert.equal(report.message.status, 'delivered');
 
   // 4. Collect deliverable
-  const deliv = collectDeliverableWithDot({
+  const deliv = collectDeliverable({
     sourceAi: 'gpt',
     title: 'AI 동향 리포트',
     filePath: 'reports/ai-trends.md',
     summary: '최신 AI 동향 정리본',
   });
-  assert.equal(listDotDeliverables().length, 1);
-  assert.equal(listDotDeliverables()[0].id, deliv.id);
+  assert.equal(listCollectedDeliverables().length, 1);
+  assert.equal(listCollectedDeliverables()[0].id, deliv.id);
 
   // 5. Progress summary
-  const progress = getDotProgressSummary();
+  const progress = getProgressSummary();
   assert.equal(progress.completedReportsCount, 1);
   assert.equal(progress.collectedDeliverablesCount, 1);
 
   // 6. User notification dispatch
-  const notif = await notifyUserViaDot({
+  const notif = await notifyUser({
     eventType: 'TASK_ALL_COMPLETED',
     title: '자료 조사 완료',
     body: 'GPT의 자료 조사가 완료되었습니다.',
-    dedupeKey: `dot_test_${Date.now()}`,
+    dedupeKey: `notify_test_${Date.now()}`,
   });
   assert.ok(notif);
 });

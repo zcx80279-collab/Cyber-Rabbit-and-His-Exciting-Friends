@@ -162,14 +162,11 @@ export const DevVillageView = memo(function DevVillageView({
   }, [bgAspect]);
   const [openedMail, setOpenedMail] = useState<DevVillageMailItem | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [orderTitle, setOrderTitle] = useState('');
-  const [orderInstruction, setOrderInstruction] = useState('');
-  const [orderAssignee, setOrderAssignee] = useState<AIServiceId | 'auto'>('auto');
   const [orderSubmitting, setOrderSubmitting] = useState(false);
   const [revisingOrderId, setRevisingOrderId] = useState<string | null>(null);
   const [revisionText, setRevisionText] = useState('');
   const [selectedReviewers, setSelectedReviewers] = useState<AIServiceId[]>([]);
-  const [dotNotice, setDotNotice] = useState<string | null>(null);
+  const [mailboxNotice, setMailboxNotice] = useState<string | null>(null);
 
   const WORK_STATUS_LABEL: Record<string, string> = {
     pending_delivery: '배달 대기',
@@ -199,7 +196,7 @@ export const DevVillageView = memo(function DevVillageView({
       const [statusRes, mailRes, ordersRes] = await Promise.all([
         fetch('/api/control-center/connectors/status', { credentials: 'same-origin', headers }),
         fetch('/api/control-center/mailbox', { credentials: 'same-origin' }),
-        fetch('/api/control-center/dot-workflow/orders', { credentials: 'same-origin' }),
+        fetch('/api/control-center/work-orders', { credentials: 'same-origin' }),
       ]);
       if (statusRes.ok) {
         const data = await statusRes.json();
@@ -238,7 +235,7 @@ export const DevVillageView = memo(function DevVillageView({
     return () => window.removeEventListener('cc-mailbox-updated', onUpdated);
   }, [refreshVillage]);
 
-  // 우체통이 열려 있는 동안 Dot 배달 상황 갱신
+  // 우체통이 열려 있는 동안 상황 갱신
   useEffect(() => {
     if (!isMailboxOpen) return;
     const timer = window.setInterval(() => void refreshVillage(), 3000);
@@ -265,30 +262,30 @@ export const DevVillageView = memo(function DevVillageView({
   const pendingCount = mailbox.filter((m) => m.status === 'pending_approval').length;
   const handleRestartMail = async (mail: DevVillageMailItem) => {
     if (!mail.workOrderId) {
-      setDotNotice('재시작할 수 있는 작업 지시 ID가 없습니다.');
+      setMailboxNotice('재시작할 수 있는 작업 지시 ID가 없습니다.');
       return;
     }
     try {
-      const res = await fetch(`/api/control-center/dot-workflow/orders/${mail.workOrderId}/restart`, {
+      const res = await fetch(`/api/control-center/work-orders/${mail.workOrderId}/restart`, {
         method: 'POST',
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        setDotNotice('작업을 다른 AI에게 인계하여 재시작했습니다.');
+        setMailboxNotice('작업을 다른 AI에게 인계하여 재시작했습니다.');
         setOpenedMail(null);
         await refreshVillage();
       } else {
-        setDotNotice(data.error || '작업 재시작에 실패했습니다.');
+        setMailboxNotice(data.error || '작업 재시작에 실패했습니다.');
       }
     } catch {
-      setDotNotice('작업 재시작 요청 중 오류가 발생했습니다.');
+      setMailboxNotice('작업 재시작 요청 중 오류가 발생했습니다.');
     }
   };
 
   const handleCompleteMail = async (mail: DevVillageMailItem) => {
     try {
       if (mail.workOrderId) {
-        await fetch(`/api/control-center/dot-workflow/orders/${mail.workOrderId}/approve`, {
+        await fetch(`/api/control-center/work-orders/${mail.workOrderId}/approve`, {
           method: 'POST',
         });
       }
@@ -297,14 +294,14 @@ export const DevVillageView = memo(function DevVillageView({
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        setDotNotice('업무를 완료 처리했습니다.');
+        setMailboxNotice('업무를 완료 처리했습니다.');
         setOpenedMail(null);
         await refreshVillage();
       } else {
-        setDotNotice(data.error || '완료 처리에 실패했습니다.');
+        setMailboxNotice(data.error || '완료 처리에 실패했습니다.');
       }
     } catch {
-      setDotNotice('완료 처리 요청 중 오류가 발생했습니다.');
+      setMailboxNotice('완료 처리 요청 중 오류가 발생했습니다.');
     }
   };
 
@@ -320,10 +317,10 @@ export const DevVillageView = memo(function DevVillageView({
         }
         setMailbox((prev) => prev.filter((m) => m.id !== mailId));
       } else {
-        setDotNotice(data.error || '메시지 삭제에 실패했습니다.');
+        setMailboxNotice(data.error || '메시지 삭제에 실패했습니다.');
       }
     } catch {
-      setDotNotice('메시지 삭제 요청 중 오류가 발생했습니다.');
+      setMailboxNotice('메시지 삭제 요청 중 오류가 발생했습니다.');
     }
   };
 
@@ -360,64 +357,29 @@ export const DevVillageView = memo(function DevVillageView({
     }
   };
 
-  const handleCreateWorkOrder = async () => {
-    if (!orderTitle.trim() && !orderInstruction.trim()) return;
-    setOrderSubmitting(true);
-    setDotNotice(null);
-    try {
-      const res = await fetch('/api/control-center/dot-workflow/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          title: orderTitle.trim(),
-          instruction: orderInstruction.trim(),
-          manualAssignee: orderAssignee === 'auto' ? null : orderAssignee,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (data?.ok) {
-        if (data.order?.status === 'pending_permission') {
-          setDotNotice(`🔔 [Dot 알람] 권한 승인이 필요하여 작업이 일시 정지되었습니다: ${data.order?.pendingPermission?.reason || data.order?.title}`);
-        } else {
-          setDotNotice(`Dot가 업무를 배달·처리했습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
-        }
-        setOrderTitle('');
-        setOrderInstruction('');
-      } else {
-        setDotNotice(data?.error || '업무 처리 중 중단/오류가 발생했습니다.');
-      }
-      await refreshVillage();
-    } catch {
-      setDotNotice('서버 통신 중 오류가 발생했습니다.');
-    } finally {
-      setOrderSubmitting(false);
-    }
-  };
-
   const handleGrantPermission = async (workOrderId: string) => {
-    setDotNotice('관리자 권한을 허락했습니다. Dot가 중단된 작업을 재개합니다...');
+    setMailboxNotice('관리자 권한을 허락했습니다. 중단된 작업을 재개합니다...');
     try {
-      const res = await fetch(`/api/control-center/dot-workflow/orders/${workOrderId}/permission/grant`, {
+      const res = await fetch(`/api/control-center/work-orders/${workOrderId}/permission/grant`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
       });
       const data = await res.json().catch(() => null);
       if (data?.ok) {
-        setDotNotice(`권한 허락 후 작업이 재개되었습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
+        setMailboxNotice(`권한 허락 후 작업이 재개되었습니다 (${WORK_STATUS_LABEL[data.order?.status] ?? data.order?.status}).`);
       } else {
-        setDotNotice(data?.error || '권한 허락 처리 중 오류가 발생했습니다.');
+        setMailboxNotice(data?.error || '권한 허락 처리 중 오류가 발생했습니다.');
       }
       await refreshVillage();
     } catch {
-      setDotNotice('서버 통신 중 오류가 발생했습니다.');
+      setMailboxNotice('서버 통신 중 오류가 발생했습니다.');
     }
   };
 
   const handleDenyPermission = async (workOrderId: string) => {
     try {
-      const res = await fetch(`/api/control-center/dot-workflow/orders/${workOrderId}/permission/deny`, {
+      const res = await fetch(`/api/control-center/work-orders/${workOrderId}/permission/deny`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
@@ -425,25 +387,25 @@ export const DevVillageView = memo(function DevVillageView({
       });
       const data = await res.json().catch(() => null);
       if (data?.ok) {
-        setDotNotice('권한 요청을 거부하여 작업을 중단했습니다.');
+        setMailboxNotice('권한 요청을 거부하여 작업을 중단했습니다.');
       } else {
-        setDotNotice(data?.error || '권한 거부 처리 중 오류가 발생했습니다.');
+        setMailboxNotice(data?.error || '권한 거부 처리 중 오류가 발생했습니다.');
       }
       await refreshVillage();
     } catch {
-      setDotNotice('서버 통신 중 오류가 발생했습니다.');
+      setMailboxNotice('서버 통신 중 오류가 발생했습니다.');
     }
   };
 
   const handleWorkOrderAction = async (id: string, action: 'cancel' | 'restart' | 'approve') => {
     setOrderSubmitting(true);
     try {
-      const res = await fetch(`/api/control-center/dot-workflow/orders/${id}/${action}`, {
+      const res = await fetch(`/api/control-center/work-orders/${id}/${action}`, {
         method: 'POST',
         credentials: 'same-origin',
       });
       const data = await res.json().catch(() => null);
-      setDotNotice(
+      setMailboxNotice(
         data?.ok
           ? action === 'approve'
             ? '최종 승인 완료 — 업무 저장 페이지에 등록되었습니다.'
@@ -454,7 +416,7 @@ export const DevVillageView = memo(function DevVillageView({
       );
       await refreshVillage();
     } catch {
-      setDotNotice('요청 처리 중 오류가 발생했습니다.');
+      setMailboxNotice('요청 처리 중 오류가 발생했습니다.');
     } finally {
       setOrderSubmitting(false);
     }
@@ -470,7 +432,7 @@ export const DevVillageView = memo(function DevVillageView({
     if (!revisionText.trim() || selectedReviewers.length === 0) return;
     setOrderSubmitting(true);
     try {
-      const res = await fetch(`/api/control-center/dot-workflow/orders/${id}/revise`, {
+      const res = await fetch(`/api/control-center/work-orders/${id}/revise`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
@@ -480,7 +442,7 @@ export const DevVillageView = memo(function DevVillageView({
         }),
       });
       const data = await res.json().catch(() => null);
-      setDotNotice(
+      setMailboxNotice(
         data?.ok
           ? '순차 교차 검증이 완료되어 승인 대기 상태로 등록되었습니다.'
           : data?.error || '교차 검증 중 중단/오류가 발생했습니다.'
@@ -490,25 +452,9 @@ export const DevVillageView = memo(function DevVillageView({
       setSelectedReviewers([]);
       await refreshVillage();
     } catch {
-      setDotNotice('교차 검증 요청 중 오류가 발생했습니다.');
+      setMailboxNotice('교차 검증 요청 중 오류가 발생했습니다.');
     } finally {
       setOrderSubmitting(false);
-    }
-  };
-
-  const handleDotDeliver = async () => {
-    try {
-      const res = await fetch('/api/control-center/mailbox/dot-deliver', {
-        method: 'POST',
-        credentials: 'same-origin',
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setDotNotice(data?.summary ?? 'Dot 우체부가 편지를 배달했습니다.');
-      }
-      await refreshVillage();
-    } catch {
-      // Ignore network errors
     }
   };
 
@@ -618,7 +564,7 @@ export const DevVillageView = memo(function DevVillageView({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-amber-300">
-                        🔔 Dot 권한 승인 알람 · {order.title}
+                        🔔 권한 승인 알람 ·{order.title}
                       </span>
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
                         {order.currentAssignee || '담당 AI'} 일시 정지
@@ -648,60 +594,27 @@ export const DevVillageView = memo(function DevVillageView({
             </div>
           )}
 
+          {/* 2번 자리 토끼: 장식용 */}
+          <img
+            src="/assets/dev-village/idle_02.webp"
+            alt=""
+            loading="lazy"
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain"
+          />
+
           {(() => {
-            // Slot 01: GPT, Slot 02: Dot (우체통), Slot 03: Antigravity, Slot 04: Gemini Work
+            // Slot 01: GPT, Slot 02: 장식 토끼, Slot 03: Antigravity, Slot 04: Gemini Work
             const gptAgent = agents.find((a) => a.id === 'gpt');
             const otherAgents = agents.filter((a) => a.id !== 'gpt');
-            const orderedBySlot: Array<
-              { kind: 'agent'; agent: AIAgentConfig; slotIdx: number } | { kind: 'dot'; slotIdx: number }
-            > = [];
-            if (gptAgent) orderedBySlot.push({ kind: 'agent', agent: gptAgent, slotIdx: 0 });
-            orderedBySlot.push({ kind: 'dot', slotIdx: 1 });
+            const orderedBySlot: Array<{ agent: AIAgentConfig; slotIdx: number }> = [];
+            if (gptAgent) orderedBySlot.push({ agent: gptAgent, slotIdx: 0 });
             otherAgents.slice(0, 4).forEach((agent, i) => {
-              orderedBySlot.push({ kind: 'agent', agent, slotIdx: i + 2 });
+              orderedBySlot.push({ agent, slotIdx: i + 2 });
             });
 
             return orderedBySlot.map((entry) => {
               const pos = RABBIT_SLOTS[entry.slotIdx];
               if (!pos) return null;
-
-              if (entry.kind === 'dot') {
-                const pendingPermissionOrders = workOrders.filter((o) => o.status === 'pending_permission');
-                const dotSrc =
-                  pendingCount > 0 || pendingPermissionOrders.length > 0
-                    ? `/assets/dev-village/working_${pos.slot}.webp`
-                    : `/assets/dev-village/idle_${pos.slot}.webp`;
-                return (
-                  <div key="dot-mailbox" className="pointer-events-none absolute inset-0">
-                    <img
-                      src={dotSrc}
-                      alt="Dot"
-                      loading="lazy"
-                      className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setIsMailboxOpen((v: boolean) => !v)}
-                      title="Dot (우체통 열기)"
-                      style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
-                      className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
-                    >
-                      <span
-                        className={`pointer-events-none whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${
-                          pendingCount > 0
-                            ? 'bg-amber-500/95 text-slate-950'
-                            : 'bg-amber-600/90 text-white'
-                        }`}
-                      >
-                        {pendingCount > 0 ? `배달 ${pendingCount}건` : '우편 대기'}
-                      </span>
-                      <span className="pointer-events-none whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                        Dot
-                      </span>
-                    </button>
-                  </div>
-                );
-              }
 
               const { agent } = entry;
               const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
@@ -824,11 +737,11 @@ export const DevVillageView = memo(function DevVillageView({
           </div>
         )}
 
-        {/* Dot Automated Mailbox Drawer (Work Assignment, Recovery, Cross-Review & Approval) */}
+        {/* Mailbox Drawer */}
         {isMailboxOpen && (
           <div className="absolute bottom-3 right-3 top-3 z-30 flex w-96 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
             <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
-              <span className="font-semibold text-amber-200">업무 우체통 (Dot 자동 배달 · 검증)</span>
+              <span className="font-semibold text-amber-200">업무 우체통</span>
               <button
                 type="button"
                 onClick={() => setIsMailboxOpen(false)}
@@ -838,9 +751,9 @@ export const DevVillageView = memo(function DevVillageView({
               </button>
             </div>
 
-            {dotNotice && (
+            {mailboxNotice && (
               <div className="mb-2 select-text rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200">
-                {dotNotice}
+                {mailboxNotice}
               </div>
             )}
 

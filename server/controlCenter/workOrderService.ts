@@ -5,24 +5,18 @@ import {
   probeAllConnectors,
 } from './adapters/connectorRegistry.ts';
 import {
-  collectDeliverableWithDot,
-  notifyUserViaDot,
+  collectDeliverable,
+  notifyUser,
   readdressMailboxMessage,
   sendMailboxMessage,
 } from './mailboxService.ts';
 import { readLocalStore } from './storage/localFileStore.ts';
-import {
-  DEFAULT_DOT_PRIORITY_ORDER,
-  DOT_CATEGORY_LABELS,
-  normalizeDotPriorityOrder,
-  type DotPriorityOrder,
-  type DotWorkCategory,
-} from '../../src/modules/controlCenter/engine/dotPriority.ts';
+import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/engine/aiRolePermissions.ts';
 
 import type { MailClassifier } from './mailClassifier.ts';
 import type { TaskPriority } from '../../src/modules/controlCenter/types/controlCenter.ts';
 
-export type DotWorkStatus =
+export type WorkOrderStatus =
   | 'pending_delivery'
   | 'in_progress'
   | 'interrupted'
@@ -34,7 +28,7 @@ export type DotWorkStatus =
   | 'cross_reviewing'
   | 'approved';
 
-export const DOT_WORK_STATUS_LABELS: Record<DotWorkStatus, string> = {
+export const WORK_STATUS_LABELS: Record<WorkOrderStatus, string> = {
   pending_delivery: '배달 대기',
   in_progress: '작업 중',
   interrupted: '작업 중단',
@@ -54,14 +48,14 @@ export const CROSS_REVIEW_CANDIDATES: readonly AIServiceId[] = [
   'claude',
 ] as const;
 
-export interface DotWorkHistoryEntry {
+export interface WorkHistoryEntry {
   at: string;
-  actor: AIServiceId | 'dot' | 'admin';
+  actor: AIServiceId | 'system' | 'admin';
   action: string;
   detail: string;
 }
 
-export interface DotReviewStepRecord {
+export interface ReviewStepRecord {
   order: number;
   assignedAi: AIServiceId;
   replacedByAi?: AIServiceId;
@@ -72,7 +66,7 @@ export interface DotReviewStepRecord {
   completedAt?: string;
 }
 
-export interface DotHandoffRecord {
+export interface WorkHandoffRecord {
   at: string;
   fromAi: AIServiceId;
   toAi: AIServiceId;
@@ -80,21 +74,20 @@ export interface DotHandoffRecord {
   preservedOutputSummary: string;
 }
 
-export interface DotWorkOrder {
+export interface WorkOrder {
   id: string;
   title: string;
   instruction: string;
-  assignmentMode: 'manual' | 'auto';
   currentAssignee: AIServiceId | null;
   participants: AIServiceId[];
-  status: DotWorkStatus;
+  status: WorkOrderStatus;
   executionEpoch: number;
   initialReport?: string;
   latestOutput?: string;
   revisionRequests: string[];
-  reviewQueue: DotReviewStepRecord[];
+  reviewQueue: ReviewStepRecord[];
   currentReviewIndex: number;
-  handoffRecords: DotHandoffRecord[];
+  handoffRecords: WorkHandoffRecord[];
   failureReason?: string;
   /** 관리자가 [허락]한 업무. 이 업무의 이후 실행에 CLI 권한을 전달합니다. */
   permissionGranted?: boolean;
@@ -103,7 +96,7 @@ export interface DotWorkOrder {
     requestedAction?: string;
     requestedAt: string;
   };
-  history: DotWorkHistoryEntry[];
+  history: WorkHistoryEntry[];
   approvedAt?: string;
   approvedBy?: '관리자';
   savedToArchive: boolean;
@@ -111,87 +104,22 @@ export interface DotWorkOrder {
   updatedAt: string;
 }
 
-export interface DotAgentAvailability {
+export interface AgentAvailability {
   available: boolean;
   reason?: string;
 }
 
-export type AvailabilityMap = Partial<Record<AIServiceId, DotAgentAvailability>>;
+export type AvailabilityMap = Partial<Record<AIServiceId, AgentAvailability>>;
 
-// 구글 업무: 구글 서비스가 명확히 언급된 경우만 (단독 '문서'·'시트'·'drive'·'docs'는 개발 문서/코드일 수 있어 제외)
-const GOOGLE_WORKSPACE_RE =
-  /구글|google|gmail|지메일|캘린더|calendar|스프레드\s*시트|spreadsheet|슬라이드|slides|구글\s*(드라이브|문서|시트)|google\s*(drive|docs|sheets)/i;
-// 검색·이미지: 분야가 명확한 키워드
-const SEARCH_IMAGE_RE = /검색|자료\s*조사|리서치|research|이미지|그림|배너|일러스트|썸네일|image/i;
-// 검수·리뷰: 개발 키워드와 함께 나오면 개발 업무로 본다 (예: "코드 검토 후 수정")
-const REVIEW_RE = /검수|리뷰|검토|review/i;
-const DEVELOPMENT_RE =
-  /코드|코딩|개발|구현|버그|디버그|debug|수정|빌드|build|테스트|test|리팩터|refactor|함수|컴포넌트|component|api|배포|deploy|커밋|commit|readme|스크립트|script|프로그램|앱|서버|server|\.(ts|tsx|js|py|json|md)\b/i;
+/** 중단된 업무를 재시작할 때 인계받을 순서 */
+const HANDOFF_ORDER: readonly AIServiceId[] = ['claude', 'antigravity', 'gpt', 'gemini_work'];
 
-export function detectWorkCategory(title: string, instruction: string): DotWorkCategory {
-  const combined = `${title}\n${instruction}`;
-  if (GOOGLE_WORKSPACE_RE.test(combined)) return 'google';
-  if (SEARCH_IMAGE_RE.test(combined)) return 'search_review_image';
-  if (REVIEW_RE.test(combined) && !DEVELOPMENT_RE.test(combined)) return 'search_review_image';
-  return 'development';
+// 연결 상태 정보가 없는 AI는 작업 불가로 본다 (미연결 AI에게 배정 방지)
+function isAvailable(availability: AvailabilityMap, id: AIServiceId): boolean {
+  return availability[id]?.available === true;
 }
 
-export function resolveAutoAssignee(params: {
-  title: string;
-  instruction: string;
-  manualAssignee?: AIServiceId | null;
-  excludeAi?: AIServiceId | null;
-  availability?: AvailabilityMap;
-  priorityOrder?: Partial<DotPriorityOrder> | null;
-}): { assignee: AIServiceId | null; mode: 'manual' | 'auto'; reason: string } {
-  const isAvailable = (id: AIServiceId): boolean => {
-    if (params.excludeAi && id === params.excludeAi) return false;
-    if (!params.availability) return true;
-    // 연결 상태 정보가 없는 AI는 작업 불가로 본다 (미연결 AI에게 배정 방지)
-    const entry = params.availability[id];
-    return entry ? entry.available : false;
-  };
-
-  if (params.manualAssignee) {
-    if (isAvailable(params.manualAssignee)) {
-      return {
-        assignee: params.manualAssignee,
-        mode: 'manual',
-        reason: `관리자 수동 지정 (${params.manualAssignee})`,
-      };
-    }
-    return {
-      assignee: null,
-      mode: 'manual',
-      reason: `수동 지정된 ${params.manualAssignee}가 현재 작업 불가 상태입니다.`,
-    };
-  }
-
-  const category = detectWorkCategory(params.title, params.instruction);
-  const order = params.priorityOrder
-    ? normalizeDotPriorityOrder(params.priorityOrder)
-    : DEFAULT_DOT_PRIORITY_ORDER;
-  const priorityOrder = order[category];
-
-  for (let i = 0; i < priorityOrder.length; i += 1) {
-    const candidate = priorityOrder[i];
-    if (isAvailable(candidate)) {
-      return {
-        assignee: candidate,
-        mode: 'auto',
-        reason: `${DOT_CATEGORY_LABELS[category]} ${i + 1}순위(${candidate}) 자동 배정`,
-      };
-    }
-  }
-
-  return {
-    assignee: null,
-    mode: 'auto',
-    reason: '작업 가능한 담당 AI가 없어 관리자 확인이 필요합니다.',
-  };
-}
-
-export interface DotWorkflowDependencies {
+export interface WorkOrderDependencies {
   probeAvailability?: () => Promise<AvailabilityMap>;
   executeAgent?: (params: {
     serviceId: AIServiceId;
@@ -201,8 +129,8 @@ export interface DotWorkflowDependencies {
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
 }
 
-const workOrders: DotWorkOrder[] = [];
-const approvedArchive: DotWorkOrder[] = [];
+const workOrders: WorkOrder[] = [];
+const approvedArchive: WorkOrder[] = [];
 const MAX_ORDERS = 200;
 
 async function defaultProbeAvailability(): Promise<AvailabilityMap> {
@@ -224,7 +152,7 @@ async function defaultExecuteAgent(params: {
   systemInstruction?: string;
   permissionGranted?: boolean;
 }) {
-  // 환경설정에서 고른 모델을 Dot 배정 작업에도 적용 (미선택이면 어댑터 기본값)
+  // 환경설정에서 고른 모델을 업무 지시 작업에도 적용 (미선택이면 어댑터 기본값)
   const model = (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
   const res = await executeConnectorById(params.serviceId, {
     serviceId: params.serviceId,
@@ -243,8 +171,8 @@ async function defaultExecuteAgent(params: {
 }
 
 function appendHistory(
-  order: DotWorkOrder,
-  actor: DotWorkHistoryEntry['actor'],
+  order: WorkOrder,
+  actor: WorkHistoryEntry['actor'],
   action: string,
   detail: string
 ): void {
@@ -256,7 +184,7 @@ function appendHistory(
 export function formatMandatoryWorkReport(params: {
   assignee: AIServiceId | string;
   title: string;
-  status: DotWorkStatus;
+  status: WorkOrderStatus;
   progress: string;
   completedWork?: string;
   remainingWork?: string;
@@ -269,7 +197,7 @@ export function formatMandatoryWorkReport(params: {
   return [
     `- 담당 AI: ${val(params.assignee)}`,
     `- 업무명: ${val(params.title)}`,
-    `- 현재 상태: ${DOT_WORK_STATUS_LABELS[params.status] ?? params.status}`,
+    `- 현재 상태: ${WORK_STATUS_LABELS[params.status] ?? params.status}`,
     `- 작업 진행 내용: ${val(params.progress)}`,
     `- 완료된 작업: ${val(params.completedWork)}`,
     `- 남은 작업: ${val(params.remainingWork)}`,
@@ -280,35 +208,75 @@ export function formatMandatoryWorkReport(params: {
   ].join('\n');
 }
 
-export function listDotWorkOrders(): DotWorkOrder[] {
+export function listWorkOrders(): WorkOrder[] {
   return [...workOrders];
 }
 
-export function getDotWorkOrder(id: string): DotWorkOrder | undefined {
+export function getWorkOrder(id: string): WorkOrder | undefined {
   return workOrders.find((o) => o.id === id);
 }
 
-export function listApprovedWorkArchive(): DotWorkOrder[] {
+export function listApprovedWorkArchive(): WorkOrder[] {
   return [...approvedArchive];
 }
 
-export function resetDotWorkflowStore(): void {
+export function resetWorkOrderStore(): void {
   workOrders.length = 0;
   approvedArchive.length = 0;
 }
 
+/** 구글 AI 분류를 쓸 수 없을 때 적용하는 고정 배정 순서 */
+type WorkCategory = 'development' | 'search_review_image' | 'google';
+
+const DEFAULT_ASSIGN_ORDER: Record<WorkCategory, readonly AIServiceId[]> = {
+  development: ['claude', 'antigravity', 'gpt'],
+  search_review_image: ['gpt', 'gemini_work', 'claude', 'antigravity'],
+  google: ['gemini_work', 'gpt', 'claude', 'antigravity'],
+};
+
+const CATEGORY_LABELS: Record<WorkCategory, string> = {
+  development: '개발 업무',
+  search_review_image: '검색 · 검수 · 이미지',
+  google: '구글 관련 업무',
+};
+
+// 구글 업무: 구글 서비스가 명확히 언급된 경우만 (단독 '문서'·'시트'·'drive'·'docs'는 개발 문서/코드일 수 있어 제외)
+const GOOGLE_WORKSPACE_RE =
+  /구글|google|gmail|지메일|캘린더|calendar|스프레드\s*시트|spreadsheet|슬라이드|slides|구글\s*(드라이브|문서|시트)|google\s*(drive|docs|sheets)/i;
+// 검색·이미지: 분야가 명확한 키워드
+const SEARCH_IMAGE_RE = /검색|자료\s*조사|리서치|research|이미지|그림|배너|일러스트|썸네일|image/i;
+// 검수·리뷰: 개발 키워드와 함께 나오면 개발 업무로 본다 (예: "코드 검토 후 수정")
+const REVIEW_RE = /검수|리뷰|검토|review/i;
+const DEVELOPMENT_RE =
+  /코드|코딩|개발|구현|버그|디버그|debug|수정|빌드|build|테스트|test|리팩터|refactor|함수|컴포넌트|component|api|배포|deploy|커밋|commit|readme|스크립트|script|프로그램|앱|서버|server|\.(ts|tsx|js|py|json|md)\b/i;
+
+export function detectWorkCategory(title: string, instruction: string): WorkCategory {
+  const combined = `${title}\n${instruction}`;
+  if (GOOGLE_WORKSPACE_RE.test(combined)) return 'google';
+  if (SEARCH_IMAGE_RE.test(combined)) return 'search_review_image';
+  if (REVIEW_RE.test(combined) && !DEVELOPMENT_RE.test(combined)) return 'search_review_image';
+  return 'development';
+}
+
+export function resolveAutoAssignee(params: {
+  title: string;
+  instruction: string;
+  availability: AvailabilityMap;
+}): { assignee: AIServiceId | null; reason: string } {
+  const category = detectWorkCategory(params.title, params.instruction);
+  const assignee = DEFAULT_ASSIGN_ORDER[category].find((id) => isAvailable(params.availability, id));
+  return assignee
+    ? { assignee, reason: `${CATEGORY_LABELS[category]} 기본 순서 자동 배정 (${assignee})` }
+    : { assignee: null, reason: '작업 가능한 담당 AI가 없어 관리자 확인이 필요합니다.' };
+}
+
 /**
- * 업무 지시서를 우체통에 접수하고 Dot이 우선순위에 따라 담당 AI를 정해 배달한다.
+ * 작업자를 고르지 않은 업무 지시서를 우체통에 접수하고 담당 AI를 정해 배달한다.
  * 실제 작업 실행은 업무 지시 패널(엔진)이 맡는다.
  */
 export async function dispatchWorkLetter(
-  input: {
-    title: string;
-    instruction: string;
-    manualAssignee?: AIServiceId | null;
-    priorityOrder?: Partial<DotPriorityOrder> | null;
-  },
-  deps?: Pick<DotWorkflowDependencies, 'probeAvailability'> & { classify?: MailClassifier }
+  input: { title: string; instruction: string },
+  deps?: Pick<WorkOrderDependencies, 'probeAvailability'> & { classify?: MailClassifier }
 ): Promise<{
   ok: boolean;
   assignee: AIServiceId | null;
@@ -325,29 +293,22 @@ export async function dispatchWorkLetter(
   } catch {
     availability = {};
   }
-  // 수동 지정이 없으면 구글 AI가 담당자와 긴급도를 정하고, 실패하면 규칙 배정을 씁니다.
-  const classified =
-    !input.manualAssignee && deps?.classify
-      ? await deps.classify({
-          title,
-          instruction: input.instruction,
-          candidates: (Object.keys(availability) as AIServiceId[]).filter(
-            (id) => availability[id]?.available
-          ),
-        })
-      : null;
+  // 구글 AI가 담당자와 긴급도를 정하고, 실패하면 고정 순서 배정을 씁니다.
+  const classified = deps?.classify
+    ? await deps.classify({
+        title,
+        instruction: input.instruction,
+        candidates: (Object.keys(availability) as AIServiceId[]).filter((id) =>
+          isAvailable(availability, id)
+        ),
+      })
+    : null;
   const assigned = classified
     ? {
         assignee: classified.assignee as AIServiceId | null,
         reason: `구글 AI 분류 배정 (${classified.assignee}): ${classified.reason}`,
       }
-    : resolveAutoAssignee({
-        title,
-        instruction: input.instruction,
-        manualAssignee: input.manualAssignee,
-        availability,
-        priorityOrder: input.priorityOrder,
-      });
+    : resolveAutoAssignee({ title, instruction: input.instruction, availability });
 
   if (!assigned.assignee) {
     const { message } = sendMailboxMessage({
@@ -355,9 +316,9 @@ export async function dispatchWorkLetter(
       to: 'admin',
       kind: 'task_assign',
       subject: `[배정 불가] ${title}`,
-      body: `${input.instruction}\n\n— Dot: ${assigned.reason}`,
+      body: `${input.instruction}\n\n— 배정 사유: ${assigned.reason}`,
     });
-    await notifyUserViaDot({
+    await notifyUser({
       eventType: 'ANOMALY_OR_ERROR',
       title: `업무 배정 불가: ${title}`,
       body: assigned.reason,
@@ -370,7 +331,7 @@ export async function dispatchWorkLetter(
     to: assigned.assignee,
     kind: 'task_assign',
     subject: `[업무 지시] ${title}`,
-    body: `${input.instruction}\n\n— Dot: ${assigned.reason}`,
+    body: `${input.instruction}\n\n— 배정 사유: ${assigned.reason}`,
   });
   if (sent.blockedByPermission) {
     return {
@@ -393,15 +354,15 @@ export async function createAndDispatchWorkOrder(
   input: {
     title: string;
     instruction: string;
-    manualAssignee?: AIServiceId | null;
+    assignee: AIServiceId;
     deferDelivery?: boolean;
   },
-  deps?: DotWorkflowDependencies
-): Promise<{ ok: boolean; order: DotWorkOrder; error?: string }> {
+  deps?: WorkOrderDependencies
+): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
   const probeAvailability = deps?.probeAvailability ?? defaultProbeAvailability;
   const executeAgent = deps?.executeAgent ?? defaultExecuteAgent;
 
-  // 지시서는 접수 즉시 우체통에 보관된다 (배정·배달은 Dot이 이어서 처리)
+  // 지시서는 접수 즉시 우체통에 보관된다
   const receipt = sendMailboxMessage({
     from: 'admin',
     to: 'admin',
@@ -416,19 +377,15 @@ export async function createAndDispatchWorkOrder(
   } catch {
     availability = {};
   }
-  const assigned = resolveAutoAssignee({
-    title: input.title,
-    instruction: input.instruction,
-    manualAssignee: input.manualAssignee,
-    availability,
-  });
+  const assigned = isAvailable(availability, input.assignee)
+    ? { assignee: input.assignee, reason: `관리자 지정 (${input.assignee})` }
+    : { assignee: null, reason: `지정한 ${input.assignee}가 현재 작업 불가 상태입니다.` };
 
   const now = new Date().toISOString();
-  const order: DotWorkOrder = {
+  const order: WorkOrder = {
     id: `work_${crypto.randomBytes(5).toString('hex')}`,
     title: input.title.trim().slice(0, 120) || '(제목 없는 업무)',
     instruction: input.instruction.trim(),
-    assignmentMode: assigned.mode,
     currentAssignee: assigned.assignee,
     participants: assigned.assignee ? [assigned.assignee] : [],
     status: assigned.assignee ? 'pending_delivery' : 'interrupted',
@@ -464,7 +421,7 @@ export async function createAndDispatchWorkOrder(
       subject: `[배정 불가] ${order.title}`,
       body: assigned.reason,
     });
-    await notifyUserViaDot({
+    await notifyUser({
       eventType: 'ANOMALY_OR_ERROR',
       title: `업무 배정 불가: ${order.title}`,
       body: assigned.reason,
@@ -473,7 +430,7 @@ export async function createAndDispatchWorkOrder(
   }
 
   readdressMailboxMessage(receipt.id, assigned.assignee, `[업무 지시] ${order.title}`);
-  appendHistory(order, 'dot', '우체통 접수', `담당 AI: ${assigned.assignee} (${assigned.reason})`);
+  appendHistory(order, 'system', '우체통 접수', `담당 AI: ${assigned.assignee} (${assigned.reason})`);
 
   if (input.deferDelivery) {
     return { ok: true, order };
@@ -483,10 +440,10 @@ export async function createAndDispatchWorkOrder(
 }
 
 async function runInitialExecution(
-  order: DotWorkOrder,
-  executeAgent: NonNullable<DotWorkflowDependencies['executeAgent']>,
+  order: WorkOrder,
+  executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>,
   handoffContext?: string
-): Promise<{ ok: boolean; order: DotWorkOrder; error?: string }> {
+): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
   const assignee = order.currentAssignee;
   if (!assignee) {
     return { ok: false, order, error: '담당 AI가 지정되지 않았습니다.' };
@@ -495,7 +452,7 @@ async function runInitialExecution(
   const epoch = order.executionEpoch;
   order.status = 'in_progress';
   order.failureReason = undefined;
-  appendHistory(order, 'dot', '업무 배달', `${assignee}에게 업무 지시서 전달 (epoch ${epoch})`);
+  appendHistory(order, 'system', '업무 배달', `${assignee}에게 업무 지시서 전달 (epoch ${epoch})`);
 
   const prompt = handoffContext
     ? `${handoffContext}\n\n[최초 업무 지시서]\n제목: ${order.title}\n내용:\n${order.instruction}\n\n[재시작 규칙]\n기존에 완료된 부분은 유지하고, 미완료 작업부터 이어서 진행한 뒤 결과물과 작업 보고서를 제출해 주세요.`
@@ -532,7 +489,7 @@ async function runInitialExecution(
   if (order.executionEpoch !== epoch) {
     appendHistory(
       order,
-      'dot',
+      'system',
       '지연 응답 차단',
       `이전 담당자(${assignee}, epoch ${epoch})의 지연 응답이 최신 결과물을 덮어쓰지 않도록 차단함`
     );
@@ -554,7 +511,7 @@ async function runInitialExecution(
       requestedAction: order.title,
       requestedAt: new Date().toISOString(),
     };
-    appendHistory(order, 'dot', '권한 승인 대기 (작업 일시 정지)', `${assignee}: ${reason}`);
+    appendHistory(order, 'system', '권한 승인 대기 (작업 일시 정지)', `${assignee}: ${reason}`);
 
     sendMailboxMessage({
       from: assignee,
@@ -564,11 +521,11 @@ async function runInitialExecution(
       body: `담당자: ${assignee}\n요청 사유: ${reason}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.\n[허락]하면 이 업무에 파일 수정과 git · gh · npm 명령 실행을 허용합니다. (현재 Claude 담당 업무에 적용)`,
       workOrderId: order.id,
     });
-    await notifyUserViaDot({
+    await notifyUser({
       eventType: 'ANOMALY_OR_ERROR',
       title: `권한 승인 필요 (작업 일시 정지): ${order.title}`,
       body: `${assignee}가 권한 승인을 요청했습니다: ${reason}`,
-      dedupeKey: `dot-permission-${order.id}-${epoch}`,
+      dedupeKey: `work-permission-${order.id}-${epoch}`,
     }).catch(() => {});
     return { ok: true, order };
   }
@@ -580,7 +537,7 @@ async function runInitialExecution(
       res.errorCode === 'ABORTED';
     order.status = isInterrupted ? 'interrupted' : 'failed';
     order.failureReason = res.errorMessage || '작업 실행 중 오류가 발생했습니다.';
-    appendHistory(order, 'dot', isInterrupted ? '작업 중단 감지' : '작업 실패 감지', order.failureReason);
+    appendHistory(order, 'system', isInterrupted ? '작업 중단 감지' : '작업 실패 감지', order.failureReason);
 
     sendMailboxMessage({
       from: assignee,
@@ -590,7 +547,7 @@ async function runInitialExecution(
       body: `담당자: ${assignee}\n사유: ${order.failureReason}\n우체통에서 [재시작] 버튼으로 다른 AI에게 인계할 수 있습니다.`,
       workOrderId: order.id,
     });
-    await notifyUserViaDot({
+    await notifyUser({
       eventType: 'ANOMALY_OR_ERROR',
       title: `${isInterrupted ? '작업 중단' : '작업 실패'}: ${order.title}`,
       body: `${assignee} — ${order.failureReason}`,
@@ -603,9 +560,9 @@ async function runInitialExecution(
     order.initialReport = res.text;
   }
   order.status = 'pending_approval';
-  appendHistory(order, 'dot', '결과물 수거 및 우체통 등록', `${assignee} 작업 완료 → 승인 대기`);
+  appendHistory(order, 'system', '결과물 수거 및 우체통 등록', `${assignee} 작업 완료 → 승인 대기`);
 
-  collectDeliverableWithDot({
+  collectDeliverable({
     sourceAi: assignee,
     title: order.title,
     summary: res.text,
@@ -617,7 +574,7 @@ async function runInitialExecution(
     subject: `[완료 보고 · 승인 대기] ${order.title}`,
     body: res.text,
   });
-  await notifyUserViaDot({
+  await notifyUser({
     eventType: 'TASK_ALL_COMPLETED',
     title: `작업 완료 (승인 대기): ${order.title}`,
     body: `${assignee}가 결과물과 보고서를 제출했습니다. 우체통에서 승인 또는 수정을 선택해 주세요.`,
@@ -626,8 +583,8 @@ async function runInitialExecution(
   return { ok: true, order };
 }
 
-export function cancelWorkOrderDelivery(id: string): { ok: boolean; order?: DotWorkOrder; error?: string } {
-  const order = getDotWorkOrder(id);
+export function cancelWorkOrderDelivery(id: string): { ok: boolean; order?: WorkOrder; error?: string } {
+  const order = getWorkOrder(id);
   if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
   if (order.status !== 'pending_delivery') {
     return { ok: false, order, error: '배달 대기 상태의 업무만 취소할 수 있습니다.' };
@@ -638,8 +595,8 @@ export function cancelWorkOrderDelivery(id: string): { ok: boolean; order?: DotW
   return { ok: true, order };
 }
 
-export function approveWorkOrder(id: string): { ok: boolean; order?: DotWorkOrder; error?: string } {
-  const order = getDotWorkOrder(id);
+export function approveWorkOrder(id: string): { ok: boolean; order?: WorkOrder; error?: string } {
+  const order = getWorkOrder(id);
   if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
   if (order.status !== 'pending_approval') {
     return { ok: false, order, error: '승인 대기 상태의 업무만 최종 승인할 수 있습니다.' };
@@ -660,9 +617,9 @@ export function approveWorkOrder(id: string): { ok: boolean; order?: DotWorkOrde
 
 export async function grantWorkOrderPermission(
   id: string,
-  deps?: DotWorkflowDependencies
-): Promise<{ ok: boolean; order?: DotWorkOrder; error?: string }> {
-  const order = getDotWorkOrder(id);
+  deps?: WorkOrderDependencies
+): Promise<{ ok: boolean; order?: WorkOrder; error?: string }> {
+  const order = getWorkOrder(id);
   if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
   if (order.status !== 'pending_permission') {
     return { ok: false, order, error: '권한 승인 대기 상태의 업무만 허락할 수 있습니다.' };
@@ -684,8 +641,8 @@ export async function grantWorkOrderPermission(
 export async function denyWorkOrderPermission(
   id: string,
   reason?: string
-): Promise<{ ok: boolean; order?: DotWorkOrder; error?: string }> {
-  const order = getDotWorkOrder(id);
+): Promise<{ ok: boolean; order?: WorkOrder; error?: string }> {
+  const order = getWorkOrder(id);
   if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
   if (order.status !== 'pending_permission') {
     return { ok: false, order, error: '권한 승인 대기 상태의 업무만 거부할 수 있습니다.' };
@@ -697,19 +654,19 @@ export async function denyWorkOrderPermission(
   order.failureReason = denyReason;
   appendHistory(order, 'admin', '권한 거부', denyReason);
 
-  await notifyUserViaDot({
+  await notifyUser({
     eventType: 'ANOMALY_OR_ERROR',
     title: `권한 거부로 작업 중단: ${order.title}`,
     body: denyReason,
-    dedupeKey: `dot-permission-deny-${order.id}-${order.executionEpoch}`,
+    dedupeKey: `work-permission-deny-${order.id}-${order.executionEpoch}`,
   }).catch(() => {});
 
   return { ok: true, order };
 }
 
-function buildHandoffPackage(order: DotWorkOrder, fromAi: AIServiceId): string {
+function buildHandoffPackage(order: WorkOrder, fromAi: AIServiceId): string {
   const parts: string[] = [
-    `[Dot 업무 인계 자료]`,
+    `[업무 인계 자료]`,
     `이전 담당자: ${fromAi}`,
     order.failureReason ? `중단/실패 사유: ${order.failureReason}` : '',
     order.revisionRequests.length > 0
@@ -722,9 +679,9 @@ function buildHandoffPackage(order: DotWorkOrder, fromAi: AIServiceId): string {
 
 export async function restartWorkOrder(
   id: string,
-  deps?: DotWorkflowDependencies
-): Promise<{ ok: boolean; order?: DotWorkOrder; error?: string }> {
-  const order = getDotWorkOrder(id);
+  deps?: WorkOrderDependencies
+): Promise<{ ok: boolean; order?: WorkOrder; error?: string }> {
+  const order = getWorkOrder(id);
   if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
   if (order.status !== 'interrupted' && order.status !== 'failed') {
     return { ok: false, order, error: '작업 중단 또는 작업 실패 상태에서만 재시작할 수 있습니다.' };
@@ -739,18 +696,18 @@ export async function restartWorkOrder(
   order.status = 'restarting';
 
   const availability = await probeAvailability();
-  const next = resolveAutoAssignee({
-    title: order.title,
-    instruction: order.instruction,
-    excludeAi: prevAssignee,
-    availability,
-  });
+  const newAssignee = HANDOFF_ORDER.find(
+    (id) =>
+      id !== prevAssignee &&
+      isAvailable(availability, id) &&
+      evaluateAgentTaskPermission({ serviceId: id, prompt: `${order.title}\n${order.instruction}` }).allowed
+  );
 
-  if (!next.assignee) {
+  if (!newAssignee) {
     order.status = 'interrupted';
-    order.failureReason = `재시작 불가: ${next.reason}`;
-    appendHistory(order, 'dot', '재시작 대기', order.failureReason);
-    await notifyUserViaDot({
+    order.failureReason = '재시작 불가: 작업 가능한 담당 AI가 없어 관리자 확인이 필요합니다.';
+    appendHistory(order, 'system', '재시작 대기', order.failureReason);
+    await notifyUser({
       eventType: 'ANOMALY_OR_ERROR',
       title: `재시작 대체 담당자 없음: ${order.title}`,
       body: order.failureReason,
@@ -758,7 +715,6 @@ export async function restartWorkOrder(
     return { ok: false, order, error: order.failureReason };
   }
 
-  const newAssignee = next.assignee;
   if (prevAssignee) {
     order.handoffRecords.push({
       at: new Date().toISOString(),
@@ -775,9 +731,9 @@ export async function restartWorkOrder(
   }
   appendHistory(
     order,
-    'dot',
+    'system',
     '업무 인계',
-    `${prevAssignee ?? '없음'} → ${newAssignee} (${next.reason})`
+    `${prevAssignee ?? '없음'} → ${newAssignee}`
   );
 
   // If interrupted during cross-review, resume from the interrupted review step
@@ -801,9 +757,9 @@ export async function requestCrossReview(
     revisionRequest: string;
     reviewers: AIServiceId[];
   },
-  deps?: DotWorkflowDependencies
-): Promise<{ ok: boolean; order?: DotWorkOrder; error?: string }> {
-  const order = getDotWorkOrder(id);
+  deps?: WorkOrderDependencies
+): Promise<{ ok: boolean; order?: WorkOrder; error?: string }> {
+  const order = getWorkOrder(id);
   if (!order) return { ok: false, error: '업무를 찾을 수 없습니다.' };
   if (order.status !== 'pending_approval') {
     return { ok: false, order, error: '승인 대기 상태의 업무에서만 수정 및 교차 검증을 요청할 수 있습니다.' };
@@ -844,9 +800,9 @@ export async function requestCrossReview(
 }
 
 async function runCrossReviewQueue(
-  order: DotWorkOrder,
-  executeAgent: NonNullable<DotWorkflowDependencies['executeAgent']>
-): Promise<{ ok: boolean; order: DotWorkOrder; error?: string }> {
+  order: WorkOrder,
+  executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>
+): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
   const latestRevision = order.revisionRequests.at(-1) ?? '';
 
   for (let i = order.currentReviewIndex; i < order.reviewQueue.length; i += 1) {
@@ -865,7 +821,7 @@ async function runCrossReviewQueue(
     const epoch = order.executionEpoch;
     appendHistory(
       order,
-      'dot',
+      'system',
       `교차 검증 ${step.order}단계 배달`,
       `${targetAi}에게 최신 결과물 및 수정 요청 전달`
     );
@@ -906,7 +862,7 @@ async function runCrossReviewQueue(
       step.error = res.errorMessage || '교차 검증 중 오류가 발생했습니다.';
       order.status = isInterrupted ? 'interrupted' : 'failed';
       order.failureReason = `교차 검증 ${step.order}단계(${targetAi}) 중단: ${step.error}`;
-      appendHistory(order, 'dot', '교차 검증 중단', order.failureReason);
+      appendHistory(order, 'system', '교차 검증 중단', order.failureReason);
 
       sendMailboxMessage({
         from: targetAi,
@@ -915,7 +871,7 @@ async function runCrossReviewQueue(
         subject: `[교차 검증 중단 · ${step.order}단계] ${order.title}`,
         body: `${order.failureReason}\n완료된 이전 단계는 보존되었습니다. 우체통에서 [재시작]을 눌러 대체 담당자에게 이어서 진행할 수 있습니다.`,
       });
-      await notifyUserViaDot({
+      await notifyUser({
         eventType: 'ANOMALY_OR_ERROR',
         title: `교차 검증 중단 (${step.order}단계): ${order.title}`,
         body: order.failureReason,
@@ -929,17 +885,17 @@ async function runCrossReviewQueue(
     step.completedAt = new Date().toISOString();
     order.latestOutput = res.text;
 
-    collectDeliverableWithDot({
+    collectDeliverable({
       sourceAi: targetAi,
       title: `${order.title} (검증 ${step.order}단계)`,
       summary: res.text,
     });
-    appendHistory(order, 'dot', `교차 검증 ${step.order}단계 수거`, `${targetAi} 검증 완료`);
+    appendHistory(order, 'system', `교차 검증 ${step.order}단계 수거`, `${targetAi} 검증 완료`);
   }
 
   order.status = 'pending_approval';
   order.currentReviewIndex = -1;
-  appendHistory(order, 'dot', '전체 교차 검증 완료', '관리자 최종 승인 대기');
+  appendHistory(order, 'system', '전체 교차 검증 완료', '관리자 최종 승인 대기');
 
   sendMailboxMessage({
     from: order.currentAssignee ?? 'admin',
@@ -948,7 +904,7 @@ async function runCrossReviewQueue(
     subject: `[교차 검증 완료 · 승인 대기] ${order.title}`,
     body: order.latestOutput || '모든 교차 검증 단계가 완료되었습니다.',
   });
-  await notifyUserViaDot({
+  await notifyUser({
     eventType: 'TASK_ALL_COMPLETED',
     title: `교차 검증 완료 (승인 대기): ${order.title}`,
     body: '모든 검증 단계가 끝났습니다. 우체통에서 최종 승인 또는 추가 수정을 선택해 주세요.',

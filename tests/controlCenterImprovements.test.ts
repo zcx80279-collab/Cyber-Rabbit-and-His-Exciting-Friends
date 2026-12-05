@@ -10,15 +10,6 @@ import type {
   SharedControlStore,
 } from '../src/modules/controlCenter/types/controlCenter.ts';
 import type { RuntimeBridge } from '../src/modules/controlCenter/runtime/runtimeBridge.ts';
-import {
-  dispatchWorkLetter,
-  resetDotWorkflowStore,
-} from '../server/controlCenter/dotWorkflowService.ts';
-import {
-  listMailboxMessages,
-  notifyUserViaDot,
-  resetMailboxStore,
-} from '../server/controlCenter/mailboxService.ts';
 
 function createMemoryStorage(initial: SharedControlStore) {
   let state = initial;
@@ -285,38 +276,6 @@ test('Work confirmation request separates clarification/permission from completi
   // Submitting response alone must NEVER mark task COMPLETED
   assert.notEqual(submitRes.task?.status, 'COMPLETED');
   assert.equal(submitRes.task?.confirmationRequest?.permissionGranted, true);
-});
-
-test('DOT live test message delivery verifies send, receive, and notification', async () => {
-  resetDotWorkflowStore();
-  resetMailboxStore();
-
-  const dispatchRes = await dispatchWorkLetter(
-    {
-      title: 'DOT 실제 배달 테스트',
-      instruction: '테스트 메시지 송수신 확인',
-      manualAssignee: 'antigravity',
-    },
-    {
-      probeAvailability: async () => ({
-        antigravity: { available: true },
-      }),
-    }
-  );
-  assert.equal(dispatchRes.ok, true);
-  assert.equal(dispatchRes.assignee, 'antigravity');
-  assert.ok(dispatchRes.mailId);
-
-  const messages = listMailboxMessages();
-  assert.ok(messages.some((m) => m.id === dispatchRes.mailId && m.to === 'antigravity'));
-
-  const notifyRes = await notifyUserViaDot({
-    title: 'DOT 배달 테스트 알림',
-    body: '테스트 메시지가 정상 배달되었습니다.',
-    taskId: dispatchRes.mailId,
-    severity: 'info',
-  });
-  assert.ok(notifyRes);
 });
 
 test('Independent review prioritizes GPT, forbids self-review, excludes Gemini from dev review, and waits for user decision', async () => {

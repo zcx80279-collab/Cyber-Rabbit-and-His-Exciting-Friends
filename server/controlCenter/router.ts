@@ -27,7 +27,6 @@ import {
   ackMailboxMessage,
   approveMailboxMessage,
   deleteMailboxMessage,
-  deliverPendingWithDot,
   getMailboxTestMode,
   listMailboxMessages,
   rejectMailboxMessage,
@@ -43,10 +42,10 @@ import {
   dispatchWorkLetter,
   grantWorkOrderPermission,
   listApprovedWorkArchive,
-  listDotWorkOrders,
+  listWorkOrders,
   requestCrossReview,
   restartWorkOrder,
-} from './dotWorkflowService.ts';
+} from './workOrderService.ts';
 import {
   safeServerLog,
   sanitizeUserError,
@@ -185,11 +184,6 @@ export function installControlCenterRoutes(app: Express): void {
     res.json({ ok: true, testMode: setMailboxTestMode(enabled) });
   });
 
-  app.post('/api/control-center/mailbox/dot-deliver', (_req, res) => {
-    const result = deliverPendingWithDot();
-    res.json({ ok: true, ...result });
-  });
-
   app.post('/api/control-center/mailbox/send', (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const from = String(body.from || 'admin') as AIServiceId | 'admin';
@@ -260,42 +254,32 @@ export function installControlCenterRoutes(app: Express): void {
     });
   });
 
-  // Dot Automated Mailbox Workflow Endpoints
-  app.get('/api/control-center/dot-workflow/orders', (_req, res) => {
+  // 업무 지시 처리 (권한 허락 · 최종 승인 · 교차 검증)
+  app.get('/api/control-center/work-orders', (_req, res) => {
     res.json({
       ok: true,
-      orders: listDotWorkOrders(),
+      orders: listWorkOrders(),
       approvedArchive: listApprovedWorkArchive(),
     });
   });
 
-  // 업무 지시서 우체통 접수 → Dot 우선순위 자동 배정(또는 수동 지정) → 배달 기록
-  app.post('/api/control-center/dot-workflow/assign', async (req, res) => {
+  // 작업자 미지정 업무 지시서 접수 → 담당 AI 자동 배정 → 배달 기록
+  app.post('/api/control-center/work-orders/assign', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const title = String(body.title || '').trim();
     const instruction = String(body.instruction || '').trim();
-    const rawAssignee = typeof body.manualAssignee === 'string' ? body.manualAssignee.trim() : '';
-    const manualAssignee =
-      rawAssignee && ALLOWED_SERVICES.has(rawAssignee as AIServiceId)
-        ? (rawAssignee as AIServiceId)
-        : null;
     if (!instruction) {
       res.status(400).json({ ok: false, error: '지시사항 내용을 입력해 주세요.' });
       return;
     }
     try {
-      const result = await dispatchWorkLetter({
-        title,
-        instruction,
-        manualAssignee,
-        priorityOrder:
-          body.priorityOrder && typeof body.priorityOrder === 'object'
-            ? (body.priorityOrder as Record<string, never>)
-            : null,
-      }, { classify: createGeminiMailClassifier(getGeminiKey(req)) });
+      const result = await dispatchWorkLetter(
+        { title, instruction },
+        { classify: createGeminiMailClassifier(getGeminiKey(req)) }
+      );
       res.json(result);
     } catch (err: unknown) {
-      safeServerLog('control-center/dot-workflow/assign', err);
+      safeServerLog('control-center/work-orders/assign', err);
       res.status(500).json({
         ok: false,
         error: sanitizeUserError('업무 지시서 접수 중 오류가 발생했습니다.'),
@@ -303,36 +287,36 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/control-center/dot-workflow/orders', async (req, res) => {
+  app.post('/api/control-center/work-orders', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const title = String(body.title || '').trim();
     const instruction = String(body.instruction || '').trim();
-    const rawAssignee = typeof body.manualAssignee === 'string' ? body.manualAssignee.trim() : '';
-    const manualAssignee =
-      rawAssignee && ALLOWED_SERVICES.has(rawAssignee as AIServiceId)
-        ? (rawAssignee as AIServiceId)
-        : null;
+    const assignee = String(body.assignee || '').trim() as AIServiceId;
 
     if (!title && !instruction) {
       res.status(400).json({ ok: false, error: '업무 제목 또는 지시 내용을 입력해 주세요.' });
+      return;
+    }
+    if (!ALLOWED_SERVICES.has(assignee)) {
+      res.status(400).json({ ok: false, error: '작업자를 선택해 주세요.' });
       return;
     }
 
     const job = createAndDispatchWorkOrder({
       title: title || instruction.slice(0, 40),
       instruction: instruction || title,
-      manualAssignee,
+      assignee,
     });
     if (body.waitForResult === false) {
-      // 우체통 접수만 확인하고 즉시 응답, 배정·작업은 Dot이 백그라운드에서 진행
-      job.catch((err: unknown) => safeServerLog('control-center/dot-workflow/orders', err));
+      // 우체통 접수만 확인하고 즉시 응답, 작업은 백그라운드에서 진행
+      job.catch((err: unknown) => safeServerLog('control-center/work-orders', err));
       res.json({ ok: true, accepted: true });
       return;
     }
     try {
       res.json(await job);
     } catch (err: unknown) {
-      safeServerLog('control-center/dot-workflow/orders', err);
+      safeServerLog('control-center/work-orders', err);
       res.status(500).json({
         ok: false,
         error: sanitizeUserError('업무 접수 및 배달 중 오류가 발생했습니다.'),
@@ -340,17 +324,17 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/control-center/dot-workflow/orders/:id/cancel', (req, res) => {
+  app.post('/api/control-center/work-orders/:id/cancel', (req, res) => {
     const result = cancelWorkOrderDelivery(req.params.id);
     res.status(result.ok ? 200 : 400).json(result);
   });
 
-  app.post('/api/control-center/dot-workflow/orders/:id/restart', async (req, res) => {
+  app.post('/api/control-center/work-orders/:id/restart', async (req, res) => {
     try {
       const result = await restartWorkOrder(req.params.id);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
-      safeServerLog('control-center/dot-workflow/restart', err);
+      safeServerLog('control-center/work-orders/restart', err);
       res.status(500).json({
         ok: false,
         error: sanitizeUserError('업무 재시작 중 오류가 발생했습니다.'),
@@ -358,17 +342,17 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/control-center/dot-workflow/orders/:id/approve', (req, res) => {
+  app.post('/api/control-center/work-orders/:id/approve', (req, res) => {
     const result = approveWorkOrder(req.params.id);
     res.status(result.ok ? 200 : 400).json(result);
   });
 
-  app.post('/api/control-center/dot-workflow/orders/:id/permission/grant', async (req, res) => {
+  app.post('/api/control-center/work-orders/:id/permission/grant', async (req, res) => {
     try {
       const result = await grantWorkOrderPermission(req.params.id);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
-      safeServerLog('control-center/dot-workflow/permission/grant', err);
+      safeServerLog('control-center/work-orders/permission/grant', err);
       res.status(500).json({
         ok: false,
         error: sanitizeUserError('권한 허락 처리 중 오류가 발생했습니다.'),
@@ -376,14 +360,14 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/control-center/dot-workflow/orders/:id/permission/deny', async (req, res) => {
+  app.post('/api/control-center/work-orders/:id/permission/deny', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
     try {
       const result = await denyWorkOrderPermission(req.params.id, reason);
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
-      safeServerLog('control-center/dot-workflow/permission/deny', err);
+      safeServerLog('control-center/work-orders/permission/deny', err);
       res.status(500).json({
         ok: false,
         error: sanitizeUserError('권한 거부 처리 중 오류가 발생했습니다.'),
@@ -391,7 +375,7 @@ export function installControlCenterRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/control-center/dot-workflow/orders/:id/revise', async (req, res) => {
+  app.post('/api/control-center/work-orders/:id/revise', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const revisionRequest = String(body.revisionRequest || '').trim();
     const reviewers = Array.isArray(body.reviewers)
@@ -404,7 +388,7 @@ export function installControlCenterRoutes(app: Express): void {
       });
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
-      safeServerLog('control-center/dot-workflow/revise', err);
+      safeServerLog('control-center/work-orders/revise', err);
       res.status(500).json({
         ok: false,
         error: sanitizeUserError('수정 및 교차 검증 요청 중 오류가 발생했습니다.'),

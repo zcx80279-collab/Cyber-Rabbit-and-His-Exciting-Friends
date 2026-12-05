@@ -26,7 +26,7 @@ export interface AgentRolePolicy {
   defaultExternalAccess: AgentExternalAccessPermissions;
 }
 
-export const DOT_ROLE_POLICY = {
+export const MAILBOX_ROLE_POLICY = {
   roleTitle: '업무 전달 및 관리',
   allowedActions: [
     '사용자 명령 접수',
