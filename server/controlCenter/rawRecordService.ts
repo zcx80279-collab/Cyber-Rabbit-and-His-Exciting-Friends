@@ -42,7 +42,7 @@ const EXTRA_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   /(?:비밀번호|패스워드|암호)\s*[:=]\s*\S+/g,
 ];
 
-function redact(text: string): string {
+export function redactSecrets(text: string): string {
   return EXTRA_SECRET_PATTERNS.reduce(
     (acc, pattern) => acc.replace(pattern, '[REDACTED_CREDENTIAL]'),
     sanitizeSecretsForReport(text)
@@ -67,8 +67,8 @@ export function appendRawRecord(input: RawRecordInput, now: Date = new Date()): 
     if (!input.text.trim() || !fs.existsSync(base)) return null;
 
     // 가린 뒤에 잘라야 경계에 걸린 비밀값이 남지 않습니다.
-    const text = redact(input.text);
-    const title = input.title ? redact(input.title).slice(0, 200) : undefined;
+    const text = redactSecrets(input.text);
+    const title = input.title ? redactSecrets(input.title).slice(0, 200) : undefined;
     const record = {
       id: `ev_${crypto.randomBytes(8).toString('hex')}`,
       at: now.toISOString(),

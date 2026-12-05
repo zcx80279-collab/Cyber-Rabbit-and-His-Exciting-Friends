@@ -49,6 +49,11 @@ import {
 } from './workOrderService.ts';
 import { appendRawRecord } from './rawRecordService.ts';
 import {
+  classifyPendingRecords,
+  createGeminiMemoryGenerator,
+} from './memoryClassifierService.ts';
+import { getActiveCodingService } from './adapters/connectorRegistry.ts';
+import {
   safeServerLog,
   sanitizeUserError,
 } from './security/errorSanitizer.ts';
@@ -87,6 +92,16 @@ function recordDecision(taskId: string, title: string | undefined, text: string)
   appendRawRecord({ kind: 'decision', source: 'work_order', taskId, title, text });
 }
 
+/**
+ * 쌓인 원본 기록이 있으면 1차 분류를 뒤에서 실행합니다.
+ * 개발 업무가 실행 중이면 건너뛰고, 응답을 기다리게 하지 않습니다.
+ */
+function scheduleMemoryClassification(geminiKey: string): void {
+  if (!geminiKey || getActiveCodingService()) return;
+  if (listWorkOrders().some((o) => o.status === 'in_progress')) return;
+  void classifyPendingRecords(createGeminiMemoryGenerator(geminiKey));
+}
+
 export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/runtime', (_req, res) => {
     const info: RuntimeInfo = {
@@ -104,6 +119,7 @@ export function installControlCenterRoutes(app: Express): void {
   app.get('/api/control-center/connectors/status', async (req, res) => {
     try {
       const geminiKey = getGeminiKey(req);
+      scheduleMemoryClassification(geminiKey);
       const forceRefresh = req.query.force === '1' || req.query.force === 'true';
       const results = await probeAllConnectors({ geminiKey, forceRefresh });
       const connectors = Object.fromEntries(
@@ -167,6 +183,7 @@ export function installControlCenterRoutes(app: Express): void {
         text: result.ok ? result.text : result.errorMessage || result.text,
       });
       res.json(result);
+      scheduleMemoryClassification(getGeminiKey(req));
     } catch (err: unknown) {
       safeServerLog(`control-center/connectors/${serviceId}/execute`, err);
       res.status(500).json({
