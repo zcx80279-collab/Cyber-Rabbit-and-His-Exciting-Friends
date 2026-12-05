@@ -1224,7 +1224,7 @@ export function CyberRabbitControlModule({
             body: JSON.stringify({ title, instruction, priorityOrder: loadDotPriorityOrder() }),
           });
           const data = (await res.json().catch(() => null)) as
-            | { ok?: boolean; assignee?: AIServiceId | null; reason?: string; error?: string }
+            | { ok?: boolean; assignee?: AIServiceId | null; reason?: string; error?: string; priority?: 'urgent' | 'normal' | 'low' }
             | null;
           window.dispatchEvent(new Event('cc-mailbox-updated'));
           if (!data?.ok || !data.assignee) {
@@ -1234,7 +1234,7 @@ export function CyberRabbitControlModule({
           const task = await engine.createManualTask({
             title,
             workerItems: [{ agentId: data.assignee, instruction }],
-            priority: params.priority,
+            priority: params.priority ?? data.priority,
           });
           const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
           setUiNotice(

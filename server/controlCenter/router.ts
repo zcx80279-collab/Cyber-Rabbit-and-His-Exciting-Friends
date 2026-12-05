@@ -4,6 +4,7 @@ import type {
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey } from '../geminiTools.ts';
+import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
   checkGeminiQuota,
   resumeGeminiAfterLimit,
@@ -291,7 +292,7 @@ export function installControlCenterRoutes(app: Express): void {
           body.priorityOrder && typeof body.priorityOrder === 'object'
             ? (body.priorityOrder as Record<string, never>)
             : null,
-      });
+      }, { classify: createGeminiMailClassifier(getGeminiKey(req)) });
       res.json(result);
     } catch (err: unknown) {
       safeServerLog('control-center/dot-workflow/assign', err);

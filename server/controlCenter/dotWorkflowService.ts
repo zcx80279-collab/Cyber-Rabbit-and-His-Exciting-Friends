@@ -19,6 +19,9 @@ import {
   type DotWorkCategory,
 } from '../../src/modules/controlCenter/engine/dotPriority.ts';
 
+import type { MailClassifier } from './mailClassifier.ts';
+import type { TaskPriority } from '../../src/modules/controlCenter/types/controlCenter.ts';
+
 export type DotWorkStatus =
   | 'pending_delivery'
   | 'in_progress'
@@ -305,8 +308,14 @@ export async function dispatchWorkLetter(
     manualAssignee?: AIServiceId | null;
     priorityOrder?: Partial<DotPriorityOrder> | null;
   },
-  deps?: Pick<DotWorkflowDependencies, 'probeAvailability'>
-): Promise<{ ok: boolean; assignee: AIServiceId | null; reason: string; mailId: string }> {
+  deps?: Pick<DotWorkflowDependencies, 'probeAvailability'> & { classify?: MailClassifier }
+): Promise<{
+  ok: boolean;
+  assignee: AIServiceId | null;
+  reason: string;
+  mailId: string;
+  priority?: TaskPriority;
+}> {
   const probeAvailability = deps?.probeAvailability ?? defaultProbeAvailability;
   const title = input.title.trim() || input.instruction.trim().slice(0, 40) || '업무 지시서';
 
@@ -316,13 +325,29 @@ export async function dispatchWorkLetter(
   } catch {
     availability = {};
   }
-  const assigned = resolveAutoAssignee({
-    title,
-    instruction: input.instruction,
-    manualAssignee: input.manualAssignee,
-    availability,
-    priorityOrder: input.priorityOrder,
-  });
+  // 수동 지정이 없으면 구글 AI가 담당자와 긴급도를 정하고, 실패하면 규칙 배정을 씁니다.
+  const classified =
+    !input.manualAssignee && deps?.classify
+      ? await deps.classify({
+          title,
+          instruction: input.instruction,
+          candidates: (Object.keys(availability) as AIServiceId[]).filter(
+            (id) => availability[id]?.available
+          ),
+        })
+      : null;
+  const assigned = classified
+    ? {
+        assignee: classified.assignee as AIServiceId | null,
+        reason: `구글 AI 분류 배정 (${classified.assignee}): ${classified.reason}`,
+      }
+    : resolveAutoAssignee({
+        title,
+        instruction: input.instruction,
+        manualAssignee: input.manualAssignee,
+        availability,
+        priorityOrder: input.priorityOrder,
+      });
 
   if (!assigned.assignee) {
     const { message } = sendMailboxMessage({
@@ -355,7 +380,13 @@ export async function dispatchWorkLetter(
       mailId: sent.message.id,
     };
   }
-  return { ok: true, assignee: assigned.assignee, reason: assigned.reason, mailId: sent.message.id };
+  return {
+    ok: true,
+    assignee: assigned.assignee,
+    reason: assigned.reason,
+    mailId: sent.message.id,
+    priority: classified?.priority,
+  };
 }
 
 export async function createAndDispatchWorkOrder(

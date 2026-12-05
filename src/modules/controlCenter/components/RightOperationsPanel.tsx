@@ -202,7 +202,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   const [showComposer, setShowComposer] = useState(false);
   const [composerTitle, setComposerTitle] = useState('');
   const [composerDirective, setComposerDirective] = useState('');
-  const [composerPriority, setComposerPriority] = useState<'urgent' | 'normal' | 'low'>('normal');
+  const [composerPriority, setComposerPriority] = useState<'auto' | 'urgent' | 'normal' | 'low'>('auto');
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<AIServiceId[]>([]);
   const [workerInstructions, setWorkerInstructions] = useState<
     Partial<Record<AIServiceId, string>>
@@ -409,9 +409,10 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     우선순위
                     <select
                       value={composerPriority}
-                      onChange={(e) => setComposerPriority(e.target.value as 'urgent' | 'normal' | 'low')}
+                      onChange={(e) => setComposerPriority(e.target.value as 'auto' | 'urgent' | 'normal' | 'low')}
                       className="rounded border border-purple-400/35 bg-[#0c091a] px-2 py-1 text-xs text-purple-100 focus:border-purple-400 focus:outline-none"
                     >
+                      <option value="auto">자동 (구글 AI 분류)</option>
                       <option value="urgent">긴급</option>
                       <option value="normal">보통</option>
                       <option value="low">낮음</option>
@@ -531,11 +532,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                           title: composerTitle.trim(),
                           workerItems: [],
                           autoDispatchInstruction: composerDirective.trim(),
-                          priority: composerPriority,
+                          priority: composerPriority === 'auto' ? undefined : composerPriority,
                         });
                         setComposerTitle('');
                         setComposerDirective('');
-                        setComposerPriority('normal');
+                        setComposerPriority('auto');
                         setShowComposer(false);
                         return;
                       }
@@ -555,11 +556,11 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                             model: workerModels[id] || undefined,
                           }))
                           .filter((w) => w.instruction.length > 0),
-                        priority: composerPriority,
+                        priority: composerPriority === 'auto' ? undefined : composerPriority,
                       });
                       setComposerTitle('');
                       setComposerDirective('');
-                        setComposerPriority('normal');
+                        setComposerPriority('auto');
                       setSelectedWorkerIds([]);
                       setWorkerInstructions({});
                       setWorkerModels({});
