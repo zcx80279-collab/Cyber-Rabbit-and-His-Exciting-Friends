@@ -242,6 +242,21 @@ export const DevVillageView = memo(function DevVillageView({
     return () => window.clearInterval(timer);
   }, [isMailboxOpen, refreshVillage]);
 
+  // 휴대폰 등 다른 기기에서 만든 지시서도 보이도록, 화면이 보이는 동안 주기적으로 갱신
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshVillage();
+    }, 5000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshVillage();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refreshVillage]);
+
   // Lightweight polling ONLY while an AI task is actively running
   useEffect(() => {
     if (!isRunning) return;

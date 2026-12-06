@@ -64,6 +64,7 @@ import {
   sanitizeUserError,
 } from './security/errorSanitizer.ts';
 import { sanitizeSecretPayload } from './security/secretSanitizer.ts';
+import { toCompanionWorkOrder } from './companionView.ts';
 import {
   ALLOWED_SERVICES,
   validateExecuteConnectorRequest,
@@ -211,7 +212,7 @@ export function installControlCenterRoutes(app: Express): void {
           activeCodingService,
           counts,
           employees,
-          workOrders,
+          workOrders: workOrders.map(toCompanionWorkOrder),
           mailboxUnreadCount,
           mailboxRecentCount: mailboxMessages.length,
         })
