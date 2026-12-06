@@ -21,7 +21,7 @@ import {
 test('registerBuiltInConnectors registers all 8 AI services', () => {
   registerBuiltInConnectors();
   const ids = listConnectors().map((c) => c.serviceId);
-  for (const expected of ['gpt', 'gemini', 'claude', 'antigravity', 'aider', 'gemini_work', 'claude', 'cezar'] as const) {
+  for (const expected of ['gpt', 'gemini', 'claude', 'antigravity', 'gemini_work', 'claude', 'cezar'] as const) {
     assert.ok(ids.includes(expected), `Expected ${expected} to be registered`);
     assert.ok(getConnector(expected), `Expected getConnector(${expected}) to return connector`);
   }

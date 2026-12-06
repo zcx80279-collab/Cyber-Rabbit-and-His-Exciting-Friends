@@ -14,7 +14,6 @@ import {
 
 export const CODING_SERVICES = new Set<AIServiceId>([
   'gpt',
-  'aider',
   'antigravity',
   'gemini_work',
   'claude',

@@ -46,7 +46,6 @@ function createPromptTestHarness(seedStore?: SharedControlStore) {
     gemini: makeProbe('gemini'),
     claude: makeProbe('claude'),
     antigravity: makeProbe('antigravity'),
-    aider: makeProbe('aider'),
     gemini_work: makeProbe('gemini_work'),
     claude: makeProbe('claude'),
     cezar: makeProbe('cezar'),

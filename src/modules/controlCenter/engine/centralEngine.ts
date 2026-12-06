@@ -4153,7 +4153,7 @@ export class CentralControlEngine {
 
     const candidateOrder: AIServiceId[] = isGoogleOrSearch
       ? ['gpt', 'gemini_work', 'gemini', 'claude', 'antigravity']
-      : ['gpt', 'claude', 'antigravity', 'cezar', 'aider'];
+      : ['gpt', 'claude', 'antigravity', 'cezar'];
 
     const isAgentAvailable = (agent: AIAgentConfig | undefined): agent is AIAgentConfig => {
       if (!agent) return false;

@@ -108,7 +108,7 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
   },
   gemini_work: {
     serviceId: 'gemini_work',
-    displayName: 'Gemini Task',
+    displayName: '토순이',
     primaryRole: 'Google 서비스 및 검색·자료 조사 전담',
     allowedWorkSummary: [
       '구글 드라이브, 문서, 스프레드시트, 슬라이드 관리 (최우선)',
@@ -330,7 +330,7 @@ export function evaluateAgentTaskPermission(params: {
   const { serviceId, prompt, agentSettings, contextMessages } = params;
   const policy = AI_ROLE_POLICIES[serviceId];
 
-  // 0. Standby hold (e.g., Aider formal assignment hold after verification failure)
+  // 0. Standby hold (roles flagged standbyHold)
   if (policy?.standbyHold) {
     return {
       allowed: false,

@@ -166,7 +166,7 @@ export function installControlCenterRoutes(app: Express): void {
         : [
             { id: 'claude' as AIServiceId, displayName: 'Claude', departmentId: 'development', rank: '팀장', connectionStatus: '연결됨' },
             { id: 'antigravity' as AIServiceId, displayName: 'Antigravity', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
-            { id: 'gemini_work' as AIServiceId, displayName: 'Gemini Work', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
+            { id: 'gemini_work' as AIServiceId, displayName: '토순이', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
             { id: 'gemini' as AIServiceId, displayName: 'Gemini', departmentId: 'general_chat', rank: '부장', connectionStatus: '연결됨' },
           ];
 
