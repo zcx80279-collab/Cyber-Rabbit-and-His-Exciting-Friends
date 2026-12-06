@@ -9,6 +9,7 @@ export const ALLOWED_SERVICES = new Set<AIServiceId>([
   'gemini',
   'antigravity',
   'gemini_work',
+  'tosuni',
   'claude',
   'cezar',
 ]);

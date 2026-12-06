@@ -5,6 +5,7 @@ import { executeClaudeConnector, probeClaudeConnector } from './claudeAdapter.ts
 import { executeGeminiConnector, probeGeminiConnector } from './geminiAdapter.ts';
 import { executeGeminiWorkConnector, probeGeminiWorkConnector } from './geminiWorkAdapter.ts';
 import { executeGptConnector, probeGptConnector } from './gptAdapter.ts';
+import { executeTosuniConnector, probeTosuniConnector } from './tosuniAdapter.ts';
 
 let registered = false;
 
@@ -35,6 +36,12 @@ export function registerBuiltInConnectors(): void {
     serviceId: 'gemini_work',
     probe: (ctx) => probeGeminiWorkConnector(ctx?.geminiKey),
     execute: (req, ctx) => executeGeminiWorkConnector(req, ctx?.geminiKey),
+  });
+
+  registerConnector({
+    serviceId: 'tosuni',
+    probe: (ctx) => probeTosuniConnector(ctx?.tosuniKey),
+    execute: (req, ctx) => executeTosuniConnector(req, ctx?.tosuniKey),
   });
 
   registerConnector({

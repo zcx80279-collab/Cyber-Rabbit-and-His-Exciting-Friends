@@ -33,11 +33,15 @@ export function getActiveCodingService(): AIServiceId | null {
 
 export interface ConnectorProbeContext {
   geminiKey?: string;
+  /** 토순이 전용 유료 키 (우체통 키와 별개) */
+  tosuniKey?: string;
   forceRefresh?: boolean;
 }
 
 export interface ConnectorExecuteContext {
   geminiKey?: string;
+  /** 토순이 전용 유료 키 (우체통 키와 별개) */
+  tosuniKey?: string;
   messageId?: string;
 }
 
@@ -84,9 +88,10 @@ export async function probeConnectorWithCache(
   if (!context?.forceRefresh && ttlMs > 0) {
     const cached = probeCache.get(connector.serviceId);
     const hasNewKey =
-      Boolean(context?.geminiKey) &&
       cached?.result.connectionStatus !== '연결됨' &&
-      (connector.serviceId === 'gemini' || connector.serviceId === 'gemini_work');
+      ((Boolean(context?.geminiKey) &&
+        (connector.serviceId === 'gemini' || connector.serviceId === 'gemini_work')) ||
+        (Boolean(context?.tosuniKey) && connector.serviceId === 'tosuni'));
     if (cached && !hasNewKey && Date.now() - cached.cachedAt < ttlMs) {
       return cached.result;
     }

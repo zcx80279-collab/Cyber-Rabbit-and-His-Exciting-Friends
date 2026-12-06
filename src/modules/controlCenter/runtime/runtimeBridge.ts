@@ -1,4 +1,5 @@
 import { getGeminiApiKey } from '../../../utils/geminiApiKeyStorage.ts';
+import { getTosuniApiKey } from '../../../utils/tosuniApiKeyStorage.ts';
 import type {
   AIServiceId,
   ConnectorProbeResult,
@@ -90,9 +91,16 @@ export const defaultRuntimeBridge: RuntimeBridge = {
 
   async probeConnectors() {
     const geminiKey = getGeminiApiKey();
+    const tosuniKey = getTosuniApiKey();
     const res = await fetch(buildApiUrl('/api/control-center/connectors/status'), {
       credentials: 'same-origin',
-      headers: geminiKey ? { 'x-gemini-api-key': geminiKey } : undefined,
+      headers:
+        geminiKey || tosuniKey
+          ? {
+              ...(geminiKey ? { 'x-gemini-api-key': geminiKey } : {}),
+              ...(tosuniKey ? { 'x-tosuni-api-key': tosuniKey } : {}),
+            }
+          : undefined,
     });
     if (!res.ok) {
       throw new Error(`커넥터 상태 점검 실패 (${res.status})`);
@@ -105,11 +113,13 @@ export const defaultRuntimeBridge: RuntimeBridge = {
 
   async executeConnector(request, signal) {
     const geminiKey = getGeminiApiKey();
+    const tosuniKey = getTosuniApiKey();
     const res = await fetch(buildApiUrl(`/api/control-center/connectors/${request.serviceId}/execute`), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(geminiKey ? { 'x-gemini-api-key': geminiKey } : {}),
+        ...(tosuniKey ? { 'x-tosuni-api-key': tosuniKey } : {}),
       },
       body: JSON.stringify(request),
       credentials: 'same-origin',

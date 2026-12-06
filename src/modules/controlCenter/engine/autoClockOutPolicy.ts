@@ -15,6 +15,10 @@ export const OFFICIAL_QUOTA_PAGE_URLS: Record<AIServiceId, { label: string; url:
     label: 'Google AI Studio 사용량·한도 페이지',
     url: 'https://aistudio.google.com/usage',
   },
+  tosuni: {
+    label: 'Google AI Studio 사용량·한도 페이지',
+    url: 'https://aistudio.google.com/usage',
+  },
   antigravity: {
     label: 'Google AI / Antigravity 계정 페이지',
     url: 'https://aistudio.google.com/usage',

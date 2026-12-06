@@ -3,7 +3,7 @@ import type {
   AIServiceId,
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
-import { getGeminiKey } from '../geminiTools.ts';
+import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
   createGeminiMailAutoReviewer,
@@ -166,7 +166,7 @@ export function installControlCenterRoutes(app: Express): void {
         : [
             { id: 'claude' as AIServiceId, displayName: 'Claude', departmentId: 'development', rank: '팀장', connectionStatus: '연결됨' },
             { id: 'antigravity' as AIServiceId, displayName: 'Antigravity', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
-            { id: 'gemini_work' as AIServiceId, displayName: '토순이', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
+            { id: 'gemini_work' as AIServiceId, displayName: '제미나이 워크', departmentId: 'development', rank: '일반사원', connectionStatus: '연결됨' },
             { id: 'gemini' as AIServiceId, displayName: 'Gemini', departmentId: 'general_chat', rank: '부장', connectionStatus: '연결됨' },
           ];
 
@@ -234,7 +234,11 @@ export function installControlCenterRoutes(app: Express): void {
       const geminiKey = getGeminiKey(req);
       scheduleMemoryClassification(geminiKey);
       const forceRefresh = req.query.force === '1' || req.query.force === 'true';
-      const results = await probeAllConnectors({ geminiKey, forceRefresh });
+      const results = await probeAllConnectors({
+        geminiKey,
+        tosuniKey: getTosuniKey(req),
+        forceRefresh,
+      });
       const connectors = Object.fromEntries(
         results.map((item) => [item.serviceId, item])
       );
@@ -286,6 +290,7 @@ export function installControlCenterRoutes(app: Express): void {
       appendRawRecord({ kind: 'request', source: 'connector', agent: serviceId, text: validated.payload.prompt });
       const result = await executeConnectorById(serviceId, enrichedPayload, {
         geminiKey: getGeminiKey(req),
+        tosuniKey: getTosuniKey(req),
       });
       appendRawRecord({
         kind: 'report',

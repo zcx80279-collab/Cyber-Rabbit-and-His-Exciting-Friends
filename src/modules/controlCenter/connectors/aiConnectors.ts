@@ -40,7 +40,8 @@ export const AI_CONNECTORS: Record<AIServiceId, AIConnectorModule> = {
   gpt: createConnectorModule('gpt', 'GPT (OpenAI)'),
   gemini: createConnectorModule('gemini', 'Gemini (Google)'),
   antigravity: createConnectorModule('antigravity', 'Antigravity (Google IDE/CLI)'),
-  gemini_work: createConnectorModule('gemini_work', '토순이 (통합팀 · 멀티)'),
+  gemini_work: createConnectorModule('gemini_work', '제미나이 워크 (통합팀 · 멀티)'),
+  tosuni: createConnectorModule('tosuni', '토순이 (통합팀 · 유료 키)'),
   claude: createConnectorModule('claude', 'Claude (Anthropic CLI)'),
   cezar: createConnectorModule('cezar', 'Cezar (멀티 에이전트 오케스트레이터)'),
 };

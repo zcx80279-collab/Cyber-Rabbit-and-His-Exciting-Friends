@@ -48,6 +48,7 @@ import {
   type AgentCallBudgetMap,
 } from '../engine/autoClockOutPolicy.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
+import { AiKeyManagementCard } from './AiKeyManagementCard.tsx';
 import {
   AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
@@ -773,6 +774,8 @@ export const ControlCenterSettingsModal = memo(
               {/* 4-1. AI 연동 관리 */}
               {activeTab === 'connections' && (
                 <div className="space-y-4">
+                  <AiKeyManagementCard onChanged={onRefreshProbe} />
+
                   <ConnectorDiagnosticsPanel
                     agents={agents}
                     runtimeInfo={runtimeInfo}

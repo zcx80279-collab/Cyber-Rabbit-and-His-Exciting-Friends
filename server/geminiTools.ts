@@ -39,6 +39,21 @@ function browserKey(req: Request) {
   } catch { return ''; }
 }
 
+/**
+ * 토순이 전용 유료 키. 우체통(무료) 키와 섞이지 않도록 별도 헤더·환경변수만 본다.
+ * 우체통 키로 대신 쓰는 폴백은 일부러 두지 않는다.
+ */
+export function getTosuniKey(req: Request): string {
+  const header = req.headers?.['x-tosuni-api-key'];
+  const explicit = Array.isArray(header) ? header[0] : header;
+  if (typeof explicit === 'string' && explicit.trim() && explicit.trim() !== 'MY_GEMINI_API_KEY') {
+    return explicit.trim();
+  }
+  const env = process.env.TOSUNI_API_KEY || '';
+  if (env.trim() && env.trim() !== 'MY_GEMINI_API_KEY') return env.trim();
+  return '';
+}
+
 export function getGeminiKey(req: Request): string {
   const explicit = (req.body?.apiKey || req.headers?.['x-gemini-api-key'] || (req.query as any)?.apiKey || '') as string;
   if (typeof explicit === 'string' && explicit.trim() && explicit.trim() !== 'MY_GEMINI_API_KEY') {

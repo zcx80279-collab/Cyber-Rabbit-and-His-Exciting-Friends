@@ -35,7 +35,11 @@ interface MentionAliasRule {
 const MENTION_ALIAS_RULES: ReadonlyArray<MentionAliasRule> = [
   {
     agentId: 'gemini_work',
-    pattern: /(?:^|[\s(])@(gemini[_\s-]?work(?:\s*(?:신입사원|신입))?|제미니\s*워크|토순이(?:\s*(?:신입사원|신입))?)/gi,
+    pattern: /(?:^|[\s(])@(gemini[_\s-]?work(?:\s*(?:신입사원|신입))?|제미니\s*워크|제미나이\s*워크)/gi,
+  },
+  {
+    agentId: 'tosuni',
+    pattern: /(?:^|[\s(])@(토순이(?:\s*(?:신입사원|신입))?|tosuni)/gi,
   },
   {
     agentId: 'claude',
@@ -154,7 +158,8 @@ export function filterMentionCandidates(
     gpt: ['gpt', 'gpt부장', '지피티', '부장'],
     gemini: ['gemini', 'gemini팀장', '제미니', '팀장'],
     antigravity: ['antigravity', 'antigravity신입사원', '안티그래비티', '신입'],
-    gemini_work: ['토순이', '토순이신입사원', 'geminiwork', 'gemini_work', '제미니워크', '통합팀', '멀티'],
+    gemini_work: ['geminiwork', 'gemini_work', '제미니워크', '제미나이워크', '통합팀', '멀티'],
+    tosuni: ['토순이', '토순이신입사원', 'tosuni'],
     claude: ['claude', 'claude팀장', '클로드', '팀장'],
     cezar: ['cezar', 'cezar팀장', '시저', '세자르', '오케스트레이터'],
   };

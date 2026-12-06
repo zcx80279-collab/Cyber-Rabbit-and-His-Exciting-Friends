@@ -66,7 +66,7 @@ export const DEPARTMENTS: Record<
 const RETIRED_AGENT_IDS = new Set(['ollama', 'codex', 'aider']);
 
 // 이름이 바뀐 직원: 저장된 이름이 남아 있어도 불러올 때 새 이름으로 덮어쓴다
-const RENAMED_AGENT_NAMES: Partial<Record<string, string>> = { gemini_work: '토순이' };
+const RENAMED_AGENT_NAMES: Partial<Record<string, string>> = { gemini_work: '제미나이 워크' };
 
 export function createInitialAgents(): AIAgentConfig[] {
   return [
@@ -109,6 +109,20 @@ export function createInitialAgents(): AIAgentConfig[] {
     },
     {
       id: 'gemini_work',
+      name: '제미나이 워크',
+      department: 'shared_support',
+      jobTrack: 'multi',
+      rank: '신입사원',
+      hasCommandAuthority: false,
+      assignableBy: '관리자 및 GPT 부장',
+      isCentralLead: false,
+      workStatus: '미연결',
+      connectionStatus: '미연결',
+      responsibilities: DEPARTMENTS.shared_support.responsibilities,
+      probe: null,
+    },
+    {
+      id: 'tosuni',
       name: '토순이',
       department: 'shared_support',
       jobTrack: 'multi',

@@ -8,7 +8,7 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, replacement: 'Bearer [REDACTED_TOKEN]' },
   { pattern: /\b\d{6,}:[A-Za-z0-9_-]{24,}\b/g, replacement: '[REDACTED_BOT_TOKEN]' },
   {
-    pattern: /(x-(?:gemini-api-key|magic-rabbit-desktop|companion-token)\s*[:=]\s*)([^\s,;]+)/gi,
+    pattern: /(x-(?:gemini-api-key|tosuni-api-key|magic-rabbit-desktop|companion-token)\s*[:=]\s*)([^\s,;]+)/gi,
     replacement: '$1[REDACTED_SECRET]',
   },
 ];

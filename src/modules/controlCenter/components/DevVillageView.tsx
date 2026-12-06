@@ -62,9 +62,10 @@ const RABBIT_SLOTS: Array<{
   { slot: '06', left: '84.5%', top: '61.5%', widthPct: '13.8%', heightPct: '23%', fullCanvasOverlay: true },
 ];
 
-// 토끼 슬롯은 에이전트 목록 순서가 아니라 고정 배정으로 정한다 (슬롯 02는 장식 토끼)
+// 토끼 슬롯은 에이전트 목록 순서가 아니라 고정 배정으로 정한다
 const AGENT_SLOT_INDEX: Partial<Record<AIServiceId, number>> = {
   gpt: 0,
+  tosuni: 1,
   antigravity: 2,
   gemini_work: 3,
   cezar: 4,
@@ -192,7 +193,7 @@ export const DevVillageView = memo(function DevVillageView({
 
   const CROSS_REVIEW_OPTIONS: Array<{ id: AIServiceId; label: string }> = [
     { id: 'gpt', label: 'GPT' },
-    { id: 'gemini_work', label: '토순이' },
+    { id: 'gemini_work', label: '제미나이 워크' },
     { id: 'antigravity', label: 'Antigravity' },
     { id: 'claude', label: 'Claude Code' },
   ];
@@ -630,16 +631,8 @@ export const DevVillageView = memo(function DevVillageView({
             </div>
           )}
 
-          {/* 2번 자리 토끼: 장식용 */}
-          <img
-            src="/assets/dev-village/idle_02.webp"
-            alt=""
-            loading="lazy"
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain"
-          />
-
           {(() => {
-            // Slot 01: GPT, 02: 장식 토끼, 03: Antigravity, 04: 토순이, 05: Cezar, 06: Claude (AGENT_SLOT_INDEX)
+            // Slot 01: GPT, 02: 토순이, 03: Antigravity, 04: 제미나이 워크, 05: Cezar, 06: Claude (AGENT_SLOT_INDEX)
             const orderedBySlot: Array<{ agent: AIAgentConfig; slotIdx: number }> = [];
             for (const agent of agents) {
               const slotIdx = AGENT_SLOT_INDEX[agent.id];
