@@ -17,7 +17,8 @@
     "desktop:prepare": "npm run build && node desktop/build.mjs && npm install --prefix desktop-app --omit=dev --ignore-scripts --no-audit --no-fund",
     "desktop:dev": "npm run desktop:prepare && electron desktop-app",
     "desktop:build": "npm run desktop:prepare && electron-builder --config electron-builder.yml --win",
-    "desktop:pack": "npm run desktop:prepare && electron-builder --config electron-builder.yml --win --dir"
+    "desktop:pack": "npm run desktop:prepare && electron-builder --config electron-builder.yml --win --dir",
+    "skills": "node tools/skill-manager/server.mjs"
   },
   "dependencies": {
     "@capacitor/app-launcher": "^8.0.1",

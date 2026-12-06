@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>사이버 토끼 스킬 관리자</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font-family:system-ui,'Malgun Gothic',sans-serif;margin:0;background:#f5f6f8;color:#222}
+header{background:#2b2d42;color:#fff;padding:12px 20px;display:flex;gap:12px;align-items:center}
+header h1{font-size:18px;margin:0;flex:1}
+button{padding:7px 14px;border:0;border-radius:6px;background:#4f6df5;color:#fff;cursor:pointer}
+button.sub{background:#8d99ae}button.del{background:#d64545}
+main{display:grid;grid-template-columns:280px 1fr;gap:16px;padding:16px}
+.card{background:#fff;border-radius:8px;padding:14px;box-shadow:0 1px 3px #0002}
+.item{padding:8px;border-radius:6px;cursor:pointer}.item:hover,.item.on{background:#e8ecff}
+.item small{display:block;color:#666;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input,textarea{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 12px;border:1px solid #ccd;border-radius:6px;font:inherit}
+textarea{height:380px;font-family:Consolas,monospace}
+.st span{display:inline-block;margin:2px 6px 2px 0;padding:2px 8px;border-radius:10px;font-size:12px;background:#ddd}
+.synced{background:#c9f0d3!important}.differs{background:#ffe0a8!important}.missing{background:#ffc9c9!important}.linked{background:#cfe0ff!important}
+#msg{padding:0 20px;color:#2b2d42;min-height:20px;white-space:pre-wrap}
+</style></head><body>
+<header><h1>🐰 사이버 토끼 스킬 관리자</h1><button id="new">+ 새 스킬</button><button id="sync">모든 AI에 동기화</button></header>
+<div id="msg"></div>
+<main>
+<div class="card"><input id="q" placeholder="검색"><div id="list"></div><div id="imp"></div></div>
+<div class="card"><div id="form">
+<label>이름 (영문 소문자/숫자/하이픈)</label><input id="name">
+<label>설명 (AI가 언제 쓸지 판단하는 한 줄)</label><input id="desc">
+<label>내용 (마크다운)</label><textarea id="body"></textarea>
+<button id="save">저장</button> <button id="del" class="del">삭제</button>
+<h3>AI별 동기화 상태</h3><div class="st" id="st"></div></div></div>
+</main>
+<script>
+const $=i=>document.getElementById(i);let skills=[],cur=null;
+const api=async(u,m='GET',b)=>{const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
+const msg=t=>$('msg').textContent=t;
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function pick(s){cur=s;$('name').value=s?s.name:'';$('name').disabled=!!s;$('desc').value=s?s.description:'';$('body').value=s?s.body:'';render()}
+function render(){const q=$('q').value.toLowerCase();
+$('list').innerHTML=skills.filter(s=>(s.name+s.description).toLowerCase().includes(q)).map(s=>`<div class="item ${cur&&cur.name===s.name?'on':''}" data-n="${esc(s.name)}"><b>${esc(s.name)}</b><small>${esc(s.description)}</small></div>`).join('')||'<small>스킬 없음</small>';
+document.querySelectorAll('.item').forEach(e=>e.onclick=()=>pick(skills.find(s=>s.name===e.dataset.n)))}
+async function load(){const r=await api('/api/skills');skills=r.skills;
+$('imp').innerHTML=r.candidates.length?'<hr><small>Claude에서 가져오기</small><br>'+r.candidates.map(n=>`<button class="sub" data-i="${esc(n)}">${esc(n)}</button> `).join(''):'';
+document.querySelectorAll('[data-i]').forEach(b=>b.onclick=async()=>{try{await api('/api/import','POST',{name:b.dataset.i});msg('가져옴: '+b.dataset.i);load()}catch(e){msg(e.message)}});
+render();status()}
+async function status(){const s=await api('/api/sync/status');
+$('st').innerHTML=Object.entries(s).map(([k,v])=>`<div><b>${k}</b> `+v.map(x=>`<span class="${x.state}">${esc(x.name)}: ${x.state}</span>`).join('')+'</div>').join('')}
+$('q').oninput=render;$('new').onclick=()=>pick(null);
+$('save').onclick=async()=>{try{await api('/api/skills','POST',{name:$('name').value.trim(),description:$('desc').value,body:$('body').value});msg('저장됨');const n=$('name').value.trim();await load();pick(skills.find(s=>s.name===n))}catch(e){msg(e.message)}};
+$('del').onclick=async()=>{if(!cur||!confirm(cur.name+' 스킬을 삭제할까요? (되돌릴 수 없음)'))return;await api('/api/skills/'+cur.name,'DELETE');msg('삭제됨');pick(null);load()};
+$('sync').onclick=async()=>{try{const r=await api('/api/sync','POST');msg(r.log.join('\n')||'이미 모두 동기화됨');status()}catch(e){msg(e.message)}};
+load();
+</script></body></html>
