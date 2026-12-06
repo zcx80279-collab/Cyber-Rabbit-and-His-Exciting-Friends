@@ -187,4 +187,39 @@ export const companionApi = {
       { method: 'POST' }
     );
   },
+
+  assignWorkOrder(serverUrl: string, token: string, payload: { title: string; instruction: string }) {
+    return requestJson<ApiActionResult>(serverUrl, token, '/api/control-center/work-orders/assign', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  sendMail(
+    serverUrl: string,
+    token: string,
+    payload: { to: string; kind: 'qa' | 'share'; subject: string; body: string }
+  ) {
+    return requestJson<ApiActionResult>(serverUrl, token, '/api/control-center/mailbox/send', {
+      method: 'POST',
+      body: JSON.stringify({ from: 'admin', ...payload }),
+    });
+  },
+
+  deleteMailbox(serverUrl: string, token: string, id: string) {
+    return requestJson<ApiActionResult>(serverUrl, token, `/api/control-center/mailbox/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getAutoApprove(serverUrl: string, token: string) {
+    return requestJson<{ ok: boolean; enabled?: boolean }>(serverUrl, token, '/api/control-center/mailbox/auto-approve');
+  },
+
+  setAutoApprove(serverUrl: string, token: string, enabled: boolean) {
+    return requestJson<{ ok: boolean; enabled?: boolean }>(serverUrl, token, '/api/control-center/mailbox/auto-approve', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  },
 };

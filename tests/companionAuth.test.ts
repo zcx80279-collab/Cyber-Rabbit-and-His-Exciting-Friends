@@ -30,7 +30,11 @@ test('companion route whitelist allows only monitor/control routes and blocks se
   assert.equal(isCompanionRouteAllowed('POST', '/api/control-center/storage'), false);
   assert.equal(isCompanionRouteAllowed('DELETE', '/api/control-center/storage'), false);
   assert.equal(isCompanionRouteAllowed('POST', '/api/control-center/connectors/claude/execute'), false);
-  assert.equal(isCompanionRouteAllowed('DELETE', '/api/control-center/mailbox/msg-1'), false);
+  assert.equal(isCompanionRouteAllowed('DELETE', '/api/control-center/mailbox/msg-1'), true);
+  assert.equal(isCompanionRouteAllowed('POST', '/api/control-center/mailbox/send'), true);
+  assert.equal(isCompanionRouteAllowed('GET', '/api/control-center/mailbox/auto-approve'), true);
+  assert.equal(isCompanionRouteAllowed('DELETE', '/api/control-center/work-orders/w1'), false);
+  assert.equal(isCompanionRouteAllowed('POST', '/api/control-center/mailbox/test-mode'), false);
 });
 
 test('companion port blocks requests with NO Authorization and NO Origin even on loopback', async () => {

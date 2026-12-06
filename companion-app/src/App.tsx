@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ClipboardList, Mail, RefreshCw, Settings } from 'lucide-react';
+import { Activity, Mail, RefreshCw, Settings } from 'lucide-react';
 import { OverviewTab } from './components/OverviewTab';
-import { WorkOrdersTab } from './components/WorkOrdersTab';
 import { WorkReportModal } from './components/WorkReportModal';
-import { NewWorkOrderModal } from './components/NewWorkOrderModal';
+import { ComposeModal, type ComposePayload } from './components/ComposeModal';
 import { MailboxTab } from './components/MailboxTab';
 import { SettingsTab } from './components/SettingsTab';
 import { companionApi } from './services/companionApi';
@@ -20,10 +19,10 @@ import type {
   WorkOrder,
 } from './types/companion';
 
-type TabId = 'overview' | 'work' | 'mailbox' | 'settings';
+type TabId = 'overview' | 'mailbox' | 'settings';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [activeTab, setActiveTab] = useState<TabId>('mailbox');
   const [settings, setSettings] = useState<CompanionSettings>(() => loadCompanionSettings());
   const [token, setToken] = useState<string>('');
   const [tokenLoaded, setTokenLoaded] = useState(false);
@@ -39,7 +38,8 @@ export function App() {
   const [isForeground, setIsForeground] = useState(true);
 
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const [newOrderOpen, setNewOrderOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [autoApprove, setAutoApprove] = useState<boolean | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const prevCountsRef = useRef<CompanionSummary['counts'] | null>(null);
@@ -75,7 +75,7 @@ export function App() {
   }, []);
 
   const syncAll = useCallback(
-    async (includeMailbox = false) => {
+    async (_includeMailbox = false) => {
       if (!settings.serverUrl.trim() || !token.trim()) {
         setIsConnected(false);
         return;
@@ -99,10 +99,13 @@ export function App() {
         setSyncError(null);
         setLastSyncedAt(new Date().toLocaleTimeString('ko-KR', { hour12: false }));
 
-        if (includeMailbox || activeTab === 'mailbox') {
-          const msgs = await companionApi.fetchMailbox(settings.serverUrl, token);
-          setMailbox(msgs);
-        }
+        // 우체통이 중심 화면이므로 탭과 상관없이 항상 함께 갱신한다.
+        const msgs = await companionApi.fetchMailbox(settings.serverUrl, token);
+        setMailbox(msgs);
+        void companionApi
+          .getAutoApprove(settings.serverUrl, token)
+          .then((r) => setAutoApprove(r.enabled === true))
+          .catch(() => {});
       } catch (err) {
         setIsConnected(false);
         setSyncError(err instanceof Error ? err.message : 'PC 서버에 연결할 수 없습니다.');
@@ -216,15 +219,6 @@ export function App() {
           />
         )}
 
-        {activeTab === 'work' && (
-          <WorkOrdersTab
-            workOrders={summary?.workOrders ?? []}
-            isConnected={isConnected}
-            onSelectWorkOrder={(order) => setSelectedOrderId(order.id)}
-            onOpenNewModal={() => setNewOrderOpen(true)}
-          />
-        )}
-
         {activeTab === 'mailbox' && (
           <MailboxTab
             messages={mailbox}
@@ -232,6 +226,34 @@ export function App() {
             onOpenOrder={(order) => setSelectedOrderId(order.id)}
             isConnected={isConnected}
             busy={actionBusy}
+            autoApprove={autoApprove}
+            onToggleAutoApprove={(next) =>
+              runAction(
+                async () => {
+                  const r = await companionApi.setAutoApprove(settings.serverUrl, token, next);
+                  setAutoApprove(r.enabled === true);
+                },
+                next ? '우체통 AI 자동 승인을 켰습니다.' : '우체통 AI 자동 승인을 껐습니다.'
+              )
+            }
+            onCompose={() => setComposeOpen(true)}
+            onDelete={(id) =>
+              runAction(() => companionApi.deleteMailbox(settings.serverUrl, token, id), '편지를 삭제했습니다.')
+            }
+            onRestart={(orderId) =>
+              runAction(
+                () => companionApi.restartWorkOrder(settings.serverUrl, token, orderId),
+                '업무를 다시 시작했습니다.'
+              )
+            }
+            onComplete={(msg) =>
+              runAction(async () => {
+                if (msg.workOrderId) {
+                  await companionApi.approveWorkOrder(settings.serverUrl, token, msg.workOrderId);
+                }
+                await companionApi.ackMailbox(settings.serverUrl, token, msg.id);
+              }, '업무를 완료 처리했습니다.')
+            }
             onAck={(id) =>
               runAction(() => companionApi.ackMailbox(settings.serverUrl, token, id), '메시지를 확인 처리했습니다.')
             }
@@ -262,13 +284,12 @@ export function App() {
         )}
       </main>
 
-      {/* 하단 4탭 내비게이션 */}
+      {/* 하단 3탭 내비게이션 */}
       <nav className="safe-bottom fixed bottom-0 left-0 right-0 z-30 border-t border-white/10 bg-[#0f0a1d]/95 backdrop-blur-md">
-        <div className="mx-auto grid max-w-lg grid-cols-4">
+        <div className="mx-auto grid max-w-lg grid-cols-3">
           {[
-            { id: 'overview' as const, label: '현황', icon: Activity, badge: summary?.counts.pendingApproval || 0 },
-            { id: 'work' as const, label: '업무', icon: ClipboardList, badge: summary?.counts.inProgress || 0 },
             { id: 'mailbox' as const, label: '우체통', icon: Mail, badge: summary?.mailboxUnreadCount || 0 },
+            { id: 'overview' as const, label: '현황', icon: Activity, badge: summary?.counts.pendingApproval || 0 },
             { id: 'settings' as const, label: '설정', icon: Settings, badge: 0 },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -341,19 +362,47 @@ export function App() {
         }
       />
 
-      {/* 신규 업무 작성 모달 */}
-      <NewWorkOrderModal
-        open={newOrderOpen}
+      {/* 편지 쓰기 모달 */}
+      <ComposeModal
+        open={composeOpen}
         employees={summary?.employees ?? []}
-        isConnected={isConnected}
         busy={actionBusy}
-        onClose={() => setNewOrderOpen(false)}
-        onSubmit={(payload) =>
-          runAction(
-            () => companionApi.createWorkOrder(settings.serverUrl, token, payload),
-            '신규 작업 지시서를 전송했습니다.'
-          )
-        }
+        onClose={() => setComposeOpen(false)}
+        onSubmit={async (payload: ComposePayload) => {
+          if (!isConnected || actionBusy) return false;
+          setActionBusy(true);
+          try {
+            const base = { serverUrl: settings.serverUrl, token };
+            if (payload.kind === 'task') {
+              const title = payload.subject || payload.body.slice(0, 40);
+              if (payload.to) {
+                await companionApi.createWorkOrder(base.serverUrl, base.token, {
+                  title,
+                  instruction: payload.body,
+                  assignee: payload.to,
+                });
+              } else {
+                await companionApi.assignWorkOrder(base.serverUrl, base.token, { title, instruction: payload.body });
+              }
+              showToast('업무 지시를 우체통에 접수했습니다.');
+            } else {
+              await companionApi.sendMail(base.serverUrl, base.token, {
+                to: payload.to,
+                kind: payload.kind,
+                subject: payload.subject,
+                body: payload.body,
+              });
+              showToast('편지를 보냈습니다.');
+            }
+            await syncAll(true);
+            return true;
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : '편지를 보내지 못했습니다.');
+            return false;
+          } finally {
+            setActionBusy(false);
+          }
+        }}
       />
     </div>
   );

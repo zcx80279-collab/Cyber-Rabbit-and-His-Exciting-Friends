@@ -3,7 +3,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { sanitizeSecretPayload } from './secretSanitizer.ts';
 
 export interface CompanionRouteRule {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   pattern: RegExp;
 }
 
@@ -21,6 +21,10 @@ export const COMPANION_ALLOWED_ROUTES: readonly CompanionRouteRule[] = [
   { method: 'POST', pattern: /^\/api\/control-center\/work-orders\/[^/]+\/cancel$/ },
   { method: 'POST', pattern: /^\/api\/control-center\/usage-limits\/[^/]+\/refresh$/ },
   { method: 'GET', pattern: /^\/api\/control-center\/mailbox$/ },
+  { method: 'POST', pattern: /^\/api\/control-center\/mailbox\/send$/ },
+  { method: 'DELETE', pattern: /^\/api\/control-center\/mailbox\/[^/]+$/ },
+  { method: 'GET', pattern: /^\/api\/control-center\/mailbox\/auto-approve$/ },
+  { method: 'POST', pattern: /^\/api\/control-center\/mailbox\/auto-approve$/ },
   { method: 'POST', pattern: /^\/api\/control-center\/mailbox\/[^/]+\/ack$/ },
   { method: 'POST', pattern: /^\/api\/control-center\/mailbox\/[^/]+\/approve$/ },
   { method: 'POST', pattern: /^\/api\/control-center\/mailbox\/[^/]+\/reject$/ },
@@ -66,7 +70,7 @@ export function createCompanionApp(options: CreateCompanionAppOptions = {}): Exp
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.setHeader('Cache-Control', 'no-store');
 

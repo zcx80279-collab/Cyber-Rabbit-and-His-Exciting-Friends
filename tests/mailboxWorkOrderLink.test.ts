@@ -125,3 +125,28 @@ test('mailbox [승인] on a letter whose work order is gone says so instead of f
     assert.match(body.workOrderNote ?? '', /남아 있지 않아/);
   });
 });
+
+test('phone can write and delete mailbox letters, but not touch the test-mode switch', async () => {
+  resetMailboxStore();
+  await withServer(async (base) => {
+    const send = await fetch(`${base}/api/control-center/mailbox/send`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'admin', to: 'claude', kind: 'qa', subject: '질문', body: '상태 알려줘' }),
+    });
+    assert.equal(send.status, 200);
+    const { message } = (await send.json()) as { message: { id: string } };
+    assert.ok(listMailboxMessages().some((m) => m.id === message.id));
+
+    const del = await fetch(`${base}/api/control-center/mailbox/${message.id}`, { method: 'DELETE', headers: AUTH });
+    assert.equal(del.status, 200);
+    assert.equal(listMailboxMessages().some((m) => m.id === message.id), false);
+
+    const testMode = await fetch(`${base}/api/control-center/mailbox/test-mode`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(testMode.status, 403);
+  });
+});
