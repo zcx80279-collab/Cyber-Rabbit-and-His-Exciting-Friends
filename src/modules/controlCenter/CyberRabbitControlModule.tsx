@@ -2225,13 +2225,9 @@ export function CyberRabbitControlModule({
         codingTeamLock={store.codingTeamLock}
         workspaceRepoLinks={store.workspaceRepoLinks}
         onSaveWorkspaceRepoLinks={async (links) => {
-          const nextStore = {
-            ...store,
-            workspaceRepoLinks: links,
-            lastSavedAt: new Date().toISOString(),
-          };
-          setStore(nextStore);
-          await storageProvider?.save?.(nextStore);
+          // storageProvider를 받지 않는 기본 실행에서는 저장이 통째로 빠지던 문제가 있어
+          // 엔진을 거쳐 저장한다 (엔진이 공용 저장소 파일에 기록한다).
+          await engineRef.current?.saveWorkspaceRepoLinks(links);
         }}
         usageLimits={usageLimits}
         usageActionPendingById={usageActionPendingById}

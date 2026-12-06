@@ -250,6 +250,16 @@ export class CentralControlEngine {
     return this.store;
   }
 
+  /**
+   * 작업 저장소 링크를 엔진 저장소에 반영하고 파일로 저장한다.
+   * 화면 상태만 바꾸면 엔진 갱신이나 재시작 때 사라지므로 반드시 이 경로로 저장한다.
+   */
+  public async saveWorkspaceRepoLinks(
+    links: NonNullable<SharedControlStore['workspaceRepoLinks']>
+  ): Promise<void> {
+    await this.commit((draft) => ({ ...draft, workspaceRepoLinks: { ...links } }));
+  }
+
   public isRunning(): boolean {
     return this.abortController !== null;
   }
