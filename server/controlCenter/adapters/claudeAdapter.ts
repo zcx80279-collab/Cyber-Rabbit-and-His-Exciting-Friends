@@ -152,9 +152,26 @@ export const CLAUDE_GRANTED_ARGS = [
   CLAUDE_GRANTED_TOOLS,
 ];
 
+/**
+ * CYBERRABBIT_CLAUDE_REPO_DIRS(여러 개는 `;`로 구분)에 적은 저장소 폴더를 Claude가 읽을 수 있게 합니다.
+ * 이 설정이 없으면 전용 작업 폴더 밖의 저장소는 읽기 권한이 거부됩니다.
+ */
+export function resolveClaudeRepoDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.CYBERRABBIT_CLAUDE_REPO_DIRS || '')
+    .split(';')
+    .map((dir) => dir.trim())
+    .filter(Boolean);
+}
+
 export function buildClaudeExecutionOptions(model: string, permissionGranted: boolean) {
+  const repoDirArgs = resolveClaudeRepoDirs().flatMap((dir) => ['--add-dir', dir]);
   return {
-    args: ['--model', model, ...(permissionGranted ? CLAUDE_GRANTED_ARGS : [])],
+    args: [
+      '--model',
+      model,
+      ...repoDirArgs,
+      ...(permissionGranted ? CLAUDE_GRANTED_ARGS : []),
+    ],
     timeoutMs: permissionGranted ? 1_800_000 : 180_000,
   };
 }
