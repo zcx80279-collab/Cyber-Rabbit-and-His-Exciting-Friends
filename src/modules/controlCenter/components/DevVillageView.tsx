@@ -266,6 +266,18 @@ export const DevVillageView = memo(function DevVillageView({
     return () => window.clearInterval(timer);
   }, [isRunning, refreshVillage]);
 
+  // 열어 둔 편지는 열 때의 복사본이라 굳어 버리므로, 우체통이 갱신되면 최신 내용으로 바꿔 준다.
+  useEffect(() => {
+    setOpenedMail((current) => {
+      if (!current) return current;
+      const fresh = mailbox.find((m) => m.id === current.id);
+      if (!fresh) return current;
+      return fresh.status === current.status && fresh.body === current.body
+        ? current
+        : fresh;
+    });
+  }, [mailbox]);
+
   const letters = mailbox.filter((m) => m.kind === 'task_assign' || m.kind === 'result');
   const MAIL_STATUS_LABEL: Record<string, string> = {
     delivered: '배달 완료',

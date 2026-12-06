@@ -1652,6 +1652,7 @@ export class CentralControlEngine {
             ? {
                 ...a,
                 workStatus: nextStatus,
+                offDutyReason: nextStatus === '퇴근' ? ('manual' as const) : undefined,
                 probe:
                   nextStatus === '근무 중' && a.probe
                     ? {
@@ -2201,6 +2202,7 @@ export class CentralControlEngine {
             return {
               ...a,
               probe: nextProbe,
+              offDutyReason: isQuotaOut ? ('quota' as const) : undefined,
               workStatus: isQuotaOut
                 ? '퇴근'
                 : res.errorCode === 'RATE_LIMITED'
@@ -2249,7 +2251,7 @@ export class CentralControlEngine {
           await this.commit((prev) => ({
             ...prev,
             agents: prev.agents.map((a) =>
-              a.id === agent.id ? { ...a, workStatus: '퇴근' } : a
+              a.id === agent.id ? { ...a, workStatus: '퇴근', offDutyReason: 'quota' as const } : a
             ),
             messages: [...prev.messages, reportMsg],
           }));

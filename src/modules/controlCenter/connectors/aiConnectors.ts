@@ -59,8 +59,8 @@ export function deriveWorkStatusFromProbe(
   if (probe.quota.isExhausted) {
     return '퇴근';
   }
-  // Preserve manual off-duty if operator explicitly set it and quota didn't just reset
-  if (currentAgent.workStatus === '퇴근' && !probe.quota.isExhausted) {
+  // 관리자가 직접 퇴근시킨 경우만 유지한다. 한도 때문에 퇴근한 경우는 한도가 풀렸으면 복귀한다.
+  if (currentAgent.workStatus === '퇴근' && currentAgent.offDutyReason === 'manual') {
     return '퇴근';
   }
   if (probe.quota.isApproachingLimit) {

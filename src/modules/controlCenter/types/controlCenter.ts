@@ -268,6 +268,8 @@ export interface AIAgentConfig {
   assignableBy?: string;
   isCentralLead: boolean;
   workStatus: WorkStatus;
+  /** '퇴근'이 된 이유. 관리자가 직접 퇴근시킨 경우만 자동으로 복귀하지 않는다. */
+  offDutyReason?: 'manual' | 'quota';
   connectionStatus: ConnectionStatus;
   responsibilities: string[];
   probe: ConnectorProbeResult | null;
