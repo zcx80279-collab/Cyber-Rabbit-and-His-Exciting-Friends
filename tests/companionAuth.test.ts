@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer, type AddressInfo } from 'node:http';
 import { createCompanionApp, isCompanionRouteAllowed } from '../server/controlCenter/security/companionAuth.ts';
 import { sanitizeSecretPayload, sanitizeSecretText } from '../server/controlCenter/security/secretSanitizer.ts';
@@ -139,4 +142,21 @@ test('secret sanitizer redacts nested credential fields and bearer tokens', () =
   assert.equal(cleanedObj.apiKey, '[REDACTED_SECRET]');
   assert.equal(cleanedObj.nested.botToken, '[REDACTED_SECRET]');
   assert.equal(cleanedObj.nested.note, 'safe text');
+});
+
+test('companion port serves the web UI without a token but keeps the API protected', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'companion-web-'));
+  await writeFile(join(dir, 'index.html'), '<title>web-ui</title>');
+  const srv = await listen(createCompanionApp({ companionToken: 'token-for-web-ui-test', webDir: dir }));
+  try {
+    const page = await fetch(`${srv.baseUrl}/`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /web-ui/);
+    assert.equal((await fetch(`${srv.baseUrl}/api/control-center/companion/summary`)).status, 401);
+    assert.equal((await fetch(`${srv.baseUrl}/missing.txt`)).status, 401);
+    assert.equal((await fetch(`${srv.baseUrl}/`, { method: 'POST' })).status, 401);
+  } finally {
+    await srv.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -52,6 +52,8 @@ export function isCompanionRouteAllowed(method: string, path: string): boolean {
 export interface CreateCompanionAppOptions {
   companionToken?: string;
   getExtraSecrets?: () => string[];
+  /** 휴대폰용 웹 화면(정적 파일) 폴더. 데이터 API는 계속 토큰이 필요합니다. */
+  webDir?: string;
 }
 
 export function createCompanionApp(options: CreateCompanionAppOptions = {}): Express {
@@ -75,7 +77,16 @@ export function createCompanionApp(options: CreateCompanionAppOptions = {}): Exp
     next();
   });
 
-  // Dedicated companion port enforces Bearer auth on EVERY request regardless of Origin or IP.
+  // Only the built web UI files are public; anything else falls through to the auth check.
+  if (options.webDir) {
+    const serveWeb = express.static(options.webDir, { redirect: false });
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (/^\/api(\/|$)/i.test(req.path)) return next();
+      serveWeb(req, res, next);
+    });
+  }
+
+  // Dedicated companion port enforces Bearer auth on EVERY API request regardless of Origin or IP.
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (!resolvedToken) {
       res.status(503).json({

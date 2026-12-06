@@ -135,6 +135,17 @@ async function smokeTest() {
   app.exit(ok ? 0 : 1);
 }
 
+// 설치형 앱은 .env를 읽을 위치가 없으므로 앱 데이터 폴더의 companion.env를 사용합니다.
+function readCompanionConfig(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return {}; }
+  const read = (key) => text.match(new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*(.*?)[ \\t\\r]*$`, 'm'))?.[1] ?? '';
+  const companionToken = read('CYBERRABBIT_COMPANION_TOKEN');
+  if (!companionToken) return {};
+  const companionPort = Number(read('CYBERRABBIT_COMPANION_PORT')) || 3001;
+  return { companionToken, companionPort };
+}
+
 async function start() {
   process.env.NODE_ENV = 'production';
   process.env.CYBERRABBIT_DESKTOP = '1';
@@ -160,8 +171,9 @@ async function start() {
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(isLocal(details.requestingUrl || contents.getURL()) && allowedPermissions.has(permission));
   });
+  const companion = readCompanionConfig(path.join(app.getPath('userData'), 'companion.env'));
   const { startServer } = await import(pathToFileURL(path.join(__dirname, '../desktop-build/server.mjs')).href);
-  server = await startServer({ port: PORT, host: '127.0.0.1', distPath: path.join(__dirname, '../dist'), desktopToken: token });
+  server = await startServer({ port: PORT, host: '127.0.0.1', distPath: path.join(__dirname, '../dist'), desktopToken: token, ...companion });
   const primaryWorkArea = screen.getPrimaryDisplay().workArea;
   mainWindow = new BrowserWindow({
     title: '사이버토끼OS',

@@ -8,7 +8,7 @@ interface NewWorkOrderModalProps {
   isConnected: boolean;
   busy: boolean;
   onClose: () => void;
-  onSubmit: (payload: { title: string; instruction: string; targetAi: string }) => Promise<void>;
+  onSubmit: (payload: { title: string; instruction: string; assignee: string }) => Promise<void>;
 }
 
 export function NewWorkOrderModal({
@@ -92,7 +92,7 @@ export function NewWorkOrderModal({
             await onSubmit({
               title: title.trim(),
               instruction: instruction.trim(),
-              targetAi: selectedAi,
+              assignee: selectedAi,
             });
             setTitle('');
             setInstruction('');

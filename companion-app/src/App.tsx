@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { App as CapApp } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
 import { Activity, ClipboardList, Mail, RefreshCw, Settings } from 'lucide-react';
 import { OverviewTab } from './components/OverviewTab';
 import { WorkOrdersTab } from './components/WorkOrdersTab';
@@ -53,7 +51,7 @@ export function App() {
     }, 3500);
   }, []);
 
-  // Load encrypted token from Android Keystore (or sessionStorage in web preview)
+  // Load the saved token from this browser
   useEffect(() => {
     void loadCompanionToken().then((loaded) => {
       setToken(loaded);
@@ -71,20 +69,8 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    let removeCapListener: (() => void) | null = null;
-    if (Capacitor.isNativePlatform()) {
-      void CapApp.addListener('appStateChange', ({ isActive }) => {
-        setIsForeground(isActive);
-      }).then((handle) => {
-        removeCapListener = () => {
-          void handle.remove();
-        };
-      });
-    }
-
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      removeCapListener?.();
     };
   }, []);
 

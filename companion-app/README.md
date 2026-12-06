@@ -1,10 +1,12 @@
 # 사이버토끼 모니터 (`com.cyberrabbit.companion`)
 
-사이버 토끼 OS(`Magic-Rabbit-dot`)의 중앙통제실 작업 현황, AI 직원 상태·사용량, 우체통을 외출 중에도 Tailscale 사설망으로 안전하게 확인하고 승인·수정 요청할 수 있는 경량 Android 컴패니언 앱입니다.
+사이버 토끼 OS(`Magic-Rabbit-dot`)의 중앙통제실 작업 현황, AI 직원 상태·사용량, 우체통을 외출 중에도 Tailscale 사설망으로 안전하게 확인하고 승인·수정 요청할 수 있는 경량 컴패니언 웹 화면입니다.
 
 ## 1. PC 서버 설정 (Tailscale)
 
-1. `Magic-Rabbit-dot/.env`에 컴패니언 전용 토큰과 포트를 설정합니다.
+1. 컴패니언 전용 토큰을 설정합니다.
+   - **설치형 Windows 앱:** `%APPDATA%\MagicRabbitOS\companion.env` 파일을 만들고 아래 내용을 넣은 뒤 앱을 다시 실행합니다.
+   - **개발 실행(`npm run start`):** 저장소의 `.env`에 넣습니다.
    ```env
    CYBERRABBIT_COMPANION_TOKEN=여기에_충분히_긴_무작위_토큰을_입력
    CYBERRABBIT_COMPANION_PORT=3001
@@ -14,19 +16,11 @@
    ```powershell
    tailscale serve --bg 3001
    ```
-4. 생성된 `https://<pc-name>.<tailnet>.ts.net` 주소와 `CYBERRABBIT_COMPANION_TOKEN`을 앱의 **설정** 탭에 입력합니다.
+4. 휴대폰에서 Tailscale을 켜고, 생성된 `https://<pc-name>.<tailnet>.ts.net` 주소를 브라우저로 엽니다.
+5. **설정** 탭에 `CYBERRABBIT_COMPANION_TOKEN` 값을 입력해 저장합니다. 브라우저 메뉴의 **홈 화면에 추가**를 누르면 앱처럼 열 수 있습니다.
 
-## 2. Android APK 빌드 방법
+## 2. 빌드
 
-> 본 앱은 `com.cyberrabbit.companion` 패키지 ID를 사용하므로 기존 `Cyber Rabbit OS` (`com.cyberrabbit.os`) 및 다이어리 앱과 독립적으로 설치됩니다.
+저장소 루트의 `npm run build`가 웹 화면을 `dist/companion`에 만들고, Windows 설치 파일에 함께 포함됩니다.
 
-1. 웹 번들 빌드 및 Android 프로젝트 동기화:
-   ```powershell
-   npm --prefix companion-app run cap:sync
-   ```
-2. Android SDK + JDK 17+가 설치된 환경(또는 Android Studio에서 `companion-app/android` 폴더 열기)에서 APK 생성:
-   ```powershell
-   cd companion-app\android
-   .\gradlew.bat assembleDebug
-   ```
-   생성된 APK 위치: `companion-app/android/app/build/outputs/apk/debug/app-debug.apk`
+`android/` 폴더의 APK 방식은 사용을 중단했습니다.

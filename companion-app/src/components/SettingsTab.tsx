@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Bell, CheckCircle2, KeyRound, ShieldCheck, Wifi } from 'lucide-react';
 import type { CompanionSettings } from '../types/companion';
-import { isNativeSecureStorage } from '../services/secureTokenStorage';
 
 interface SettingsTabProps {
   settings: CompanionSettings;
@@ -70,7 +69,7 @@ export function SettingsTab({ settings, token, onSave, onTestConnection }: Setti
             className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-xs text-white focus:border-fuchsia-400 focus:outline-none"
           />
           <p className="mt-1 text-[11px] text-slate-400">
-            PC에서 <code className="text-fuchsia-300">tailscale serve --bg 3001</code> 실행 후 생성된 주소를 입력하세요.
+            지금 접속한 주소가 자동으로 들어갑니다. 보통은 바꿀 필요가 없습니다.
           </p>
         </div>
 
@@ -88,9 +87,7 @@ export function SettingsTab({ settings, token, onSave, onTestConnection }: Setti
           />
           <p className="mt-1 flex items-center gap-1 text-[11px] text-emerald-300/90">
             <ShieldCheck className="h-3.5 w-3.5" />
-            {isNativeSecureStorage()
-              ? 'Android Keystore 기반 암호화 저장소에 보관됩니다.'
-              : '웹 미리보기 모드: 세션 메모리에만 임시 보관됩니다.'}
+            이 휴대폰의 브라우저에 저장됩니다. 분실하면 PC에서 토큰을 바꿔 주세요.
           </p>
         </div>
 

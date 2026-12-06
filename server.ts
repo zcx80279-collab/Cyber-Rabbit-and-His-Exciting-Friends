@@ -478,6 +478,7 @@ export async function startServer(options: {
   if (shouldStartCompanion) {
     const companionApp = createCompanionApp({
       companionToken,
+      webDir: path.join(options.distPath || path.join(__dirname, 'dist'), 'companion'),
       getExtraSecrets: () => [process.env.GEMINI_API_KEY || '', options.desktopToken || ''].filter(Boolean),
     });
     installControlCenterRoutes(companionApp);
@@ -503,10 +504,15 @@ export async function startServer(options: {
   });
 
   if (companionServer) {
-    await new Promise<void>((resolve, reject) => {
-      companionServer!.once('error', reject);
+    // 컴패니언 포트를 열지 못해도 본체 실행은 계속합니다.
+    await new Promise<void>((resolve) => {
+      const onError = (err: Error) => {
+        console.error(`[companion] 포트 ${COMPANION_PORT}를 열지 못했습니다: ${err.message}`);
+        resolve();
+      };
+      companionServer!.once('error', onError);
       companionServer!.listen(COMPANION_PORT, COMPANION_HOST, () => {
-        companionServer!.off('error', reject);
+        companionServer!.off('error', onError);
         resolve();
       });
     });

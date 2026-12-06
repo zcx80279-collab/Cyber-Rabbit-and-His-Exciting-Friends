@@ -138,7 +138,7 @@ export const companionApi = {
   createWorkOrder(
     serverUrl: string,
     token: string,
-    payload: { title: string; instruction: string; targetAi: string }
+    payload: { title: string; instruction: string; assignee: string }
   ) {
     return requestJson<ApiActionResult>(
       serverUrl,
@@ -146,7 +146,8 @@ export const companionApi = {
       '/api/control-center/work-orders',
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        // waitForResult:false — 접수만 확인하고, 작업은 PC에서 계속 진행
+        body: JSON.stringify({ ...payload, waitForResult: false }),
       }
     );
   },

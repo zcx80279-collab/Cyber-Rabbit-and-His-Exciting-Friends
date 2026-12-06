@@ -1,12 +1,8 @@
 name: Companion Android APK
 
 on:
+  # 컴패니언은 웹 방식으로 전환했습니다. APK는 필요할 때만 수동 실행합니다.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'companion-app/**'
-      - '.github/workflows/companion-android.yml'
 
 permissions:
   contents: write
