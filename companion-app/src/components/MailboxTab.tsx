@@ -1,8 +1,11 @@
 import { Check, CheckCheck, Mail, XCircle } from 'lucide-react';
-import type { MailboxMessage } from '../types/companion';
+import type { MailboxMessage, WorkOrder } from '../types/companion';
+import { WORK_STATUS_LABELS } from '../types/companion';
 
 interface MailboxTabProps {
   messages: MailboxMessage[];
+  workOrders: WorkOrder[];
+  onOpenOrder: (order: WorkOrder) => void;
   isConnected: boolean;
   busy: boolean;
   onAck: (id: string) => Promise<void>;
@@ -20,6 +23,8 @@ const STATUS_LABEL: Record<MailboxMessage['status'], string> = {
 
 export function MailboxTab({
   messages,
+  workOrders,
+  onOpenOrder,
   isConnected,
   busy,
   onAck,
@@ -59,6 +64,26 @@ export function MailboxTab({
               {STATUS_LABEL[msg.status]}
             </span>
           </div>
+
+          {msg.workOrderId && (() => {
+            const order = workOrders.find((o) => o.id === msg.workOrderId);
+            return order ? (
+              <button
+                type="button"
+                onClick={() => onOpenOrder(order)}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-fuchsia-400/30 bg-fuchsia-500/10 px-3 py-2 text-left text-[11px] text-fuchsia-100"
+              >
+                <span className="min-w-0 break-words">연결된 업무: {order.title}</span>
+                <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5">
+                  {WORK_STATUS_LABELS[order.status] ?? order.status} ›
+                </span>
+              </button>
+            ) : (
+              <div className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[11px] text-slate-400">
+                연결된 업무가 PC에 남아 있지 않습니다. (편지 상태만 바뀝니다)
+              </div>
+            );
+          })()}
 
           <pre className="whitespace-pre-wrap break-words rounded-xl bg-black/35 p-2.5 font-sans text-xs leading-relaxed text-slate-200 max-h-60 overflow-y-auto">
             {msg.body}

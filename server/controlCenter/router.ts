@@ -37,6 +37,7 @@ import {
   listMailboxMessages,
   rejectMailboxMessage,
   sendMailboxMessage,
+  settleMailboxForWorkOrder,
   setMailboxTestMode,
   type MailboxMessageKind,
 } from './mailboxService.ts';
@@ -435,22 +436,66 @@ export function installControlCenterRoutes(app: Express): void {
     res.json({ ok: true, message, deduplicated });
   });
 
+  // 업무에 연결된 편지의 [허락]/[거부]는 편지 상태만 바꾸지 않고 그 업무도 실제로 진행시킨다.
   app.post('/api/control-center/mailbox/:id/approve', (req, res) => {
+    const existing = listMailboxMessages().find((m) => m.id === req.params.id);
+    const orderId = existing?.workOrderId;
+    const lockKey = orderId ? `${orderId}:permission` : '';
+    if (lockKey && inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 처리 중인 업무입니다.' });
+      return;
+    }
     const updated = approveMailboxMessage(req.params.id);
     if (!updated) {
       res.status(404).json({ ok: false, error: '승인 대기 중인 메시지를 찾을 수 없습니다.' });
       return;
     }
-    res.json({ ok: true, message: updated });
+    const target = orderId ? getWorkOrder(orderId) : undefined;
+    let workOrderNote: string | undefined;
+    if (orderId && !target) {
+      workOrderNote = '연결된 업무가 PC에 남아 있지 않아 편지 상태만 바꿨습니다.';
+    } else if (target?.status === 'pending_permission') {
+      recordDecision(target.id, target.title, '권한 허락 (우체통)');
+      inFlightWorkOrderActions.add(lockKey);
+      // 허락하면 작업이 이어서 실행되므로 끝나기를 기다리지 않고 바로 응답한다.
+      void grantWorkOrderPermission(target.id)
+        .catch((err: unknown) => safeServerLog('control-center/mailbox/approve', err))
+        .finally(() => inFlightWorkOrderActions.delete(lockKey));
+      workOrderNote = '권한을 허락했고 업무를 이어서 진행합니다.';
+    } else if (target?.status === 'pending_approval') {
+      const result = approveWorkOrder(target.id);
+      if (result.ok) recordDecision(target.id, target.title, '최종 승인 (우체통)');
+      workOrderNote = result.ok ? '업무를 최종 승인했습니다.' : result.error;
+    }
+    res.json({ ok: true, message: updated, workOrderNote });
   });
 
   app.post('/api/control-center/mailbox/:id/reject', (req, res) => {
+    const existing = listMailboxMessages().find((m) => m.id === req.params.id);
+    const orderId = existing?.workOrderId;
+    const lockKey = orderId ? `${orderId}:permission` : '';
+    if (lockKey && inFlightWorkOrderActions.has(lockKey)) {
+      res.status(409).json({ ok: false, error: '이미 처리 중인 업무입니다.' });
+      return;
+    }
     const updated = rejectMailboxMessage(req.params.id);
     if (!updated) {
       res.status(404).json({ ok: false, error: '승인 대기 중인 메시지를 찾을 수 없습니다.' });
       return;
     }
-    res.json({ ok: true, message: updated });
+    const target = orderId ? getWorkOrder(orderId) : undefined;
+    let workOrderNote: string | undefined;
+    if (orderId && !target) {
+      workOrderNote = '연결된 업무가 PC에 남아 있지 않아 편지 상태만 바꿨습니다.';
+    } else if (target?.status === 'pending_permission') {
+      recordDecision(target.id, target.title, '권한 거부 (우체통)');
+      inFlightWorkOrderActions.add(lockKey);
+      void denyWorkOrderPermission(target.id, '우체통에서 반려했습니다.')
+        .catch((err: unknown) => safeServerLog('control-center/mailbox/reject', err))
+        .finally(() => inFlightWorkOrderActions.delete(lockKey));
+      workOrderNote = '권한을 거부했고 업무를 중단했습니다.';
+    }
+    res.json({ ok: true, message: updated, workOrderNote });
   });
 
   app.post('/api/control-center/mailbox/:id/ack', (req, res) => {
@@ -610,7 +655,10 @@ export function installControlCenterRoutes(app: Express): void {
     inFlightWorkOrderActions.add(lockKey);
     try {
       const result = approveWorkOrder(req.params.id);
-      if (result.ok) recordDecision(req.params.id, result.order?.title, '최종 승인');
+      if (result.ok) {
+        recordDecision(req.params.id, result.order?.title, '최종 승인');
+        settleMailboxForWorkOrder(req.params.id, 'approved');
+      }
       res.status(result.ok ? 200 : 400).json(result);
     } finally {
       inFlightWorkOrderActions.delete(lockKey);
@@ -628,6 +676,7 @@ export function installControlCenterRoutes(app: Express): void {
       const target = getWorkOrder(req.params.id);
       if (target?.status === 'pending_permission') recordDecision(target.id, target.title, '권한 허락');
       const result = await grantWorkOrderPermission(req.params.id);
+      if (result.ok) settleMailboxForWorkOrder(req.params.id, 'approved');
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
       safeServerLog('control-center/work-orders/permission/grant', err);
@@ -655,6 +704,7 @@ export function installControlCenterRoutes(app: Express): void {
         recordDecision(target.id, target.title, `권한 거부 ${reason ?? ''}`.trim());
       }
       const result = await denyWorkOrderPermission(req.params.id, reason);
+      if (result.ok) settleMailboxForWorkOrder(req.params.id, 'rejected');
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: unknown) {
       safeServerLog('control-center/work-orders/permission/deny', err);

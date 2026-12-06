@@ -131,8 +131,9 @@ export function App() {
     if (!isConnected || actionBusy) return;
     setActionBusy(true);
     try {
-      await fn();
-      showToast(successMessage);
+      const result = await fn();
+      const note = (result as { workOrderNote?: unknown } | null)?.workOrderNote;
+      showToast(typeof note === 'string' && note ? note : successMessage);
       await syncAll(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했습니다.');
@@ -227,6 +228,8 @@ export function App() {
         {activeTab === 'mailbox' && (
           <MailboxTab
             messages={mailbox}
+            workOrders={summary?.workOrders ?? []}
+            onOpenOrder={(order) => setSelectedOrderId(order.id)}
             isConnected={isConnected}
             busy={actionBusy}
             onAck={(id) =>

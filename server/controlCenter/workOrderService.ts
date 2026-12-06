@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import {
   executeConnectorById,
@@ -148,6 +150,68 @@ export interface WorkOrderDependencies {
 const workOrders: WorkOrder[] = [];
 const approvedArchive: WorkOrder[] = [];
 const MAX_ORDERS = 200;
+
+// --- 업무 목록 보관: 앱을 껐다 켜도 우체통 편지와 업무가 계속 이어지도록 디스크에 저장한다 ---
+const IN_FLIGHT_STATUSES: ReadonlySet<string> = new Set([
+  'pending_delivery',
+  'in_progress',
+  'restarting',
+  'revising',
+  'cross_reviewing',
+]);
+let workOrderStorePath: string | null = null;
+let lastSavedSnapshot = '';
+let saveTimer: ReturnType<typeof setInterval> | null = null;
+
+export function flushWorkOrders(): void {
+  const file = workOrderStorePath;
+  if (!file) return;
+  try {
+    const snapshot = JSON.stringify(workOrders);
+    if (snapshot === lastSavedSnapshot) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, snapshot, 'utf-8');
+    fs.renameSync(`${file}.tmp`, file);
+    lastSavedSnapshot = snapshot;
+  } catch (err) {
+    console.error('[workOrders] 업무 목록 저장에 실패했습니다.', err);
+  }
+}
+
+/** 데스크톱 앱 실행에서만 켠다. 테스트가 실제 사용자 데이터를 건드리지 않게 하기 위함. */
+export function enableWorkOrderPersistence(dir: string | null): void {
+  if (saveTimer) clearInterval(saveTimer);
+  saveTimer = null;
+  workOrderStorePath = dir ? path.resolve(dir, 'work-orders.json') : null;
+  lastSavedSnapshot = '';
+  const file = workOrderStorePath;
+  if (!file) return;
+  try {
+    if (fs.existsSync(file)) {
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      if (!Array.isArray(parsed)) throw new Error('work order store is not an array');
+      const loaded = (parsed as WorkOrder[]).filter((o) => o && typeof o.id === 'string');
+      const now = new Date().toISOString();
+      for (const order of loaded) {
+        // 앱이 꺼지면서 실행이 끊긴 업무는 '중단'으로 표시해 다시 시작할 수 있게 한다.
+        if (IN_FLIGHT_STATUSES.has(order.status)) {
+          order.status = 'interrupted';
+          order.failureReason = order.failureReason || '앱이 종료되어 작업이 중단되었습니다.';
+          order.updatedAt = now;
+        }
+      }
+      workOrders.length = 0;
+      workOrders.push(...loaded.slice(0, MAX_ORDERS));
+      approvedArchive.length = 0;
+      approvedArchive.push(...workOrders.filter((o) => o.savedToArchive));
+    }
+  } catch (err) {
+    console.error('[workOrders] 저장된 업무 목록을 읽지 못했습니다.', err);
+  }
+  saveTimer = setInterval(flushWorkOrders, 3000);
+  saveTimer.unref();
+  process.once('exit', flushWorkOrders);
+}
 
 async function defaultProbeAvailability(): Promise<AvailabilityMap> {
   const probes = await probeAllConnectors();

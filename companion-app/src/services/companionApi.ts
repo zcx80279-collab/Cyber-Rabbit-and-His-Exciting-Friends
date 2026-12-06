@@ -171,7 +171,7 @@ export const companionApi = {
   },
 
   approveMailbox(serverUrl: string, token: string, id: string) {
-    return requestJson<ApiActionResult>(
+    return requestJson<ApiActionResult & { workOrderNote?: string }>(
       serverUrl,
       token,
       `/api/control-center/mailbox/${encodeURIComponent(id)}/approve`,
@@ -180,7 +180,7 @@ export const companionApi = {
   },
 
   rejectMailbox(serverUrl: string, token: string, id: string) {
-    return requestJson<ApiActionResult>(
+    return requestJson<ApiActionResult & { workOrderNote?: string }>(
       serverUrl,
       token,
       `/api/control-center/mailbox/${encodeURIComponent(id)}/reject`,

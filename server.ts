@@ -3,6 +3,7 @@ import {getGeminiKey, installGeminiTools, callGeminiWithRetry} from './server/ge
 import {installControlCenterRoutes} from './server/controlCenter/router';
 import {createCompanionApp} from './server/controlCenter/security/companionAuth';
 import {enableMailboxPersistence} from './server/controlCenter/mailboxService';
+import {enableWorkOrderPersistence} from './server/controlCenter/workOrderService';
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
@@ -170,7 +171,10 @@ export async function startServer(options: {
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
   installGeminiTools(app);
   // 데스크톱 앱 실행에서만 우체통을 보관한다.
-  if (options.desktopToken) enableMailboxPersistence(process.env.CYBERRABBIT_PRIVATE_DIR || null);
+  if (options.desktopToken) {
+    enableMailboxPersistence(process.env.CYBERRABBIT_PRIVATE_DIR || null);
+    enableWorkOrderPersistence(process.env.CYBERRABBIT_PRIVATE_DIR || null);
+  }
   installControlCenterRoutes(app);
 
   app.post('/api/gemini/review', async (req, res) => {

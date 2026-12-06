@@ -240,6 +240,24 @@ export function approveMailboxMessage(id: string): MailboxMessage | null {
   return item;
 }
 
+/** 업무가 다른 경로(OS 화면 등)로 처리되면 그 업무의 승인 대기 편지도 같이 정리한다. */
+export function settleMailboxForWorkOrder(
+  workOrderId: string,
+  status: 'approved' | 'rejected'
+): number {
+  ensureLoaded();
+  let changed = 0;
+  for (const item of mailboxItems) {
+    if (item.workOrderId === workOrderId && item.status === 'pending_approval') {
+      item.status = status;
+      item.updatedAt = new Date().toISOString();
+      changed += 1;
+    }
+  }
+  if (changed > 0) persist();
+  return changed;
+}
+
 export function rejectMailboxMessage(id: string): MailboxMessage | null {
   ensureLoaded();
   const item = mailboxItems.find((m) => m.id === id);
