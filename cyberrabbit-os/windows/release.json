@@ -1,14 +1,14 @@
 {
-  "version": "1.1.30",
-  "tag_name": "cyberrabbit-os/windows/v1.1.30",
-  "name": "CyberRabbit OS Windows v1.1.30",
+  "version": "1.1.31",
+  "tag_name": "cyberrabbit-os/windows/v1.1.31",
+  "name": "CyberRabbit OS Windows v1.1.31",
   "body": "CyberRabbit OS Windows",
-  "published_at": "2026-12-05T22:43:33Z",
-  "source_sha": "159b3bc956883af4b824793268fa2a671d164cc2",
+  "published_at": "2026-12-06T00:15:00Z",
+  "source_sha": "57e32f2e625b89d7430521c9c7de187b8a37266a",
   "assets": [
     {
-      "name": "CyberRabbitOS-Setup-1.1.30.exe",
-      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.1.30/CyberRabbitOS-Setup-1.1.30.exe"
+      "name": "CyberRabbitOS-Setup-1.1.31.exe",
+      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.1.31/CyberRabbitOS-Setup-1.1.31.exe"
     }
   ]
 }
