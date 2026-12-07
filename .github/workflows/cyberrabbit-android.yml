@@ -156,7 +156,7 @@ jobs:
           set -euo pipefail
           apk="CyberRabbitOS-Android-${VERSION}.apk"
           gh release view "$TAG" >/dev/null 2>&1 && { echo '::error::Release tag already exists.'; exit 1; } || true
-          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Android v${VERSION}" --notes "Cyber Rabbit OS Android
+          gh release create "$TAG" "release/$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Android v${VERSION}" --notes "Cyber Rabbit OS Android
 
           Source commit: ${SOURCE_SHA}
           Version code: ${VERSION_CODE}

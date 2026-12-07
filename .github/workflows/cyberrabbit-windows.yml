@@ -66,21 +66,6 @@ jobs:
       - name: Scan private source before secrets are restored
         shell: bash
         run: bash scripts/security-scan.sh .source/cyberrabbit-os
-      - name: Restore encrypted GPG vault in runner temp
-        id: vault
-        shell: bash
-        env:
-          VAULT_BASE64: ${{ secrets.CYBERRABBIT_VAULT_BASE64 }}
-          VAULT_PASSWORD: ${{ secrets.CYBERRABBIT_VAULT_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/cyberrabbit-signing"
-          mkdir -p "$stage" "$stage/secrets" "$stage/gpg"
-          test -n "$VAULT_BASE64"; test -n "$VAULT_PASSWORD"
-          printf '%s' "$VAULT_BASE64" | base64 --decode > "$stage/vault.enc"
-          VAULT_INPUT_PATH="$stage/vault.enc" KEYSTORE_OUTPUT_PATH="$stage/rabbit-release.jks" SECRETS_OUTPUT_DIR="$stage/secrets" GPG_EXPORT_DIR="$stage/gpg" node .source/cyberrabbit-os/scripts/android-keystore-vault.mjs decrypt
-          test -s "$stage/gpg/gpg-private.asc"
-          echo "stage=$stage" >> "$GITHUB_OUTPUT"
       - name: Set exact build version
         run: node scripts/set-source-version.mjs .source/cyberrabbit-os '${{ steps.version.outputs.version }}'
       - name: Install, test, and build installer
@@ -104,53 +89,23 @@ jobs:
         env: {VERSION: '${{ steps.version.outputs.version }}'}
         run: |
           set -euo pipefail
-          root=.source/cyberrabbit-os/release; exe="$root/CyberRabbitOS-Setup-${VERSION}.exe"; zip="$root/CyberRabbitOS-${VERSION}-x64.zip"; blockmap="${exe}.blockmap"; yml="$root/latest.yml"
-          for file in "$exe" "$zip" "$blockmap" "$yml"; do test -s "$file"; done
+          root=.source/cyberrabbit-os/release; exe="$root/CyberRabbitOS-Setup-${VERSION}.exe"; blockmap="${exe}.blockmap"; yml="$root/latest.yml"
+          for file in "$exe" "$blockmap" "$yml"; do test -s "$file"; done
           test "$(dd if="$exe" bs=2 count=1 2>/dev/null)" = MZ
           if strings "$exe" | grep -Eq '(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)'; then echo '::error::High-confidence secret pattern embedded in EXE.'; exit 1; fi
-      - name: GPG sign public artifacts with existing key
-        id: gpg
-        shell: bash
-        env: {STAGE: '${{ steps.vault.outputs.stage }}', VERSION: '${{ steps.version.outputs.version }}'}
-        run: |
-          set -euo pipefail
-          root=.source/cyberrabbit-os/release
-          stage_posix=$(cygpath -u "$STAGE")
-          export GNUPGHOME="$stage_posix/gnupg-active"
-          mkdir -p "$GNUPGHOME"
-          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$stage_posix/gpg/gpg-passphrase.txt" --import "$stage_posix/gpg/gpg-private.asc"
-          key_id=$(gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')
-          test -n "$key_id"
-          gpg --batch --armor --export "$key_id" > "$root/cyberrabbit-release-gpg-public.asc"
-          for file in "$root/CyberRabbitOS-Setup-${VERSION}.exe" "$root/CyberRabbitOS-Setup-${VERSION}.exe.blockmap" "$root/CyberRabbitOS-${VERSION}-x64.zip" "$root/latest.yml"; do
-            sha256sum "$file" >"$file.sha256"
-            for target in "$file" "$file.sha256"; do
-              gpg --batch --yes --no-tty --pinentry-mode loopback --passphrase-file "$stage_posix/gpg/gpg-passphrase.txt" --local-user "$key_id" --armor --detach-sign --output "$target.asc" "$target"
-              gpg --batch --verify "$target.asc" "$target"
-            done
-          done
-          echo "key_id=$key_id" >> "$GITHUB_OUTPUT"
       - name: Publish immutable release and Windows feed
         if: inputs.publish
         shell: bash
-        env: {GH_TOKEN: '${{ github.token }}', GITHUB_TOKEN: '${{ github.token }}', VERSION: '${{ steps.version.outputs.version }}', TAG: '${{ steps.version.outputs.tag }}', SOURCE_SHA: '${{ steps.source.outputs.sha }}', GPG_KEY_ID: '${{ steps.gpg.outputs.key_id }}'}
+        env: {GH_TOKEN: '${{ github.token }}', GITHUB_TOKEN: '${{ github.token }}', VERSION: '${{ steps.version.outputs.version }}', TAG: '${{ steps.version.outputs.tag }}', SOURCE_SHA: '${{ steps.source.outputs.sha }}'}
         run: |
           set -euo pipefail
-          root=.source/cyberrabbit-os/release; exe="CyberRabbitOS-Setup-${VERSION}.exe"; zip="CyberRabbitOS-${VERSION}-x64.zip"
+          root=.source/cyberrabbit-os/release; exe="CyberRabbitOS-Setup-${VERSION}.exe"
           gh release view "$TAG" >/dev/null 2>&1 && { echo '::error::Release tag already exists.'; exit 1; } || true
-          gh release create "$TAG" "$root/$exe"* "$root/$zip"* "$root/latest.yml"* "$root/cyberrabbit-release-gpg-public.asc" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Windows v${VERSION}" --notes "Cyber Rabbit OS Windows
+          gh release create "$TAG" "$root/$exe" "$root/$exe.blockmap" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Windows v${VERSION}" --notes "Cyber Rabbit OS Windows
 
-          Source commit: ${SOURCE_SHA}
-          GPG signing key: ${GPG_KEY_ID}"
+          Source commit: ${SOURCE_SHA}"
           encoded_tag=$(node -p 'encodeURIComponent(process.argv[1])' "$TAG"); base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${encoded_tag}"
           sed -e "s#url: ${exe}#url: ${base}/${exe}#" -e "s#path: ${exe}#path: ${base}/${exe}#" "$root/latest.yml" >"$root/public-latest.yml"
           node scripts/publish-feed.mjs cyberrabbit-os/windows/latest.yml "$root/public-latest.yml" "CyberRabbit OS Windows ${VERSION} feed"
           jq -n --arg version "$VERSION" --arg tag "$TAG" --arg url "${base}/${exe}" --arg name "$exe" --arg source "$SOURCE_SHA" --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{version:$version,tag_name:$tag,name:("CyberRabbit OS Windows v"+$version),body:"CyberRabbit OS Windows",published_at:$published,source_sha:$source,assets:[{name:$name,browser_download_url:$url}]}' >"$root/windows-feed.json"
           node scripts/publish-feed.mjs cyberrabbit-os/windows/release.json "$root/windows-feed.json" "CyberRabbit OS Windows ${VERSION} release feed"
-      - name: Clean temporary signing material
-        if: always()
-        shell: bash
-        env: {STAGE: '${{ steps.vault.outputs.stage }}'}
-        run: |
-          find .source -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*.p12' -o -name '*.pfx' -o -name '*gpg-private*' \) -delete 2>/dev/null || true
-          if [ -n "$STAGE" ] && [ "$STAGE" != / ]; then rm -rf -- "$STAGE"; fi
