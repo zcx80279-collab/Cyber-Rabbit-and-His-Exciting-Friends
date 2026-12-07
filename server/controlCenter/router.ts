@@ -1,3 +1,9 @@
+import {
+  isInsideDir,
+  mirrorStoreToVaults,
+  resolveVaultDir,
+  storageGuideFor,
+} from './vaultService.ts';
 import type { Express } from 'express';
 import type {
   AIServiceId,
@@ -288,7 +294,14 @@ export function installControlCenterRoutes(app: Express): void {
         : validated.payload;
 
       appendRawRecord({ kind: 'request', source: 'connector', agent: serviceId, text: validated.payload.prompt });
-      const result = await executeConnectorById(serviceId, enrichedPayload, {
+      const guide = storageGuideFor(serviceId, (await readLocalStore())?.storageVaults);
+      const guidedPayload = guide
+        ? {
+            ...enrichedPayload,
+            systemInstruction: [enrichedPayload.systemInstruction, guide].filter(Boolean).join('\n\n'),
+          }
+        : enrichedPayload;
+      const result = await executeConnectorById(serviceId, guidedPayload, {
         geminiKey: getGeminiKey(req),
         tosuniKey: getTosuniKey(req),
       });
@@ -866,6 +879,7 @@ export function installControlCenterRoutes(app: Express): void {
 
     try {
       const saved = await writeLocalStore(validated.store);
+      mirrorStoreToVaults(saved);
       res.json({ store: saved });
     } catch (err: unknown) {
       safeServerLog('control-center/storage/write', err);
@@ -1115,7 +1129,19 @@ export function installControlCenterRoutes(app: Express): void {
         res.status(400).json({ ok: false, error: 'taskId와 reportMarkdown이 필요합니다.' });
         return;
       }
+      const vaults = (await readLocalStore())?.storageVaults;
+      const outside = (
+        [
+          [body.reportsDir, 'progress_reports'],
+          [body.backupDir, 'backup'],
+        ] as const
+      ).some(([dir, kind]) => dir && !isInsideDir(resolveVaultDir(kind, vaults), dir));
+      if (outside) {
+        res.status(400).json({ ok: false, error: '통합저장소 보관소 밖에는 저장할 수 없습니다.' });
+        return;
+      }
       const saved = await saveReportAndBackup({
+        vaults,
         taskId: body.taskId,
         stepNumber: body.stepNumber,
         reportMarkdown: body.reportMarkdown,

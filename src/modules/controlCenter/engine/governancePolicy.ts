@@ -477,6 +477,18 @@ export const STORAGE_VAULT_DEFINITIONS: ReadonlyArray<{
     label: '인수인계',
     description: '직원 간 작업 인수인계 기록 보관 경로',
   },
+  {
+    kind: 'progress_reports',
+    order: 7,
+    label: '보고서',
+    description: '진행 중인 중간·단계별·누적 보고서 보관 경로',
+  },
+  {
+    kind: 'review',
+    order: 8,
+    label: '검수',
+    description: '독립 검수·교차 검증·최종 수정본 보관 경로',
+  },
 ];
 
 export function createDefaultStorageVaultRegistry(): StorageVaultRegistry {
@@ -507,6 +519,8 @@ export function createDefaultStorageVaultRegistry(): StorageVaultRegistry {
       updatedAt: null,
     },
     handoff: { kind: 'handoff', driveD: null, driveG: null, updatedAt: null },
+    progress_reports: { kind: 'progress_reports', driveD: null, driveG: null, updatedAt: null },
+    review: { kind: 'review', driveD: null, driveG: null, updatedAt: null },
   };
 }
 
@@ -545,6 +559,8 @@ export function hydrateStorageVaultRegistry(
     plan_room: hydrateEntry('plan_room'),
     work_reports: hydrateEntry('work_reports'),
     handoff: hydrateEntry('handoff'),
+    progress_reports: hydrateEntry('progress_reports'),
+    review: hydrateEntry('review'),
   };
 }
 

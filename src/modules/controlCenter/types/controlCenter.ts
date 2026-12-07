@@ -190,7 +190,9 @@ export type StorageVaultKind =
   | 'central_db'
   | 'plan_room'
   | 'work_reports'
-  | 'handoff';
+  | 'handoff'
+  | 'progress_reports'
+  | 'review';
 
 export interface StorageVaultEntry {
   kind: StorageVaultKind;

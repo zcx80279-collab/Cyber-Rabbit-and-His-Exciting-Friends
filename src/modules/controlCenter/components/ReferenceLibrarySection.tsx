@@ -135,6 +135,11 @@ function buildVaultDrafts(
       driveD: hydrated.handoff.driveD,
       driveG: hydrated.handoff.driveG,
     },
+    progress_reports: {
+      driveD: hydrated.progress_reports.driveD,
+      driveG: hydrated.progress_reports.driveG,
+    },
+    review: { driveD: hydrated.review.driveD, driveG: hydrated.review.driveG },
   };
 }
 

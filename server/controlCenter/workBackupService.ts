@@ -1,9 +1,8 @@
+import type { SharedControlStore } from '../../src/modules/controlCenter/types/controlCenter.ts';
+import { hasControlDir, resolveVaultDir } from './vaultService.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { sanitizeSecretsForReport } from '../../src/modules/controlCenter/engine/taskWorkflowEngine.ts';
-
-export const DEFAULT_REPORTS_DIR = 'D:\\ai용 파일\\작업완료보고서';
-export const DEFAULT_BACKUP_DIR = 'D:\\ai용 파일\\백업';
 
 export interface SaveReportAndBackupParams {
   taskId: string;
@@ -12,6 +11,7 @@ export interface SaveReportAndBackupParams {
   taskSnapshot: unknown;
   reportsDir?: string;
   backupDir?: string;
+  vaults?: SharedControlStore['storageVaults'];
 }
 
 export interface SaveReportAndBackupResult {
@@ -27,7 +27,7 @@ function safeFileName(raw: string): string {
 }
 
 /**
- * Writes a sanitized markdown report and JSON backup snapshot to D-drive folders.
+ * Writes a sanitized markdown report and JSON backup snapshot to the shared vaults.
  */
 export async function saveReportAndBackup(
   params: SaveReportAndBackupParams
@@ -37,12 +37,16 @@ export async function saveReportAndBackup(
   const stepTag = params.stepNumber ? `step${params.stepNumber}` : 'interim';
   const baseName = `${safeFileName(params.taskId)}_${stepTag}_${stamp}`;
 
-  const reportsDir = params.reportsDir || DEFAULT_REPORTS_DIR;
-  const backupDir = params.backupDir || DEFAULT_BACKUP_DIR;
+  const reportsDir =
+    params.reportsDir || path.join(resolveVaultDir('progress_reports', params.vaults), '중간보고');
+  const backupDir = params.backupDir || resolveVaultDir('backup', params.vaults);
   const reportPath = path.join(reportsDir, `${baseName}.md`);
   const backupPath = path.join(backupDir, `${baseName}.backup.json`);
 
   try {
+    if (!(params.reportsDir && params.backupDir) && !hasControlDir()) {
+      throw new Error('통합저장소 폴더가 없어 저장하지 않았습니다.');
+    }
     await fs.mkdir(reportsDir, { recursive: true });
     await fs.mkdir(backupDir, { recursive: true });
 

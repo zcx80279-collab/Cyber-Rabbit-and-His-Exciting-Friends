@@ -1,3 +1,5 @@
+import { resolveAgentVaultDirs } from '../vaultService.ts';
+import { readLocalStore } from '../storage/localFileStore.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -163,8 +165,12 @@ export function resolveClaudeRepoDirs(env: NodeJS.ProcessEnv = process.env): str
     .filter(Boolean);
 }
 
-export function buildClaudeExecutionOptions(model: string, permissionGranted: boolean) {
-  const repoDirArgs = resolveClaudeRepoDirs().flatMap((dir) => ['--add-dir', dir]);
+export function buildClaudeExecutionOptions(
+  model: string,
+  permissionGranted: boolean,
+  extraDirs: string[] = []
+) {
+  const repoDirArgs = [...resolveClaudeRepoDirs(), ...extraDirs].flatMap((dir) => ['--add-dir', dir]);
   return {
     args: [
       '--model',
@@ -391,7 +397,11 @@ export async function executeClaudeConnector(
   }
 
   try {
-    const { args, timeoutMs } = buildClaudeExecutionOptions(model, req.permissionGranted === true);
+    const { args, timeoutMs } = buildClaudeExecutionOptions(
+      model,
+      req.permissionGranted === true,
+      resolveAgentVaultDirs('claude', (await readLocalStore())?.storageVaults)
+    );
     const workspaceDir = resolveClaudeWorkspaceDir();
     mkdirSync(workspaceDir, { recursive: true });
     const stdout = await runClaudeStreamJson(cli, args, finalPrompt, timeoutMs, workspaceDir);

@@ -123,7 +123,7 @@ function createConnectedBridge(
   return { bridge, getExecuteCount: () => executeCount };
 }
 
-test('ReferenceLibrary V2: defines exact 6 vaults in order with 중앙 데이터베이스 and null defaults', () => {
+test('ReferenceLibrary V2: defines exact 8 vaults in order with 중앙 데이터베이스 and null defaults', () => {
   assert.deepEqual(
     STORAGE_VAULT_DEFINITIONS.map((v) => ({
       order: v.order,
@@ -137,6 +137,8 @@ test('ReferenceLibrary V2: defines exact 6 vaults in order with 중앙 데이터
       { order: 4, kind: 'plan_room', label: '계획소' },
       { order: 5, kind: 'work_reports', label: '작업완료보고서' },
       { order: 6, kind: 'handoff', label: '인수인계' },
+      { order: 7, kind: 'progress_reports', label: '보고서' },
+      { order: 8, kind: 'review', label: '검수' },
     ]
   );
 

@@ -1,3 +1,5 @@
+import { resolveAgentVaultDirs } from '../vaultService.ts';
+import { readLocalStore } from '../storage/localFileStore.ts';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +28,12 @@ export function resolveAgyWorkspace(env: NodeJS.ProcessEnv = process.env): strin
   return dir && fs.existsSync(dir) ? dir : undefined;
 }
 
-export function buildAgyArgs(prompt: string, model?: string, workspace?: string): string[] {
+export function buildAgyArgs(
+  prompt: string,
+  model?: string,
+  workspace?: string,
+  extraDirs: string[] = []
+): string[] {
   return [
     '-p',
     prompt,
@@ -35,6 +42,7 @@ export function buildAgyArgs(prompt: string, model?: string, workspace?: string)
     '--print-timeout',
     `${AGY_TIMEOUT_MS / 1000 - 10}s`,
     ...(workspace ? ['--add-dir', workspace] : []),
+    ...extraDirs.flatMap((dir) => ['--add-dir', dir]),
     ...(model && model !== 'default' ? ['--model', model] : []),
   ];
 }
@@ -226,7 +234,8 @@ export async function executeAntigravityConnector(
       };
     }
     const workspace = resolveAgyWorkspace();
-    const running = execFileAsync(agyBinary, buildAgyArgs(safePrompt, model, workspace), {
+    const vaultDirs = resolveAgentVaultDirs('antigravity', (await readLocalStore())?.storageVaults);
+    const running = execFileAsync(agyBinary, buildAgyArgs(safePrompt, model, workspace, vaultDirs), {
       cwd: workspace,
       timeout: AGY_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
