@@ -4,10 +4,6 @@ import type {
   ExecuteConnectorRequest,
   ExecuteConnectorResponse,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
-import {
-  executeGeminiConnector,
-  probeGeminiConnector,
-} from './geminiAdapter.ts';
 
 const DEFAULT_MODEL = 'gemini-2.5-flash';
 
@@ -25,12 +21,23 @@ function resolveEffectiveGeminiKey(resolvedApiKey?: string): string {
 export async function probeGeminiWorkConnector(
   resolvedApiKey?: string
 ): Promise<ConnectorProbeResult> {
-  const base = await probeGeminiConnector(resolvedApiKey);
   const apiKey = resolveEffectiveGeminiKey(resolvedApiKey);
   const hasApiKey = Boolean(apiKey);
   return {
-    ...base,
     serviceId: 'gemini_work',
+    accountTier: 'unknown',
+    officialMethods: [],
+    quota: {
+      remainingQuotaLabel: '확인 불가 (API 키 · Google AI Studio에서 확인)',
+      resetTimeLabel: '확인 불가',
+      isExhausted: false,
+      isApproachingLimit: false,
+      source: 'not_exposed',
+      sessionCallCount: 0,
+      lastUpdatedAt: null,
+    },
+    requiresPaidApproval: false,
+    probedAt: new Date().toISOString(),
     modelCatalog: hasApiKey
       ? {
           source: 'configured',
@@ -39,14 +46,14 @@ export async function probeGeminiWorkConnector(
           supportsRuntimeSelection: false,
           note: 'Gemini Work는 현재 이 모델로 고정되어 있습니다.',
         }
-      : base.modelCatalog,
-    connectionStatus: hasApiKey ? '연결됨' : base.connectionStatus,
-    activeChannel: hasApiKey ? '@google/genai SDK (GEMINI_API_KEY)' : base.activeChannel,
+      : { source: 'unavailable', models: [], defaultModelId: null, supportsRuntimeSelection: false, note: '키가 없습니다.' },
+    connectionStatus: hasApiKey ? '연결됨' : '미연결',
+    activeChannel: hasApiKey ? '@google/genai SDK (GEMINI_API_KEY)' : null,
     reason: hasApiKey
       ? 'Gemini Work 연결됨 (GEMINI_API_KEY SDK)'
       : 'GEMINI_API_KEY가 설정되지 않아 대기 중입니다.',
     subscriptionSupportNote:
-      'Gemini Work는 통합팀 공용 지원 에이전트로, Gemini API 키를 통해 협업 및 업무 지시를 수행합니다.',
+      '제미나이 워크는 Gemini API 키로 Google 연동 업무를 수행합니다.',
   };
 }
 
@@ -105,15 +112,14 @@ export async function executeGeminiWorkConnector(
     }
   }
 
-  const res = await executeGeminiConnector(
-    {
-      ...req,
-      serviceId: 'gemini_work',
-    },
-    resolvedApiKey
-  );
+  // 키가 없다고 일반 제미나이(구독)로 대신 실행하지 않습니다.
   return {
-    ...res,
+    ok: false,
     serviceId: 'gemini_work',
+    channelUsed: null,
+    text: '',
+    errorCode: 'NOT_CONNECTED',
+    errorMessage: 'GEMINI_API_KEY가 없어 실행할 수 없습니다.',
+    executedAt: new Date().toISOString(),
   };
 }

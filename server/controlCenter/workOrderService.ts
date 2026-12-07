@@ -50,6 +50,7 @@ export const WORK_STATUS_LABELS: Record<WorkOrderStatus, string> = {
 
 export const CROSS_REVIEW_CANDIDATES: readonly AIServiceId[] = [
   'gpt',
+  'gemini',
   'gemini_work',
   'antigravity',
   'claude',
@@ -322,7 +323,7 @@ type WorkCategory = 'development' | 'search_review_image' | 'google';
 
 const DEFAULT_ASSIGN_ORDER: Record<WorkCategory, readonly AIServiceId[]> = {
   development: ['claude', 'antigravity', 'gpt'],
-  search_review_image: ['gpt', 'gemini_work', 'claude', 'antigravity'],
+  search_review_image: ['gpt', 'gemini', 'claude', 'antigravity'],
   google: ['gemini_work', 'gpt', 'claude', 'antigravity'],
 };
 

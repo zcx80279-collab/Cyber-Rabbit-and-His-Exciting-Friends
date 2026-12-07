@@ -828,7 +828,7 @@ export function installControlCenterRoutes(app: Express): void {
 
   app.post('/api/control-center/connectors/gemini/check-quota', async (req, res) => {
     try {
-      const result = await checkGeminiQuota(getGeminiKey(req));
+      const result = await checkGeminiQuota();
       res.json(result);
     } catch (err: unknown) {
       safeServerLog('control-center/connectors/gemini/check-quota', err);

@@ -95,7 +95,7 @@ function parseAgyModels(stdout: string): Array<{ id: string; label: string }> {
   });
 }
 
-async function getAgyModels(binary: string): Promise<Array<{ id: string; label: string }>> {
+export async function getAgyModels(binary: string): Promise<Array<{ id: string; label: string }>> {
   try {
     const { stdout } = await execFileAsync(binary, ['models'], {
       timeout: 8000,

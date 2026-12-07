@@ -21,8 +21,8 @@ export function registerBuiltInConnectors(): void {
 
   registerConnector({
     serviceId: 'gemini',
-    probe: (ctx) => probeGeminiConnector(ctx?.geminiKey),
-    execute: (req, ctx) => executeGeminiConnector(req, ctx?.geminiKey),
+    probe: () => probeGeminiConnector(),
+    execute: (req) => executeGeminiConnector(req),
   });
 
 

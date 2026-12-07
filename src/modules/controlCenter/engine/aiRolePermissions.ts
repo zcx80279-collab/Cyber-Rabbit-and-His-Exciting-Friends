@@ -79,9 +79,8 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
   gemini: {
     serviceId: 'gemini',
     displayName: 'Gemini',
-    primaryRole: 'Google 서비스 및 검색·자료 조사 전담',
+    primaryRole: '검색·자료 조사 전담',
     allowedWorkSummary: [
-      '구글 드라이브, 문서, 스프레드시트, 슬라이드, Gmail, 캘린더 등 Google 서비스 업무',
       '인터넷 검색 및 자료 조사 전담',
     ],
     excludedWorkSummary: [
@@ -101,7 +100,7 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
     },
     defaultExternalAccess: {
       github: false,
-      googleDrive: true,
+      googleDrive: false,
       driveC: false,
       driveD: false,
     },
@@ -109,11 +108,10 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
   gemini_work: {
     serviceId: 'gemini_work',
     displayName: '제미나이 워크',
-    primaryRole: 'Google 서비스 및 검색·자료 조사 전담',
+    primaryRole: 'Google 연동 업무 전담',
     allowedWorkSummary: [
       '구글 드라이브, 문서, 스프레드시트, 슬라이드 관리 (최우선)',
       'Gmail, 구글 캘린더 등 구글 서비스 관련 업무 (최우선)',
-      '인터넷 검색 및 자료 조사 전담',
     ],
     excludedWorkSummary: [
       '개발 업무 자동 배정 제외 (개발을 위한 추가 인증 및 권한 요청 중단)',
