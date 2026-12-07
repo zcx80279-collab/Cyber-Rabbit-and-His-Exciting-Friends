@@ -97,17 +97,6 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     position: { x: 0, y: 0 },
     size: { width: 1020, height: 680 },
   },
-  image_viewer: {
-    id: 'image_viewer',
-    title: '사진첩',
-    isOpen: false,
-    isMinimized: false,
-    isMaximized: false,
-    isPinned: false,
-    isAspectRatioLocked: false,
-    position: { x: 0, y: 0 },
-    size: { width: 1024, height: 700 },
-  },
   settings: {
     id: 'settings',
     title: 'OS 환경설정',
@@ -139,7 +128,6 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     size: { width: 820, height: 560 },
     position: { x: 80, y: 40 },
   },
-  'folder-1': createDefaultFolderWindowState('folder-1', '세계관 설정집'),
   'folder-2': createDefaultFolderWindowState('folder-2', '메인 스토리'),
   'folder-3': createDefaultFolderWindowState('folder-3', '서브 모니터'),
   'folder-4': {
@@ -147,7 +135,6 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     size: { width: 1200, height: 780 },
     position: { x: 40, y: 15 },
   },
-  'folder-5': createDefaultFolderWindowState('folder-5', '사진첩'),
   'folder-6': createDefaultFolderWindowState('folder-6', '자캐 설정집 // LORE_ARCHIVE'),
 };
 

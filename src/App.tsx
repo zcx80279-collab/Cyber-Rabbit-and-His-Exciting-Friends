@@ -386,11 +386,9 @@ export default function App() {
     category: string;
     type: FolderType;
   }> = [
-    { id: 'folder-1', name: '세계관 설정집', category: '기술', type: 'unclassified' },
     { id: 'folder-2', name: '자료수집', category: '세력', type: 'link' },
     { id: 'folder-3', name: '인물 사전', category: '인물', type: 'media_dashboard' },
     { id: 'folder-4', name: '아카이브', category: '세계관', type: 'archive' },
-    { id: 'folder-5', name: '사진첩', category: '인물', type: 'gallery' },
     { id: 'folder-6', name: '자캐 설정집', category: '인물', type: 'unclassified' },
   ];
 
@@ -405,7 +403,7 @@ export default function App() {
       if (!item || typeof item !== 'object') continue;
       const id = String(item.id || '').trim();
       const name = String(item.name || '').trim();
-      if (isRetiredFolder(item)) continue;
+      if (isRetiredFolder(item) || id === 'folder-1' || id === 'folder-5' || name === '사진첩' || name === '세계관 설정집') continue;
       if (!id || !name) continue;
       if (seenIds.has(id)) continue;
       seenIds.add(id);
@@ -419,11 +417,9 @@ export default function App() {
         item.type === 'archive'
       ) {
         type = item.type;
-      } else if (name === '사진첩' || id === 'folder-5') {
-        type = 'gallery';
       } else if (id === 'folder-2' || ['메인 스토리', '자료수집', '자료화실', '자료실', '링크 수집'].includes(name)) {
         type = 'link';
-      } else if (name.includes('설정') || id === 'folder-1' || id === 'folder-6') {
+      } else if (name.includes('설정') || id === 'folder-6') {
         type = 'archive';
       } else {
         type = 'media_dashboard';
@@ -637,7 +633,7 @@ export default function App() {
         if (parsed?.currentFolderId) return parsed.currentFolderId;
       }
     } catch {}
-    return 'folder-1';
+    return 'folder-2';
   });
   const [activeFolder, setActiveFolder] = useState<string>(() => {
     try {
@@ -647,7 +643,7 @@ export default function App() {
         if (parsed?.activeFolder) return parsed.activeFolder;
       }
     } catch {}
-    return '세계관 설정집';
+    return '자료수집';
   });
   const [folders, setFolders] = useState(() => {
     try {
@@ -1622,13 +1618,13 @@ export default function App() {
         ) {
           setCurrentFolderId(savedState.currentFolderId);
         } else {
-          setCurrentFolderId(validFolders[0]?.id || 'folder-1');
+          setCurrentFolderId(validFolders[0]?.id || 'folder-2');
         }
 
         if (typeof savedState.activeFolder === 'string' && savedState.activeFolder.trim()) {
           setActiveFolder(savedState.activeFolder);
         } else {
-          setActiveFolder(validFolders[0]?.name || '세계관 설정집');
+          setActiveFolder(validFolders[0]?.name || '자료수집');
         }
 
         if (savedState.mediaDashboard && typeof savedState.mediaDashboard === 'object') {
@@ -2983,38 +2979,9 @@ export default function App() {
 
               <div>
                 <label className="block text-xs font-bold text-emerald-300 mb-2">
-                  폴더 전용 속성 선택 (4가지 타입)
+                  폴더 전용 속성 선택 (3가지 타입)
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* 1) 사진첩 */}
-                  <div
-                    onClick={() => setNewFolderTypeChoice('gallery')}
-                    className={`p-3 rounded-lg border-2 cursor-pointer transition-all flex flex-col justify-between ${
-                      newFolderTypeChoice === 'gallery'
-                        ? 'bg-emerald-950/70 border-[#00ff9d] shadow-[0_0_15px_rgba(0,255,157,0.3)]'
-                        : 'bg-[#091714]/80 border-emerald-900/60 hover:border-emerald-500/50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="p-1.5 rounded bg-emerald-900/50 text-[#00ff9d]">
-                        <ImageIcon className="w-4 h-4" />
-                      </div>
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full border ${
-                          newFolderTypeChoice === 'gallery'
-                            ? 'bg-[#00ff9d] border-[#00ff9d]'
-                            : 'border-emerald-700'
-                        }`}
-                      />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[#00ff9d]">1. 사진첩</div>
-                      <div className="text-[10px] text-emerald-400/80 mt-1 leading-snug">
-                        경량 AI 자동 분류 모듈, 이미지 그리드 & 풀스크린 슬라이드 뷰포트
-                      </div>
-                    </div>
-                  </div>
-
                   {/* 2) 링크 수집 */}
                   <div
                     onClick={() => setNewFolderTypeChoice('link')}
@@ -3207,30 +3174,6 @@ export default function App() {
               <span className="w-1.5 h-1.5 rounded-full bg-[#00ff9d]" />
             )}
           </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (folderContextMenu.folder) {
-                handleChangeFolderType(folderContextMenu.folder.id, 'gallery');
-              }
-              setFolderContextMenu({ isOpen: false, x: 0, y: 0, folder: null });
-            }}
-            className={`w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#122e23] cursor-pointer text-left transition-colors ${
-              folderContextMenu.folder.type === 'gallery'
-                ? 'text-[#00ff9d] font-bold bg-[#0a1e17]'
-                : 'text-emerald-200'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <ImageIcon className="w-3.5 h-3.5 text-[#00ff9d]" />
-              <span>[사진첩] 타입</span>
-            </div>
-            {folderContextMenu.folder.type === 'gallery' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[#00ff9d]" />
-            )}
-          </button>
-
 
           {/* 4) 삭제 */}
           <div className="border-t border-emerald-500/20 my-1" />

@@ -118,7 +118,6 @@ export const CyberDesktopBar: React.FC<CyberDesktopBarProps> = ({menuOpen,onMenu
     if (id === 'creative_ai') return {id, name: '창작 AI', icon: 'creative_ai'};
     if (id === 'control_center') return {id, name: 'AI 중앙통제실', icon: 'control_center'};
     if (id === 'stream_deck') return {id, name: '매크로 스트림덱', icon: 'stream_deck'};
-    if (id === 'image_viewer') return {id, name: '사진첩', icon: 'gallery'};
     if (id === 'lore_archive') return {id, name: '자캐 설정집', icon: 'lorebook'};
     const matched = folders?.find(f => f.id === id);
     if (id === 'folder-3') {

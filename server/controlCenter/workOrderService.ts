@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import {
   executeConnectorById,
@@ -225,6 +226,55 @@ async function defaultProbeAvailability(): Promise<AvailabilityMap> {
     };
   }
   return map;
+}
+
+const SKILLS_CANDIDATE_DIRS = [
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'skills'),
+  path.resolve(process.cwd(), 'server/controlCenter/skills'),
+  'D:\\OS 중앙통제실\\스킬',
+];
+
+function resolveSkillsDir(): string | null {
+  for (const dir of SKILLS_CANDIDATE_DIRS) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+function collectSkillFiles(dir: string): string[] {
+  const results: string[] = [];
+  if (!fs.existsSync(dir)) return results;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectSkillFiles(fullPath));
+    } else if (entry.isFile() && entry.name.toLowerCase() === 'skill.md') {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
+
+function loadAvailableSkillsSection(): string {
+  try {
+    const skillsDir = resolveSkillsDir();
+    if (!skillsDir) return '';
+    const files = collectSkillFiles(skillsDir);
+    const items: string[] = [];
+    for (const filePath of files) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const frontmatter = fmMatch?.[1] ?? '';
+      const name = frontmatter.match(/^name:\s*(.+)$/m)?.[1]?.trim() || path.basename(path.dirname(filePath));
+      const description = frontmatter.match(/^description:\s*(.+)$/m)?.[1]?.trim() || '';
+      const relPath = path.relative(skillsDir, filePath).replace(/\\/g, '/');
+      items.push(description ? `- ${name} (${relPath}): ${description}` : `- ${name} (${relPath})`);
+    }
+    if (items.length === 0) return '';
+    return ['[사용 가능한 스킬 목록]', ...items].join('\n');
+  } catch {
+    return '';
+  }
 }
 
 async function defaultExecuteAgent(params: {
@@ -578,7 +628,8 @@ async function runInitialExecution(
       '- 러비러비톡: 작업 저장소 수정 및 커밋·Push (별도 워크플로 실행 없음).',
       '- OS와 다이어리는 커밋만으로 완료 처리하지 않으며, 워크플로 실행을 임의로 생략하거나 사용자에게 실행 지시를 반복 요구하지 마세요. 빌드가 진행 중이면 완료가 아닌 진행 중으로 보고하세요.',
       '[상태 처리 규칙] 실제 작업이 완료된 경우에만 완료로 보고하세요. 권한 부족이나 사용자 승인이 필요한 경우 임의로 실행하거나 승인하지 말고 반드시 [PERMISSION_REQUIRED] 태그와 함께 사유를 적어 보고하고 대기하세요. 추가 개선 방법이나 작업 방식 변경을 제안할 때는 [PROPOSAL] 태그와 함께 제안 내용과 기대 효과를 적어 보고하세요. 오류나 실패를 숨기거나 누락하지 마세요.',
-    ].join('\n'),
+      loadAvailableSkillsSection(),
+    ].filter(Boolean).join('\n'),
   });
 
   // Guard against stale/late responses from a previous interrupted assignee

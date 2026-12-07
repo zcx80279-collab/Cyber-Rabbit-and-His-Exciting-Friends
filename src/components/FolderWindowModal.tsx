@@ -14,7 +14,6 @@ import {
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
 import { FolderType, BookmarkLink, MediaDashboardState } from '../utils/idbStorage';
-import { FolderPhotoAlbumView } from './FolderPhotoAlbumView';
 import { FolderLinkCollectionView } from './FolderLinkCollectionView';
 import { FolderMediaDashboardView } from './FolderMediaDashboardView';
 import {LazyArchiveView} from './LazyArchiveView';
@@ -293,7 +292,6 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
                       <div className="cyber-window-attribute-menu absolute right-0 top-full mt-1 w-40 z-50 p-1">
                         {([
                           { type: 'media_dashboard' as FolderType, label: '서브보드 / 미디어' },
-                          { type: 'gallery' as FolderType, label: '사진첩' },
                           { type: 'link' as FolderType, label: '자료수집 / 링크' },
                           { type: 'unclassified' as FolderType, label: '미분류' },
                           { type: 'archive' as FolderType, label: '아카이브 / 설정집' },
@@ -344,10 +342,6 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
                 }}
               />
               <WindowContentBoundary key={`${folder.id}:${activeViewMode}`}>
-              {activeViewMode === 'gallery' && (
-                <FolderPhotoAlbumView folderName={folder.name} onPlaySound={onPlaySound} />
-              )}
-
               {activeViewMode === 'link' && (
                 <FolderLinkCollectionView
                   folderId={folder.id}

@@ -134,7 +134,6 @@ export async function collectStorageSummarySnapshot(): Promise<StorageSummarySna
       sizeMbFormatted: formatMegabytes(appStateBytes),
       details: [
         `아카이브 ${loreCount}건`,
-        `사진첩 ${galleryCount}건`,
         `다이어리 ${diaryCount}건`,
         `북마크 ${bookmarkCount}건`,
       ],

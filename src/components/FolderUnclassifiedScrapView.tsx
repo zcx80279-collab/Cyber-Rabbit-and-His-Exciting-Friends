@@ -83,7 +83,7 @@ export const DEFAULT_UNCLASSIFIED_ITEMS: UnclassifiedScrapItem[] = [
     type: 'image',
     title: '네온 에메랄드 테크웨어 키 비주얼 스크랩',
     content: '/assets/aistudio/1793230512950_1__1__1d7eec28.png',
-    description: '사진첩 갤러리 또는 대표 일러스트로 분류 예정인 미지정 원화 카드',
+    description: '대표 일러스트로 분류 예정인 미지정 원화 카드',
     tags: ['#테크웨어', '#키비주얼', '#원화'],
     createdAt: '2026.10.30 22:10',
   },
@@ -289,11 +289,9 @@ export const FolderUnclassifiedScrapView: React.FC<FolderUnclassifiedScrapViewPr
     const summary: Record<string, number> = {};
     const updated = items.map((item) => {
       if (batch.some((b) => b.id === item.id)) {
-        let dest = '세계관 설정집';
+        let dest = '아카이브';
         if (item.type === 'link' || item.content.startsWith('http')) {
           dest = '링크 수집';
-        } else if (item.type === 'image') {
-          dest = '사진첩';
         } else if (
           item.tags.some((t) => t.includes('시리아나') || t.includes('인물') || t.includes('캐릭터')) ||
           item.title.includes('시리아나') ||
@@ -696,7 +694,6 @@ export const FolderUnclassifiedScrapView: React.FC<FolderUnclassifiedScrapViewPr
                               /* Fallback to generic types if no folders provided */
                               [
                                 { label: '자캐설정집', icon: BookOpen, id: undefined },
-                                { label: '사진첩', icon: Camera, id: undefined },
                                 { label: '링크수집', icon: Bookmark, id: undefined },
                               ].map((cat) => {
                                 const Icon = cat.icon;
