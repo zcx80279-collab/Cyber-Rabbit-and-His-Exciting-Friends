@@ -60,6 +60,7 @@ const RABBIT_SLOTS: Array<{
   { slot: '04', left: '14.0%', top: '60.6%', widthPct: '11%', heightPct: '24%', fullCanvasOverlay: true },
   { slot: '05', left: '63.8%', top: '70.4%', widthPct: '11%', heightPct: '26%', fullCanvasOverlay: true },
   { slot: '06', left: '84.5%', top: '61.5%', widthPct: '13.8%', heightPct: '23%', fullCanvasOverlay: true },
+  { slot: '07', left: '54.6%', top: '57%', widthPct: '12.1%', heightPct: '20%', fullCanvasOverlay: true },
 ];
 
 // 토끼 슬롯은 에이전트 목록 순서가 아니라 고정 배정으로 정한다
@@ -70,6 +71,7 @@ const AGENT_SLOT_INDEX: Partial<Record<AIServiceId, number>> = {
   gemini_work: 3,
   cezar: 4,
   claude: 5,
+  gemini: 6,
 };
 
 function getRabbitSprite(
@@ -632,7 +634,7 @@ export const DevVillageView = memo(function DevVillageView({
           )}
 
           {(() => {
-            // Slot 01: GPT, 02: 토순이, 03: Antigravity, 04: 제미나이 워크, 05: Cezar, 06: Claude (AGENT_SLOT_INDEX)
+            // Slot 01: GPT, 02: 토순이, 03: Antigravity, 04: 제미나이 워크, 05: Cezar, 06: Claude, 07: Gemini(잉어) (AGENT_SLOT_INDEX)
             const orderedBySlot: Array<{ agent: AIAgentConfig; slotIdx: number }> = [];
             for (const agent of agents) {
               const slotIdx = AGENT_SLOT_INDEX[agent.id];
