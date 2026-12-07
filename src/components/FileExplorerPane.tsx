@@ -44,6 +44,8 @@ export interface FileExplorerPaneProps {
   entries: ExplorerEntry[];
   loading: boolean;
   isWorkMode: boolean;
+  /** 반대쪽이 작업 모드면 이미지는 거기서 미리보기만 하고 따로 열지 않는다. */
+  previewImages?: boolean;
   clipboard: ClipboardPayload | null;
   onChangeLocation: (loc: ExplorerLocation) => void;
   onRefresh: () => void;
@@ -82,6 +84,7 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
   entries,
   loading,
   isWorkMode,
+  previewImages,
   clipboard,
   onChangeLocation,
   onRefresh,
@@ -179,6 +182,10 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
         ...location,
         pathSegments: [...location.pathSegments, entry.name],
       });
+      return;
+    }
+    if (previewImages && /.(png|jpe?g|gif|webp|bmp|svg)$/i.test(entry.name)) {
+      onSelectEntryForWorkMode(entry, location);
       return;
     }
     const bridge = getBridge();

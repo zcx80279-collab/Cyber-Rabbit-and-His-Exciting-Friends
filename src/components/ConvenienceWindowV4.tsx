@@ -204,7 +204,9 @@ const CONVENIENCE_STYLES_V4 = `.convenience-window.conv-reference{position:fixed
 .conv-drop-clear-btn:hover{background:rgba(136,28,70,0.84);border-color:#ff8fb5;color:#fff;}
 .conv-drop-target-name{width:100%;min-width:0;height:27px;display:flex;align-items:center;padding:0 8px;border:1px solid rgba(72,202,235,0.62);border-radius:5px;background:rgba(9,15,34,0.94);color:#e4f9ff;font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .conv-drop-target-bar.is-unset .conv-drop-target-name{color:#bfa6de;border-color:rgba(255,142,208,0.42);}
-.conv-reference .conv-files{display:flex;flex-direction:column;gap:4px;min-height:0;overflow:auto;}
+.conv-reference .conv-files{display:flex;flex-direction:column;gap:4px;min-height:0;overflow:hidden;}
+.conv-file-list-wrap{flex:1;min-height:0;overflow:auto;}
+.conv-diary-right{grid-area:calendar;display:grid;grid-template-rows:minmax(0,1fr);min-width:0;min-height:0;}
 .conv-files-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0;}
 .conv-icon-btn{width:26px;height:26px;display:grid;place-items:center;border:1px solid rgba(176,115,235,0.58);border-radius:6px;background:rgba(24,13,46,0.72);color:#e9d3ff;transition:background .15s,border-color .15s;}
 .conv-icon-btn:hover{background:rgba(66,28,108,0.82);border-color:#e2a2ff;color:#ffffff;}
@@ -2609,6 +2611,7 @@ export function ConvenienceWindow({
             entries={centerEntries}
             loading={centerLoading}
             isWorkMode={false}
+            previewImages={workModePane === 'right'}
             clipboard={explorerClipboard}
             onChangeLocation={setCenterLocation}
             onRefresh={() => void loadPaneDirectory('center', centerLocation)}
@@ -2633,6 +2636,7 @@ export function ConvenienceWindow({
         )}
       </div>
 
+      <div className="conv-diary-right">
       {workModePane === 'right' ? (
         <WorkspaceEditorPane
           title="오른쪽 파일 관리"
@@ -2652,6 +2656,7 @@ export function ConvenienceWindow({
           entries={rightEntries}
           loading={rightLoading}
           isWorkMode={false}
+          previewImages={workModePane === 'center'}
           clipboard={explorerClipboard}
           onChangeLocation={setRightLocation}
           onRefresh={() => void loadPaneDirectory('right', rightLocation)}
@@ -2674,6 +2679,7 @@ export function ConvenienceWindow({
           }}
         />
       )}
+      </div>
     </div>
     {launchToast&&(
       <div className={`conv-launch-toast${launchToast.tone==='warn'?' is-warn':''}`} role="status">
@@ -2681,7 +2687,7 @@ export function ConvenienceWindow({
         <button type="button" aria-label="안내 닫기" onClick={()=>setLaunchToast(null)}><X/></button>
       </div>
     )}
-    <footer className="conv-notice" role="status">{notice || (diaryLoadError ? '저장된 다이어리를 불러오지 못했어요. 창을 다시 열어 주세요.' : '다이어리 · 태블릿 바로가기 · 파일 드롭 & 관리 · 달력')}</footer>
+    <footer className="conv-notice" role="status">{notice || (diaryLoadError ? '저장된 다이어리를 불러오지 못했어요. 창을 다시 열어 주세요.' : '작업실 · 태블릿 바로가기 · 파일 드롭 & 관리')}</footer>
     <div className="conv-fg-petals" aria-hidden="true">
       {FG_SAKURA_PETALS.map((p,i)=><span key={i} className="conv-petal conv-petal-fg" style={{left:p.left,width:p.w,height:p.h,'--petal-d':p.d,'--petal-delay':p.delay,'--petal-x':p.x,'--petal-r':p.r,'--petal-o':p.o} as React.CSSProperties} />)}
     </div>

@@ -207,7 +207,17 @@ export const WorkspaceEditorPane: React.FC<WorkspaceEditorPaneProps> = ({
             <img
               src={imageUrl}
               alt={target.entry.name}
-              style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: '8px' }}
+              title="누르면 이미지 파일을 열어요"
+              onClick={() => {
+                void getBridge()
+                  ?.openPath({
+                    rootDir: target.location.rootDir,
+                    pathSegments: target.location.pathSegments,
+                    name: target.entry.name,
+                  })
+                  .catch((err: Error) => onNotify(err.message, 'warn'));
+              }}
+              style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: '8px', cursor: 'pointer' }}
             />
           </div>
         ) : (
