@@ -124,6 +124,33 @@ export function extractClaudeStreamResult(output: string): ClaudeStreamResult | 
   return null;
 }
 
+/**
+ * CLI 결과의 `permission_denials`에 파일 쓰기 거부가 있으면 앱의 '업무 확인 요청'이 뜨도록
+ * 고정 문구를 덧붙입니다. AI의 말투에 의존하지 않기 위한 장치입니다.
+ */
+export function appendWriteDenialNotice(text: string, output: string): string {
+  const denied = output.split(/\r?\n/).some((line) => {
+    if (!line.includes('"permission_denials"')) return false;
+    try {
+      const parsed = JSON.parse(line) as {
+        type?: unknown;
+        permission_denials?: Array<{ tool_name?: unknown }>;
+      };
+      return (
+        parsed.type === 'result' &&
+        Boolean(
+          parsed.permission_denials?.some((d) =>
+            ['Write', 'Edit', 'NotebookEdit'].includes(String(d.tool_name))
+          )
+        )
+      );
+    } catch {
+      return false;
+    }
+  });
+  return denied ? `${text}\n\n[추가 권한 필요] 파일 쓰기가 거부되었습니다.` : text;
+}
+
 // With `shell: true` (needed for claude.cmd on Windows) Node joins args without quoting,
 // so empty or spaced args must be quoted for cmd.exe.
 function quoteForWindowsShell(arg: string): string {
@@ -226,7 +253,10 @@ export function runClaudeStreamJson(
       recordClaudeRateLimitsFromStream(out);
       const result = extractClaudeStreamResult(out);
       if (code === 0 && result && !result.isError) {
-        resolve(result.text);
+        // 이미 허락한 업무에는 붙이지 않아 확인 요청이 반복되지 않게 합니다.
+        resolve(
+          args.includes('--permission-mode') ? result.text : appendWriteDenialNotice(result.text, out)
+        );
         return;
       }
       reject(
