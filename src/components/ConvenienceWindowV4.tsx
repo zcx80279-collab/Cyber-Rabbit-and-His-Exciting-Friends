@@ -31,6 +31,13 @@ import {
   X,
 } from 'lucide-react';
 import {useWindowManager, createDefaultFolderWindowState} from '../context/WindowManagerContext';
+import {
+  FileExplorerPane,
+  type ClipboardPayload,
+  type ExplorerEntry,
+  type ExplorerLocation,
+} from './FileExplorerPane';
+import {WorkspaceEditorPane, type WorkspaceTargetFile} from './WorkspaceEditorPane';
 import {useDraggableWindow} from '../hooks/useDraggableWindow';
 import {useResizableWindow} from '../hooks/useResizableWindow';
 import {CyberWindowControls} from './CyberWindowFrame';
@@ -478,6 +485,152 @@ export function ConvenienceWindow({
   const [nameTouched,setNameTouched]=useState(false);
   const [formError,setFormError]=useState('');
   const [launchToast,setLaunchToast]=useState<null|{tone:'info'|'warn';text:string}>(null);
+  const [centerLocation,setCenterLocation]=useState<ExplorerLocation|null>(null);
+  const [rightLocation,setRightLocation]=useState<ExplorerLocation|null>(null);
+  const [centerEntries,setCenterEntries]=useState<ExplorerEntry[]>([]);
+  const [rightEntries,setRightEntries]=useState<ExplorerEntry[]>([]);
+  const [centerLoading,setCenterLoading]=useState(false);
+  const [rightLoading,setRightLoading]=useState(false);
+  const [workModePane,setWorkModePane]=useState<'center'|'right'|null>(null);
+  const [workspaceTarget,setWorkspaceTarget]=useState<WorkspaceTargetFile|null>(null);
+  const [explorerClipboard,setExplorerClipboard]=useState<ClipboardPayload|null>(null);
+
+  const loadPaneDirectory=useCallback(async(paneId:'center'|'right',loc:ExplorerLocation|null)=>{
+    const setLoading=paneId==='center'?setCenterLoading:setRightLoading;
+    const setEntries=paneId==='center'?setCenterEntries:setRightEntries;
+    if(!loc){
+      setEntries([]);
+      return;
+    }
+    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    if(!bridge?.listDirectory)return;
+    setLoading(true);
+    try{
+      const result=await bridge.listDirectory({rootDir:loc.rootDir,pathSegments:loc.pathSegments});
+      const rawEntries=Array.isArray(result?.entries)?result.entries:[];
+      const mapped:ExplorerEntry[]=rawEntries
+        .map((item:any)=>({
+          name:String(item.name||''),
+          kind:item.kind==='folder'?('folder' as const):('file' as const),
+          size:typeof item.size==='number'?item.size:undefined,
+          modifiedAt:typeof item.modifiedAt==='string'?item.modifiedAt:undefined,
+          fullPath:typeof item.fullPath==='string'?item.fullPath:undefined,
+        }))
+        .sort((a:ExplorerEntry,b:ExplorerEntry)=>{
+          if(a.kind!==b.kind)return a.kind==='folder'?-1:1;
+          return a.name.localeCompare(b.name,'ko');
+        });
+      setEntries(mapped);
+    }catch(err:any){
+      showLaunchToast(err?.message||'폴더 목록을 불러오지 못했어요.','warn');
+      setEntries([]);
+    }finally{
+      setLoading(false);
+    }
+  },[]);
+
+  useEffect(()=>{
+    void loadPaneDirectory('center',centerLocation);
+  },[centerLocation,loadPaneDirectory]);
+
+  useEffect(()=>{
+    void loadPaneDirectory('right',rightLocation);
+  },[rightLocation,loadPaneDirectory]);
+
+  const refreshBothPanes=useCallback(()=>{
+    void loadPaneDirectory('center',centerLocation);
+    void loadPaneDirectory('right',rightLocation);
+  },[centerLocation,rightLocation,loadPaneDirectory]);
+
+  const handlePasteToPane=useCallback(async(targetLoc:ExplorerLocation)=>{
+    if(!explorerClipboard)return;
+    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    if(!bridge)return;
+    try{
+      for(const item of explorerClipboard.entries){
+        const payload={
+          sourceRootDir:explorerClipboard.rootDir,
+          sourcePathSegments:explorerClipboard.pathSegments,
+          sourceName:item.name,
+          destRootDir:targetLoc.rootDir,
+          destPathSegments:targetLoc.pathSegments,
+          autoRenameOnSameDir:explorerClipboard.mode==='copy',
+        };
+        if(explorerClipboard.mode==='cut'){
+          await bridge.moveEntry(payload);
+        }else{
+          await bridge.copyEntry(payload);
+        }
+      }
+      if(explorerClipboard.mode==='cut'){
+        setExplorerClipboard(null);
+      }
+      refreshBothPanes();
+      showLaunchToast(`${explorerClipboard.entries.length}개 항목을 붙여넣었어요.`,'info');
+    }catch(err:any){
+      if(err?.code==='EEXIST'){
+        showLaunchToast('대상 폴더에 같은 이름의 파일이 이미 존재해요.','warn');
+      }else{
+        showLaunchToast(err?.message||'붙여넣기에 실패했어요.','warn');
+      }
+    }
+  },[explorerClipboard,refreshBothPanes]);
+
+  const handleDropTransfer=useCallback(async(
+    _sourcePaneId:'center'|'right',
+    sourceLoc:ExplorerLocation,
+    entries:ExplorerEntry[],
+    targetLoc:ExplorerLocation,
+    isCopy:boolean
+  )=>{
+    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    if(!bridge)return;
+    try{
+      for(const item of entries){
+        const payload={
+          sourceRootDir:sourceLoc.rootDir,
+          sourcePathSegments:sourceLoc.pathSegments,
+          sourceName:item.name,
+          destRootDir:targetLoc.rootDir,
+          destPathSegments:targetLoc.pathSegments,
+          autoRenameOnSameDir:isCopy,
+        };
+        if(isCopy){
+          await bridge.copyEntry(payload);
+        }else{
+          await bridge.moveEntry(payload);
+        }
+      }
+      refreshBothPanes();
+      showLaunchToast(`${entries.length}개 항목을 ${isCopy?'복사':'이동'}했어요.`,'info');
+    }catch(err:any){
+      if(err?.code==='EEXIST'){
+        showLaunchToast('대상 폴더에 같은 이름의 항목이 이미 존재해요.','warn');
+      }else{
+        showLaunchToast(err?.message||'파일 전송에 실패했어요.','warn');
+      }
+    }
+  },[refreshBothPanes]);
+
+  const handleExternalFileDrop=useCallback(async(files:File[],targetLoc:ExplorerLocation)=>{
+    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    if(!bridge?.writeFiles)return;
+    try{
+      const payloadFiles=await Promise.all(files.map(async f=>({
+        name:f.name,
+        bytes:Array.from(new Uint8Array(await f.arrayBuffer())),
+      })));
+      await bridge.writeFiles({
+        rootDir:targetLoc.rootDir,
+        pathSegments:targetLoc.pathSegments,
+        files:payloadFiles,
+      });
+      refreshBothPanes();
+      showLaunchToast(`외부 파일 ${files.length}개를 저장했어요.`,'info');
+    }catch(err:any){
+      showLaunchToast(err?.message||'외부 파일 저장에 실패했어요.','warn');
+    }
+  },[refreshBothPanes]);
 
   const toastTimerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const dialogRef=useRef<HTMLFormElement>(null);
@@ -2433,286 +2586,91 @@ export function ConvenienceWindow({
       </section>
 
       <div className="conv-diary-center">
-      <section className="conv-panel conv-files" aria-label="저장한 파일 보기 & 관리">
-        <div className="conv-files-head">
-          <h2><Folder/> 저장한 파일 보기 &amp; 관리</h2>
-          <button
-            type="button"
-            className={`conv-icon-btn${filesLoading?' is-spinning':''}`}
-            aria-label="파일 목록 새로고침"
-            disabled={filesLoading}
-            onClick={()=>{void refreshCurrentLocation({silentNotice:false});}}
-          >
-            <RefreshCw />
-          </button>
-        </div>
-
-        <div className="conv-file-actions">
-          <button
-            type="button"
-            className={`conv-action-btn${driveAuth.hasValidToken?' is-connected':''}`}
-            disabled={busy}
-            onClick={()=>{void handleConnectDrive();}}
-          >
-            <Link2 />
-            <span>{driveAuth.hasValidToken?'Drive 연결됨':'Drive 연결'}</span>
-          </button>
-          <button
-            type="button"
-            className="conv-action-btn"
-            disabled={busy}
-            title="기기 폴더를 선택해 목록을 보고 삭제·이동할 수 있어요"
-            onClick={()=>{void handleConnectDeviceFolder();}}
-          >
-            <HardDrive />
-            <span>기기 폴더</span>
-          </button>
-          <button
-            type="button"
-            className="conv-action-btn"
-            disabled={busy}
-            onClick={()=>{void handleDesignateFiles();}}
-          >
-            <FilePlus />
-            <span>파일 등록하기</span>
-          </button>
-        </div>
-
-        <p className="conv-file-hint">
-          {driveAuth.hasValidToken&&driveAuth.account?.email
-            ? `Drive 연결됨 (${driveAuth.account.email}) · 연결된 폴더와 등록된 파일을 확인하고 관리하세요.`
-            : '기기 폴더 연결 또는 파일 등록으로 저장된 파일을 확인하고 관리할 수 있어요.'}
-        </p>
-
-        <div className="conv-dropdown-row">
-          <div
-            className="conv-location-name-bar"
-            aria-label="현재 파일 보관 위치"
-            title={activeLocation?activeLocation.name:'등록 파일 보관함'}
-          >
-            <span>{activeLocation?activeLocation.name:'등록 파일 보관함'}</span>
-          </div>
-          {activeLocation?.isOsFolder&&onOpenFolder&&(
-            <button
-              type="button"
-              className="conv-icon-btn"
-              title={`${activeLocation.name} 창 열기`}
-              aria-label={`${activeLocation.name} 창 열기`}
-              onClick={()=>onOpenFolder(activeLocation.id)}
-            >
-              <FolderOpen />
-            </button>
-          )}
-          {activeLocation&&!activeLocation.isOsFolder&&activeLocation.id!==DEFAULT_VAULT_LOCATION_ID&&activeLocation.id!=='drive-root'&&(
-            <button
-              type="button"
-              className="conv-icon-btn"
-              title="선택한 폴더 연결 해제"
-              aria-label="선택한 폴더 연결 해제"
-              onClick={()=>setDialog({kind:'remove-location',location:activeLocation})}
-            >
-              <Trash2 />
-            </button>
-          )}
-        </div>
-
-        <div className="conv-file-subbar">
-          <button
-            type="button"
-            className="conv-sub-btn"
-            aria-label="상위 폴더로 이동"
-            disabled={pathStack.length===0||filesLoading}
-            onClick={()=>setPathStack(prev=>prev.slice(0,-1))}
-          >
-            <ArrowUp />
-          </button>
-          <button
-            type="button"
-            className="conv-sub-btn"
-            disabled={busy||filesLoading||deviceNeedsPermission}
-            onClick={openNewFolderDialog}
-          >
-            <span>새 폴더</span>
-          </button>
-          {deviceNeedsPermission&&activeLocation?.kind==='device'&&(
-            <button
-              type="button"
-              className="conv-sub-btn is-accent"
-              disabled={busy}
-              onClick={()=>{void refreshCurrentLocation({requestPermission:true,silentNotice:false});}}
-            >
-              <span>권한 허용</span>
-            </button>
-          )}
-        </div>
-
-        {pathStack.length>0&&(
-          <div className="conv-path-crumb" title={pathStack.map(s=>s.name).join(' / ')}>
-            / {pathStack.map(s=>s.name).join(' / ')}
-          </div>
+        {workModePane === 'center' ? (
+          <WorkspaceEditorPane
+            title="중앙 파일 관리"
+            target={workspaceTarget}
+            onExitWorkMode={() => setWorkModePane(null)}
+            onSaved={refreshBothPanes}
+            onNotify={(msg, tone = 'info') => {
+              setNotice(msg);
+              showLaunchToast(msg, tone);
+            }}
+          />
+        ) : (
+          <FileExplorerPane
+            paneId="center"
+            title="파일 관리 (중앙)"
+            location={centerLocation}
+            entries={centerEntries}
+            loading={centerLoading}
+            isWorkMode={false}
+            clipboard={explorerClipboard}
+            onChangeLocation={setCenterLocation}
+            onRefresh={() => void loadPaneDirectory('center', centerLocation)}
+            onToggleWorkMode={() => setWorkModePane('center')}
+            onDesignateFiles={() => {
+              void handleDesignateFiles();
+            }}
+            onSelectEntryForWorkMode={(entry, loc) => {
+              if (workModePane === 'right') {
+                setWorkspaceTarget({ entry, location: loc });
+              }
+            }}
+            onClipboardChange={setExplorerClipboard}
+            onPasteToPane={handlePasteToPane}
+            onDropTransfer={handleDropTransfer}
+            onExternalFileDrop={handleExternalFileDrop}
+            onNotify={(msg, tone = 'info') => {
+              setNotice(msg);
+              showLaunchToast(msg, tone);
+            }}
+          />
         )}
-
-        <div className="conv-file-table">
-          <div className="conv-file-table-head">
-            <span>파일명</span>
-            <span>유형 / 수정일</span>
-            <span>관리</span>
-          </div>
-          <div className="conv-file-table-body">
-            {browserItems.length>0?(
-              browserItems.map(item=>{
-                const isLocalComputerFile=
-                  item.kind==='file'&&
-                  ((item.source==='device'&&
-                    !item.androidTreeUri&&
-                    Boolean(item.deviceHandle||item.desktopPath||activeLocation?.desktopPath))||
-                    (item.source==='vault'&&
-                      (item.vaultRecord?.storageKind==='handle'||Boolean(item.vaultRecord?.desktopPath))));
-                return (
-                <div
-                  key={item.id}
-                  className={`conv-file-row${highlightedItemId===item.id?' is-highlighted':''}`}
-                >
-                  <button
-                    type="button"
-                    className={`conv-file-name-btn${item.kind==='folder'?' is-folder':''}`}
-                    title={item.name}
-                    onClick={()=>{
-                      const infoMsg = item.kind==='folder'
-                        ? `[폴더 정보] 이름: ${item.name} (${formatFileTypeAndDate(item)})`
-                        : `[파일 정보] 이름: ${item.name} | ${formatFileTypeAndDate(item)}`;
-                      setNotice(infoMsg);
-                      showLaunchToast(infoMsg,'info');
-                    }}
-                  >
-                    {renderBrowserItemIcon(item)}
-                    <span>{item.name}</span>
-                  </button>
-                  <span className="conv-file-meta" title={formatFileTypeAndDate(item)}>
-                    {formatFileTypeAndDate(item)}
-                  </span>
-                  <div className="conv-file-row-actions">
-                    {!isLocalComputerFile&&(
-                      <button
-                        type="button"
-                        className="conv-row-btn"
-                        title={item.kind==='folder'?'폴더 열기':item.source==='drive'?'Drive에서 열기':'파일 다운로드'}
-                        aria-label={`${item.name} 열기`}
-                        onClick={()=>{void handleOpenItem(item);}}
-                      >
-                        {item.kind==='folder'?<FolderOpen/>:item.source==='drive'?<ExternalLink/>:<Download/>}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="conv-row-btn"
-                      title="이름 변경"
-                      aria-label={`${item.name} 이름 변경`}
-                      onClick={()=>openRenameDialog(item)}
-                    >
-                      <Pencil />
-                    </button>
-                    {item.kind==='file'&&(
-                      <button
-                        type="button"
-                        className="conv-row-btn"
-                        title="실제 폴더로 이동"
-                        aria-label={`${item.name} 이동`}
-                        onClick={()=>{void handleRequestRealFolderMove(item);}}
-                      >
-                        <FolderInput />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="conv-row-btn is-danger"
-                      title={item.source==='drive'?'휴지통으로 이동':'삭제'}
-                      aria-label={`${item.name} 삭제`}
-                      onClick={()=>setDialog({kind:'delete-item',item})}
-                    >
-                      <Trash2 />
-                    </button>
-                  </div>
-                </div>
-                );
-              })
-            ):(
-              <div className="conv-file-empty">
-                <Folder />
-                <strong>
-                  {filesLoading
-                    ? '파일 목록을 불러오는 중이에요…'
-                    : deviceNeedsPermission
-                      ? '기기 폴더 접근 권한이 필요해요.'
-                      : '이 폴더에는 파일이 없어요.'}
-                </strong>
-                <small>
-                  {deviceNeedsPermission
-                    ? '「권한 허용」 또는 「기기 폴더」를 눌러 다시 선택해 주세요.'
-                    : 'Drive 파일은 Google Drive에서 열 수 있고, 로컬 컴퓨터 파일은 바로 이동·관리할 수 있어요.'}
-                </small>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
       </div>
 
-      <section className="conv-panel conv-calendar" aria-label="월간 달력">
-        <div className="conv-month">
-          <div className="conv-month-nav">
-            <button type="button" onClick={()=>moveMonth(-1)} aria-label="이전 달"><ChevronLeft/></button>
-            <h2>{month.getFullYear()}년 {month.getMonth()+1}월</h2>
-            <button type="button" onClick={()=>moveMonth(1)} aria-label="다음 달"><ChevronRight/></button>
-          </div>
-        </div>
-        <div className="conv-days" ref={calendarGridRef}>
-          {WEEK.map((d,i)=><b key={d} data-weekday={i}>{d}</b>)}
-          {days.map((day,i)=>{
-            if(!day)return <span key={i} aria-hidden="true"/>;
-            const key=formatDateKey(month.getFullYear(),month.getMonth()+1,day);
-            const summary=monthSummary[key];
-            const dayEntries=monthEntriesByDate[key]||[];
-            const cellDisplay=buildCalendarCellDisplay(dayEntries,calendarMaxSlots);
-            return (
-              <button
-                type="button" key={i} data-weekday={i%7}
-                aria-current={key===today?'date':undefined}
-                aria-pressed={selectedDateKey===key}
-                onClick={()=>setSelected(key)}
-                aria-label={`${month.getFullYear()}년 ${month.getMonth()+1}월 ${day}일${summary?` (일정·기록 ${summary.total}건)`:''}`}
-              >
-                <span className="conv-day-num">{day}</span>
-                {cellDisplay.visible.length>0&&(
-                  <div className="conv-day-list" aria-hidden="true">
-                    {cellDisplay.visible.map(entry=>(
-                      <span
-                        key={entry.id}
-                        className={`conv-day-item${entry.completed?' is-done':''}`}
-                        style={{'--entry-dot':DIARY_CATEGORY_META[entry.category].dotColor} as React.CSSProperties}
-                        title={entry.time?`${entry.time} ${entry.title}`:entry.title}
-                      >
-                        {entry.title}
-                      </span>
-                    ))}
-                    {cellDisplay.overflowCount>0&&(
-                      <span className="conv-day-more">{cellDisplay.overflowLabel}</span>
-                    )}
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div className="conv-calendar-preview" aria-label="선택한 날짜 일정 프리뷰">
-          <div className="conv-preview-head">
-            <strong>{selectedDateKey} ({selectedEntries.length}건)</strong>
-          </div>
-          {selectedEntries.length>0?<div className="conv-preview-list">{selectedEntries.map(entry=><div key={entry.id} className="conv-preview-item"><span className="conv-preview-dot" style={{backgroundColor:DIARY_CATEGORY_META[entry.category].dotColor}}/>{entry.time&&<span className="conv-preview-time">{entry.time}</span>}<span className={`conv-preview-title${entry.completed?' is-done':''}`}>{entry.title}</span>{entry.category==='schedule'&&<span className="conv-preview-actions"><button type="button" className="conv-row-btn" title="일정 수정" aria-label={`${entry.title} 일정 수정`} onClick={()=>{setFormName(entry.title);setFormDate(entry.date);setFormTime(entry.time||'');setFormError('');setDialog({kind:'edit-schedule',entry});}}><Pencil/></button><button type="button" className="conv-row-btn is-danger" title="일정 삭제" aria-label={`${entry.title} 일정 삭제`} onClick={()=>{setFormError('');setDialog({kind:'delete-schedule',entry});}}><Trash2/></button></span>}</div>)}</div>:<p className="conv-preview-empty">등록된 일정·다이어리가 없어요.</p>}
-        </div>
-      </section>
+      {workModePane === 'right' ? (
+        <WorkspaceEditorPane
+          title="오른쪽 파일 관리"
+          target={workspaceTarget}
+          onExitWorkMode={() => setWorkModePane(null)}
+          onSaved={refreshBothPanes}
+          onNotify={(msg, tone = 'info') => {
+            setNotice(msg);
+            showLaunchToast(msg, tone);
+          }}
+        />
+      ) : (
+        <FileExplorerPane
+          paneId="right"
+          title="파일 관리 (오른쪽)"
+          location={rightLocation}
+          entries={rightEntries}
+          loading={rightLoading}
+          isWorkMode={false}
+          clipboard={explorerClipboard}
+          onChangeLocation={setRightLocation}
+          onRefresh={() => void loadPaneDirectory('right', rightLocation)}
+          onToggleWorkMode={() => setWorkModePane('right')}
+          onDesignateFiles={() => {
+            void handleDesignateFiles();
+          }}
+          onSelectEntryForWorkMode={(entry, loc) => {
+            if (workModePane === 'center') {
+              setWorkspaceTarget({ entry, location: loc });
+            }
+          }}
+          onClipboardChange={setExplorerClipboard}
+          onPasteToPane={handlePasteToPane}
+          onDropTransfer={handleDropTransfer}
+          onExternalFileDrop={handleExternalFileDrop}
+          onNotify={(msg, tone = 'info') => {
+            setNotice(msg);
+            showLaunchToast(msg, tone);
+          }}
+        />
+      )}
     </div>
-
     {launchToast&&(
       <div className={`conv-launch-toast${launchToast.tone==='warn'?' is-warn':''}`} role="status">
         <span>{launchToast.text}</span>

@@ -92,6 +92,12 @@ function createDesktopConvenienceFiles({ app, dialog, ipcMain, getWindow, isAuth
         title: typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : '폴더 선택',
         properties: ['openDirectory', 'createDirectory'],
       };
+      if (typeof payload.defaultPath === 'string' && payload.defaultPath.trim()) {
+        const resolvedDefault = path.resolve(payload.defaultPath.trim());
+        if (fs.existsSync(resolvedDefault)) {
+          dialogOpts.defaultPath = resolvedDefault;
+        }
+      }
       const picked = win
         ? await dialog.showOpenDialog(win, dialogOpts)
         : await dialog.showOpenDialog(dialogOpts);
@@ -410,6 +416,165 @@ function createDesktopConvenienceFiles({ app, dialog, ipcMain, getWindow, isAuth
         dirName: path.basename(targetDir) || targetDir,
         size: finalStat.size,
         modifiedAt: finalStat.mtime ? finalStat.mtime.toISOString() : new Date().toISOString(),
+      };
+    })
+  );
+
+  ipcMain.handle(
+    'magicrabbit-fs-copy-entry',
+    wrap(async (payload) => {
+      const srcDir = resolveDirectoryWithSegments(app, payload.sourceRootDir, payload.sourcePathSegments);
+      const safeSrcName = sanitizeSingleEntryName(payload.sourceName);
+      if (!safeSrcName) {
+        throw new Error('복사할 대상 이름이 올바르지 않아요.');
+      }
+      const sourcePath = path.join(srcDir, safeSrcName);
+      if (!fs.existsSync(sourcePath)) {
+        throw new Error('복사할 원본을 찾을 수 없어요.');
+      }
+
+      const targetDir = resolveDirectoryWithSegments(app, payload.destRootDir, payload.destPathSegments);
+      const destName = sanitizeSingleEntryName(payload.destName || safeSrcName) || safeSrcName;
+      let destPath = path.join(targetDir, destName);
+
+      const normalizedSrc = process.platform === 'win32' ? sourcePath.toLowerCase() : sourcePath;
+      const normalizedDst = process.platform === 'win32' ? destPath.toLowerCase() : destPath;
+      if (normalizedSrc === normalizedDst) {
+        if (payload.autoRenameOnSameDir) {
+          const ext = path.extname(destName);
+          const base = ext ? destName.slice(0, -ext.length) : destName;
+          let idx = 1;
+          while (fs.existsSync(destPath)) {
+            const candidate = idx === 1 ? `${base} - 복사본${ext}` : `${base} - 복사본 (${idx})${ext}`;
+            destPath = path.join(targetDir, candidate);
+            idx += 1;
+          }
+        } else {
+          throw new Error('같은 위치로 복사할 수 없어요.');
+        }
+      } else if (fs.existsSync(destPath) && payload.overwrite !== true) {
+        const conflictError = new Error('대상 폴더에 같은 이름의 항목이 이미 존재해요.');
+        conflictError.code = 'EEXIST';
+        throw conflictError;
+      }
+
+      await fs.promises.cp(sourcePath, destPath, {
+        recursive: true,
+        force: payload.overwrite === true,
+        errorOnExist: payload.overwrite !== true,
+      });
+
+      return {
+        destDirPath: targetDir,
+        destPath,
+        name: path.basename(destPath),
+      };
+    })
+  );
+
+  ipcMain.handle(
+    'magicrabbit-fs-move-entry',
+    wrap(async (payload) => {
+      const srcDir = resolveDirectoryWithSegments(app, payload.sourceRootDir, payload.sourcePathSegments);
+      const safeSrcName = sanitizeSingleEntryName(payload.sourceName);
+      if (!safeSrcName) {
+        throw new Error('이동할 대상 이름이 올바르지 않아요.');
+      }
+      const sourcePath = path.join(srcDir, safeSrcName);
+      if (!fs.existsSync(sourcePath)) {
+        throw new Error('이동할 원본을 찾을 수 없어요.');
+      }
+
+      const targetDir = resolveDirectoryWithSegments(app, payload.destRootDir, payload.destPathSegments);
+      const destName = sanitizeSingleEntryName(payload.destName || safeSrcName) || safeSrcName;
+      const destPath = path.join(targetDir, destName);
+
+      const normalizedSrc = process.platform === 'win32' ? sourcePath.toLowerCase() : sourcePath;
+      const normalizedDst = process.platform === 'win32' ? destPath.toLowerCase() : destPath;
+      if (normalizedSrc === normalizedDst) {
+        throw new Error('이미 같은 폴더에 있는 항목이에요.');
+      }
+      if (isInsideOrEqualPath(targetDir, sourcePath)) {
+        throw new Error('자기 자신의 하위 폴더로는 이동할 수 없어요.');
+      }
+
+      if (fs.existsSync(destPath) && payload.overwrite !== true) {
+        const conflictError = new Error('대상 폴더에 같은 이름의 항목이 이미 존재해요.');
+        conflictError.code = 'EEXIST';
+        throw conflictError;
+      }
+
+      try {
+        await fs.promises.rename(sourcePath, destPath);
+      } catch (err) {
+        if (err && err.code === 'EXDEV') {
+          await fs.promises.cp(sourcePath, destPath, {
+            recursive: true,
+            force: payload.overwrite === true,
+            errorOnExist: payload.overwrite !== true,
+          });
+          await fs.promises.rm(sourcePath, { recursive: true, force: true });
+        } else {
+          throw err;
+        }
+      }
+
+      return {
+        destDirPath: targetDir,
+        destPath,
+        name: path.basename(destPath),
+      };
+    })
+  );
+
+  ipcMain.handle(
+    'magicrabbit-fs-open-path',
+    wrap(async (payload) => {
+      const targetDir = resolveDirectoryWithSegments(app, payload.rootDir, payload.pathSegments);
+      const safeName = sanitizeSingleEntryName(payload.name);
+      if (!safeName) {
+        throw new Error('열 수 없는 파일 이름이에요.');
+      }
+      const targetPath = path.join(targetDir, safeName);
+      if (!fs.existsSync(targetPath)) {
+        throw new Error('파일을 찾을 수 없어요.');
+      }
+      const { shell } = require('electron');
+      const errMsg = await shell.openPath(targetPath);
+      if (errMsg) {
+        throw new Error(errMsg);
+      }
+      return { opened: true, targetPath };
+    })
+  );
+
+  ipcMain.handle(
+    'magicrabbit-fs-save-text-file',
+    wrap(async (payload) => {
+      const targetDir = resolveDirectoryWithSegments(app, payload.rootDir, payload.pathSegments);
+      const safeName = sanitizeSingleEntryName(payload.name);
+      if (!safeName) {
+        throw new Error('저장할 파일 이름이 올바르지 않아요.');
+      }
+      const targetPath = path.join(targetDir, safeName);
+      if (isPrivateCredentialPath(app, targetPath)) {
+        throw new Error('앱 보안 저장소 파일은 수정할 수 없어요.');
+      }
+      const content = typeof payload.content === 'string' ? payload.content : '';
+      const tempPath = path.join(targetDir, `.magicrabbit-tmp-${Date.now()}-${randomBytes(4).toString('hex')}`);
+      await fs.promises.writeFile(tempPath, content, 'utf8');
+      try {
+        await fs.promises.rename(tempPath, targetPath);
+      } catch (err) {
+        await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+        throw err;
+      }
+      const stat = await fs.promises.stat(targetPath);
+      return {
+        saved: true,
+        targetPath,
+        size: stat.size,
+        modifiedAt: stat.mtime ? stat.mtime.toISOString() : new Date().toISOString(),
       };
     })
   );

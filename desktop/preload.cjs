@@ -189,5 +189,33 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       }
       return result.value;
     },
+    copyEntry: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-copy-entry', payload);
+      if (!result.ok) {
+        const err = new Error(result.error);
+        if (result.code) err.code = result.code;
+        throw err;
+      }
+      return result.value;
+    },
+    moveEntry: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-move-entry', payload);
+      if (!result.ok) {
+        const err = new Error(result.error);
+        if (result.code) err.code = result.code;
+        throw err;
+      }
+      return result.value;
+    },
+    openPath: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-open-path', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    saveTextFile: async (payload) => {
+      const result = await ipcRenderer.invoke('magicrabbit-fs-save-text-file', payload);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
   }),
 }));
