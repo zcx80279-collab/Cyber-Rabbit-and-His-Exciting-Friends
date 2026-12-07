@@ -13,14 +13,9 @@ function sanitizeSingleEntryName(rawName) {
 }
 
 function isInsideOrEqualPath(candidatePath, targetDir) {
-  const resolvedCandidate = path.resolve(candidatePath);
-  const resolvedTarget = path.resolve(targetDir);
-  if (process.platform === 'win32') {
-    const a = resolvedCandidate.toLowerCase();
-    const b = resolvedTarget.toLowerCase();
-    return a === b || a.startsWith(b + path.sep);
-  }
-  return resolvedCandidate === resolvedTarget || resolvedCandidate.startsWith(resolvedTarget + path.sep);
+  // 드라이브 루트(G:)는 이미 구분자로 끝나서 문자열 접두어 비교 대신 상대 경로로 판단한다.
+  const relative = path.relative(path.resolve(targetDir), path.resolve(candidatePath));
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 function isPrivateCredentialPath(app, candidatePath) {
@@ -583,4 +578,5 @@ function createDesktopConvenienceFiles({ app, dialog, ipcMain, getWindow, isAuth
 module.exports = {
   createDesktopConvenienceFiles,
   sanitizeSingleEntryName,
+  isInsideOrEqualPath,
 };
