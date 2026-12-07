@@ -209,6 +209,16 @@ export type ReadDiskReferenceDocumentFn = (
   doc: ReferenceDocument
 ) => Promise<string | null>;
 
+/**
+ * 보고가 권한을 새로 요청하는지 판단합니다. '결과: 완료' 보고에서 지난 권한 문제를 설명한 것은
+ * 요청이 아닙니다. 실제 쓰기 거부는 서버가 붙이는 '[추가 권한 필요]' 표시로 잡습니다.
+ */
+export function requestsPermission(text: string): boolean {
+  if (text.includes('[추가 권한 필요]')) return true;
+  if (/결과\**\s*:\**\s*완료/.test(text)) return false;
+  return /(?:권한\s*(?:허락|승인|부족|필요)|추가\s*권한|permission\s*(?:denied|required))/i.test(text);
+}
+
 export class CentralControlEngine {
   private store: SharedControlStore;
   private storage: SharedStorageProvider;
@@ -3975,7 +3985,7 @@ export class CentralControlEngine {
     if (detectPlanApprovalRequest(trimmed)) {
       return { isConfirmation: true, kind: 'decision', reason: PLAN_APPROVAL_REASON };
     }
-    if (/(?:권한\s*(?:허락|승인|부족|필요)|추가\s*권한|permission\s*(?:denied|required))/i.test(trimmed)) {
+    if (requestsPermission(trimmed)) {
       return {
         isConfirmation: true,
         kind: 'permission',
