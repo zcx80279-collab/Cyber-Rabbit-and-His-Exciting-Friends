@@ -97,6 +97,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     position: { x: 0, y: 0 },
     size: { width: 1020, height: 680 },
   },
+  image_viewer: {
+    ...createDefaultFolderWindowState('image_viewer', '이미지 뷰어'),
+    size: { width: 1024, height: 700 },
+    position: { x: 0, y: 0 },
+  },
   settings: {
     id: 'settings',
     title: 'OS 환경설정',
