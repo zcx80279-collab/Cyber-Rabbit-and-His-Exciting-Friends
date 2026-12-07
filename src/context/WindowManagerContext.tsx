@@ -109,7 +109,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     size: { width: 1180, height: 740 },
   },
   convenience: {
-    ...createDefaultFolderWindowState('convenience', '다이어리'),
+    ...createDefaultFolderWindowState('convenience', '작업실'),
     size: { width: 1180, height: 740 },
     position: { x: 0, y: 0 },
   },

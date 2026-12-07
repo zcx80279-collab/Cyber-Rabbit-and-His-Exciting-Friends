@@ -425,7 +425,7 @@ export function ConvenienceWindow({
 }) {
   const ref=useRef<HTMLElement|null>(null);
   const {windows,bringToFront,getZIndex}=useWindowManager();
-  const state=windows.convenience||createDefaultFolderWindowState('convenience','다이어리');
+  const state=windows.convenience||createDefaultFolderWindowState('convenience','작업실');
   const drag=useDraggableWindow('convenience',ref);
   const resize=useResizableWindow('convenience',ref,{width:300,height:280});
 
@@ -502,7 +502,7 @@ export function ConvenienceWindow({
       setEntries([]);
       return;
     }
-    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    const bridge=window.cyberRabbitDesktop?.convenienceFiles;
     if(!bridge?.listDirectory)return;
     setLoading(true);
     try{
@@ -544,7 +544,7 @@ export function ConvenienceWindow({
 
   const handlePasteToPane=useCallback(async(targetLoc:ExplorerLocation)=>{
     if(!explorerClipboard)return;
-    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    const bridge=window.cyberRabbitDesktop?.convenienceFiles;
     if(!bridge)return;
     try{
       for(const item of explorerClipboard.entries){
@@ -583,7 +583,7 @@ export function ConvenienceWindow({
     targetLoc:ExplorerLocation,
     isCopy:boolean
   )=>{
-    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    const bridge=window.cyberRabbitDesktop?.convenienceFiles;
     if(!bridge)return;
     try{
       for(const item of entries){
@@ -613,15 +613,19 @@ export function ConvenienceWindow({
   },[refreshBothPanes]);
 
   const handleExternalFileDrop=useCallback(async(files:File[],targetLoc:ExplorerLocation)=>{
-    const bridge=(window as any).magicRabbitDesktop?.convenienceFiles;
+    const bridge=window.cyberRabbitDesktop?.convenienceFiles;
     if(!bridge?.writeFiles)return;
     try{
       const payloadFiles=await Promise.all(files.map(async f=>({
         name:f.name,
-        bytes:Array.from(new Uint8Array(await f.arrayBuffer())),
+        dataBase64:await blobToBase64(f),
       })));
+      for(const f of files){
+        const found=await bridge.checkConflict({destDirPath:targetLoc.rootDir,pathSegments:targetLoc.pathSegments,fileName:f.name});
+        if(found.exists&&!window.confirm(`「${f.name}」이(가) 이미 있어요. 덮어쓸까요?`))return;
+      }
       await bridge.writeFiles({
-        rootDir:targetLoc.rootDir,
+        destDirPath:targetLoc.rootDir,
         pathSegments:targetLoc.pathSegments,
         files:payloadFiles,
       });
@@ -2362,7 +2366,7 @@ export function ConvenienceWindow({
     dropInputRef.current?.click();
   };
 
-  return <section ref={ref} data-window-id="convenience" data-feature-version="1116-FIX06" role="dialog" aria-label="다이어리" onPointerDownCapture={()=>bringToFront('convenience')} className="convenience-window conv-reference" style={{...drag.windowStyle,left:state.isMaximized?6:fittedLeft,top:state.isMaximized?6:fittedTop,width:state.isMaximized?'auto':state.size.width,height:state.isMaximized?'auto':state.size.height,maxWidth:state.isMaximized?'none':'calc(100vw - 12px)',maxHeight:state.isMaximized?'none':maxWindowHeight,right:state.isMaximized?6:undefined,bottom:state.isMaximized?bottomClearance:undefined,zIndex:getZIndex('convenience')}}>
+  return <section ref={ref} data-window-id="convenience" data-feature-version="1116-FIX06" role="dialog" aria-label="작업실" onPointerDownCapture={()=>bringToFront('convenience')} className="convenience-window conv-reference" style={{...drag.windowStyle,left:state.isMaximized?6:fittedLeft,top:state.isMaximized?6:fittedTop,width:state.isMaximized?'auto':state.size.width,height:state.isMaximized?'auto':state.size.height,maxWidth:state.isMaximized?'none':'calc(100vw - 12px)',maxHeight:state.isMaximized?'none':maxWindowHeight,right:state.isMaximized?6:undefined,bottom:state.isMaximized?bottomClearance:undefined,zIndex:getZIndex('convenience')}}>
     <style data-cyber-feature-style="convenience-v4">{CONVENIENCE_STYLES_V4}</style>
     <input
       ref={dropInputRef}
@@ -2501,7 +2505,7 @@ export function ConvenienceWindow({
       </svg>
       {SAKURA_PETALS.map((p,i)=><span key={i} className="conv-petal" style={{left:p.left,width:p.w,height:p.h,'--petal-d':p.d,'--petal-delay':p.delay,'--petal-x':p.x,'--petal-r':p.r,'--petal-o':p.o} as React.CSSProperties} />)}
     </div>
-    <header {...drag.titleBarProps} className={`conv-art-header ${drag.titleBarProps.className || ''}`}><img src="/assets/aistudio/Screenshot_20261116-182053_17554013.png" alt="" draggable={false}/><h1 className="conv-sr-only">다이어리 · Cyber Rabbit OS</h1><nav aria-label="다이어리 창 제어" data-no-drag="true" onPointerDown={e=>e.stopPropagation()} onMouseDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()}><CyberWindowControls windowId="convenience" windowLabel="다이어리"/></nav></header>
+    <header {...drag.titleBarProps} className={`conv-art-header ${drag.titleBarProps.className || ''}`}><img src="/assets/aistudio/Screenshot_20261116-182053_17554013.png" alt="" draggable={false}/><h1 className="conv-sr-only">작업실 · Cyber Rabbit OS</h1><nav aria-label="작업실 창 제어" data-no-drag="true" onPointerDown={e=>e.stopPropagation()} onMouseDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()}><CyberWindowControls windowId="convenience" windowLabel="작업실"/></nav></header>
     <div className="conv-reference-body">
       <section className="conv-panel conv-tablet" aria-label="태블릿용 바로가기">
         <h2><Smartphone/> 태블릿용 바로가기</h2>

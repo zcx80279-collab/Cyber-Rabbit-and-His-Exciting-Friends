@@ -40,8 +40,8 @@ function getExt(name: string): string {
   return idx >= 0 ? name.slice(idx).toLowerCase() : '';
 }
 
-function getBridge(): any {
-  return (window as any).magicRabbitDesktop?.convenienceFiles ?? null;
+function getBridge() {
+  return window.cyberRabbitDesktop?.convenienceFiles ?? null;
 }
 
 export const WorkspaceEditorPane: React.FC<WorkspaceEditorPaneProps> = ({
@@ -87,12 +87,12 @@ export const WorkspaceEditorPane: React.FC<WorkspaceEditorPaneProps> = ({
         const res = await bridge.readFile({
           rootDir: target.location.rootDir,
           pathSegments: target.location.pathSegments,
-          name: target.entry.name,
+          fileName: target.entry.name,
         });
         if (cancelled) return;
-        const bytes = new Uint8Array(res.bytes || []);
+        const bytes = Uint8Array.from(atob(res.dataBase64), (c) => c.charCodeAt(0));
         if (isImage) {
-          const blob = new Blob([bytes], { type: res.mimeType || 'image/*' });
+          const blob = new Blob([bytes], { type: /.svg$/i.test(target.entry.name) ? 'image/svg+xml' : 'image/*' });
           revokedUrl = URL.createObjectURL(blob);
           setImageUrl(revokedUrl);
         } else {

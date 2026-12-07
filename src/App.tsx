@@ -819,7 +819,7 @@ export default function App() {
   }> = [
     {
       slotKey: 'slot-convenience',
-      label: '다이어리',
+      label: '작업실',
       iconKind: 'convenience',
       defaultId: 'convenience',
       defaultType: 'media_dashboard',
@@ -846,7 +846,7 @@ export default function App() {
       if (matched) {
         usedIds.add(matched.id);
       }
-      const folderObj = isConvenience ? { id: 'convenience', name: '다이어리', category: '기본', type: 'media_dashboard' as FolderType } : matched || {
+      const folderObj = isConvenience ? { id: 'convenience', name: '작업실', category: '기본', type: 'media_dashboard' as FolderType } : matched || {
         id: slot.defaultId,
         name: slot.label,
         category: '기본',
@@ -902,7 +902,7 @@ export default function App() {
     {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
     {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
     {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
-    {id:'convenience', label:'다이어리', description:'기록 · 일정 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
+    {id:'convenience', label:'작업실', description:'파일 탐색기 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
 
@@ -2371,7 +2371,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* 3. 오른쪽: AI 중앙통제실, 창작 AI, 다이어리, 서브보드, 아카이브, 매크로 스트림덱 바로가기 */}
+            {/* 3. 오른쪽: AI 중앙통제실, 창작 AI, 작업실, 서브보드, 아카이브, 매크로 스트림덱 바로가기 */}
             <aside className="w-[72px] sm:w-[80px] shrink-0 h-full flex flex-col items-center justify-between relative z-20">
               <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 2} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
                 {/* 0번째 도크 슬롯: AI 중앙통제실 (창작 AI 바로 위) */}

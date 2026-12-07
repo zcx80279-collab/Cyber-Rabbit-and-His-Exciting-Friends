@@ -144,7 +144,7 @@ interface CyberRabbitDesktopGoogleAuthBridge {
 }
 
 interface CyberRabbitDesktopConvenienceFilesBridge {
-  pickDirectory: (payload?: { title?: string }) => Promise<
+  pickDirectory: (payload?: { title?: string; defaultPath?: string }) => Promise<
     | { canceled: true }
     | { canceled: false; dirPath: string; name: string }
   >;
@@ -189,6 +189,10 @@ interface CyberRabbitDesktopConvenienceFilesBridge {
     fileName?: string;
     filePath?: string;
   }) => Promise<{ fileName: string; filePath: string; size: number; dataBase64: string }>;
+  copyEntry: (payload: { sourceRootDir: string; sourcePathSegments?: string[]; sourceName: string; destRootDir: string; destPathSegments?: string[]; destName?: string; overwrite?: boolean; autoRenameOnSameDir?: boolean }) => Promise<{ destDirPath: string; destPath: string; name: string }>;
+  moveEntry: (payload: { sourceRootDir: string; sourcePathSegments?: string[]; sourceName: string; destRootDir: string; destPathSegments?: string[]; destName?: string; overwrite?: boolean; autoRenameOnSameDir?: boolean }) => Promise<{ destDirPath: string; destPath: string; name: string }>;
+  openPath: (payload: { rootDir: string; pathSegments?: string[]; name: string }) => Promise<{ opened: boolean; targetPath: string }>;
+  saveTextFile: (payload: { rootDir: string; pathSegments?: string[]; name: string; content: string }) => Promise<{ saved: boolean; targetPath: string; size: number; modifiedAt: string }>;
   checkConflict: (payload: {
     destDirPath: string;
     pathSegments?: string[];

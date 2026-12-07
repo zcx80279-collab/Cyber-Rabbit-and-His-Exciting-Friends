@@ -63,8 +63,8 @@ export interface FileExplorerPaneProps {
   onNotify: (msg: string, tone?: 'info' | 'warn') => void;
 }
 
-function getBridge(): any {
-  return (window as any).magicRabbitDesktop?.convenienceFiles ?? null;
+function getBridge() {
+  return window.cyberRabbitDesktop?.convenienceFiles ?? null;
 }
 
 function formatSize(bytes?: number): string {
@@ -100,6 +100,18 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [isPaneDragOver, setIsPaneDragOver] = useState(false);
   const paneRef = useRef<HTMLElement | null>(null);
+  // Electron 은 window.prompt 를 지원하지 않아 자체 입력창을 쓴다.
+  const [nameDialog, setNameDialog] = useState<{
+    label: string;
+    value: string;
+    resolve: (value: string | null) => void;
+  } | null>(null);
+  const askName = (label: string, value: string) =>
+    new Promise<string | null>((resolve) => setNameDialog({ label, value, resolve }));
+  const closeNameDialog = (value: string | null) => {
+    nameDialog?.resolve(value);
+    setNameDialog(null);
+  };
 
   useEffect(() => {
     setSelectedNames([]);
@@ -185,7 +197,7 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
   const handleRenameSelected = useCallback(async () => {
     if (!location || selectedEntries.length !== 1) return;
     const target = selectedEntries[0];
-    const nextName = window.prompt('새 이름을 입력하세요.', target.name);
+    const nextName = await askName('새 이름을 입력하세요.', target.name);
     if (!nextName || nextName.trim() === target.name) return;
     const bridge = getBridge();
     if (!bridge) return;
@@ -217,7 +229,8 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
         await bridge.deleteEntry({
           rootDir: location.rootDir,
           pathSegments: location.pathSegments,
-          name: item.name,
+          entryName: item.name,
+          isFolder: item.kind === 'folder',
         });
       }
       setSelectedNames([]);
@@ -230,7 +243,7 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
 
   const handleCreateFolder = async () => {
     if (!location) return;
-    const folderName = window.prompt('새 폴더 이름을 입력하세요.', '새 폴더');
+    const folderName = await askName('새 폴더 이름을 입력하세요.', '새 폴더');
     if (!folderName || !folderName.trim()) return;
     const bridge = getBridge();
     if (!bridge) return;
@@ -238,7 +251,7 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
       await bridge.createDirectory({
         rootDir: location.rootDir,
         pathSegments: location.pathSegments,
-        name: folderName.trim(),
+        folderName: folderName.trim(),
       });
       onRefresh();
       onNotify(`「${folderName.trim()}」 폴더를 만들었어요.`);
@@ -334,7 +347,7 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
     : '폴더를 선택해 주세요';
 
   return (
-    <section
+    <section style={{ position: 'relative' }}
       ref={paneRef}
       tabIndex={0}
       className={`conv-panel conv-files${isPaneDragOver ? ' is-dragover' : ''}`}
@@ -645,6 +658,32 @@ export const FileExplorerPane: React.FC<FileExplorerPaneProps> = ({
             <Trash2 /> <span>삭제 (Del)</span>
           </button>
         </div>
+      )}
+      {nameDialog && (
+        <form
+          role="dialog"
+          aria-label={nameDialog.label}
+          style={{ position: 'absolute', inset: 'auto 12px 12px 12px', zIndex: 60, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: 12, background: '#150d26', border: '1px solid #a855f7', borderRadius: 8 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            closeNameDialog(nameDialog.value);
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') closeNameDialog(null);
+          }}
+        >
+          <span>{nameDialog.label}</span>
+          <input
+            autoFocus
+            style={{ flex: 1, minWidth: 120, color: '#fff', background: '#0b0716', border: '1px solid #6d4c9f', borderRadius: 4, padding: '4px 8px' }}
+            value={nameDialog.value}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setNameDialog({ ...nameDialog, value: e.target.value })}
+          />
+          <button type="submit" className="conv-action-btn">확인</button>
+          <button type="button" className="conv-action-btn" onClick={() => closeNameDialog(null)}>취소</button>
+        </form>
       )}
     </section>
   );
