@@ -1411,6 +1411,18 @@ ${instruction}` : instruction);
     return res;
   }, []);
 
+  const handleForwardToTosuni = useCallback(async (taskId: string) => {
+    const engine = engineRef.current;
+    if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
+    const res = await engine.forwardTaskToTosuni(taskId, true);
+    if (res.ok) {
+      setUiNotice('토순이에게 업무 보고를 전달했습니다.');
+    } else if (res.error) {
+      setUiNotice(res.error);
+    }
+    return res;
+  }, []);
+
   const handleResolveReviewDecision = useCallback(
     async (params: {
       taskId: string;
@@ -2092,6 +2104,7 @@ ${instruction}` : instruction);
               onSubmitWorkConfirmation={handleSubmitWorkConfirmation}
               onRunIndependentReview={handleRunIndependentReview}
               onResolveReviewDecision={handleResolveReviewDecision}
+              onForwardToTosuni={handleForwardToTosuni}
               onDispatchToAgent={(agentId: AIServiceId, text: string) => {
                 const target = store.agents.find((a: AIAgentConfig) => a.id === agentId);
                 const mention = target ? `@${target.name} ` : '';
@@ -2162,6 +2175,7 @@ ${instruction}` : instruction);
             onSubmitWorkConfirmation={handleSubmitWorkConfirmation}
             onRunIndependentReview={handleRunIndependentReview}
             onResolveReviewDecision={handleResolveReviewDecision}
+            onForwardToTosuni={handleForwardToTosuni}
             onCollapseRight={handleToggleRightPanel}
             referenceProjects={referenceLibrary}
             defaultReportProjectId={store.defaultReportProjectId ?? null}

@@ -150,6 +150,7 @@ interface RightOperationsPanelProps {
     decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
     modifiedInstruction?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  onForwardToTosuni?: (taskId: string) => Promise<{ ok: boolean; error?: string }>;
   onCollapseRight?: () => void;
   referenceProjects?: ReferenceProject[];
   defaultReportProjectId?: string | null;
@@ -200,6 +201,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onSubmitWorkConfirmation,
   onRunIndependentReview,
   onResolveReviewDecision,
+  onForwardToTosuni,
   onCollapseRight,
   referenceProjects = [],
   defaultReportProjectId = null,
@@ -1119,6 +1121,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
         onSubmitWorkConfirmation={onSubmitWorkConfirmation}
         onRunIndependentReview={onRunIndependentReview}
         onResolveReviewDecision={onResolveReviewDecision}
+        onForwardToTosuni={onForwardToTosuni}
         referenceProjects={referenceProjects}
         defaultReportProjectId={defaultReportProjectId}
         referenceStorageDir={referenceStorageDir}

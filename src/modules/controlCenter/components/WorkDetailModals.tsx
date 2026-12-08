@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   SearchCheck,
+  Send,
   ShieldAlert,
   Trash2,
   X,
@@ -160,6 +161,7 @@ export interface WorkOrderDetailModalProps {
     decision: 'PROCEED_FOLLOWUP' | 'MODIFY_REVISION' | 'CLOSE_WITHOUT_FOLLOWUP';
     modifiedInstruction?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  onForwardToTosuni?: (taskId: string) => Promise<{ ok: boolean; error?: string }>;
   referenceProjects?: ReferenceProject[];
   defaultReportProjectId?: string | null;
   referenceStorageDir?: string | null;
@@ -188,6 +190,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   onSubmitWorkConfirmation,
   onRunIndependentReview,
   onResolveReviewDecision,
+  onForwardToTosuni,
   referenceProjects = [],
   defaultReportProjectId = null,
   referenceStorageDir = null,
@@ -245,8 +248,25 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
   const [isSubmittingConfirm, setIsSubmittingConfirm] = useState(false);
 
   const [isRunningReview, setIsRunningReview] = useState(false);
+  const [isForwardingToTosuni, setIsForwardingToTosuni] = useState(false);
   const [reviewModifyNote, setReviewModifyNote] = useState('');
   const [isResolvingReview, setIsResolvingReview] = useState(false);
+
+  const triggerForwardToTosuni = async () => {
+    if (!onForwardToTosuni || !task) return;
+    setIsForwardingToTosuni(true);
+    setActionError(null);
+    try {
+      const res = await onForwardToTosuni(task.id);
+      if (!res.ok) {
+        setActionError(res.error ?? '토순이 전달에 실패했습니다.');
+      } else {
+        setActionFeedback('토순이에게 검수를 전달했습니다.');
+      }
+    } finally {
+      setIsForwardingToTosuni(false);
+    }
+  };
 
   const triggerIndependentReview = async () => {
     if (!onRunIndependentReview || !task) return;
@@ -481,6 +501,19 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
               >
                 <SearchCheck className="h-3.5 w-3.5" />
                 <span>{isRunningReview ? '검수 중...' : '검수'}</span>
+              </button>
+            )}
+            {onForwardToTosuni && task.project !== 'etc' && (
+              <button
+                type="button"
+                disabled={isForwardingToTosuni || task.status === 'IN_PROGRESS' || task.status === 'QUEUED'}
+                onClick={triggerForwardToTosuni}
+                title="토순이에게 검수 수동 전달"
+                aria-label="토순이에게 검수 수동 전달"
+                className="inline-flex items-center gap-1 rounded-md border border-fuchsia-400/60 bg-fuchsia-500/25 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-100 hover:bg-fuchsia-500/40 disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{isForwardingToTosuni ? '전달 중...' : '토순이 전달'}</span>
               </button>
             )}
             {onRequestDeleteTask && (

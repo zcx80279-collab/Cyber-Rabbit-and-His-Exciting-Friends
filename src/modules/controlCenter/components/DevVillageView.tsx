@@ -126,6 +126,7 @@ export const DevVillageView = memo(function DevVillageView({
   onSubmitWorkConfirmation,
   onRunIndependentReview,
   onResolveReviewDecision,
+  onForwardToTosuni,
 }: DevVillageViewProps) {
   const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
   const [commandInput, setCommandInput] = useState('');
@@ -365,7 +366,14 @@ export const DevVillageView = memo(function DevVillageView({
   const openedReportTask = findReportTask(openedMail, tasks);
   const reportHandlers =
     onRestartTask && onAttachFiles && onSubmitWorkConfirmation && onRunIndependentReview && onResolveReviewDecision
-      ? { onRestartTask, onAttachFiles, onSubmitWorkConfirmation, onRunIndependentReview, onResolveReviewDecision }
+      ? {
+          onRestartTask,
+          onAttachFiles,
+          onSubmitWorkConfirmation,
+          onRunIndependentReview,
+          onResolveReviewDecision,
+          onForwardToTosuni,
+        }
       : null;
   const planApprovalPending = openedReportTask ? isAwaitingPlanApproval(openedReportTask) : false;
 

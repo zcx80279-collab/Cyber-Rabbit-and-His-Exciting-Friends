@@ -215,10 +215,145 @@ export type ReadDiskReferenceDocumentFn = (
  * 보고가 권한을 새로 요청하는지 판단합니다. '결과: 완료' 보고에서 지난 권한 문제를 설명한 것은
  * 요청이 아닙니다. 실제 쓰기 거부는 서버가 붙이는 '[추가 권한 필요]' 표시로 잡습니다.
  */
+const NEGATED_REQUEST_PATTERN =
+  /(?:필요하지\s*않|필요\s*없|요청하지\s*않|변경하지\s*않|삭제하지\s*않|첨부하지\s*않|문제\s*없|이상\s*없|영향\s*없|오류\s*없|없습니다|없음|제외|안\s*함|하지\s*않)/i;
+
+const APPROVAL_RULE_TOPIC_PATTERN =
+  /(?:삭제|공개\s*배포|외부\s*배포|릴리즈\s*배포|비용\s*(?:발생|결제|청구)|유료\s*(?:API|결제|전환)|권한\s*(?:변경|부여|상승|확대)|업무\s*범위\s*외|범위\s*외\s*작업)/i;
+
+const EXPLICIT_APPROVAL_REQUEST_PATTERN =
+  /(?:(?:사용자\s*)?(?:승인|허락|허가)(?:을|를|이)?\s*(?:요청|필요|부탁|바랍니다|해\s*주세요|받아야|대기)|진행해도\s*(?:될까|되겠|괜찮)|승인해\s*주세요|허락해\s*주세요)/i;
+
+const EXPLICIT_ATTACHMENT_REQUEST_PATTERN =
+  /(?:(?:추가\s*)?(?:첨부파일|첨부\s*파일|파일|스크린샷|이미지|자료|로그\s*파일)(?:을|를|이|가)?\s*(?:첨부해|전달해|제공해|보내|올려)\s*(?:주세요|주시기|바랍니다|야\s*(?:진행|작업|확인))|(?:추가\s*)?(?:첨부파일|첨부\s*파일|스크린샷|자료)(?:이|가)?\s*(?:필요합니다|필요해요|누락되어|없어(?:서)?\s*(?:진행|작업|확인)\s*(?:할\s*수\s*없|불가)))/i;
+
+const EXPLICIT_CLARIFICATION_REQUEST_PATTERN =
+  /(?:(?:추가\s*설명|사용자\s*판단|사용자\s*확인|확인\s*요청)(?:이|을|를)?\s*(?:필요합니다|필요해요|요청합니다|부탁드립니다|해\s*주세요)|(?:명확히\s*해\s*주세요|선택해\s*주세요|어느\s*방식으로\s*진행할까요|진행\s*방향을\s*알려\s*주세요))/i;
+
+const COMPLETED_REPORT_PATTERN =
+  /(?:결과\**\s*:\**\s*완료|상태\**\s*:\**\s*완료|작업(?:을|이)?\s*(?:정상\s*)?완료|정상\s*완료|오류\s*없음|단위\s*테스트\s*\d+개\s*통과|(?:구현|수정|작업|검증)(?:을|를)?\s*(?:모두\s*)?(?:완료(?:했|하였|되었|됐)|마쳤))/i;
+
+const EXPLICIT_HOLD_OR_BLOCK_PATTERN =
+  /(?:결과\**\s*:\**\s*(?:보류|중단|실패|대기)|진행\s*불가|작업\s*중단|승인\s*대기|\[추가\s*권한\s*필요\]|\[PERMISSION_REQUIRED\])/i;
+
+const MAX_TOSUNI_REWORK_ATTEMPTS = 2;
+
+function isReworkableTosuniHold(holdReason: string): boolean {
+  if (
+    /(?:저장소의\s*변경\s*내용을\s*확인하지\s*못했습니다|커밋을\s*실행할\s*수\s*없습니다|버전을\s*정할\s*수\s*없습니다|검수\s*못\s*함:)/i.test(
+      holdReason
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function inferTaskProjectFromText(text: string): Exclude<TaskProject, 'etc'> {
+  if (/러비/.test(text)) return 'lovey';
+  const isOs = /(?<![A-Za-z])OS(?![A-Za-z])|사이버\s*토끼|중앙\s*(?:통제|관리)실/i.test(text);
+  if (/사이버\s*다이어리/.test(text) || (!isOs && /다이어리|diary/i.test(text))) {
+    return 'diary';
+  }
+  return 'os';
+}
+
+/**
+ * 보고가 권한을 새로 요청하는지 판단합니다. '결과: 완료' 보고에서 지난 권한 문제를 설명한 것은
+ * 요청이 아닙니다. 실제 쓰기 거부는 서버가 붙이는 '[추가 권한 필요]' 또는 '[PERMISSION_REQUIRED]' 표시로 잡습니다.
+ */
 export function requestsPermission(text: string): boolean {
-  if (text.includes('[추가 권한 필요]')) return true;
+  if (text.includes('[추가 권한 필요]') || text.includes('[PERMISSION_REQUIRED]')) return true;
   if (/결과\**\s*:\**\s*완료/.test(text)) return false;
-  return /(?:권한\s*(?:허락|승인|부족|필요)|추가\s*권한|permission\s*(?:denied|required))/i.test(text);
+  const lines = text.split(/\r?\n/);
+  return lines.some((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || NEGATED_REQUEST_PATTERN.test(trimmed)) return false;
+    return /(?:권한\s*(?:허락|승인|부족|필요)|추가\s*권한|permission\s*(?:denied|required))/i.test(trimmed);
+  });
+}
+
+/**
+ * 작업자 보고가 실제 사용자 확인/승인이 필요한 상태인지 분류합니다.
+ * - 삭제, 공개 배포, 비용 발생, 권한 변경, 업무 범위 외 작업 등 기존 승인 규칙에 해당하는 경우에만 사용자에게 직접 승인을 요청합니다.
+ * - 정상 완료 보고는 첨부파일/확인 요청으로 오분류하지 않고 토순이 검수로 전달되도록 false를 반환합니다.
+ */
+export function detectWorkConfirmationRequest(text: string): {
+  isConfirmation: boolean;
+  kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+  reason: string;
+} {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { isConfirmation: false, kind: 'clarification', reason: '' };
+  }
+  if (trimmed.includes('[추가 권한 필요]') || trimmed.includes('[PERMISSION_REQUIRED]')) {
+    return {
+      isConfirmation: true,
+      kind: 'permission',
+      reason: '추가 권한 허락이 필요합니다.',
+    };
+  }
+  if (detectPlanApprovalRequest(trimmed)) {
+    return { isConfirmation: true, kind: 'decision', reason: PLAN_APPROVAL_REASON };
+  }
+  if (requestsPermission(trimmed)) {
+    return {
+      isConfirmation: true,
+      kind: 'permission',
+      reason: '추가 권한 허락이 필요합니다.',
+    };
+  }
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  // 기존 승인 규칙(삭제, 공개 배포, 비용 발생, 권한 변경, 업무 범위 외 작업)에 대한 명시적 승인 요청
+  for (const line of lines) {
+    if (NEGATED_REQUEST_PATTERN.test(line)) continue;
+    if (APPROVAL_RULE_TOPIC_PATTERN.test(line) && EXPLICIT_APPROVAL_REQUEST_PATTERN.test(line)) {
+      return {
+        isConfirmation: true,
+        kind: 'permission',
+        reason: '승인 규칙(삭제·공개 배포·비용·권한 변경·범위 외 작업)에 따라 사용자 승인이 필요합니다.',
+      };
+    }
+  }
+
+  // 정상 완료 보고는 추가 첨부파일/확인 요청으로 오분류하지 않고 토순이 검수 경로로 전달한다.
+  const isCompletedReport =
+    COMPLETED_REPORT_PATTERN.test(trimmed) && !EXPLICIT_HOLD_OR_BLOCK_PATTERN.test(trimmed);
+  if (isCompletedReport) {
+    return { isConfirmation: false, kind: 'clarification', reason: '' };
+  }
+
+  // 실제 추가 첨부파일이 필요한 경우(같은 줄에서 명시적으로 요청하고 부정문이 아닌 경우)
+  for (const line of lines) {
+    if (NEGATED_REQUEST_PATTERN.test(line)) continue;
+    if (EXPLICIT_ATTACHMENT_REQUEST_PATTERN.test(line)) {
+      return {
+        isConfirmation: true,
+        kind: 'attachment',
+        reason: '추가 첨부파일 전달이 필요합니다.',
+      };
+    }
+  }
+
+  // 실제 추가 설명이나 사용자 판단이 필요한 경우(같은 줄에서 명시적으로 요청하고 부정문이 아닌 경우)
+  for (const line of lines) {
+    if (NEGATED_REQUEST_PATTERN.test(line)) continue;
+    if (EXPLICIT_CLARIFICATION_REQUEST_PATTERN.test(line)) {
+      return {
+        isConfirmation: true,
+        kind: 'clarification',
+        reason: '추가 설명 또는 사용자 확인이 필요합니다.',
+      };
+    }
+  }
+
+  return { isConfirmation: false, kind: 'clarification', reason: '' };
 }
 
 export class CentralControlEngine {
@@ -3995,35 +4130,7 @@ export class CentralControlEngine {
     kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
     reason: string;
   } {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return { isConfirmation: false, kind: 'clarification', reason: '' };
-    }
-    if (detectPlanApprovalRequest(trimmed)) {
-      return { isConfirmation: true, kind: 'decision', reason: PLAN_APPROVAL_REASON };
-    }
-    if (requestsPermission(trimmed)) {
-      return {
-        isConfirmation: true,
-        kind: 'permission',
-        reason: '추가 권한 허락이 필요합니다.',
-      };
-    }
-    if (/(?:첨부파일|파일을?\s*(?:첨부|전달|제공)|스크린샷|자료가?\s*필요)/i.test(trimmed) && /(?:필요|요청|전달해|첨부해|제공해|확인)/i.test(trimmed)) {
-      return {
-        isConfirmation: true,
-        kind: 'attachment',
-        reason: '추가 첨부파일 전달이 필요합니다.',
-      };
-    }
-    if (/(?:추가\s*설명|명확히|확인해\s*주|사용자\s*판단|선택해\s*주|수정\s*지시|확인\s*요청)/i.test(trimmed) && /(?:필요|요청|바랍니다|주세요|\?)/i.test(trimmed)) {
-      return {
-        isConfirmation: true,
-        kind: 'clarification',
-        reason: '추가 설명 또는 사용자 확인이 필요합니다.',
-      };
-    }
-    return { isConfirmation: false, kind: 'clarification', reason: '' };
+    return detectWorkConfirmationRequest(text);
   }
 
   /**
@@ -4831,63 +4938,29 @@ export class CentralControlEngine {
         }));
       }
 
-      // 작업자가 오류·권한 요청 없이 끝낸 경우에만 토순이에게 넘깁니다.
+      // 작업자가 오류·승인 요청 없이 정상 완료한 경우 토순이에게 자동 전달합니다.
       const worker = workerItems.at(-1);
       let tosuniResult = '';
       if (
         !signal.aborted && !quotaExhausted && !confirmationDetected && failCount === 0 && successCount > 0 &&
         worker && task.project && task.project !== 'etc'
       ) {
-        try {
-          await this.commit((prev) => ({
-            ...prev,
-            tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, finalSummary: '토순이 검수 중' } : t)),
-          }));
-          const planned = await this.tosuniStage.review({
-            project: task.project,
-            assignee: worker.agentId,
-            instruction: `${task.title ?? ''}\n${task.commandText}`,
-            report: collectedOutputs.join('\n\n---\n\n'),
-          });
-          const agent = this.store.agents.find((a) => a.id === worker.agentId);
-          if ('hold' in planned) {
-            tosuniResult = '커밋·워크 보류';
-            collectedOutputs.push(`[토순이] 커밋·워크를 명령하지 않았습니다.\n${planned.hold}`);
-          } else if (agent) {
-            collectedOutputs.push(`[토순이 검수]\n${planned.release.verdict}`);
-            await this.commit((prev) => ({
-              ...prev,
-              tasks: prev.tasks.map((t) =>
-                t.id === taskId
-                  ? { ...t, permissionGranted: true, finalSummary: `${agent.name} 커밋·워크 실행 중` }
-                  : t
-              ),
-            }));
-            const res = await this.executeSingleAgent({
-              taskId,
-              agent,
-              prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n${planned.release.command}`,
-              systemInstruction: '당신은 AI 중앙통제실의 담당 직원입니다. 토순이 명령을 순서대로 실행하고 결과를 보고하세요.',
-              userApprovedExecution,
-              signal,
-            });
-            const text = res.ok ? res.text : res.blockedReason ?? '실행 불가';
-            collectedOutputs.push(`[${agent.name} 커밋·워크 보고]\n${text}`);
-            const confirm = res.ok ? this.detectWorkConfirmationRequest(res.text) : null;
-            if (confirm?.isConfirmation) {
-              confirmationDetected = { kind: confirm.kind, reason: confirm.reason, requestedBy: agent.id };
-            } else if (!res.ok) {
-              failCount += 1;
-              lastErrorCode = res.errorCode;
-              lastErrorMessage = text;
-            } else {
-              tosuniResult = await this.tosuniStage.verify(planned.release, signal);
-              collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
-            }
-          }
-        } catch (err: unknown) {
-          tosuniResult = '토순이 확인 못 함';
-          collectedOutputs.push(`[토순이] ${err instanceof Error ? err.message : '확인하지 못했습니다.'}`);
+        const stageOutcome = await this.runTosuniReviewStage({
+          taskId,
+          task,
+          project: task.project,
+          assigneeId: worker.agentId,
+          collectedOutputs,
+          userApprovedExecution,
+          signal,
+        });
+        tosuniResult = stageOutcome.tosuniResult;
+        if (stageOutcome.quotaExhausted) quotaExhausted = true;
+        if (stageOutcome.confirmationDetected) confirmationDetected = stageOutcome.confirmationDetected;
+        if (stageOutcome.failed) {
+          failCount += 1;
+          lastErrorCode = stageOutcome.errorCode;
+          lastErrorMessage = stageOutcome.errorMessage;
         }
       }
 
@@ -4948,6 +5021,320 @@ export class CentralControlEngine {
       } catch {
         // 보고 실패가 업무 실행 결과에 영향을 주지 않도록 한다
       }
+    } finally {
+      if (this.activeManualTaskId === taskId) {
+        this.activeManualTaskId = null;
+      }
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+    }
+  }
+
+  private async runTosuniReviewStage(params: {
+    taskId: string;
+    task: TaskRecord;
+    project: Exclude<TaskProject, 'etc'>;
+    assigneeId: AIServiceId;
+    collectedOutputs: string[];
+    userApprovedExecution: boolean;
+    signal: AbortSignal;
+  }): Promise<{
+    tosuniResult: string;
+    quotaExhausted: boolean;
+    failed: boolean;
+    errorCode?: string;
+    errorMessage?: string;
+    confirmationDetected: {
+      kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+      reason: string;
+      requestedBy?: AIServiceId;
+    } | null;
+  }> {
+    const { taskId, task, project, assigneeId, collectedOutputs, userApprovedExecution, signal } = params;
+    const agent = this.store.agents.find((a) => a.id === assigneeId);
+    let tosuniResult = '';
+    let quotaExhausted = false;
+    let failed = false;
+    let errorCode: string | undefined;
+    let errorMessage: string | undefined;
+    let confirmationDetected: {
+      kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+      reason: string;
+      requestedBy?: AIServiceId;
+    } | null = null;
+
+    try {
+      for (let reworkAttempt = 0; reworkAttempt <= MAX_TOSUNI_REWORK_ATTEMPTS; reworkAttempt += 1) {
+        if (signal.aborted) break;
+        await this.commit((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  finalSummary:
+                    reworkAttempt === 0 ? '토순이 검수 중' : `토순이 재검수 중 (${reworkAttempt}차)`,
+                }
+              : t
+          ),
+        }));
+
+        const planned = await this.tosuniStage.review({
+          project,
+          assignee: assigneeId,
+          instruction: `${task.title ?? ''}\n${task.commandText}`,
+          report: collectedOutputs.join('\n\n---\n\n'),
+        });
+
+        if ('hold' in planned) {
+          if (
+            isReworkableTosuniHold(planned.hold) &&
+            reworkAttempt < MAX_TOSUNI_REWORK_ATTEMPTS &&
+            agent &&
+            !signal.aborted
+          ) {
+            const round = reworkAttempt + 1;
+            collectedOutputs.push(`[토순이 검수 불통과 — 재작업 지시 (${round}차)]\n${planned.hold}`);
+            await this.commit((prev) => ({
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === taskId
+                  ? { ...t, finalSummary: `${agent.name} 토순이 재작업 중 (${round}차)` }
+                  : t
+              ),
+            }));
+            const reworkRes = await this.executeSingleAgent({
+              taskId,
+              agent,
+              prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n[토순이 재작업 지시 (${round}차)]\n${planned.hold}\n\n위 검수 지적 사항을 수정하고 필요한 테스트를 다시 실행한 뒤 결과를 보고하세요.`,
+              systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 토순이의 검수 지적 사항을 반영해 재작업하고 결과를 보고하세요.\n${COMMIT_HOLD_RULE}`,
+              userApprovedExecution,
+              attachments: task.attachments,
+              signal,
+            });
+            const reworkText = reworkRes.ok ? reworkRes.text : reworkRes.blockedReason ?? '실행 불가';
+            collectedOutputs.push(`[${agent.name} 재작업 보고 (${round}차)]\n${reworkText}`);
+            if (!reworkRes.ok) {
+              if (reworkRes.errorCode === 'QUOTA_EXHAUSTED' || reworkRes.errorCode === 'RATE_LIMITED') {
+                quotaExhausted = true;
+              } else if (reworkRes.errorCode === 'PERMISSION_DENIED' || reworkRes.errorCode === 'APPROVAL_REQUIRED') {
+                confirmationDetected = {
+                  kind: 'permission',
+                  reason: reworkText,
+                  requestedBy: agent.id,
+                };
+              } else {
+                failed = true;
+                errorCode = reworkRes.errorCode;
+                errorMessage = reworkText;
+              }
+              break;
+            }
+            const reworkConfirm = this.detectWorkConfirmationRequest(reworkRes.text);
+            if (reworkConfirm.isConfirmation) {
+              confirmationDetected = {
+                kind: reworkConfirm.kind,
+                reason: reworkConfirm.reason,
+                requestedBy: agent.id,
+              };
+              break;
+            }
+            continue;
+          }
+
+          tosuniResult = '커밋·워크 보류';
+          collectedOutputs.push(`[토순이] 커밋·워크를 명령하지 않았습니다.\n${planned.hold}`);
+          break;
+        }
+
+        if (agent) {
+          collectedOutputs.push(`[토순이 검수]\n${planned.release.verdict}`);
+          await this.commit((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) =>
+              t.id === taskId
+                ? { ...t, permissionGranted: true, finalSummary: `${agent.name} 커밋·워크 실행 중` }
+                : t
+            ),
+          }));
+          const res = await this.executeSingleAgent({
+            taskId,
+            agent,
+            prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n${planned.release.command}`,
+            systemInstruction: '당신은 AI 중앙통제실의 담당 직원입니다. 토순이 명령을 순서대로 실행하고 결과를 보고하세요.',
+            userApprovedExecution,
+            signal,
+          });
+          const text = res.ok ? res.text : res.blockedReason ?? '실행 불가';
+          collectedOutputs.push(`[${agent.name} 커밋·워크 보고]\n${text}`);
+          const confirm = res.ok ? this.detectWorkConfirmationRequest(res.text) : null;
+          if (confirm?.isConfirmation) {
+            confirmationDetected = { kind: confirm.kind, reason: confirm.reason, requestedBy: agent.id };
+          } else if (!res.ok) {
+            if (res.errorCode === 'QUOTA_EXHAUSTED' || res.errorCode === 'RATE_LIMITED') {
+              quotaExhausted = true;
+            } else if (res.errorCode === 'PERMISSION_DENIED' || res.errorCode === 'APPROVAL_REQUIRED') {
+              confirmationDetected = { kind: 'permission', reason: text, requestedBy: agent.id };
+            } else {
+              failed = true;
+              errorCode = res.errorCode;
+              errorMessage = text;
+            }
+          } else {
+            tosuniResult = await this.tosuniStage.verify(planned.release, signal);
+            collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
+          }
+        }
+        break;
+      }
+    } catch (err: unknown) {
+      tosuniResult = '토순이 확인 못 함';
+      collectedOutputs.push(`[토순이] ${err instanceof Error ? err.message : '확인하지 못했습니다.'}`);
+    }
+
+    return {
+      tosuniResult,
+      quotaExhausted,
+      failed,
+      errorCode,
+      errorMessage,
+      confirmationDetected,
+    };
+  }
+
+  /**
+   * 자동 전달이 누락되었거나 수동 검수가 필요한 경우 사용자가 '토순이 전달' 버튼으로
+   * 현재 업무 보고를 토순이 검수 단계로 직접 전달합니다.
+   */
+  public async forwardTaskToTosuni(
+    taskId: string,
+    userApprovedExecution = true
+  ): Promise<{ ok: boolean; error?: string; task?: TaskRecord }> {
+    const task = this.store.tasks.find((t) => t.id === taskId);
+    if (!task) {
+      return { ok: false, error: '대상 업무를 찾을 수 없습니다.' };
+    }
+    if (task.status === 'IN_PROGRESS' || task.status === 'QUEUED' || this.activeManualTaskId === taskId) {
+      return { ok: false, error: '이미 실행 중인 업무입니다.' };
+    }
+    if (task.project === 'etc') {
+      return { ok: false, error: '기타 업무는 토순이 검수 대상이 아닙니다.' };
+    }
+
+    const project: Exclude<TaskProject, 'etc'> =
+      task.project ?? inferTaskProjectFromText(`${task.title ?? ''}\n${task.commandText}`);
+    const assigneeId = task.workerItems?.at(-1)?.agentId ?? task.assignedAgentIds?.at(-1);
+    if (!assigneeId) {
+      return { ok: false, error: '담당 작업자 정보를 찾을 수 없습니다.' };
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.activeManualTaskId = taskId;
+    this.abortController = controller;
+
+    const nowStart = new Date().toISOString();
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              project,
+              status: 'IN_PROGRESS',
+              finalSummary: '토순이 수동 전달 — 검수 중',
+              confirmationRequest: undefined,
+              updatedAt: nowStart,
+            }
+          : t
+      ),
+    }));
+
+    const existingReport = (task.finalReport ?? task.latestOutput ?? '').trim();
+    const collectedOutputs: string[] = existingReport ? [existingReport] : [];
+    if (collectedOutputs.length === 0 && task.workerItems) {
+      for (const item of task.workerItems) {
+        if (item.output?.trim()) {
+          collectedOutputs.push(`[${item.agentId}]\n${item.output.trim()}`);
+        }
+      }
+    }
+
+    try {
+      const stageOutcome = await this.runTosuniReviewStage({
+        taskId,
+        task: { ...task, project },
+        project,
+        assigneeId,
+        collectedOutputs,
+        userApprovedExecution,
+        signal,
+      });
+
+      const nowDone = new Date().toISOString();
+      const finalStatus: TaskStatus =
+        signal.aborted || stageOutcome.quotaExhausted
+          ? 'STOPPED'
+          : stageOutcome.confirmationDetected
+            ? 'WORK_CONFIRMATION_REQUESTED'
+            : stageOutcome.failed
+              ? 'ERROR'
+              : 'NEEDS_USER_CONFIRMATION';
+
+      const workerCount = task.workerItems?.length ?? Math.max(task.assignedAgentIds?.length ?? 0, 1);
+      const finalSummary =
+        finalStatus === 'NEEDS_USER_CONFIRMATION'
+          ? `완료 보고·승인 대기 (${workerCount}/${workerCount}명)${stageOutcome.tosuniResult ? ` · ${stageOutcome.tosuniResult}` : ''}`
+          : finalStatus === 'WORK_CONFIRMATION_REQUESTED'
+            ? `업무 확인 요청 — ${stageOutcome.confirmationDetected?.reason ?? '사용자 확인 필요'}`
+            : finalStatus === 'STOPPED'
+              ? stageOutcome.quotaExhausted
+                ? '한도 소진으로 업무 중단'
+                : '사용자에 의해 업무 중단됨'
+              : `오류 보고 (${stageOutcome.errorMessage ?? '토순이 단계 실행 오류'})`;
+
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                project,
+                status: finalStatus,
+                finalSummary,
+                finalReport: collectedOutputs.join('\n\n---\n\n'),
+                confirmationRequest: stageOutcome.confirmationDetected
+                  ? {
+                      kind: stageOutcome.confirmationDetected.kind,
+                      reason: stageOutcome.confirmationDetected.reason,
+                      requestedBy: stageOutcome.confirmationDetected.requestedBy,
+                      requestedAt: nowDone,
+                    }
+                  : undefined,
+                lastErrorCode: stageOutcome.errorCode,
+                lastErrorMessage: stageOutcome.errorMessage,
+                updatedAt: nowDone,
+              }
+            : t
+        ),
+      }));
+
+      try {
+        this.onManualTaskFinished?.({
+          taskId,
+          title: task.title ?? task.commandText,
+          status: finalStatus,
+          summary: finalSummary,
+          report: collectedOutputs.join('\n\n---\n\n'),
+          agentIds: task.workerItems?.map((w) => w.agentId) ?? [assigneeId],
+        });
+      } catch {
+        // 보고 실패가 업무 실행 결과에 영향을 주지 않도록 한다
+      }
+
+      const updated = this.store.tasks.find((t) => t.id === taskId);
+      return { ok: true, task: updated };
     } finally {
       if (this.activeManualTaskId === taskId) {
         this.activeManualTaskId = null;

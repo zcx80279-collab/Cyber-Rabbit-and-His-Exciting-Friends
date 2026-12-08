@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from 'react';
-import { CheckCircle2, Paperclip, RotateCcw, SearchCheck, X } from 'lucide-react';
+import { CheckCircle2, Paperclip, RotateCcw, SearchCheck, Send, X } from 'lucide-react';
 import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
 import { detectPlanApprovalRequest, PLAN_APPROVAL_REASON } from '../engine/chatModePolicy.ts';
 import type { AIAgentConfig, AIServiceId, ChatAttachment, TaskRecord } from '../types/controlCenter.ts';
@@ -25,6 +25,7 @@ export interface MailReportActionHandlers {
   }) => ActionResult;
   onRunIndependentReview: (taskId: string) => ActionResult;
   onResolveReviewDecision: ReviewDecisionHandler;
+  onForwardToTosuni?: (taskId: string) => ActionResult;
 }
 
 /** 우체통 보고서의 dedupeKey(`report_{taskId}_{시각}`)로 원본 업무를 찾는다. */
@@ -55,6 +56,7 @@ export function MailReportActions({
   onSubmitWorkConfirmation,
   onRunIndependentReview,
   onResolveReviewDecision,
+  onForwardToTosuni,
 }: MailReportActionHandlers & { task: TaskRecord; agents: AIAgentConfig[] }) {
   const [instruction, setInstruction] = useState('');
   const [nextAgentId, setNextAgentId] = useState<AIServiceId | ''>('');
@@ -200,6 +202,17 @@ export function MailReportActions({
           <SearchCheck className="h-3.5 w-3.5" />
           <span>검수</span>
         </button>
+        {onForwardToTosuni && task.project !== 'etc' && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => void run(() => onForwardToTosuni(task.id), '토순이에게 검수를 전달했습니다.')}
+            className={`${buttonClass} bg-fuchsia-500/25 text-fuchsia-100 ring-fuchsia-400/50`}
+          >
+            <Send className="h-3.5 w-3.5" />
+            <span>토순이 전달</span>
+          </button>
+        )}
         {planPending && (
           <button
             type="button"
