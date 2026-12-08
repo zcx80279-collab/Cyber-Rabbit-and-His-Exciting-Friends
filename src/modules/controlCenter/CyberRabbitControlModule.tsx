@@ -1,4 +1,3 @@
-import { getTosuniApiKey } from '../../utils/tosuniApiKeyStorage.ts';
 import {
   useCallback,
   useEffect,
@@ -167,6 +166,13 @@ async function postMailboxLetter(letter: {
     window.dispatchEvent(new Event('cc-mailbox-updated'));
   }
 }
+
+const PROJECT_DIRECTIVES: Record<string, string> = {
+  os: '[작업 대상] 사이버 토끼 OS\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit\n이 저장소에서만 작업하세요.',
+  diary: '[작업 대상] 사이버 다이어리\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit--K2\n이 저장소에서만 작업하세요.',
+  lovey: '[작업 대상] 러비러비톡\n작업 저장소: https://github.com/zcx80279-collab/LuvyLuvyTaik\n이 저장소에서만 작업하세요.',
+  etc: '[작업 대상] 기타. 커밋, push, 워크플로 실행을 하지 마세요.',
+};
 
 export function CyberRabbitControlModule({
   runtimeBridge = defaultRuntimeBridge,
@@ -1234,47 +1240,66 @@ export function CyberRabbitControlModule({
       priority?: 'urgent' | 'normal' | 'low';
       attachments?: ChatAttachment[];
     }) => {
-      const post = async (url: string, body: unknown) => {
-        const tosuniKey = getTosuniApiKey();
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(tosuniKey ? { 'x-tosuni-api-key': tosuniKey } : {}) },
-          credentials: 'same-origin',
-          body: JSON.stringify(body),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.ok) throw new Error(data?.reason || data?.error || '업무 접수에 실패했습니다.');
-        return data;
-      };
-      setUiNotice('업무 지시서를 우체통에 접수합니다...');
-      try {
-        let workers = params.workerItems;
-        let priority = params.priority;
-        // 작업자 미지정: 우체통 AI가 담당자를 고른다
-        if (params.autoDispatchInstruction) {
-          const instruction = params.autoDispatchInstruction;
-          const title = params.title || instruction.slice(0, 40);
-          const assigned = await post('/api/control-center/work-orders/assign', { title, instruction });
-          workers = [{ agentId: assigned.assignee, instruction }];
-          priority = priority ?? assigned.priority;
-        }
-        for (const w of workers) {
-          await post('/api/control-center/work-orders', {
-            title: params.title || w.instruction.slice(0, 40),
-            instruction: w.instruction,
-            assignee: w.agentId,
-            model: w.model,
-            project: params.project,
-            priority,
-            attachments: params.attachments,
-            waitForResult: false,
+      const engine = engineRef.current;
+      if (!engine) return;
+
+      // 업무 지시서에서 고른 대상의 저장소를 지시문에 못 박는다
+      const target = PROJECT_DIRECTIVES[params.project] ?? '';
+      const direct = (instruction: string) => (target ? `${target}
+
+${instruction}` : instruction);
+
+      // 작업자 미지정: 우체통 접수 → 자동 배정 → 바로 실행
+      if (params.autoDispatchInstruction) {
+        const instruction = params.autoDispatchInstruction;
+        const title = params.title || instruction.slice(0, 40);
+        setUiNotice('업무 지시서를 우체통에 접수했습니다. 담당 AI를 배정합니다...');
+        try {
+          const res = await fetch('/api/control-center/work-orders/assign', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ title, instruction }),
           });
+          const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; assignee?: AIServiceId | null; reason?: string; error?: string; priority?: 'urgent' | 'normal' | 'low' }
+            | null;
+          window.dispatchEvent(new Event('cc-mailbox-updated'));
+          if (!data?.ok || !data.assignee) {
+            setUiNotice(`배정 불가:${data?.reason || data?.error || '담당 AI를 찾지 못했습니다.'}`);
+            return;
+          }
+          const task = await engine.createManualTask({
+            title,
+            workerItems: [{ agentId: data.assignee, instruction: direct(instruction) }],
+            priority: params.priority ?? data.priority,
+            attachments: params.attachments,
+          });
+          const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
+          setUiNotice(
+            `${data.assignee}에게 배달했습니다 (${data.reason}).${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
+          );
+        } catch {
+          setUiNotice('업무 지시서 접수 중 서버 통신 오류가 발생했습니다.');
         }
-        setUiNotice(`${workers.map((w) => w.agentId).join(', ')}에게 배달했습니다. 진행 상황과 승인은 우체통에서 확인하세요.`);
-      } catch (err) {
-        setUiNotice(err instanceof Error ? err.message : '업무 지시서 접수 중 서버 통신 오류가 발생했습니다.');
+        return;
       }
-      window.dispatchEvent(new Event('cc-mailbox-updated'));
+
+      // 작업자 수동 지정: 예약 등록 + 각 작업자에게 보낸 지시서를 우체통에 기록
+      await engine.createManualTask({
+        ...params,
+        workerItems: params.workerItems.map((w) => ({ ...w, instruction: direct(w.instruction) })),
+      });
+      for (const w of params.workerItems) {
+        await postMailboxLetter({
+          from: 'admin',
+          to: w.agentId,
+          kind: 'task_assign',
+          subject: `[업무 지시 · 수동 지정] ${params.title || '업무 지시서'}`,
+          body: w.instruction,
+        });
+      }
+      setUiNotice('업무 지시서가 예약(대기) 상태로 등록되었습니다. [실행] 버튼을 누르면 시작됩니다.');
     },
     []
   );
