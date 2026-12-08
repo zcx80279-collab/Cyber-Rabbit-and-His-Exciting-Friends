@@ -824,6 +824,18 @@ export function CyberRabbitControlModule({
     void engineRef.current?.deleteSavedDeliverable(deliverableId);
   }, []);
 
+  const handleClearAllSavedDeliverables = useCallback(() => {
+    void engineRef.current?.clearAllSavedDeliverables().then(() => {
+      setUiNotice('업무 저장 목록을 전체 삭제했습니다.');
+    });
+  }, []);
+
+  const handleClearErrors = useCallback(() => {
+    void engineRef.current?.clearErrors().then(() => {
+      setUiNotice('최근 오류 기록을 삭제했습니다.');
+    });
+  }, []);
+
   const handleBackupWorkArchive = useCallback(async () => {
     const current = storeRef.current;
     const tasks = current.tasks ?? [];
@@ -1218,6 +1230,7 @@ export function CyberRabbitControlModule({
       workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
       autoDispatchInstruction?: string;
       priority?: 'urgent' | 'normal' | 'low';
+      attachments?: ChatAttachment[];
     }) => {
       const engine = engineRef.current;
       if (!engine) return;
@@ -1246,6 +1259,7 @@ export function CyberRabbitControlModule({
             title,
             workerItems: [{ agentId: data.assignee, instruction }],
             priority: params.priority ?? data.priority,
+            attachments: params.attachments,
           });
           const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
           setUiNotice(
@@ -2117,6 +2131,8 @@ export function CyberRabbitControlModule({
             onDiscardTask={handleDiscardTask}
             onDeleteTask={handleDeleteTask}
             onDeleteSavedDeliverable={handleDeleteSavedDeliverable}
+            onClearAllSavedDeliverables={handleClearAllSavedDeliverables}
+            onClearErrors={handleClearErrors}
             onBackupWorkArchive={handleBackupWorkArchive}
             onCreateManualTask={handleCreateManualTask}
             onExecuteManualTask={handleExecuteManualTask}

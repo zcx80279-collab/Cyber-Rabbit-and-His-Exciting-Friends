@@ -7,11 +7,14 @@ import {
   Download,
   Link2,
   PanelRightClose,
+  Paperclip,
   Play,
   Plus,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
+import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
 import {
   deriveTaskTitle,
   isOpenWorkOrderStatus,
@@ -99,6 +102,8 @@ interface RightOperationsPanelProps {
   onDiscardTask?: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onDeleteSavedDeliverable: (deliverableId: string) => void;
+  onClearAllSavedDeliverables?: () => void;
+  onClearErrors?: () => void;
   onBackupWorkArchive: () => void;
   onCreateManualTask?: (params: {
     title: string;
@@ -106,6 +111,7 @@ interface RightOperationsPanelProps {
     /** 작업자 미지정 시: 우체통 접수 → 자동 배정 → 즉시 실행 */
     autoDispatchInstruction?: string;
     priority?: 'urgent' | 'normal' | 'low';
+    attachments?: ChatAttachment[];
   }) => Promise<void>;
   onExecuteManualTask?: (taskId: string) => void;
   onRestartTask?: (params: {
@@ -183,6 +189,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   onDiscardTask,
   onDeleteTask,
   onDeleteSavedDeliverable,
+  onClearAllSavedDeliverables,
+  onClearErrors,
   onBackupWorkArchive,
   onCreateManualTask,
   onExecuteManualTask,
@@ -211,12 +219,15 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
     Partial<Record<AIServiceId, string>>
   >({});
   const [composerBusy, setComposerBusy] = useState(false);
+  const [composerAttachments, setComposerAttachments] = useState<ChatAttachment[]>([]);
+  const [composerAttachmentError, setComposerAttachmentError] = useState<string | null>(null);
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<
     string | null
   >(null);
   const [pendingDeleteTarget, setPendingDeleteTarget] = useState<
     | { kind: 'task'; id: string; title: string }
     | { kind: 'deliverable'; id: string; title: string }
+    | { kind: 'all_deliverables'; title: string }
     | null
   >(null);
 
@@ -405,6 +416,66 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     />
                   </div>
 
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-purple-200">
+                        첨부파일 ({composerAttachments.length}건)
+                      </span>
+                      <label className="inline-flex items-center gap-1 rounded border border-purple-400/40 bg-purple-500/15 px-2.5 py-1 text-[11px] font-medium text-purple-100 hover:bg-purple-500/25 cursor-pointer">
+                        <Paperclip className="h-3 w-3" />
+                        <span>파일 첨부</span>
+                        <input
+                          type="file"
+                          multiple
+                          className="hidden"
+                          onChange={async (e) => {
+                            const files = Array.from(e.target.files ?? []);
+                            if (files.length === 0) return;
+                            setComposerAttachmentError(null);
+                            try {
+                              const read = await Promise.all(files.map(readFileAsAttachment));
+                              setComposerAttachments((prev) => [...prev, ...read]);
+                            } catch (err) {
+                              setComposerAttachmentError(
+                                err instanceof Error ? err.message : '첨부파일 읽기에 실패했습니다.'
+                              );
+                            } finally {
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {composerAttachmentError && (
+                      <div className="text-[11px] text-rose-300">{composerAttachmentError}</div>
+                    )}
+                    {composerAttachments.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {composerAttachments.map((att) => (
+                          <span
+                            key={att.id}
+                            className="inline-flex items-center gap-1.5 rounded border border-purple-400/35 bg-[#1a1330] px-2 py-0.5 text-[11px] text-purple-100"
+                          >
+                            <span className="max-w-[180px] truncate">{att.name}</span>
+                            <span className="text-slate-400">({att.sizeBytes}B)</span>
+                            <button
+                              type="button"
+                              aria-label={`${att.name} 첨부 제거`}
+                              onClick={() =>
+                                setComposerAttachments((prev) =>
+                                  prev.filter((item) => item.id !== att.id)
+                                )
+                              }
+                              className="text-slate-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <label className="flex items-center gap-2 text-xs font-semibold text-purple-200">
                     우선순위
                     <select
@@ -533,10 +604,13 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                           workerItems: [],
                           autoDispatchInstruction: composerDirective.trim(),
                           priority: composerPriority === 'auto' ? undefined : composerPriority,
+                          attachments: composerAttachments.length > 0 ? composerAttachments : undefined,
                         });
                         setComposerTitle('');
                         setComposerDirective('');
                         setComposerPriority('auto');
+                        setComposerAttachments([]);
+                        setComposerAttachmentError(null);
                         setShowComposer(false);
                         return;
                       }
@@ -557,7 +631,10 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                           }))
                           .filter((w) => w.instruction.length > 0),
                         priority: composerPriority === 'auto' ? undefined : composerPriority,
+                        attachments: composerAttachments.length > 0 ? composerAttachments : undefined,
                       });
+                      setComposerAttachments([]);
+                      setComposerAttachmentError(null);
                       setComposerTitle('');
                       setComposerDirective('');
                         setComposerPriority('auto');
@@ -815,9 +892,22 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
 
             {errors.length > 0 && (
               <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-2 text-[10px] text-rose-200">
-                <div className="flex items-center gap-1 font-semibold">
-                  <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
-                  <span>최근 오류 ({errors.length}건)</span>
+                <div className="flex items-center justify-between gap-1.5 font-semibold">
+                  <div className="flex items-center gap-1">
+                    <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
+                    <span>최근 오류 ({errors.length}건)</span>
+                  </div>
+                  {onClearErrors && (
+                    <button
+                      type="button"
+                      onClick={onClearErrors}
+                      title="최근 오류 기록 삭제"
+                      className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-100 hover:border-rose-300/75 hover:bg-rose-500/25 cursor-pointer"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                      <span>삭제</span>
+                    </button>
+                  )}
                 </div>
                 <div className="mt-0.5 truncate text-rose-200/85">
                   [{errors[0].code}] {errors[0].message}
@@ -852,6 +942,23 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 <Download className="h-2.5 w-2.5" />
                 <span>백업</span>
               </button>
+              {onClearAllSavedDeliverables && (
+                <button
+                  type="button"
+                  disabled={savedDeliverables.length === 0}
+                  onClick={() =>
+                    setPendingDeleteTarget({
+                      kind: 'all_deliverables',
+                      title: `업무 저장 전체 (${savedDeliverables.length}건)`,
+                    })
+                  }
+                  title="저장된 업무 기록 전체 삭제"
+                  className="inline-flex items-center gap-1 rounded border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-100 hover:border-rose-300/75 hover:bg-rose-500/25 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                  <span>전체 삭제</span>
+                </button>
+              )}
               <span
                 className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400"
                 title="마지막 저장 동기화 시각"
@@ -1039,7 +1146,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
               <h3 className="text-sm font-bold text-rose-100">
                 {pendingDeleteTarget.kind === 'task'
                   ? '업무 지시 삭제 확인'
-                  : '저장된 업무 기록 삭제 확인'}
+                  : pendingDeleteTarget.kind === 'all_deliverables'
+                    ? '업무 저장 전체 삭제 확인'
+                    : '저장된 업무 기록 삭제 확인'}
               </h3>
             </div>
             <div className="space-y-2 p-4 text-xs leading-relaxed text-slate-200">
@@ -1047,7 +1156,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 <strong className="text-white">{pendingDeleteTarget.title}</strong>
                 {pendingDeleteTarget.kind === 'task'
                   ? ' 업무 지시를 삭제하시겠습니까?'
-                  : ' 저장된 업무 기록을 삭제하시겠습니까?'}
+                  : pendingDeleteTarget.kind === 'all_deliverables'
+                    ? ' 목록을 모두 삭제하시겠습니까?'
+                    : ' 저장된 업무 기록을 삭제하시겠습니까?'}
               </p>
               <p className="text-[11px] text-rose-200/80">
                 삭제된 항목은 복구할 수 없습니다.
@@ -1069,6 +1180,9 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                   if (target.kind === 'task') {
                     onDeleteTask(target.id);
                     if (selectedTaskId === target.id) setSelectedTaskId(null);
+                  } else if (target.kind === 'all_deliverables') {
+                    onClearAllSavedDeliverables?.();
+                    setSelectedDeliverableId(null);
                   } else {
                     onDeleteSavedDeliverable(target.id);
                     if (selectedDeliverableId === target.id) {

@@ -1738,6 +1738,29 @@ export class CentralControlEngine {
     });
   }
 
+  /** 업무 저장 목록 전체 삭제 (진행 중인 업무 지시에 연결되지 않은 고아 기록도 함께 정리) */
+  public async clearAllSavedDeliverables(): Promise<void> {
+    await this.commit((prev) => {
+      const activeTaskIds = new Set(prev.tasks.map((t) => t.id));
+      return {
+        ...prev,
+        savedDeliverables: [],
+        workLogs: (prev.workLogs ?? []).filter((w) => activeTaskIds.has(w.taskId)),
+        handoffRecords: (prev.handoffRecords ?? []).filter((h) =>
+          activeTaskIds.has(h.taskId)
+        ),
+      };
+    });
+  }
+
+  /** 최근 오류 목록 전체 삭제 */
+  public async clearErrors(): Promise<void> {
+    await this.commit((prev) => ({
+      ...prev,
+      errors: [],
+    }));
+  }
+
   /**
    * Automatically clears collaboration chat history every 3 days (including missed
    * cycles while closed) while preserving signed deliverables, in-progress tasks,
@@ -3902,6 +3925,7 @@ export class CentralControlEngine {
     title: string;
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
     priority?: TaskRecord['priority'];
+    attachments?: ChatAttachment[];
   }): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 업무 지시서';
@@ -3943,6 +3967,10 @@ export class CentralControlEngine {
       finalSummary: '실행 대기 중 (예약됨)',
       totalAiCalls: 0,
       maxHops: Math.max(1, items.length),
+      attachments:
+        params.attachments && params.attachments.length > 0
+          ? params.attachments
+          : undefined,
       createdAt: now,
       updatedAt: now,
     };
