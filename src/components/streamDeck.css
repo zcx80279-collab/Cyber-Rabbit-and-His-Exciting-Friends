@@ -1210,7 +1210,7 @@
 }
 
 /* Top-right Window Controls (Minimize / Maximize-Restore / Close) */
-.cyber-stream-win-controls {
+.cyber-stream-shell .cyber-stream-win-controls {
   position: absolute;
   top: 2.0%;
   right: 2.0%;
