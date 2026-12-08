@@ -35,6 +35,7 @@ import {
   resetConnectorErrorState,
 } from './adapters/connectorState.ts';
 import { registerBuiltInConnectors } from './adapters/registerBuiltInConnectors.ts';
+import { executeControlCenterNotionTool, isOsNotionToolName } from './adapters/osNotionTools.ts';
 import {
   ackMailboxMessage,
   approveMailboxMessage,
@@ -1255,6 +1256,31 @@ export function installControlCenterRoutes(app: Express): void {
     } catch (err: unknown) {
       safeServerLog('control-center/system/shutdown', err);
       res.status(500).json({ ok: false, error: sanitizeUserError('PC 종료 처리 중 오류가 발생했습니다.') });
+    }
+  });
+
+  // 중앙통제실 AI 공통 노션 연동 브리지 (토큰 비노출 · 승인/허용 페이지 검증)
+  app.post('/api/control-center/notion/command', async (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+      const toolName = typeof body.toolName === 'string' ? body.toolName.trim() : '';
+      const args = (body.args && typeof body.args === 'object' ? body.args : body) as Record<string, unknown>;
+      if (!agentId || !isOsNotionToolName(toolName)) {
+        res.status(400).json({
+          ok: false,
+          status: 'error',
+          errorCode: 'INVALID_REQUEST',
+          message: '유효한 agentId와 os_notion_* toolName이 필요합니다.',
+        });
+        return;
+      }
+      const result = await executeControlCenterNotionTool(agentId, toolName, args);
+      const code = result.ok ? 200 : result.status === 'denied' ? 403 : result.status === 'pending_approval' ? 202 : 400;
+      res.status(code).json(result);
+    } catch (err: unknown) {
+      safeServerLog('control-center/notion/command', err);
+      res.status(500).json({ ok: false, status: 'error', error: sanitizeUserError('중앙통제실 노션 명령 처리에 실패했습니다.') });
     }
   });
 }

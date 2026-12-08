@@ -12,6 +12,10 @@ import {
   readDriveFileText,
   updateDriveTextFile,
 } from './googleWorkspaceTools.ts';
+import {
+  executeControlCenterNotionTool,
+  isOsNotionToolName,
+} from './osNotionTools.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -308,11 +312,22 @@ export async function executeGeminiWorkTool(
       const res = await listGmailMessages(googleAccessToken);
       return { ok: res.ok, output: res.data, errorCode: res.errorCode, errorMessage: res.errorMessage };
     }
-    default:
+    default: {
+      if (isOsNotionToolName(toolName)) {
+        const agentId = typeof args.agentId === 'string' && args.agentId.trim() ? args.agentId.trim() : 'gemini_work';
+        const res = await executeControlCenterNotionTool(agentId, toolName, args);
+        return {
+          ok: res.ok,
+          output: res,
+          errorCode: res.errorCode,
+          errorMessage: res.ok ? undefined : res.message,
+        };
+      }
       return {
         ok: false,
         errorCode: 'UNKNOWN_TOOL',
         errorMessage: `알 수 없는 도구입니다: ${toolName}`,
       };
+    }
   }
 }

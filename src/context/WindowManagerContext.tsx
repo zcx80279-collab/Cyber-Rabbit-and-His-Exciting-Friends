@@ -9,6 +9,7 @@ export type WindowId =
   | 'image_viewer'
   | 'settings'
   | 'convenience'
+  | 'notion_planner'
   | 'creative_ai'
   | 'control_center'
   | 'stream_deck'
@@ -112,6 +113,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     isAspectRatioLocked: false,
     position: { x: 0, y: 0 },
     size: { width: 1180, height: 740 },
+  },
+  notion_planner: {
+    ...createDefaultFolderWindowState('notion_planner', '노션 · 일정'),
+    size: { width: 1220, height: 760 },
+    position: { x: 0, y: 0 },
   },
   convenience: {
     ...createDefaultFolderWindowState('convenience', '작업실'),

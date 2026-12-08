@@ -1,10 +1,11 @@
 const SECRET_VALUE_KEY_RE =
-  /^(api[-_]?key|gemini[-_]?api[-_]?key|token|access[-_]?token|refresh[-_]?token|secret|password|authorization|bot[-_]?token|app[-_]?token|companion[-_]?token|desktop[-_]?token)$/i;
+  /^(api[-_]?key|gemini[-_]?api[-_]?key|token|access[-_]?token|refresh[-_]?token|secret|password|authorization|bot[-_]?token|app[-_]?token|companion[-_]?token|desktop[-_]?token|notion[-_]?token)$/i;
 
 const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /AIza[0-9A-Za-z_-]{20,}/g, replacement: '[REDACTED_API_KEY]' },
   { pattern: /\bsk-(?:ant-|proj-)?[0-9A-Za-z_-]{16,}/g, replacement: '[REDACTED_API_KEY]' },
   { pattern: /\bgh[pousr]_[0-9A-Za-z]{20,}/g, replacement: '[REDACTED_TOKEN]' },
+  { pattern: /\b(?:ntn|secret)_[0-9A-Za-z_-]{16,}/g, replacement: '[REDACTED_NOTION_TOKEN]' },
   { pattern: /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, replacement: 'Bearer [REDACTED_TOKEN]' },
   { pattern: /\b\d{6,}:[A-Za-z0-9_-]{24,}\b/g, replacement: '[REDACTED_BOT_TOKEN]' },
   {

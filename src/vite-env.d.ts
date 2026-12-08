@@ -257,6 +257,16 @@ interface CyberRabbitDesktopBridge {
   localBackup?: CyberRabbitDesktopLocalBackupBridge;
   googleAuth?: CyberRabbitDesktopGoogleAuthBridge;
   convenienceFiles?: CyberRabbitDesktopConvenienceFilesBridge;
+  notionWebView?: {
+    open: (payload: {
+      url: string;
+      bounds: { x: number; y: number; width: number; height: number };
+    }) => Promise<{ url: string }>;
+    setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+    setVisible: (visible: boolean) => Promise<boolean>;
+    navigate: (action: 'back' | 'forward' | 'reload') => Promise<boolean>;
+    close: () => Promise<boolean>;
+  };
 }
 
 interface Window {

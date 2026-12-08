@@ -1,6 +1,7 @@
 import {creativeReviewInstruction} from './src/utils/creativeAiReview';
 import {getGeminiKey, installGeminiTools, callGeminiWithRetry} from './server/geminiTools';
 import {installControlCenterRoutes} from './server/controlCenter/router';
+import {installNotionRoutes} from './server/notion/router';
 import {createCompanionApp} from './server/controlCenter/security/companionAuth';
 import {enableMailboxPersistence} from './server/controlCenter/mailboxService';
 import {enableWorkOrderPersistence} from './server/controlCenter/workOrderService';
@@ -176,6 +177,8 @@ export async function startServer(options: {
     enableWorkOrderPersistence(process.env.CYBERRABBIT_PRIVATE_DIR || null);
   }
   installControlCenterRoutes(app);
+  const notionService = installNotionRoutes(app);
+  notionService.startScheduler(30_000);
 
   app.post('/api/gemini/review', async (req, res) => {
     try {
@@ -495,6 +498,7 @@ export async function startServer(options: {
     for (const client of wss.clients) {
       client.terminate();
     }
+    notionService.stopScheduler();
     wss.close();
     companionServer?.close();
   });
