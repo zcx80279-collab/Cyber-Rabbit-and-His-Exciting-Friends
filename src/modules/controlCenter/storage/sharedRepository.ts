@@ -63,7 +63,7 @@ export const DEPARTMENTS: Record<
 };
 
 // 삭제된 직원: 저장된 데이터에 남아 있어도 불러올 때 제외한다
-const RETIRED_AGENT_IDS = new Set(['ollama', 'codex', 'aider']);
+const RETIRED_AGENT_IDS = new Set(['ollama', 'codex', 'aider', 'cezar']);
 
 // 이름이 바뀐 직원: 저장된 이름이 남아 있어도 불러올 때 새 이름으로 덮어쓴다
 const RENAMED_AGENT_NAMES: Partial<Record<string, string>> = { gemini_work: '제미나이 워크' };
@@ -140,20 +140,6 @@ export function createInitialAgents(): AIAgentConfig[] {
       name: 'Claude',
       department: 'development',
       jobTrack: 'development',
-      rank: '팀장',
-      hasCommandAuthority: false,
-      assignableBy: '관리자 및 GPT 부장',
-      isCentralLead: false,
-      workStatus: '미연결',
-      connectionStatus: '미연결',
-      responsibilities: DEPARTMENTS.development.responsibilities,
-      probe: null,
-    },
-    {
-      id: 'cezar',
-      name: 'Cezar',
-      department: 'development',
-      jobTrack: 'multi',
       rank: '팀장',
       hasCommandAuthority: false,
       assignableBy: '관리자 및 GPT 부장',

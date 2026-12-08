@@ -27,10 +27,6 @@ export const OFFICIAL_QUOTA_PAGE_URLS: Record<AIServiceId, { label: string; url:
     label: 'Claude 사용량 페이지',
     url: 'https://claude.ai/settings/usage',
   },
-  cezar: {
-    label: 'Cezar 로컬 대시보드 (Cockpit)',
-    url: 'http://127.0.0.1:4321',
-  },
 };
 
 export function getOfficialQuotaPageInfo(

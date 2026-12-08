@@ -34,7 +34,6 @@ const ACCESS: Partial<Record<AIServiceId, VaultAccess>> = {
   gemini: GENERAL,
   claude: CODING,
   antigravity: CODING,
-  cezar: CODING,
   gemini_work: { read: ['plan_room'], write: ['progress_reports', 'backup'] },
   tosuni: { read: ['progress_reports'], write: ['review'] },
 };
@@ -50,7 +49,7 @@ export function canAccessVault(
 }
 
 /** 로컬 파일을 직접 열 수 있는 직원. 나머지는 프로그램이 대신 저장합니다. */
-export const LOCAL_FILE_AGENTS: readonly AIServiceId[] = ['claude', 'antigravity', 'cezar'];
+export const LOCAL_FILE_AGENTS: readonly AIServiceId[] = ['claude', 'antigravity'];
 
 export function buildStorageGuide(
   agentId: AIServiceId,

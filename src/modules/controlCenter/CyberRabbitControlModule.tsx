@@ -2046,7 +2046,7 @@ export function CyberRabbitControlModule({
               agents={store.agents.filter(
                 (a: AIAgentConfig) =>
                   a.department === 'development' ||
-                  ['gpt', 'claude', 'cezar', 'antigravity', 'gemini_work', 'tosuni', 'gemini'].includes(a.id)
+                  ['gpt', 'claude', 'antigravity', 'gemini_work', 'tosuni', 'gemini'].includes(a.id)
               )}
               messages={store.messages}
               isRunning={isRunning}

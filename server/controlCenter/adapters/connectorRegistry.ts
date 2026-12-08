@@ -17,7 +17,6 @@ export const CODING_SERVICES = new Set<AIServiceId>([
   'antigravity',
   'gemini_work',
   'claude',
-  'cezar',
 ]);
 
 export function getActiveCodingService(): AIServiceId | null {

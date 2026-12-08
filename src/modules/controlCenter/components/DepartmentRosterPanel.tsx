@@ -79,11 +79,6 @@ const AGENT_TILE_ACCENT: Record<
     selectedBorder: 'border-orange-400 ring-1 ring-orange-400/50',
     selectedBg: 'bg-orange-500/18',
   },
-  cezar: {
-    idleBorder: 'border-violet-400/30 hover:border-violet-400/70',
-    selectedBorder: 'border-violet-400 ring-1 ring-violet-400/50',
-    selectedBg: 'bg-violet-500/18',
-  },
 };
 
 function getGaugeBarTone(remainingPercent: number): string {

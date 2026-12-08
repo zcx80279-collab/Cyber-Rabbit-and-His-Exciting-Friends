@@ -11,7 +11,6 @@ export const ALLOWED_SERVICES = new Set<AIServiceId>([
   'gemini_work',
   'tosuni',
   'claude',
-  'cezar',
 ]);
 
 export const MAX_PROMPT_LENGTH = 20_000;

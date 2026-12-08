@@ -1,6 +1,5 @@
 import { registerConnector } from './connectorRegistry.ts';
 import { executeAntigravityConnector, probeAntigravityConnector } from './antigravityAdapter.ts';
-import { executeCezarConnector, probeCezarConnector } from './cezarAdapter.ts';
 import { executeClaudeConnector, probeClaudeConnector } from './claudeAdapter.ts';
 import { executeGeminiConnector, probeGeminiConnector } from './geminiAdapter.ts';
 import { executeGeminiWorkConnector, probeGeminiWorkConnector } from './geminiWorkAdapter.ts';
@@ -48,11 +47,5 @@ export function registerBuiltInConnectors(): void {
     serviceId: 'claude',
     probe: () => probeClaudeConnector(),
     execute: (req) => executeClaudeConnector(req),
-  });
-
-  registerConnector({
-    serviceId: 'cezar',
-    probe: () => probeCezarConnector(),
-    execute: (req) => executeCezarConnector(req),
   });
 }

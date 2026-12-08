@@ -48,7 +48,6 @@ function createPromptTestHarness(seedStore?: SharedControlStore) {
     antigravity: makeProbe('antigravity'),
     gemini_work: makeProbe('gemini_work'),
     claude: makeProbe('claude'),
-    cezar: makeProbe('cezar'),
   };
 
   const bridge: RuntimeBridge = {

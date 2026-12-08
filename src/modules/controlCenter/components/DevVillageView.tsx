@@ -69,7 +69,6 @@ const AGENT_SLOT_INDEX: Partial<Record<AIServiceId, number>> = {
   tosuni: 1,
   antigravity: 2,
   gemini_work: 3,
-  cezar: 4,
   claude: 5,
   gemini: 6,
 };
@@ -634,7 +633,7 @@ export const DevVillageView = memo(function DevVillageView({
           )}
 
           {(() => {
-            // Slot 01: GPT, 02: 토순이, 03: Antigravity, 04: 제미나이 워크, 05: Cezar, 06: Claude, 07: Gemini(잉어) (AGENT_SLOT_INDEX)
+            // Slot 01: GPT, 02: 토순이, 03: Antigravity, 04: 제미나이 워크, 05: 비어 있음, 06: Claude, 07: Gemini(잉어) (AGENT_SLOT_INDEX)
             const orderedBySlot: Array<{ agent: AIAgentConfig; slotIdx: number }> = [];
             for (const agent of agents) {
               const slotIdx = AGENT_SLOT_INDEX[agent.id];

@@ -225,34 +225,6 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
       driveD: true,
     },
   },
-  cezar: {
-    serviceId: 'cezar',
-    displayName: 'Cezar',
-    primaryRole: '멀티 에이전트 개발 오케스트레이션 (최우선)',
-    allowedWorkSummary: [
-      'Git Worktree 격리 기반 병렬 개발 작업 (최우선)',
-      'Claude/Gemini 등 멀티 에이전트 작업 조율',
-    ],
-    excludedWorkSummary: [],
-    deniedCapabilities: [],
-    allowsAuxiliaryCodeEdit: true,
-    defaultWorkPermissions: {
-      webSearch: false,
-      imageGeneration: false,
-      coding: true,
-      programExecution: true,
-      fileRead: true,
-      fileWrite: true,
-      agentCollaboration: true,
-      noSmallTalk: false,
-    },
-    defaultExternalAccess: {
-      github: true,
-      googleDrive: false,
-      driveC: true,
-      driveD: true,
-    },
-  },
 };
 
 const GITHUB_PATTERNS = [
