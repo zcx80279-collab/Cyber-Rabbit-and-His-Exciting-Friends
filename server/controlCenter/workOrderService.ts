@@ -20,8 +20,8 @@ import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/eng
 
 import type { MailClassifier } from './mailClassifier.ts';
 import {
-  buildReleaseCommand,
-  canExecuteRelease,
+  planRelease,
+  verifyRelease,
   defaultReleaseGate,
   detectProject,
   PROJECTS,
@@ -787,17 +787,8 @@ async function proceedAfterWork(
   if (!gate) return submitForApproval(order, report);
 
   if (release) {
-    const project = PROJECTS[release.project];
     appendHistory(order, assignee, '토순이에게 확인 요청', `${release.version ?? '커밋'} 올라갔는지 확인 부탁합니다.`);
-    let result: string;
-    if (project.build && release.version) {
-      const checked = await gate.checkBuild(project, release.version, release.issuedAt);
-      const label = { published: '빌드 완료', failed: '빌드 실패', unconfirmed: '빌드 확인 안 됨' }[checked.status];
-      result = `${label}: ${checked.detail}`;
-    } else {
-      const head = await gate.head(project);
-      result = head && head !== release.headBefore ? `커밋 확인: ${head.slice(0, 7)}` : '커밋 확인 안 됨';
-    }
+    const { result } = await verifyRelease(gate, release);
     appendHistory(order, 'tosuni', '빌드 확인', result);
     order.release = undefined;
     return submitForApproval(
@@ -818,29 +809,18 @@ async function proceedAfterWork(
   const project =
     order.project ? PROJECTS[order.project] : detectProject(`${order.title}\n${order.instruction}`);
   if (!project) return hold('어느 프로젝트인지 알 수 없습니다. (OS, 사이버 다이어리, 러비러비톡)');
-  const changes = await gate.changes(project);
-  if (!changes) return hold(`${project.name} 저장소의 변경 내용을 확인하지 못했습니다.`);
-  const verdict = await gate.review({ instruction: `${order.title}\n${order.instruction}`, report, changes });
-  appendHistory(order, 'tosuni', '검수', verdict.text.slice(0, 300));
-  if (!verdict.pass) return hold(verdict.text);
-  if (!canExecuteRelease(assignee)) {
-    return hold(`${verdict.text}\n${assignee}는 커밋을 실행할 수 없습니다. Claude나 안티그라비티에게 인계해 주세요.`);
-  }
-  const version = project.build ? await gate.nextVersion(project) : null;
-  if (project.build && !version) return hold(`${verdict.text}\n마지막 릴리스를 조회하지 못해 버전을 정할 수 없습니다.`);
-
-  order.release = {
-    project: project.id,
-    version,
-    command: buildReleaseCommand(project, version),
-    issuedAt: new Date().toISOString(),
-    headBefore: await gate.head(project),
-    verdict: verdict.text,
-    workReport: report,
-  };
+  const planned = await planRelease(gate, {
+    project,
+    assignee,
+    instruction: `${order.title}\n${order.instruction}`,
+    report,
+  });
+  if ('hold' in planned) return hold(planned.hold);
+  appendHistory(order, 'tosuni', '검수', planned.release.verdict.slice(0, 300));
+  order.release = { ...planned.release, workReport: report };
   // 검수를 통과한 이 업무에만 커밋·워크 권한을 줍니다.
   order.permissionGranted = true;
-  appendHistory(order, 'tosuni', '커밋·워크 명령', `${assignee}: ${project.name} ${version ?? '커밋'}`);
+  appendHistory(order, 'tosuni', '커밋·워크 명령', `${assignee}: ${project.name} ${planned.release.version ?? '커밋'}`);
   return runInitialExecution(order, executeAgent, undefined, gate);
 }
 

@@ -10,7 +10,7 @@ import type {
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
-import { PROJECT_CHOICES, rememberTosuniKey } from './releaseFlow.ts';
+import { defaultReleaseGate, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
   rememberMailboxGeminiKey,
@@ -483,6 +483,56 @@ export function installControlCenterRoutes(app: Express): void {
       ok: deleted,
       error: deleted ? undefined : '메시지를 찾을 수 없습니다.',
     });
+  });
+
+  // PC 업무 지시 목록의 토순이 단계: 검수·명령, 빌드 확인
+  app.post('/api/control-center/tosuni/review', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const project = PROJECTS[body.project as keyof typeof PROJECTS];
+    const assignee = String(body.assignee || '') as AIServiceId;
+    if (!project || !ALLOWED_SERVICES.has(assignee)) {
+      res.status(400).json({ ok: false, error: '작업 대상 또는 담당자가 올바르지 않습니다.' });
+      return;
+    }
+    rememberTosuniKey(getTosuniKey(req));
+    try {
+      const planned = await planRelease(defaultReleaseGate, {
+        project,
+        assignee,
+        instruction: String(body.instruction || ''),
+        report: String(body.report || ''),
+      });
+      res.json({ ok: true, ...planned });
+    } catch (err: unknown) {
+      safeServerLog('control-center/tosuni/review', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('토순이 검수 중 오류가 발생했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/tosuni/verify', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const id = body.project as keyof typeof PROJECTS;
+    const version = typeof body.version === 'string' && /^\d+\.\d+\.\d+$/.test(body.version) ? body.version : null;
+    if (!PROJECTS[id]) {
+      res.status(400).json({ ok: false, error: '작업 대상이 올바르지 않습니다.' });
+      return;
+    }
+    try {
+      const checked = await verifyRelease(
+        defaultReleaseGate,
+        {
+          project: id,
+          version,
+          issuedAt: String(body.issuedAt || ''),
+          headBefore: typeof body.headBefore === 'string' ? body.headBefore : null,
+        },
+        1
+      );
+      res.json({ ok: true, ...checked });
+    } catch (err: unknown) {
+      safeServerLog('control-center/tosuni/verify', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('빌드 확인 중 오류가 발생했습니다.') });
+    }
   });
 
   // 업무 지시 처리 (권한 허락 · 최종 승인 · 교차 검증)

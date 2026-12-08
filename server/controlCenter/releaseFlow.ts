@@ -104,7 +104,7 @@ export interface ReleaseGate {
   changes(project: ReleaseProject): Promise<string>;
   nextVersion(project: ReleaseProject): Promise<string | null>;
   head(project: ReleaseProject): Promise<string | null>;
-  checkBuild(project: ReleaseProject, version: string, since: string): Promise<{ status: BuildStatus; detail: string }>;
+  checkBuild(project: ReleaseProject, version: string, since: string, limit?: number): Promise<{ status: BuildStatus; detail: string }>;
 }
 
 async function output(command: string, args: string[], cwd?: string): Promise<string> {
@@ -170,11 +170,11 @@ async function reviewByTosuni(input: { instruction: string; report: string; chan
     : { pass: false, text: `검수 못 함: ${res.errorMessage}` };
 }
 
-async function checkBuild(project: ReleaseProject, version: string, since: string) {
+async function checkBuild(project: ReleaseProject, version: string, since: string, limit = POLL_LIMIT) {
   const build = project.build!;
   const tag = `${build.tagPrefix}${version}`;
   let detail = '확인 못 함';
-  for (let attempt = 0; attempt < POLL_LIMIT; attempt += 1) {
+  for (let attempt = 0; attempt < limit; attempt += 1) {
     try {
       const runs = JSON.parse(
         await output('gh', ['run', 'list', '-R', PUBLIC_REPO, '--workflow', build.workflowFile, '-L', '5', '--json', 'databaseId,status,conclusion,createdAt'])
@@ -197,7 +197,7 @@ async function checkBuild(project: ReleaseProject, version: string, since: strin
     } catch {
       detail = 'GitHub 조회에 실패해 확인하지 못했습니다.';
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    if (attempt + 1 < limit) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return { status: 'unconfirmed' as const, detail };
 }
@@ -223,3 +223,55 @@ export const defaultReleaseGate: ReleaseGate = {
   },
   checkBuild,
 };
+
+export interface ReleaseOrder {
+  project: ReleaseProject['id'];
+  version: string | null;
+  command: string;
+  issuedAt: string;
+  headBefore: string | null;
+  verdict: string;
+}
+
+/** 검수하고, 통과하면 커밋·워크 명령을 만듭니다. 통과하지 못하면 보류 사유를 돌려줍니다. */
+export async function planRelease(
+  gate: ReleaseGate,
+  input: { project: ReleaseProject; assignee: AIServiceId; instruction: string; report: string }
+): Promise<{ release: ReleaseOrder } | { hold: string }> {
+  const { project, assignee, instruction, report } = input;
+  const changes = await gate.changes(project);
+  if (!changes) return { hold: `${project.name} 저장소의 변경 내용을 확인하지 못했습니다.` };
+  const verdict = await gate.review({ instruction, report, changes });
+  if (!verdict.pass) return { hold: verdict.text };
+  if (!canExecuteRelease(assignee)) {
+    return { hold: `${verdict.text}\n${assignee}는 커밋을 실행할 수 없습니다. Claude나 안티그라비티에게 인계해 주세요.` };
+  }
+  const version = project.build ? await gate.nextVersion(project) : null;
+  if (project.build && !version) return { hold: `${verdict.text}\n마지막 릴리스를 조회하지 못해 버전을 정할 수 없습니다.` };
+  return {
+    release: {
+      project: project.id,
+      version,
+      command: buildReleaseCommand(project, version),
+      issuedAt: new Date().toISOString(),
+      headBefore: await gate.head(project),
+      verdict: verdict.text,
+    },
+  };
+}
+
+export async function verifyRelease(
+  gate: ReleaseGate,
+  release: Pick<ReleaseOrder, 'project' | 'version' | 'issuedAt' | 'headBefore'>,
+  limit?: number
+): Promise<{ done: boolean; result: string }> {
+  const project = PROJECTS[release.project];
+  if (project.build && release.version) {
+    const checked = await gate.checkBuild(project, release.version, release.issuedAt, limit);
+    const label = { published: '빌드 완료', failed: '빌드 실패', unconfirmed: '빌드 확인 안 됨' }[checked.status];
+    return { done: checked.status !== 'unconfirmed', result: `${label}: ${checked.detail}` };
+  }
+  const head = await gate.head(project);
+  const done = Boolean(head && head !== release.headBefore);
+  return { done: true, result: done ? `커밋 확인: ${head!.slice(0, 7)}` : '커밋 확인 안 됨' };
+}

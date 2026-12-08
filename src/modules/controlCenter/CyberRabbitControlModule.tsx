@@ -167,6 +167,8 @@ async function postMailboxLetter(letter: {
   }
 }
 
+type TaskProject = NonNullable<import('./types/controlCenter.ts').TaskRecord['project']>;
+
 const PROJECT_DIRECTIVES: Record<string, string> = {
   os: '[작업 대상] 사이버 토끼 OS\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit\n이 저장소에서만 작업하세요.',
   diary: '[작업 대상] 사이버 다이어리\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit--K2\n이 저장소에서만 작업하세요.',
@@ -1272,6 +1274,7 @@ ${instruction}` : instruction);
           const task = await engine.createManualTask({
             title,
             workerItems: [{ agentId: data.assignee, instruction: direct(instruction) }],
+            project: params.project as TaskProject,
             priority: params.priority ?? data.priority,
             attachments: params.attachments,
           });
@@ -1288,6 +1291,7 @@ ${instruction}` : instruction);
       // 작업자 수동 지정: 예약 등록 + 각 작업자에게 보낸 지시서를 우체통에 기록
       await engine.createManualTask({
         ...params,
+        project: params.project as TaskProject,
         workerItems: params.workerItems.map((w) => ({ ...w, instruction: direct(w.instruction) })),
       });
       for (const w of params.workerItems) {

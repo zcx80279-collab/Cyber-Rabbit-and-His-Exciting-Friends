@@ -535,7 +535,11 @@ export interface TaskIndependentReviewRecord {
 
 export type TaskPriority = 'urgent' | 'normal' | 'low';
 
+export type TaskProject = 'os' | 'diary' | 'lovey' | 'etc';
+
 export interface TaskRecord {
+  /** 업무 지시서에서 고른 작업 대상 */
+  project?: TaskProject;
   id: string;
   /** 대기열 실행 순서. 없으면 보통. */
   priority?: TaskPriority;

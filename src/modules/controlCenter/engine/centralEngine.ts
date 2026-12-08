@@ -1,3 +1,5 @@
+import { COMMIT_HOLD_RULE, defaultTosuniStage, type TosuniStage } from './tosuniStage.ts';
+import type { TaskProject } from '../types/controlCenter.ts';
 import {
   AI_CONNECTORS,
   deriveWorkStatusFromProbe,
@@ -225,6 +227,8 @@ export class CentralControlEngine {
   private bridge: RuntimeBridge;
   private abortController: AbortController | null = null;
   /** 업무 지시서 실행이 끝났을 때 (우체통 보고서 등록용) */
+  public tosuniStage: TosuniStage = defaultTosuniStage;
+
   public onManualTaskFinished:
     | ((info: {
         taskId: string;
@@ -3909,6 +3913,7 @@ export class CentralControlEngine {
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
     priority?: TaskRecord['priority'];
     attachments?: ChatAttachment[];
+    project?: TaskProject;
   }): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 업무 지시서';
@@ -3939,6 +3944,7 @@ export class CentralControlEngine {
       id: uid('task'),
       title: cleanTitle,
       priority: params.priority,
+      project: params.project,
       commandText: summaryText || cleanTitle,
       targetMode: items.length === 1 ? 'individual' : 'broadcast_all',
       targetAiId: items[0]?.agentId,
@@ -4742,7 +4748,7 @@ export class CentralControlEngine {
           taskId,
           agent,
           prompt: `[업무 지시서: ${liveTask.title ?? liveTask.commandText}]\n${item.instruction}${followUpSection}${previousReportSection}`,
-          systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요. 추가 설명, 첨부파일, 권한 허락 또는 사용자 판단이 필요하면 임의로 완료 보고하지 말고 명확히 요청하세요.`,
+          systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요. 추가 설명, 첨부파일, 권한 허락 또는 사용자 판단이 필요하면 임의로 완료 보고하지 말고 명확히 요청하세요.${liveTask.project ? `\n${COMMIT_HOLD_RULE}` : ''}`,
           userApprovedExecution,
           modelOverride: 'model' in item ? item.model : undefined,
           attachments: liveTask.attachments,
@@ -4825,6 +4831,66 @@ export class CentralControlEngine {
         }));
       }
 
+      // 작업자가 오류·권한 요청 없이 끝낸 경우에만 토순이에게 넘깁니다.
+      const worker = workerItems.at(-1);
+      let tosuniResult = '';
+      if (
+        !signal.aborted && !quotaExhausted && !confirmationDetected && failCount === 0 && successCount > 0 &&
+        worker && task.project && task.project !== 'etc'
+      ) {
+        try {
+          await this.commit((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, finalSummary: '토순이 검수 중' } : t)),
+          }));
+          const planned = await this.tosuniStage.review({
+            project: task.project,
+            assignee: worker.agentId,
+            instruction: `${task.title ?? ''}\n${task.commandText}`,
+            report: collectedOutputs.join('\n\n---\n\n'),
+          });
+          const agent = this.store.agents.find((a) => a.id === worker.agentId);
+          if ('hold' in planned) {
+            tosuniResult = '커밋·워크 보류';
+            collectedOutputs.push(`[토순이] 커밋·워크를 명령하지 않았습니다.\n${planned.hold}`);
+          } else if (agent) {
+            collectedOutputs.push(`[토순이 검수]\n${planned.release.verdict}`);
+            await this.commit((prev) => ({
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === taskId
+                  ? { ...t, permissionGranted: true, finalSummary: `${agent.name} 커밋·워크 실행 중` }
+                  : t
+              ),
+            }));
+            const res = await this.executeSingleAgent({
+              taskId,
+              agent,
+              prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n${planned.release.command}`,
+              systemInstruction: '당신은 AI 중앙통제실의 담당 직원입니다. 토순이 명령을 순서대로 실행하고 결과를 보고하세요.',
+              userApprovedExecution,
+              signal,
+            });
+            const text = res.ok ? res.text : res.blockedReason ?? '실행 불가';
+            collectedOutputs.push(`[${agent.name} 커밋·워크 보고]\n${text}`);
+            const confirm = res.ok ? this.detectWorkConfirmationRequest(res.text) : null;
+            if (confirm?.isConfirmation) {
+              confirmationDetected = { kind: confirm.kind, reason: confirm.reason, requestedBy: agent.id };
+            } else if (!res.ok) {
+              failCount += 1;
+              lastErrorCode = res.errorCode;
+              lastErrorMessage = text;
+            } else {
+              tosuniResult = await this.tosuniStage.verify(planned.release, signal);
+              collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
+            }
+          }
+        } catch (err: unknown) {
+          tosuniResult = '토순이 확인 못 함';
+          collectedOutputs.push(`[토순이] ${err instanceof Error ? err.message : '확인하지 못했습니다.'}`);
+        }
+      }
+
       const nowDone = new Date().toISOString();
       const finalStatus: TaskStatus = signal.aborted || quotaExhausted
         ? 'STOPPED'
@@ -4837,7 +4903,7 @@ export class CentralControlEngine {
               : 'ERROR';
       const finalSummary =
         finalStatus === 'NEEDS_USER_CONFIRMATION'
-          ? `완료 보고·승인 대기 (${successCount}/${workerItems.length}명)`
+          ? `완료 보고·승인 대기 (${successCount}/${workerItems.length}명)${tosuniResult ? ` · ${tosuniResult}` : ''}`
           : finalStatus === 'WORK_CONFIRMATION_REQUESTED'
             ? `업무 확인 요청 — ${confirmationDetected?.reason ?? '사용자 확인 필요'}`
             : finalStatus === 'STOPPED'
