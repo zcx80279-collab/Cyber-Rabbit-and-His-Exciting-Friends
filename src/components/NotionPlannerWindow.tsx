@@ -523,11 +523,36 @@ const NOTION_PLANNER_STYLES = `
   color: #bba6db;
   font-size: 12px;
 }
+.np-cal-cell-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+.np-cal-previews {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+.np-cal-preview-item {
+  font-size: 9px;
+  color: #e9d5ff;
+  background: rgba(203, 126, 250, 0.16);
+  border-radius: 3px;
+  padding: 1px 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
 .np-date-group {
+  flex-shrink: 0;
   border: 1px solid rgba(203, 126, 250, 0.25);
   border-radius: 8px;
   background: rgba(18, 9, 40, 0.72);
-  overflow: hidden;
 }
 .np-date-group-header {
   display: flex;
@@ -821,6 +846,7 @@ export const NotionPlannerWindow: React.FC = () => {
     hasDesktopWebView &&
     state.isOpen &&
     !state.isMinimized &&
+    focused &&
     drawer === 'none' &&
     Boolean(activeTarget?.url);
 
@@ -1721,7 +1747,6 @@ export const NotionPlannerWindow: React.FC = () => {
         <NotionSchedulePane
           scheduledJobs={scheduledJobs}
           onJobsChanged={() => void refreshSchedules()}
-          onRequestScheduleForDate={(dateKey) => openComposeForDate(dateKey)}
         />
       </div>
 

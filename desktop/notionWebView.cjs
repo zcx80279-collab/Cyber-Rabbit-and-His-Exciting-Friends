@@ -18,6 +18,39 @@ function createDesktopNotionWebView({
     return { x, y, width, height };
   };
 
+  const toChromeDesktopUserAgent = (rawUa) => {
+    const base = String(rawUa || '');
+    return base
+      .replace(/\s*Electron\/[^\s]+/gi, '')
+      .replace(/\s*magic-rabbit\/[^\s]+/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  const isAuthOrNotionPopupUrl = (url) => {
+    if (!url || url === 'about:blank') return true;
+    try {
+      const parsed = new URL(url);
+      if (!['https:', 'http:'].includes(parsed.protocol)) return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'app.notion.com' ||
+        host === 'notion.so' ||
+        host === 'www.notion.so' ||
+        host.endsWith('.notion.so') ||
+        host.endsWith('.notion.com') ||
+        host.endsWith('.notion.site') ||
+        host === 'accounts.google.com' ||
+        host.endsWith('.google.com') ||
+        host === 'appleid.apple.com' ||
+        host === 'login.microsoftonline.com' ||
+        host === 'login.live.com'
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const normalizeNotionUrl = (raw) => {
     const trimmed = String(raw || '').trim();
     if (!trimmed) throw new Error('노션 URL이 비어 있습니다.');
@@ -95,26 +128,49 @@ function createDesktopNotionWebView({
           },
         });
         notionView.setBackgroundColor('#12082b');
+
+        // Use standard Chrome desktop User-Agent so Google/Apple/Notion OAuth does not block Electron
+        const cleanUa = toChromeDesktopUserAgent(notionView.webContents.getUserAgent());
+        if (cleanUa) {
+          notionView.webContents.setUserAgent(cleanUa);
+        }
+
+        // Allow Notion / OAuth login popups inside a shared-session Electron popup window
         notionView.webContents.setWindowOpenHandler(({ url }) => {
+          if (isAuthOrNotionPopupUrl(url)) {
+            return {
+              action: 'allow',
+              overrideBrowserWindowOptions: {
+                width: 520,
+                height: 680,
+                autoHideMenuBar: true,
+                backgroundColor: '#12082b',
+                webPreferences: {
+                  partition: 'persist:notion-workspace',
+                  sandbox: true,
+                  contextIsolation: true,
+                  nodeIntegration: false,
+                  webSecurity: true,
+                },
+              },
+            };
+          }
           try {
             const parsed = new URL(url);
-            const host = parsed.hostname.toLowerCase();
-            if (
-              host === 'app.notion.com' ||
-              host.endsWith('.notion.so') ||
-              host === 'notion.so' ||
-              host.endsWith('.notion.com') ||
-              host === 'accounts.google.com' ||
-              host === 'appleid.apple.com'
-            ) {
-              notionView?.webContents.loadURL(url).catch(() => {});
-              return { action: 'deny' };
-            }
             if (['https:', 'http:'].includes(parsed.protocol)) {
               shell.openExternal(url).catch(() => {});
             }
           } catch {}
           return { action: 'deny' };
+        });
+
+        notionView.webContents.on('did-create-window', (childWin) => {
+          try {
+            if (cleanUa) {
+              childWin.webContents.setUserAgent(cleanUa);
+            }
+            childWin.setMenuBarVisibility(false);
+          } catch {}
         });
       }
 

@@ -10,25 +10,21 @@ import {
   ListTodo,
   Pencil,
   Play,
-  Plus,
   RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   DIARY_CATEGORY_META,
-  type DiaryCategory,
   type DiaryEntry,
   deleteDiaryEntry,
   formatDateKey,
-  getEntriesForDate,
   getMonthScheduleSummary,
   getTodayDateKey,
   readDiaryEntriesSync,
   readSelectedDiaryDate,
   setSelectedDiaryDate,
   toggleDiaryEntryComplete,
-  upsertDiaryEntry,
 } from '../utils/diaryStorage';
 import {
   CALENDAR_SYNC_V2_STATUS_EVENT,
@@ -41,7 +37,6 @@ const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 interface NotionSchedulePaneProps {
   scheduledJobs: NotionScheduledJobDto[];
   onJobsChanged: () => void;
-  onRequestScheduleForDate: (dateKey: string) => void;
 }
 
 const JOB_STATUS_META: Record<
@@ -58,7 +53,6 @@ const JOB_STATUS_META: Record<
 export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   scheduledJobs,
   onJobsChanged,
-  onRequestScheduleForDate,
 }) => {
   const [viewMode, setViewMode] = useState<'calendar' | 'synced_list'>('calendar');
   const [entries, setEntries] = useState<DiaryEntry[]>(() => readDiaryEntriesSync());
@@ -74,13 +68,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
       month: Number.isFinite(m) ? m - 1 : now.getMonth(),
     };
   });
-  const [syncStatusText, setSyncStatusText] = useState<string>('');
   const [syncing, setSyncing] = useState(false);
-
-  // Quick add diary schedule state (calendar mode)
-  const [quickTitle, setQuickTitle] = useState('');
-  const [quickTime, setQuickTime] = useState('');
-  const [quickCategory, setQuickCategory] = useState<DiaryCategory>('schedule');
 
   // Inline edit state for scheduled Notion job
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
@@ -91,21 +79,13 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
 
   useEffect(() => {
     const refreshEntries = () => setEntries(readDiaryEntriesSync());
-    const handleSyncStatus = () => {
-      try {
-        const snapshot = getCalendarBidirectionalSyncManager().getStatus();
-        setSyncStatusText(snapshot?.lastError ? `동기화 주의: ${snapshot.lastError}` : snapshot?.lastSyncedAt ? '다이어리 연동됨' : '');
-      } catch {}
-      refreshEntries();
-    };
     window.addEventListener('omnis-diary-updated', refreshEntries);
     window.addEventListener('storage', refreshEntries);
-    window.addEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, handleSyncStatus);
-    handleSyncStatus();
+    window.addEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, refreshEntries);
     return () => {
       window.removeEventListener('omnis-diary-updated', refreshEntries);
       window.removeEventListener('storage', refreshEntries);
-      window.removeEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, handleSyncStatus);
+      window.removeEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, refreshEntries);
     };
   }, []);
 
@@ -117,20 +97,35 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   const handleManualSync = async () => {
     setSyncing(true);
     try {
-      await getCalendarBidirectionalSyncManager().syncNow();
+      const manager = getCalendarBidirectionalSyncManager();
+      if (manager.getStatus().authorized) {
+        await manager.syncNow();
+      }
       setEntries(readDiaryEntriesSync());
       onJobsChanged();
     } catch {
-      // Status listener handles error reporting
+      // Ignore unlinked sync errors
     } finally {
       setSyncing(false);
     }
   };
 
+  // NOTE: diaryStorage month helpers take 1-indexed month (1..12)
   const monthSummary = useMemo(
-    () => getMonthScheduleSummary(entries, viewMonth.year, viewMonth.month),
+    () => getMonthScheduleSummary(entries, viewMonth.year, viewMonth.month + 1),
     [entries, viewMonth]
   );
+
+  const monthEntriesByDate = useMemo(() => {
+    const prefix = `${viewMonth.year}-${String(viewMonth.month + 1).padStart(2, '0')}-`;
+    const map: Record<string, DiaryEntry[]> = {};
+    for (const entry of entries) {
+      if (!entry.date.startsWith(prefix)) continue;
+      if (!map[entry.date]) map[entry.date] = [];
+      map[entry.date].push(entry);
+    }
+    return map;
+  }, [entries, viewMonth]);
 
   const jobsByDate = useMemo(() => {
     const map: Record<string, NotionScheduledJobDto[]> = {};
@@ -156,16 +151,6 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
     }
     return cells;
   }, [viewMonth]);
-
-  const selectedDateEntries = useMemo(
-    () => getEntriesForDate(entries, selectedDate),
-    [entries, selectedDate]
-  );
-
-  const selectedDateJobs = useMemo(
-    () => scheduledJobs.filter((j) => j.scheduledDateKey === selectedDate),
-    [scheduledJobs, selectedDate]
-  );
 
   // Date-grouped unified list for '연동 일정' full-pane mode
   const groupedSyncedDates = useMemo(() => {
@@ -193,26 +178,9 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
       }));
   }, [entries, scheduledJobs]);
 
-  const handleQuickAddDiary = (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = quickTitle.trim();
-    if (!title) return;
-    upsertDiaryEntry({
-      date: selectedDate,
-      title,
-      time: quickTime.trim() || undefined,
-      category: quickCategory,
-      content: '',
-    });
-    setQuickTitle('');
-    setQuickTime('');
-    setEntries(readDiaryEntriesSync());
-  };
-
   const handleStartEditJob = (job: NotionScheduledJobDto) => {
     setEditingJobId(job.id);
     setEditTitle(job.title);
-    // Convert ISO to datetime-local format YYYY-MM-DDTHH:mm
     const dt = new Date(job.scheduledFor);
     if (!Number.isNaN(dt.getTime())) {
       const pad = (n: number) => String(n).padStart(2, '0');
@@ -301,15 +269,10 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
         </div>
 
         <div className="np-header-actions">
-          {syncStatusText && (
-            <span className="np-sync-badge" title={syncStatusText}>
-              {syncStatusText}
-            </span>
-          )}
           <button
             type="button"
             className="np-icon-btn"
-            title="다이어리 일정 및 예약 새로고침"
+            title="연동 일정 새로고침"
             onClick={handleManualSync}
             disabled={syncing}
           >
@@ -391,6 +354,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
             {calendarCells.map((cell, idx) => {
               if (!cell) return <div key={`empty-${idx}`} className="np-cal-cell is-empty" />;
               const summary = monthSummary[cell.dateKey];
+              const dayEntries = monthEntriesByDate[cell.dateKey] || [];
               const dayJobs = jobsByDate[cell.dateKey] || [];
               const isSelected = cell.dateKey === selectedDate;
               const isToday = cell.dateKey === todayKey;
@@ -402,109 +366,39 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                   className={`np-cal-cell ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''}`}
                   onClick={() => handleSelectDate(cell.dateKey)}
                 >
-                  <span className="np-cal-day">{cell.day}</span>
-                  <div className="np-cal-dots">
-                    {summary && summary.total > 0 && (
-                      <span
-                        className="np-dot np-dot-diary"
-                        title={`다이어리 일정 ${summary.total}건`}
-                      >
-                        {summary.total}
-                      </span>
-                    )}
-                    {dayJobs.length > 0 && (
-                      <span
-                        className="np-dot np-dot-notion"
-                        title={`노션 예약 ${dayJobs.length}건`}
-                      >
-                        N{dayJobs.length}
-                      </span>
-                    )}
+                  <div className="np-cal-cell-head">
+                    <span className="np-cal-day">{cell.day}</span>
+                    <div className="np-cal-dots">
+                      {summary && summary.total > 0 && (
+                        <span
+                          className="np-dot np-dot-diary"
+                          title={`일정 ${summary.total}건`}
+                        >
+                          {summary.total}
+                        </span>
+                      )}
+                      {dayJobs.length > 0 && (
+                        <span
+                          className="np-dot np-dot-notion"
+                          title={`노션 예약 ${dayJobs.length}건`}
+                        >
+                          N{dayJobs.length}
+                        </span>
+                      )}
+                    </div>
                   </div>
+                  {dayEntries.length > 0 && (
+                    <div className="np-cal-previews">
+                      {dayEntries.slice(0, 2).map((item) => (
+                        <span key={item.id} className="np-cal-preview-item">
+                          {item.title}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </button>
               );
             })}
-          </div>
-
-          {/* Selected date compact diary action bar */}
-          <div className="np-selected-day-bar">
-            <div className="np-selected-day-head">
-              <strong>{selectedDate}</strong>
-              <div className="np-selected-day-counts">
-                <span>다이어리 {selectedDateEntries.length}</span>
-                <span>노션 예약 {selectedDateJobs.length}</span>
-                <button
-                  type="button"
-                  className="np-mini-btn is-accent"
-                  onClick={() => onRequestScheduleForDate(selectedDate)}
-                >
-                  <Plus size={12} /> 이 날짜에 노션 예약
-                </button>
-              </div>
-            </div>
-
-            <form className="np-quick-diary-form" onSubmit={handleQuickAddDiary}>
-              <select
-                value={quickCategory}
-                onChange={(e) => setQuickCategory(e.target.value as DiaryCategory)}
-                aria-label="일정 분류"
-              >
-                {Object.entries(DIARY_CATEGORY_META).map(([key, meta]) => (
-                  <option key={key} value={key}>
-                    {meta.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="time"
-                value={quickTime}
-                onChange={(e) => setQuickTime(e.target.value)}
-                aria-label="시간"
-              />
-              <input
-                type="text"
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder="다이어리 연동 일정 빠른 추가..."
-              />
-              <button type="submit" className="np-mini-btn">
-                추가
-              </button>
-            </form>
-
-            {selectedDateEntries.length > 0 && (
-              <div className="np-selected-day-items">
-                {selectedDateEntries.map((entry) => (
-                  <div key={entry.id} className="np-day-chip">
-                    <button
-                      type="button"
-                      className="np-check-btn"
-                      onClick={() => {
-                        toggleDiaryEntryComplete(entry.id);
-                        setEntries(readDiaryEntriesSync());
-                      }}
-                    >
-                      {entry.completed ? <CheckCircle2 size={13} /> : <Circle size={13} />}
-                    </button>
-                    <span className={entry.completed ? 'line-through opacity-60' : ''}>
-                      {entry.time ? `[${entry.time}] ` : ''}
-                      {entry.title}
-                    </span>
-                    <button
-                      type="button"
-                      className="np-del-btn"
-                      onClick={() => {
-                        deleteDiaryEntry(entry.id);
-                        setEntries(readDiaryEntriesSync());
-                      }}
-                      aria-label="삭제"
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       ) : (
@@ -513,14 +407,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
           {groupedSyncedDates.length === 0 ? (
             <div className="np-empty-state">
               <ListTodo size={28} />
-              <p>연동된 다이어리 일정이나 노션 예약 작업이 없습니다.</p>
-              <button
-                type="button"
-                className="np-mini-btn is-accent"
-                onClick={() => onRequestScheduleForDate(todayKey)}
-              >
-                <Plus size={13} /> 첫 노션 예약 업로드 만들기
-              </button>
+              <p>연동된 일정이 없습니다.</p>
             </div>
           ) : (
             groupedSyncedDates.map(({ dateKey, diaryEntries, notionJobs }) => (
@@ -530,13 +417,9 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                     {dateKey}
                     {dateKey === todayKey ? ' (오늘)' : ''}
                   </span>
-                  <button
-                    type="button"
-                    className="np-mini-btn"
-                    onClick={() => onRequestScheduleForDate(dateKey)}
-                  >
-                    + 예약
-                  </button>
+                  <span className="np-card-time">
+                    {diaryEntries.length + notionJobs.length}건
+                  </span>
                 </header>
 
                 <div className="np-date-group-body">
