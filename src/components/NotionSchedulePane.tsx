@@ -39,6 +39,10 @@ interface NotionSchedulePaneProps {
   onJobsChanged: () => void;
 }
 
+// 달력 일정(일정·기념일)만 연동한다. 일기·아이디어(메모)는 표시하지 않는다.
+const readCalendarEntries = (): DiaryEntry[] =>
+  readDiaryEntriesSync().filter((e) => e.category === 'schedule' || e.category === 'milestone');
+
 const JOB_STATUS_META: Record<
   NotionScheduledJobDto['status'],
   { label: string; color: string; bg: string }
@@ -55,7 +59,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   onJobsChanged,
 }) => {
   const [viewMode, setViewMode] = useState<'calendar' | 'synced_list'>('calendar');
-  const [entries, setEntries] = useState<DiaryEntry[]>(() => readDiaryEntriesSync());
+  const [entries, setEntries] = useState<DiaryEntry[]>(readCalendarEntries);
   const [selectedDate, setSelectedDate] = useState<string>(
     () => readSelectedDiaryDate() || getTodayDateKey()
   );
@@ -78,7 +82,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   const [jobNotice, setJobNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const refreshEntries = () => setEntries(readDiaryEntriesSync());
+    const refreshEntries = () => setEntries(readCalendarEntries());
     window.addEventListener('omnis-diary-updated', refreshEntries);
     window.addEventListener('storage', refreshEntries);
     window.addEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, refreshEntries);
@@ -101,7 +105,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
       if (manager.getStatus().authorized) {
         await manager.syncNow();
       }
-      setEntries(readDiaryEntriesSync());
+      setEntries(readCalendarEntries());
       onJobsChanged();
     } catch {
       // Ignore unlinked sync errors
@@ -243,7 +247,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
 
   return (
     <div className="np-right-pane" data-schedule-view={viewMode}>
-      {/* Top View Switcher: 달력 ↔ 연동 일정 (switches ENTIRE right 50% pane) */}
+      {/* Top View Switcher: 달력 ↔ 연동 일정 (switches ENTIRE right 30% pane) */}
       <div className="np-pane-header">
         <div className="np-view-tabs" role="tablist" aria-label="달력 및 일정 화면 전환">
           <button
@@ -291,7 +295,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
         </div>
       )}
 
-      {/* FULL RIGHT 50% SWITCH: Calendar View vs Synced Schedule List View */}
+      {/* FULL RIGHT 30% SWITCH: Calendar View vs Synced Schedule List View */}
       {viewMode === 'calendar' ? (
         <div className="np-calendar-full">
           <div className="np-month-nav">
@@ -371,18 +375,19 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                     <div className="np-cal-dots">
                       {summary && summary.total > 0 && (
                         <span
-                          className="np-dot np-dot-diary"
-                          title={`일정 ${summary.total}건`}
+                          className={`np-dot np-dot-diary ${summary.completed === summary.total ? 'is-done' : ''}`}
+                          title={`일정 ${summary.total}건 · 완료 ${summary.completed}건`}
                         >
+                          {summary.completed === summary.total ? '✓' : ''}
                           {summary.total}
                         </span>
                       )}
                       {dayJobs.length > 0 && (
                         <span
-                          className="np-dot np-dot-notion"
+                          className={`np-dot np-dot-notion ${dayJobs.every((j) => j.status === 'completed') ? 'is-done' : ''}`}
                           title={`노션 예약 ${dayJobs.length}건`}
                         >
-                          N{dayJobs.length}
+                          {dayJobs.every((j) => j.status === 'completed') ? '✓' : ''}N{dayJobs.length}
                         </span>
                       )}
                     </div>
@@ -390,7 +395,11 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                   {dayEntries.length > 0 && (
                     <div className="np-cal-previews">
                       {dayEntries.slice(0, 2).map((item) => (
-                        <span key={item.id} className="np-cal-preview-item">
+                        <span
+                          key={item.id}
+                          className={`np-cal-preview-item ${item.completed ? 'is-done' : ''}`}
+                        >
+                          {item.completed ? '✓ ' : ''}
                           {item.title}
                         </span>
                       ))}
@@ -402,7 +411,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
           </div>
         </div>
       ) : (
-        /* FULL RIGHT 50%: Synced Schedule List View (연동 일정) */
+        /* FULL RIGHT 30%: Synced Schedule List View (연동 일정) */
         <div className="np-synced-list-full">
           {groupedSyncedDates.length === 0 ? (
             <div className="np-empty-state">
@@ -427,13 +436,13 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                   {diaryEntries.map((entry) => {
                     const meta = DIARY_CATEGORY_META[entry.category] || DIARY_CATEGORY_META.schedule;
                     return (
-                      <div key={entry.id} className="np-schedule-card is-diary">
+                      <div key={entry.id} className={`np-schedule-card is-diary ${entry.completed ? 'is-done' : ''}`}>
                         <button
                           type="button"
                           className="np-check-btn"
                           onClick={() => {
                             toggleDiaryEntryComplete(entry.id);
-                            setEntries(readDiaryEntriesSync());
+                            setEntries(readCalendarEntries());
                           }}
                           aria-label="완료 전환"
                         >
@@ -453,7 +462,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className={`np-card-title ${entry.completed ? 'line-through opacity-60' : ''}`}>
+                          <div className="np-card-title">
                             {entry.title}
                           </div>
                           {entry.content && <div className="np-card-desc">{entry.content}</div>}
@@ -463,7 +472,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                           className="np-icon-btn"
                           onClick={() => {
                             deleteDiaryEntry(entry.id);
-                            setEntries(readDiaryEntriesSync());
+                            setEntries(readCalendarEntries());
                           }}
                           title="일정 삭제"
                         >
@@ -480,7 +489,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                     const busy = jobBusyId === job.id;
 
                     return (
-                      <div key={job.id} className={`np-schedule-card is-notion status-${job.status}`}>
+                      <div key={job.id} className={`np-schedule-card is-notion status-${job.status} ${job.status === 'completed' ? 'is-done' : ''}`}>
                         <div className="np-card-main">
                           <div className="np-card-top">
                             <span
@@ -531,7 +540,10 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                             </div>
                           ) : (
                             <>
-                              <div className="np-card-title">{job.title}</div>
+                              <div className="np-card-title">
+                                {job.status === 'completed' ? '✓ ' : ''}
+                                {job.title}
+                              </div>
                               {job.description && <div className="np-card-desc">{job.description}</div>}
                               {job.files.length > 0 && (
                                 <div className="np-card-files">

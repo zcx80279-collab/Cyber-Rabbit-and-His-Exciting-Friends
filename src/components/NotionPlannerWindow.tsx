@@ -106,12 +106,12 @@ const NOTION_PLANNER_STYLES = `
 .np-conn-dot.is-warn { background: #fbbf24; box-shadow: 0 0 6px #fbbf24; }
 .np-conn-dot.is-off { background: #94a3b8; }
 
-/* Strict 50:50 independent split */
+/* Strict 70:30 independent split */
 .np-split-body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
   overflow: hidden;
 }
 .np-left-pane, .np-right-pane {
@@ -348,7 +348,7 @@ const NOTION_PLANNER_STYLES = `
   font-size: 11px;
 }
 
-/* Right 50% Calendar & Synced Schedule List */
+/* Right 30% Calendar & Synced Schedule List */
 .np-sync-badge {
   font-size: 10px;
   color: #9ceeff;
@@ -383,7 +383,7 @@ const NOTION_PLANNER_STYLES = `
 }
 .np-weekdays {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 3px;
   text-align: center;
   font-size: 11px;
@@ -395,11 +395,12 @@ const NOTION_PLANNER_STYLES = `
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: minmax(38px, 1fr);
   gap: 4px;
 }
 .np-cal-cell {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -442,6 +443,10 @@ const NOTION_PLANNER_STYLES = `
 }
 .np-dot-diary { background: rgba(241, 155, 255, 0.28); color: #f5d0fe; }
 .np-dot-notion { background: rgba(110, 240, 255, 0.24); color: #a5f3fc; }
+.np-dot.is-done { background: rgba(148, 163, 184, 0.18); color: #94a3b8; }
+.np-cal-preview-item.is-done { text-decoration: line-through; filter: grayscale(1); opacity: 0.55; }
+.np-schedule-card.is-done { filter: grayscale(0.85); opacity: 0.65; }
+.np-schedule-card.is-done .np-card-title { text-decoration: line-through; }
 
 .np-selected-day-bar {
   border-top: 1px solid rgba(203, 126, 250, 0.25);
@@ -1156,9 +1161,9 @@ export const NotionPlannerWindow: React.FC = () => {
         </div>
       </header>
 
-      {/* 50:50 Independent Split Body */}
+      {/* 70:30 Independent Split Body */}
       <div className="np-split-body">
-        {/* LEFT 50%: Real Notion Page + OS Common Upload/Schedule/Settings Drawers */}
+        {/* LEFT 70%: Real Notion Page + OS Common Upload/Schedule/Settings Drawers */}
         <div className="np-left-pane">
           <div className="np-pane-header">
             <div className="np-view-tabs" role="tablist" aria-label="노션 페이지 전환">
@@ -1262,7 +1267,7 @@ export const NotionPlannerWindow: React.FC = () => {
                   <strong>{activeTarget?.label || '노션 페이지'}</strong>
                 </p>
                 <p>
-                  Windows 설치 앱(Electron) 실행 시 이 왼쪽 50% 영역에 실제 노션 페이지가 그대로
+                  Windows 설치 앱(Electron) 실행 시 이 왼쪽 70% 영역에 실제 노션 페이지가 그대로
                   표시됩니다.
                 </p>
                 {activeTarget?.url && (
@@ -1743,7 +1748,7 @@ export const NotionPlannerWindow: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT 50%: Existing Diary Synced Calendar ↔ Synced Schedule List */}
+        {/* RIGHT 30%: Existing Diary Synced Calendar ↔ Synced Schedule List */}
         <NotionSchedulePane
           scheduledJobs={scheduledJobs}
           onJobsChanged={() => void refreshSchedules()}
