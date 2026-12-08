@@ -4,6 +4,7 @@ import {
   CentralControlEngine,
   detectWorkConfirmationRequest,
 } from '../src/modules/controlCenter/engine/centralEngine.ts';
+import { isAwaitingPermissionApproval } from '../src/modules/controlCenter/components/MailReportActions.tsx';
 import { createInitialStore } from '../src/modules/controlCenter/storage/sharedRepository.ts';
 import { getTaskStatusMeta } from '../src/modules/controlCenter/components/controlCenterAssets.ts';
 import type {
@@ -367,4 +368,96 @@ test("수동 토순이 전달(forwardTaskToTosuni)로 업무를 토순이 검수
   assert.equal(forwarded.task?.status, "NEEDS_USER_CONFIRMATION");
   assert.equal(forwarded.task?.confirmationRequest, undefined);
   assert.match(forwarded.task?.finalSummary ?? "", /빌드 완료/);
+});
+
+test("권한 요청 시 권한 수락 버튼 대상이 되고, 수락하면 permissionGranted=true로 하던 작업을 이어한다", async () => {
+  const initial = createInitialStore();
+  initial.agents = initial.agents.map((a) => ({ ...a, connectionStatus: "연결됨", workStatus: "근무 중" }));
+  const seenGrants: Array<boolean | undefined> = [];
+
+  const engine = new CentralControlEngine({
+    initialStore: initial,
+    storage: createMemoryStorage(initial) as never,
+    bridge: createMockBridge(async (req) => {
+      seenGrants.push(req.permissionGranted);
+      if (!req.permissionGranted) {
+        return {
+          ok: false,
+          serviceId: req.serviceId,
+          channelUsed: "mock",
+          text: "",
+          errorCode: "PERMISSION_DENIED",
+          errorMessage: "Antigravity가 명령 실행 권한을 얻지 못해 작업을 마치지 못했습니다.",
+          executedAt: new Date().toISOString(),
+        };
+      }
+      return {
+        ok: true,
+        serviceId: req.serviceId,
+        channelUsed: "mock",
+        text: "결과: 완료\n권한 수락 후 첨부파일 표시 오류를 수정하고 테스트를 통과했습니다.",
+        executedAt: new Date().toISOString(),
+      };
+    }),
+    onStoreChange: () => {},
+  });
+
+  let reviewCalls = 0;
+  engine.tosuniStage = {
+    review: async () => {
+      reviewCalls += 1;
+      return {
+        release: {
+          project: "os",
+          version: "1.1.71",
+          command: "[토순이 명령] 1.1.71",
+          issuedAt: "",
+          headBefore: null,
+          verdict: "판정: 통과",
+        },
+      };
+    },
+    verify: async () => "빌드 완료",
+  };
+
+  const task = await engine.createManualTask({
+    title: "첨부파일 표시 오류 수정",
+    workerItems: [{ agentId: "antigravity", instruction: "첨부파일 표시 오류 수정" }],
+    project: "os",
+  });
+  await engine.enqueueAndExecuteTask(task.id, true);
+  await new Promise((r) => setTimeout(r, 120));
+
+  const paused = engine.getStore().tasks.find((t) => t.id === task.id)!;
+  assert.equal(paused.status, "WORK_CONFIRMATION_REQUESTED");
+  assert.equal(isAwaitingPermissionApproval(paused), true);
+  assert.equal(reviewCalls, 0);
+
+  // 과거 ERROR로 저장된 권한 거부 업무도 권한 수락 버튼 대상이 된다
+  assert.equal(
+    isAwaitingPermissionApproval({
+      ...paused,
+      status: "ERROR",
+      lastErrorCode: "EXECUTION_FAILED",
+      lastErrorMessage: "Antigravity가 명령 실행 권한을 얻지 못해 작업을 마치지 못했습니다. permissions.allow",
+    }),
+    true
+  );
+
+  // 사용자가 '권한 수락' 버튼 클릭
+  const resumed = await engine.submitWorkConfirmationResponse({
+    taskId: task.id,
+    note: "관리자가 권한 요청을 수락했습니다. 중단된 작업을 이어서 진행하세요.",
+    permissionGranted: true,
+    resumeAfter: true,
+  });
+  assert.equal(resumed.ok, true);
+  await new Promise((r) => setTimeout(r, 200));
+
+  const finished = engine.getStore().tasks.find((t) => t.id === task.id)!;
+  assert.equal(seenGrants[0], false);
+  assert.equal(seenGrants[1], true);
+  assert.equal(reviewCalls, 1);
+  assert.equal(finished.status, "NEEDS_USER_CONFIRMATION");
+  assert.match(finished.finalSummary, /빌드 완료/);
 });

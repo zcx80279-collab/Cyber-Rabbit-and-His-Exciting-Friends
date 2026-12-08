@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from 'react';
-import { CheckCircle2, Paperclip, RotateCcw, SearchCheck, Send, X } from 'lucide-react';
+import { CheckCircle2, Paperclip, RotateCcw, SearchCheck, Send, ShieldCheck, X } from 'lucide-react';
 import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
 import { detectPlanApprovalRequest, PLAN_APPROVAL_REASON } from '../engine/chatModePolicy.ts';
 import type { AIAgentConfig, AIServiceId, ChatAttachment, TaskRecord } from '../types/controlCenter.ts';
@@ -48,6 +48,29 @@ export function isAwaitingPlanApproval(task: TaskRecord): boolean {
   );
 }
 
+const PERMISSION_PENDING_TEXT_PATTERN =
+  /(?:권한을\s*얻지\s*못해|권한\s*(?:허락|승인|부족|필요|거부)|permissions\.allow|\[추가\s*권한\s*필요\]|\[PERMISSION_REQUIRED\]|승인\s*규칙)/i;
+
+/** 권한 요청으로 중단되어 사용자의 '권한 수락'이 필요한 상태 (기존 오류 보고 포함) */
+export function isAwaitingPermissionApproval(task: TaskRecord): boolean {
+  if (isAwaitingPlanApproval(task)) return false;
+  if (task.status === 'WORK_CONFIRMATION_REQUESTED') {
+    if (task.confirmationRequest?.kind === 'permission') return true;
+    return PERMISSION_PENDING_TEXT_PATTERN.test(
+      `${task.confirmationRequest?.reason ?? ''}\n${task.lastErrorMessage ?? ''}`
+    );
+  }
+  if (task.status === 'ERROR') {
+    if (task.lastErrorCode === 'PERMISSION_DENIED' || task.lastErrorCode === 'APPROVAL_REQUIRED') {
+      return true;
+    }
+    return PERMISSION_PENDING_TEXT_PATTERN.test(
+      `${task.lastErrorMessage ?? ''}\n${task.finalReport ?? ''}\n${task.latestOutput ?? ''}`
+    );
+  }
+  return false;
+}
+
 export function MailReportActions({
   task,
   agents,
@@ -66,6 +89,7 @@ export function MailReportActions({
 
   const running = task.status === 'IN_PROGRESS' || task.status === 'QUEUED';
   const planPending = isAwaitingPlanApproval(task);
+  const permissionPending = isAwaitingPermissionApproval(task);
   const disabled = busy || running;
 
   const run = async (action: () => ActionResult, success: string) => {
@@ -107,6 +131,11 @@ export function MailReportActions({
       {planPending && (
         <div className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-100">
           <span className="font-semibold">계획서 승인 요청입니다.</span> 작업은 아직 완료되지 않았습니다.
+        </div>
+      )}
+      {permissionPending && (
+        <div className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-100">
+          <span className="font-semibold">권한 요청이 있습니다.</span> 권한 수락을 누르면 하던 작업을 이어서 진행합니다.
         </div>
       )}
       {feedback && (
@@ -211,6 +240,35 @@ export function MailReportActions({
           >
             <Send className="h-3.5 w-3.5" />
             <span>토순이 전달</span>
+          </button>
+        )}
+        {permissionPending && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void run(
+                () =>
+                  onSubmitWorkConfirmation({
+                    taskId: task.id,
+                    note: [
+                      '관리자가 권한 요청을 수락했습니다. 중단된 작업을 이어서 진행하세요.',
+                      instruction.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join('\n'),
+                    attachments: files.length > 0 ? files : undefined,
+                    permissionGranted: true,
+                    resumeAfter: true,
+                    nextAgentId: nextAgentId || undefined,
+                  }),
+                '권한을 수락하고 하던 작업을 이어서 시작했습니다.'
+              )
+            }
+            className={`${buttonClass} bg-emerald-500/25 text-emerald-100 ring-emerald-400/55`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>권한 수락</span>
           </button>
         )}
         {planPending && (

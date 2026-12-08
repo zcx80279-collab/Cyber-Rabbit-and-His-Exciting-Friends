@@ -34,3 +34,16 @@ test('workspace is used only when the folder exists', () => {
   assert.equal(resolveAgyWorkspace({ MAGIC_RABBIT_AGY_WORKSPACE: 'Z:\\missing-folder' }), undefined);
   assert.equal(resolveAgyWorkspace({}), undefined);
 });
+
+test('permissionDenied flag and granted mode args enable permission acceptance and resume', () => {
+  const deniedEmpty = interpretAgyOutput('', DENIED);
+  assert.equal(deniedEmpty.permissionDenied, true);
+
+  const deniedPartial = interpretAgyOutput('partial', DENIED);
+  assert.equal(deniedPartial.permissionDenied, true);
+  assert.match(deniedPartial.text, /\[추가 권한 필요\]/);
+
+  const grantedArgs = buildAgyArgs('continue', 'default', 'C:\\work', [], true);
+  assert.equal(grantedArgs[grantedArgs.indexOf('--mode') + 1], 'auto');
+  assert.ok(grantedArgs.includes('--dangerously-skip-permissions'));
+});

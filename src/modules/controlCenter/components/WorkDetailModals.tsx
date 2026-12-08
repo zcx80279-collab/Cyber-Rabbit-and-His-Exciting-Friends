@@ -13,12 +13,14 @@ import {
   SearchCheck,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
 import { IndependentReviewPanel } from './IndependentReviewPanel.tsx';
+import { isAwaitingPermissionApproval } from './MailReportActions.tsx';
 import {
   deriveTaskTitle,
   isOpenWorkOrderStatus,
@@ -723,6 +725,59 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* 권한 요청 수락 패널 (권한 요청/권한 오류 시 원클릭 수락 후 하던 작업 이어하기) */}
+              {isAwaitingPermissionApproval(task) && onSubmitWorkConfirmation && (
+                <div className="rounded-lg border border-emerald-400/55 bg-emerald-500/15 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-100">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
+                      <span>권한 요청 수락</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSubmittingConfirm || task.status === 'IN_PROGRESS' || task.status === 'QUEUED'}
+                      onClick={async () => {
+                        setIsSubmittingConfirm(true);
+                        setActionError(null);
+                        try {
+                          const res = await onSubmitWorkConfirmation({
+                            taskId: task.id,
+                            note: [
+                              '관리자가 권한 요청을 수락했습니다. 중단된 작업을 이어서 진행하세요.',
+                              confirmNote.trim(),
+                            ]
+                              .filter(Boolean)
+                              .join('\n'),
+                            attachments: confirmAttachments.length > 0 ? confirmAttachments : undefined,
+                            permissionGranted: true,
+                            resumeAfter: true,
+                            nextAgentId: restartAgentId || undefined,
+                          });
+                          if (!res.ok) {
+                            setActionError(res.error ?? '권한 수락 및 작업 재개에 실패했습니다.');
+                          } else {
+                            setConfirmNote('');
+                            setConfirmAttachments([]);
+                            setActionFeedback('권한을 수락하고 하던 작업을 이어서 진행합니다.');
+                          }
+                        } finally {
+                          setIsSubmittingConfirm(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300/70 bg-emerald-500/30 px-3 py-1.5 text-[11.5px] font-bold text-emerald-50 hover:bg-emerald-500/45 disabled:opacity-50 cursor-pointer"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>{isSubmittingConfirm ? '권한 수락 중...' : '권한 수락 후 이어하기'}</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-emerald-100/90">
+                    {task.confirmationRequest?.reason ??
+                      task.lastErrorMessage ??
+                      'AI가 작업을 이어가기 위해 실행 권한 수락을 요청했습니다.'}
+                  </p>
                 </div>
               )}
 

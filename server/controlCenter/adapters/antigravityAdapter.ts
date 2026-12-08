@@ -32,13 +32,15 @@ export function buildAgyArgs(
   prompt: string,
   model?: string,
   workspace?: string,
-  extraDirs: string[] = []
+  extraDirs: string[] = [],
+  permissionGranted = false
 ): string[] {
   return [
     '-p',
     prompt,
     '--mode',
-    'accept-edits',
+    permissionGranted ? 'auto' : 'accept-edits',
+    ...(permissionGranted ? ['--dangerously-skip-permissions'] : []),
     '--print-timeout',
     `${AGY_TIMEOUT_MS / 1000 - 10}s`,
     ...(workspace ? ['--add-dir', workspace] : []),
@@ -54,7 +56,7 @@ export function buildAgyArgs(
 export function interpretAgyOutput(
   stdout: string,
   stderr: string
-): { ok: boolean; text: string; errorMessage?: string } {
+): { ok: boolean; text: string; errorMessage?: string; permissionDenied?: boolean } {
   const text = stdout.trim();
   const denied = /auto-denied/i.test(stderr);
   if (!text) {
@@ -64,9 +66,16 @@ export function interpretAgyOutput(
       errorMessage: denied
         ? PERMISSION_DENIED_MESSAGE
         : 'Antigravity가 아무 응답 없이 종료했습니다. 작업이 수행되지 않았을 수 있습니다.',
+      ...(denied ? { permissionDenied: true } : {}),
     };
   }
-  return { ok: true, text: denied ? `${text}\n\n[주의] ${PERMISSION_DENIED_MESSAGE}` : text };
+  return denied
+    ? {
+        ok: true,
+        text: `${text}\n\n[주의] ${PERMISSION_DENIED_MESSAGE}\n[추가 권한 필요]`,
+        permissionDenied: true,
+      }
+    : { ok: true, text };
 }
 
 export async function resolveAgyBinary(): Promise<string | null> {
@@ -235,12 +244,16 @@ export async function executeAntigravityConnector(
     }
     const workspace = resolveAgyWorkspace();
     const vaultDirs = resolveAgentVaultDirs('antigravity', (await readLocalStore())?.storageVaults);
-    const running = execFileAsync(agyBinary, buildAgyArgs(safePrompt, model, workspace, vaultDirs), {
-      cwd: workspace,
-      timeout: AGY_TIMEOUT_MS,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-    });
+    const running = execFileAsync(
+      agyBinary,
+      buildAgyArgs(safePrompt, model, workspace, vaultDirs, req.permissionGranted === true),
+      {
+        cwd: workspace,
+        timeout: AGY_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+      }
+    );
     running.child.stdin?.end();
     const { stdout, stderr } = await running;
 
@@ -253,7 +266,10 @@ export async function executeAntigravityConnector(
       text: outcome.text,
       ...(outcome.ok
         ? {}
-        : { errorCode: 'EXECUTION_FAILED' as const, errorMessage: outcome.errorMessage }),
+        : {
+            errorCode: outcome.permissionDenied ? ('PERMISSION_DENIED' as const) : ('EXECUTION_FAILED' as const),
+            errorMessage: outcome.errorMessage,
+          }),
       modelUsed: model && model !== 'default' ? model : undefined,
       quotaUpdate: {
         sessionCallCount,
