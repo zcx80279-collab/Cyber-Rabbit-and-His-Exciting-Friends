@@ -1245,3 +1245,39 @@
   color: #ffffff;
   box-shadow: 0 0 10px rgba(255, 143, 181, 0.5), inset 0 0 7px rgba(255, 143, 181, 0.25);
 }
+
+/* Focus mode: drop the decorative frame and give the web view the whole window. */
+.cyber-stream-shell[data-mode='focus'] .cyber-stream-top-fill {
+  display: none;
+}
+
+.cyber-stream-shell[data-mode='focus'] .cyber-stream-drag-strip {
+  height: 44px;
+}
+
+.cyber-stream-shell[data-mode='focus'] .cyber-stream-right-strip {
+  left: 8px;
+  top: 6px;
+  height: 32px;
+}
+
+.cyber-stream-shell[data-mode='focus'] .cyber-stream-win-controls {
+  top: 7px;
+  right: 8px;
+}
+
+.cyber-stream-shell[data-mode='focus'] .cyber-stream-video-area {
+  left: 4px;
+  top: 44px;
+  width: calc(100% - 8px);
+  height: calc(100% - 90px);
+  border-radius: 6px;
+}
+
+.cyber-stream-shell[data-mode='focus'] .cyber-stream-control-bar {
+  left: 4px;
+  top: auto;
+  bottom: 4px;
+  width: calc(100% - 8px);
+  height: 38px;
+}

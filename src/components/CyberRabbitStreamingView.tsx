@@ -5,6 +5,8 @@ import {
   ExternalLink,
   Home,
   Link2,
+  Maximize2,
+  Minimize2,
   RotateCw,
   Star,
   X,
@@ -74,6 +76,8 @@ export function CyberRabbitStreamingView({
   const [webUrlInput, setWebUrlInput] = useState(DEFAULT_WEB_URL);
   const [isWebActive, setIsWebActive] = useState(false);
   const [webError, setWebError] = useState('');
+  // 모드 전환은 CSS 배치만 바꾼다. 웹 뷰를 다시 열지 않아야 재생 상태가 유지된다.
+  const [isFocusMode, setIsFocusMode] = useState(false);
 
   const [bookmarks, setBookmarks] = useState<StreamBookmark[]>(() => loadSavedBookmarks());
   const [isBookmarkListOpen, setIsBookmarkListOpen] = useState(false);
@@ -229,6 +233,7 @@ export function CyberRabbitStreamingView({
     <div
       className="cyber-stream-shell"
       data-focused={isFocused}
+      data-mode={isFocusMode ? 'focus' : 'normal'}
       aria-label="CYBER RABBIT OS 스트리밍 페이지"
       style={{
         backgroundImage: `url('${STREAM_PNG_BACKGROUND_URL}')`,
@@ -385,6 +390,19 @@ export function CyberRabbitStreamingView({
           aria-label="웹페이지 새로고침"
         >
           <RotateCw className="cyber-stream-nav-svg" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsFocusMode((prev) => !prev)}
+          className="cyber-stream-icon-btn cyber-stream-icon-btn--focus"
+          title={isFocusMode ? '일반 모드로 복귀' : '집중 모드'}
+          aria-label={isFocusMode ? '일반 모드로 복귀' : '집중 모드'}
+        >
+          {isFocusMode ? (
+            <Minimize2 className="cyber-stream-nav-svg" aria-hidden="true" />
+          ) : (
+            <Maximize2 className="cyber-stream-nav-svg" aria-hidden="true" />
+          )}
         </button>
       </div>
 

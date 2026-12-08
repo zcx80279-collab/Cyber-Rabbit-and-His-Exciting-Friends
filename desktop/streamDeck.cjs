@@ -12,6 +12,43 @@ const inputScriptPath = (directory = __dirname) =>
 
 function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow, isAuthorized, platform = process.platform}) {
   let streamWebView = null;
+  // 영상(HTML) 전체화면 중에는 렌더러가 보낸 위치를 보관만 하고, 끝나면 되돌린다.
+  let htmlFullScreen = false;
+  let windowWasFullScreen = false;
+  let viewBounds = null;
+
+  const applyViewBounds = (win, bounds) => {
+    viewBounds = bounds;
+    if (htmlFullScreen) return;
+    windowWasFullScreen = Boolean(win?.isFullScreen?.());
+    streamWebView.setBounds(bounds);
+  };
+
+  const fillWindow = () => {
+    const win = typeof getWindow === 'function' ? getWindow() : null;
+    if (!htmlFullScreen || !streamWebView || !win || win.isDestroyed()) return;
+    const {width, height} = win.getContentBounds();
+    streamWebView.setBounds({x:0, y:0, width, height});
+  };
+
+  const enterHtmlFullScreen = () => {
+    const win = typeof getWindow === 'function' ? getWindow() : null;
+    if (htmlFullScreen || !win || win.isDestroyed()) return;
+    htmlFullScreen = true;
+    win.on('resize', fillWindow);
+    win.setFullScreen(true);
+    fillWindow();
+  };
+
+  const leaveHtmlFullScreen = () => {
+    if (!htmlFullScreen) return;
+    htmlFullScreen = false;
+    const win = typeof getWindow === 'function' ? getWindow() : null;
+    if (!win || win.isDestroyed()) return;
+    win.removeListener('resize', fillWindow);
+    if (!windowWasFullScreen) win.setFullScreen(false);
+    if (streamWebView && viewBounds) streamWebView.setBounds(viewBounds);
+  };
 
   const sanitizeBounds = (raw) => {
     const x = Math.max(0, Math.round(Number(raw?.x) || 0));
@@ -35,6 +72,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
   const destroyStreamWebView = () => {
     if (!streamWebView) return;
     try {
+      leaveHtmlFullScreen();
       const win = typeof getWindow === 'function' ? getWindow() : null;
       if (win && !win.isDestroyed() && win.contentView) {
         win.contentView.removeChildView(streamWebView);
@@ -76,10 +114,12 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
           } catch {}
           return { action: 'deny' };
         });
+        streamWebView.webContents.on('enter-html-full-screen', enterHtmlFullScreen);
+        streamWebView.webContents.on('leave-html-full-screen', leaveHtmlFullScreen);
         win.contentView.addChildView(streamWebView);
         win.once('closed', destroyStreamWebView);
       }
-      streamWebView.setBounds(bounds);
+      applyViewBounds(win, bounds);
       await streamWebView.webContents.loadURL(targetUrl);
       return {ok:true,value:{url:targetUrl}};
     } catch (error) {
@@ -91,7 +131,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     if (!streamWebView) return {ok:true,value:false};
     try {
-      streamWebView.setBounds(sanitizeBounds(bounds));
+      applyViewBounds(getWindow(), sanitizeBounds(bounds));
       return {ok:true,value:true};
     } catch (error) {
       return {ok:false,error:error?.message || String(error)};
