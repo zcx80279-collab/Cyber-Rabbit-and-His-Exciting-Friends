@@ -360,15 +360,21 @@ export function App() {
             const base = { serverUrl: settings.serverUrl, token };
             if (payload.kind === 'task') {
               const title = payload.subject || payload.body.slice(0, 40);
-              if (payload.to) {
-                await companionApi.createWorkOrder(base.serverUrl, base.token, {
+              let assignee = payload.to;
+              if (!assignee) {
+                const assigned = (await companionApi.assignWorkOrder(base.serverUrl, base.token, {
                   title,
                   instruction: payload.body,
-                  assignee: payload.to,
-                });
-              } else {
-                await companionApi.assignWorkOrder(base.serverUrl, base.token, { title, instruction: payload.body });
+                })) as { assignee?: string; reason?: string };
+                if (!assigned.assignee) throw new Error(assigned.reason || '담당 AI를 배정하지 못했습니다.');
+                assignee = assigned.assignee;
               }
+              await companionApi.createWorkOrder(base.serverUrl, base.token, {
+                title,
+                instruction: payload.body,
+                assignee,
+                project: payload.project,
+              });
               showToast('업무 지시를 우체통에 접수했습니다.');
             } else {
               await companionApi.sendMail(base.serverUrl, base.token, {

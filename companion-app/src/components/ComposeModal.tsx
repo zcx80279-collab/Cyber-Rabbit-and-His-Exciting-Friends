@@ -10,6 +10,8 @@ export interface ComposePayload {
   to: string;
   subject: string;
   body: string;
+  /** 업무 지시의 작업 대상 */
+  project: string;
 }
 
 interface ComposeModalProps {
@@ -31,12 +33,13 @@ export function ComposeModal({ open, employees, busy, onClose, onSubmit }: Compo
   const [to, setTo] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [project, setProject] = useState('');
 
   if (!open) return null;
 
   const needsTarget = kind !== 'task';
   const target = needsTarget ? to || employees[0]?.id || '' : to;
-  const disabled = busy || !body.trim() || (needsTarget && !target);
+  const disabled = busy || !body.trim() || (needsTarget && !target) || (kind === 'task' && !project);
   const hint = KINDS.find((k) => k.id === kind)?.hint;
 
   return (
@@ -68,6 +71,22 @@ export function ComposeModal({ open, employees, busy, onClose, onSubmit }: Compo
         <p className="text-[11px] leading-relaxed text-slate-400">{hint}</p>
 
         <div className="space-y-3">
+          {kind === 'task' && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-300">작업 대상 (필수)</label>
+              <select
+                value={project}
+                onChange={(e) => setProject(e.target.value)}
+                className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white focus:border-fuchsia-400 focus:outline-none"
+              >
+                {[['', '선택하세요'], ['os', 'OS'], ['diary', '다이어리'], ['lovey', '러비러비톡'], ['etc', '기타']].map(([id, label]) => (
+                  <option key={id} value={id} className="bg-[#140e24]">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-300">받는 AI</label>
             <select
@@ -113,10 +132,11 @@ export function ComposeModal({ open, employees, busy, onClose, onSubmit }: Compo
           type="button"
           disabled={disabled}
           onClick={async () => {
-            const sent = await onSubmit({ kind, to: needsTarget ? target : to, subject: subject.trim(), body: body.trim() });
+            const sent = await onSubmit({ kind, to: needsTarget ? target : to, subject: subject.trim(), body: body.trim(), project });
             if (sent) {
               setSubject('');
               setBody('');
+              setProject('');
               onClose();
             }
           }}

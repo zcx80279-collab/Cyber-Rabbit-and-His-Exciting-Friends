@@ -44,6 +44,16 @@ export const PROJECTS: Record<ReleaseProject['id'], ReleaseProject> = {
   lovey: { id: 'lovey', name: '러비러비톡', repo: `${OWNER}/LuvyLuvyTaik` },
 };
 
+export type ProjectChoice = ReleaseProject['id'] | 'etc';
+export const PROJECT_CHOICES: readonly ProjectChoice[] = ['os', 'diary', 'lovey', 'etc'];
+
+/** 업무 지시서에서 고른 대상을 작업자에게 못 박는 문구. */
+export function projectDirective(choice: ProjectChoice): string {
+  if (choice === 'etc') return '[토순이 지정] 기타 업무입니다. 커밋, push, 워크플로 실행을 하지 마세요.';
+  const project = PROJECTS[choice];
+  return `[토순이 지정 작업 경로] ${project.name}\n작업 저장소: https://github.com/${project.repo}\n이 저장소에서만 작업하세요. 다른 저장소의 파일은 고치지 마세요.`;
+}
+
 export function detectProject(text: string): ReleaseProject | null {
   if (/러비/.test(text)) return PROJECTS.lovey;
   const os = /(?<![A-Za-z])OS(?![A-Za-z])|사이버\s*토끼|중앙\s*(통제|관리)실/i.test(text);

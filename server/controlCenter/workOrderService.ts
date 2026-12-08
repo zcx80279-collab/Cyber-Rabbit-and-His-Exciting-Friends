@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
+import { buildPromptWithAttachments } from '../../src/modules/controlCenter/engine/attachmentHelper.ts';
+import type { AIServiceId, ChatAttachment } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import {
   executeConnectorById,
   probeAllConnectors,
@@ -24,6 +25,8 @@ import {
   defaultReleaseGate,
   detectProject,
   PROJECTS,
+  projectDirective,
+  type ProjectChoice,
   type ReleaseGate,
 } from './releaseFlow.ts';
 import type { TaskPriority } from '../../src/modules/controlCenter/types/controlCenter.ts';
@@ -119,6 +122,10 @@ export interface WorkOrder {
     verdict: string;
     workReport: string;
   };
+  /** 업무 지시서에서 관리자가 고른 대상 */
+  project?: ProjectChoice;
+  model?: string;
+  priority?: TaskPriority;
   history: WorkHistoryEntry[];
   approvedAt?: string;
   approvedBy?: '관리자';
@@ -151,6 +158,8 @@ export interface WorkOrderDependencies {
     permissionGranted?: boolean;
     taskId?: string;
     title?: string;
+    model?: string;
+    priority?: TaskPriority;
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
   releaseGate?: ReleaseGate;
 }
@@ -283,6 +292,32 @@ function loadAvailableSkillsSection(): string {
   }
 }
 
+// 코딩 AI는 동시에 하나만 돌 수 있어 순서대로 실행합니다. 긴급 → 보통 → 낮음, 같으면 접수 순.
+const PRIORITY_RANK: Record<TaskPriority, number> = { urgent: 0, normal: 1, low: 2 };
+const waiting: Array<{ rank: number; start: () => void }> = [];
+let executing = false;
+
+async function inTurn<T>(priority: TaskPriority | undefined, job: () => Promise<T>): Promise<T> {
+  const rank = PRIORITY_RANK[priority ?? 'normal'];
+  if (executing) {
+    await new Promise<void>((start) => {
+      const at = waiting.findIndex((w) => w.rank > rank);
+      waiting.splice(at < 0 ? waiting.length : at, 0, { rank, start });
+    });
+  }
+  executing = true;
+  try {
+    return await job();
+  } finally {
+    const next = waiting.shift();
+    if (next) next.start();
+    else executing = false;
+  }
+}
+
+// 첨부는 용량이 커서 파일에 저장하지 않고 메모리에만 둡니다.
+const orderAttachments = new Map<string, ChatAttachment[]>();
+
 async function defaultExecuteAgent(params: {
   serviceId: AIServiceId;
   prompt: string;
@@ -290,17 +325,21 @@ async function defaultExecuteAgent(params: {
   permissionGranted?: boolean;
   taskId?: string;
   title?: string;
+  model?: string;
+  priority?: TaskPriority;
 }) {
   // 환경설정에서 고른 모델을 업무 지시 작업에도 적용 (미선택이면 어댑터 기본값)
-  const model = (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
-  const res = await executeConnectorById(params.serviceId, {
+  const model = params.model || (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
+  const attachments = params.taskId ? orderAttachments.get(params.taskId) : undefined;
+  const res = await inTurn(params.priority, () => executeConnectorById(params.serviceId, {
     serviceId: params.serviceId,
     model,
-    prompt: params.prompt,
+    prompt: attachments ? buildPromptWithAttachments(params.prompt, attachments) : params.prompt,
+    attachments,
     systemInstruction: params.systemInstruction,
     userApprovedExecution: true,
     permissionGranted: params.permissionGranted,
-  });
+  }));
   appendRawRecord({
     kind: 'report',
     source: 'work_order',
@@ -505,6 +544,10 @@ export async function createAndDispatchWorkOrder(
     instruction: string;
     assignee: AIServiceId;
     deferDelivery?: boolean;
+    project?: ProjectChoice;
+    model?: string;
+    priority?: TaskPriority;
+    attachments?: ChatAttachment[];
   },
   deps?: WorkOrderDependencies
 ): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
@@ -556,6 +599,11 @@ export async function createAndDispatchWorkOrder(
     createdAt: now,
     updatedAt: now,
   };
+
+  order.project = input.project;
+  order.model = input.model;
+  order.priority = input.priority;
+  if (input.attachments?.length) orderAttachments.set(order.id, input.attachments);
 
   workOrders.unshift(order);
   if (workOrders.length > MAX_ORDERS) {
@@ -620,7 +668,9 @@ async function runInitialExecution(
     taskId: order.id,
     title: order.title,
     permissionGranted: order.permissionGranted,
-    prompt,
+    model: order.model,
+    priority: order.priority,
+    prompt: order.project ? `${projectDirective(order.project)}\n\n${prompt}` : prompt,
     systemInstruction: [
       '당신은 사이버 토끼 OS 중앙통제실의 담당 직원입니다.',
       '[의무 보고 규칙] 작업 완료, 작업 실패, 오류 발생, 권한 부족, 추가 권한/사용자 승인 필요, 인증/연결 실패, 한도 소진, 작업 중단/보류, 타 직원 인계 필요, 사용자 판단 필요 시 반드시 아래 양식으로 보고서를 작성하세요. 해당 사항이 없는 항목은 "없음"으로 표시합니다.',
@@ -756,7 +806,8 @@ async function proceedAfterWork(
     );
   }
 
-  if (detectWorkCategory(order.title, order.instruction) !== 'development') {
+  // 대상을 고르지 않은 예전 방식의 접수만 내용으로 추정합니다.
+  if (order.project === 'etc' || (!order.project && detectWorkCategory(order.title, order.instruction) !== 'development')) {
     return submitForApproval(order, report);
   }
 
@@ -764,7 +815,8 @@ async function proceedAfterWork(
     appendHistory(order, 'tosuni', '커밋·워크 명령 보류', reason.slice(0, 300));
     return submitForApproval(order, `[토순이 보고] 커밋·워크를 명령하지 않았습니다.\n${reason}\n\n[작업 보고]\n${report}`);
   };
-  const project = detectProject(`${order.title}\n${order.instruction}`);
+  const project =
+    order.project ? PROJECTS[order.project] : detectProject(`${order.title}\n${order.instruction}`);
   if (!project) return hold('어느 프로젝트인지 알 수 없습니다. (OS, 사이버 다이어리, 러비러비톡)');
   const changes = await gate.changes(project);
   if (!changes) return hold(`${project.name} 저장소의 변경 내용을 확인하지 못했습니다.`);

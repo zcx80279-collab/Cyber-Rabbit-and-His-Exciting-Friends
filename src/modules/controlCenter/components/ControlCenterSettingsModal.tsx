@@ -87,16 +87,6 @@ export interface ControlCenterSettingsModalProps {
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
   codingTeamLock?: CodingTeamLockState;
-  workspaceRepoLinks?: {
-    diaryPrivateUrl: string;
-    loveyDoveyTalkPublicUrl: string;
-    cyberFriendsPublicUrl: string;
-  };
-  onSaveWorkspaceRepoLinks?: (links: {
-    diaryPrivateUrl: string;
-    loveyDoveyTalkPublicUrl: string;
-    cyberFriendsPublicUrl: string;
-  }) => Promise<void> | void;
   usageLimits?: EmployeeUsageLimitsMap;
   usageActionPendingById?: Partial<Record<AIServiceId, boolean>>;
   usageActionErrorById?: Partial<Record<AIServiceId, string | null>>;
@@ -273,25 +263,9 @@ export const ControlCenterSettingsModal = memo(
     onUpdateGeneralTeamPolicy,
     onAcquireCodingLock,
     onReleaseCodingLock,
-    workspaceRepoLinks,
-    onSaveWorkspaceRepoLinks,
   }: ControlCenterSettingsModalProps) {
     const [activeTab, setActiveTab] =
       useState<ControlCenterSettingsTab>(initialTab);
-    const [repoLinksDraft, setRepoLinksDraft] = useState({
-      diaryPrivateUrl: workspaceRepoLinks?.diaryPrivateUrl ?? '',
-      loveyDoveyTalkPublicUrl: workspaceRepoLinks?.loveyDoveyTalkPublicUrl ?? '',
-      cyberFriendsPublicUrl: workspaceRepoLinks?.cyberFriendsPublicUrl ?? '',
-    });
-    const [repoLinksSaved, setRepoLinksSaved] = useState(false);
-
-    useEffect(() => {
-      setRepoLinksDraft({
-        diaryPrivateUrl: workspaceRepoLinks?.diaryPrivateUrl ?? '',
-        loveyDoveyTalkPublicUrl: workspaceRepoLinks?.loveyDoveyTalkPublicUrl ?? '',
-        cyberFriendsPublicUrl: workspaceRepoLinks?.cyberFriendsPublicUrl ?? '',
-      });
-    }, [workspaceRepoLinks]);
     const [feedback, setFeedback] = useState<string | null>(null);
     const [savingPrompt, setSavingPrompt] = useState(false);
 
@@ -784,92 +758,6 @@ export const ControlCenterSettingsModal = memo(
                     selectedModelsByAgent={selectedModelsByAgent}
                     onSelectAgentModel={onSelectAgentModel}
                   />
-
-                  <div className="rounded-xl border border-purple-400/25 bg-[#17122d] p-3.5 text-xs space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-purple-100">
-                          작업 저장소 링크 설정
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-slate-400">
-                          업무 지시 시 작업 대상을 모를 때 AI가 아래 저장소 링크를 참고합니다.
-                        </p>
-                      </div>
-                      {onSaveWorkspaceRepoLinks && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await onSaveWorkspaceRepoLinks({
-                              diaryPrivateUrl: repoLinksDraft.diaryPrivateUrl.trim(),
-                              loveyDoveyTalkPublicUrl: repoLinksDraft.loveyDoveyTalkPublicUrl.trim(),
-                              cyberFriendsPublicUrl: repoLinksDraft.cyberFriendsPublicUrl.trim(),
-                            });
-                            setRepoLinksSaved(true);
-                            setTimeout(() => setRepoLinksSaved(false), 2000);
-                          }}
-                          className="rounded-md border border-emerald-400/50 bg-emerald-600/75 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer shrink-0"
-                        >
-                          {repoLinksSaved ? '저장됨 ✓' : '저장소 링크 저장'}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid gap-2.5">
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-purple-200">
-                          다이어리 (비공개)
-                        </span>
-                        <input
-                          type="url"
-                          value={repoLinksDraft.diaryPrivateUrl}
-                          onChange={(e) =>
-                            setRepoLinksDraft((prev) => ({
-                              ...prev,
-                              diaryPrivateUrl: e.target.value,
-                            }))
-                          }
-                          placeholder="https://github.com/..."
-                          className="w-full rounded-md border border-purple-400/30 bg-[#0c091a] px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                        />
-                      </label>
-
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-purple-200">
-                          러비러비톡 (공개)
-                        </span>
-                        <input
-                          type="url"
-                          value={repoLinksDraft.loveyDoveyTalkPublicUrl}
-                          onChange={(e) =>
-                            setRepoLinksDraft((prev) => ({
-                              ...prev,
-                              loveyDoveyTalkPublicUrl: e.target.value,
-                            }))
-                          }
-                          placeholder="https://github.com/..."
-                          className="w-full rounded-md border border-purple-400/30 bg-[#0c091a] px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                        />
-                      </label>
-
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-purple-200">
-                          사이버친구들 (공개)
-                        </span>
-                        <input
-                          type="url"
-                          value={repoLinksDraft.cyberFriendsPublicUrl}
-                          onChange={(e) =>
-                            setRepoLinksDraft((prev) => ({
-                              ...prev,
-                              cyberFriendsPublicUrl: e.target.value,
-                            }))
-                          }
-                          placeholder="https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends"
-                          className="w-full rounded-md border border-purple-400/30 bg-[#0c091a] px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                  </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-400/25 bg-[#17122d] p-3 text-xs">
                     <div>

@@ -106,6 +106,7 @@ interface RightOperationsPanelProps {
   onClearErrors?: () => void;
   onBackupWorkArchive: () => void;
   onCreateManualTask?: (params: {
+    project: string;
     title: string;
     workerItems: Array<{ agentId: AIServiceId; instruction: string; model?: string }>;
     /** 작업자 미지정 시: 우체통 접수 → 자동 배정 → 즉시 실행 */
@@ -209,6 +210,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [showComposer, setShowComposer] = useState(false);
   const [composerTitle, setComposerTitle] = useState('');
+  const [composerProject, setComposerProject] = useState('');
   const [composerDirective, setComposerDirective] = useState('');
   const [composerPriority, setComposerPriority] = useState<'auto' | 'urgent' | 'normal' | 'low'>('auto');
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<AIServiceId[]>([]);
@@ -390,6 +392,27 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 </div>
 
                 <div className="p-4 space-y-4 overflow-y-auto cc-scroll flex-1">
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-purple-200">작업 대상 (필수)</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[['os', 'OS'], ['diary', '다이어리'], ['lovey', '러비러비톡'], ['etc', '기타']].map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={composerProject === id}
+                          onClick={() => setComposerProject(id)}
+                          className={`rounded-md border px-3 py-1 text-xs font-medium cursor-pointer ${
+                            composerProject === id
+                              ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100'
+                              : 'border-purple-400/25 bg-[#17122d] text-slate-300 hover:border-purple-400/50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="space-y-1.5">
                     <label className="block text-xs font-semibold text-purple-200">
                       업무 지시서 제목
@@ -587,6 +610,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                     type="button"
                     disabled={
                       composerBusy ||
+                      !composerProject ||
                       (selectedWorkerIds.length === 0 && !composerDirective.trim()) ||
                       (selectedWorkerIds.length > 0 &&
                         !composerDirective.trim() &&
@@ -600,12 +624,14 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                       if (selectedWorkerIds.length === 0) {
                         // 지정 AI 없음 → 우체통 접수 후 자동 배정·배달
                         void onCreateManualTask({
+                          project: composerProject,
                           title: composerTitle.trim(),
                           workerItems: [],
                           autoDispatchInstruction: composerDirective.trim(),
                           priority: composerPriority === 'auto' ? undefined : composerPriority,
                           attachments: composerAttachments.length > 0 ? composerAttachments : undefined,
                         });
+                        setComposerProject('');
                         setComposerTitle('');
                         setComposerDirective('');
                         setComposerPriority('auto');
@@ -615,6 +641,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                         return;
                       }
                       await onCreateManualTask({
+                        project: composerProject,
                         title: composerTitle.trim() || '업무 지시서',
                         workerItems: selectedWorkerIds
                           .map((id) => ({
@@ -635,6 +662,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                       });
                       setComposerAttachments([]);
                       setComposerAttachmentError(null);
+                      setComposerProject('');
                       setComposerTitle('');
                       setComposerDirective('');
                         setComposerPriority('auto');

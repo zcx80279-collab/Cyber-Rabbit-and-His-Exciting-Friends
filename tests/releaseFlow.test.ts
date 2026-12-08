@@ -112,3 +112,24 @@ test('프로젝트·버전·판정 판별', () => {
   assert.equal(canExecuteRelease('gemini'), false);
   assert.doesNotMatch(buildReleaseCommand(PROJECTS.lovey, null), /gh workflow/);
 });
+
+test('고른 작업 대상의 저장소를 작업자에게 못 박고, 기타는 커밋 명령이 없다', async () => {
+  for (const project of ['diary', 'etc'] as const) {
+    resetWorkOrderStore();
+    resetMailboxStore();
+    const prompts: string[] = [];
+    await createAndDispatchWorkOrder(
+      { title: '버그 수정', instruction: '코드 수정', assignee: 'claude', project },
+      {
+        probeAvailability: async () => ({ claude: { available: true } }),
+        executeAgent: async ({ prompt }) => {
+          prompts.push(prompt);
+          return { ok: true, text: '완료' };
+        },
+        releaseGate: fakeGate(),
+      }
+    );
+    assert.equal(prompts.length, project === 'etc' ? 1 : 2);
+    assert.match(prompts[0], project === 'etc' ? /커밋, push/ : /Magic-Rabbit--K2/);
+  }
+});

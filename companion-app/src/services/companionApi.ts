@@ -138,7 +138,7 @@ export const companionApi = {
   createWorkOrder(
     serverUrl: string,
     token: string,
-    payload: { title: string; instruction: string; assignee: string }
+    payload: { title: string; instruction: string; assignee: string; project: string }
   ) {
     return requestJson<ApiActionResult>(
       serverUrl,

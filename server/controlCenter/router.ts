@@ -10,7 +10,7 @@ import type {
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
-import { rememberTosuniKey } from './releaseFlow.ts';
+import { PROJECT_CHOICES, rememberTosuniKey } from './releaseFlow.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
   rememberMailboxGeminiKey,
@@ -551,6 +551,10 @@ export function installControlCenterRoutes(app: Express): void {
         title: title || instruction.slice(0, 40),
         instruction: instruction || title,
         assignee,
+        project: PROJECT_CHOICES.find((p) => p === body.project),
+        model: typeof body.model === 'string' && body.model ? body.model.slice(0, 120) : undefined,
+        priority: (['urgent', 'normal', 'low'] as const).find((p) => p === body.priority),
+        attachments: Array.isArray(body.attachments) ? (body.attachments as ChatAttachment[]).slice(0, 10) : undefined,
       }
     );
     if (body.waitForResult === false) {
