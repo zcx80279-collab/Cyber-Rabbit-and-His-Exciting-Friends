@@ -7,12 +7,25 @@ import type {
   NotionEntryPayload,
   NotionUpdateEntryPayload,
 } from './types.ts';
+import { readDiaryCalendar } from './diaryCalendarFile.ts';
 
 export function installNotionRoutes(
   app: Express,
   serviceOverride?: NotionWorkspaceService
 ): NotionWorkspaceService {
   const service = serviceOverride || getSharedNotionService();
+
+  app.get('/api/notion/diary-calendar', async (_req, res) => {
+    try {
+      res.json({ ok: true, items: await readDiaryCalendar() });
+    } catch (err: unknown) {
+      safeServerLog('notion/diary-calendar', err);
+      res.status(500).json({
+        ok: false,
+        error: '다이어리 달력 파일(diary_calendar_sync.json)을 읽지 못했습니다. Google Drive 실행 상태를 확인해 주세요.',
+      });
+    }
+  });
 
   app.get('/api/notion/status', async (_req, res) => {
     try {

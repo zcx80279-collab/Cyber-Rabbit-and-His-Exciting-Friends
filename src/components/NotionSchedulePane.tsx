@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -15,22 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DIARY_CATEGORY_META,
   type DiaryEntry,
-  deleteDiaryEntry,
   formatDateKey,
   getMonthScheduleSummary,
   getTodayDateKey,
-  readDiaryEntriesSync,
   readSelectedDiaryDate,
   setSelectedDiaryDate,
-  toggleDiaryEntryComplete,
 } from '../utils/diaryStorage';
-import {
-  CALENDAR_SYNC_V2_STATUS_EVENT,
-  getCalendarBidirectionalSyncManager,
-} from '../utils/calendarBidirectionalSync';
-import { notionApi, type NotionScheduledJobDto } from '../utils/notionClient';
+import { fetchDiaryCalendar, notionApi, type NotionScheduledJobDto } from '../utils/notionClient';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
@@ -38,10 +30,6 @@ interface NotionSchedulePaneProps {
   scheduledJobs: NotionScheduledJobDto[];
   onJobsChanged: () => void;
 }
-
-// 달력 일정(일정·기념일)만 연동한다. 일기·아이디어(메모)는 표시하지 않는다.
-const readCalendarEntries = (): DiaryEntry[] =>
-  readDiaryEntriesSync().filter((e) => e.category === 'schedule' || e.category === 'milestone');
 
 const JOB_STATUS_META: Record<
   NotionScheduledJobDto['status'],
@@ -59,7 +47,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   onJobsChanged,
 }) => {
   const [viewMode, setViewMode] = useState<'calendar' | 'synced_list'>('calendar');
-  const [entries, setEntries] = useState<DiaryEntry[]>(readCalendarEntries);
+  const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>(
     () => readSelectedDiaryDate() || getTodayDateKey()
   );
@@ -73,6 +61,7 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
     };
   });
   const [syncing, setSyncing] = useState(false);
+  const [diaryError, setDiaryError] = useState<string | null>(null);
 
   // Inline edit state for scheduled Notion job
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
@@ -81,17 +70,29 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   const [jobBusyId, setJobBusyId] = useState<string | null>(null);
   const [jobNotice, setJobNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    const refreshEntries = () => setEntries(readCalendarEntries());
-    window.addEventListener('omnis-diary-updated', refreshEntries);
-    window.addEventListener('storage', refreshEntries);
-    window.addEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, refreshEntries);
-    return () => {
-      window.removeEventListener('omnis-diary-updated', refreshEntries);
-      window.removeEventListener('storage', refreshEntries);
-      window.removeEventListener(CALENDAR_SYNC_V2_STATUS_EVENT, refreshEntries);
-    };
+  // 다이어리 파일이 갱신되면 반영되도록 15초마다, 그리고 창에 돌아올 때 다시 읽는다.
+  const refreshEntries = useCallback(async () => {
+    try {
+      const items = await fetchDiaryCalendar();
+      setEntries(
+        items.map((item) => ({ ...item, category: 'schedule' as const, createdAt: '', updatedAt: '' }))
+      );
+      setDiaryError(null);
+    } catch (err) {
+      // 갱신 중 잠깐 못 읽어도 직전 일정은 그대로 둔다.
+      setDiaryError(err instanceof Error ? err.message : '다이어리 일정을 읽지 못했습니다.');
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshEntries();
+    const timer = window.setInterval(() => void refreshEntries(), 15000);
+    window.addEventListener('focus', refreshEntries);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshEntries);
+    };
+  }, [refreshEntries]);
 
   const handleSelectDate = (dateKey: string) => {
     setSelectedDate(dateKey);
@@ -101,14 +102,8 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
   const handleManualSync = async () => {
     setSyncing(true);
     try {
-      const manager = getCalendarBidirectionalSyncManager();
-      if (manager.getStatus().authorized) {
-        await manager.syncNow();
-      }
-      setEntries(readCalendarEntries());
+      await refreshEntries();
       onJobsChanged();
-    } catch {
-      // Ignore unlinked sync errors
     } finally {
       setSyncing(false);
     }
@@ -285,6 +280,13 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
         </div>
       </div>
 
+      {diaryError && (
+        <div className="np-inline-alert">
+          <AlertTriangle size={13} />
+          <span>{diaryError}</span>
+        </div>
+      )}
+
       {jobNotice && (
         <div className="np-inline-alert">
           <AlertTriangle size={13} />
@@ -434,28 +436,14 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                 <div className="np-date-group-body">
                   {/* Synced Cyber Diary entries */}
                   {diaryEntries.map((entry) => {
-                    const meta = DIARY_CATEGORY_META[entry.category] || DIARY_CATEGORY_META.schedule;
                     return (
                       <div key={entry.id} className={`np-schedule-card is-diary ${entry.completed ? 'is-done' : ''}`}>
-                        <button
-                          type="button"
-                          className="np-check-btn"
-                          onClick={() => {
-                            toggleDiaryEntryComplete(entry.id);
-                            setEntries(readCalendarEntries());
-                          }}
-                          aria-label="완료 전환"
-                        >
+                        <span className="np-check-btn">
                           {entry.completed ? <CheckCircle2 size={15} /> : <Circle size={15} />}
-                        </button>
+                        </span>
                         <div className="np-card-main">
                           <div className="np-card-top">
-                            <span
-                              className="np-pill"
-                              style={{ color: meta.color, borderColor: `${meta.color}55` }}
-                            >
-                              다이어리 · {meta.label}
-                            </span>
+                            <span className="np-pill">다이어리 · {entry.completed ? '완료' : '일정'}</span>
                             {entry.time && (
                               <span className="np-card-time">
                                 <Clock size={11} /> {entry.time}
@@ -467,17 +455,6 @@ export const NotionSchedulePane: React.FC<NotionSchedulePaneProps> = ({
                           </div>
                           {entry.content && <div className="np-card-desc">{entry.content}</div>}
                         </div>
-                        <button
-                          type="button"
-                          className="np-icon-btn"
-                          onClick={() => {
-                            deleteDiaryEntry(entry.id);
-                            setEntries(readCalendarEntries());
-                          }}
-                          title="일정 삭제"
-                        >
-                          <Trash2 size={13} />
-                        </button>
                       </div>
                     );
                   })}

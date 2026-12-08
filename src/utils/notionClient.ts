@@ -257,3 +257,10 @@ export const notionApi = {
       `/api/notion/history?limit=${limit}`
     ),
 };
+
+export async function fetchDiaryCalendar() {
+  const data = await apiJson<{
+    items: Array<{ id: string; date: string; title: string; content: string; completed: boolean }>;
+  }>('/api/notion/diary-calendar', { cache: 'no-store' });
+  return data.items;
+}
