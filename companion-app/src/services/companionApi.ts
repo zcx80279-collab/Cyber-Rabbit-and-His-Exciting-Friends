@@ -212,14 +212,4 @@ export const companionApi = {
     });
   },
 
-  getAutoApprove(serverUrl: string, token: string) {
-    return requestJson<{ ok: boolean; enabled?: boolean }>(serverUrl, token, '/api/control-center/mailbox/auto-approve');
-  },
-
-  setAutoApprove(serverUrl: string, token: string, enabled: boolean) {
-    return requestJson<{ ok: boolean; enabled?: boolean }>(serverUrl, token, '/api/control-center/mailbox/auto-approve', {
-      method: 'POST',
-      body: JSON.stringify({ enabled }),
-    });
-  },
 };

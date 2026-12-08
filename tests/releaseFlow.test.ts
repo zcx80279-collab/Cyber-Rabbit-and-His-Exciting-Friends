@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildReleaseCommand,
+  canExecuteRelease,
+  detectProject,
+  nextVersion,
+  parseVerdict,
+  PROJECTS,
+  type ReleaseGate,
+} from '../server/controlCenter/releaseFlow.ts';
+import {
+  createAndDispatchWorkOrder,
+  grantWorkOrderPermission,
+  resetWorkOrderStore,
+} from '../server/controlCenter/workOrderService.ts';
+import { resetMailboxStore } from '../server/controlCenter/mailboxService.ts';
+
+function fakeGate(overrides: Partial<ReleaseGate> = {}): ReleaseGate {
+  return {
+    review: async () => ({ pass: true, text: '판정: 통과' }),
+    changes: async () => 'diff',
+    nextVersion: async () => '1.1.46',
+    head: async () => 'abc',
+    checkBuild: async () => ({ status: 'published', detail: '1.1.46 릴리스 확인' }),
+    ...overrides,
+  };
+}
+
+async function dispatch(
+  gate: ReleaseGate,
+  replies: string[],
+  assignee: 'claude' | 'antigravity' | 'gpt' = 'antigravity'
+) {
+  resetWorkOrderStore();
+  resetMailboxStore();
+  const prompts: string[] = [];
+  const result = await createAndDispatchWorkOrder(
+    { title: 'OS 버튼 버그 수정', instruction: '사이버 토끼 OS 코드 수정', assignee },
+    {
+      probeAvailability: async () => ({ [assignee]: { available: true } }),
+      executeAgent: async ({ prompt }) => {
+        prompts.push(prompt);
+        return { ok: true, text: replies[prompts.length - 1] ?? '완료' };
+      },
+      releaseGate: gate,
+    }
+  );
+  return { ...result, prompts };
+}
+
+test('검수 통과 → 커밋·워크 명령 → 빌드 확인 → 승인 대기', async () => {
+  const { order, prompts } = await dispatch(fakeGate(), ['수정 완료', '실행 ID 1']);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /version=1\.1\.46/);
+  assert.equal(order.status, 'pending_approval');
+  assert.match(order.latestOutput ?? '', /\[토순이 보고\] 빌드 완료/);
+});
+
+test('검수에서 이상이면 명령하지 않는다', async () => {
+  const gate = fakeGate({ review: async () => ({ pass: false, text: '판정: 이상' }) });
+  const { order, prompts } = await dispatch(gate, ['수정 완료']);
+  assert.equal(prompts.length, 1);
+  assert.match(order.latestOutput ?? '', /명령하지 않았습니다/);
+});
+
+test('권한 요청은 토순이 없이 사용자에게, 허락하면 멈춘 단계부터 이어간다', async () => {
+  let reviews = 0;
+  const gate = fakeGate({
+    review: async () => {
+      reviews += 1;
+      return { pass: true, text: '판정: 통과' };
+    },
+  });
+  const first = await dispatch(gate, ['수정 완료', '[PERMISSION_REQUIRED] push 권한 필요']);
+  assert.equal(first.order.status, 'pending_permission');
+  let resumed = '';
+  const granted = await grantWorkOrderPermission(first.order.id, {
+    executeAgent: async ({ prompt }) => {
+      resumed = prompt;
+      return { ok: true, text: '실행 ID 2' };
+    },
+    releaseGate: gate,
+  });
+  assert.match(resumed, /토순이 명령/);
+  assert.equal(granted.order?.status, 'pending_approval');
+  assert.equal(reviews, 1);
+});
+
+test('빌드가 확인되지 않으면 완료로 보고하지 않는다', async () => {
+  const gate = fakeGate({ checkBuild: async () => ({ status: 'unconfirmed', detail: '워크 확인 안 됨' }) });
+  const { order } = await dispatch(gate, ['수정 완료', '했습니다']);
+  assert.match(order.latestOutput ?? '', /빌드 확인 안 됨/);
+  assert.doesNotMatch(order.latestOutput ?? '', /빌드 완료/);
+});
+
+test('GPT에게는 커밋 명령을 내리지 않는다', async () => {
+  const { order, prompts } = await dispatch(fakeGate(), ['수정안'], 'gpt');
+  assert.equal(prompts.length, 1);
+  assert.match(order.latestOutput ?? '', /인계/);
+});
+
+test('프로젝트·버전·판정 판별', () => {
+  assert.equal(detectProject('사이버 다이어리 수정')?.id, 'diary');
+  assert.equal(detectProject('OS 안의 다이어리 화면')?.id, 'os');
+  assert.equal(detectProject('러비톡 오류')?.id, 'lovey');
+  assert.equal(detectProject('macOS 문서'), null);
+  assert.equal(nextVersion(['x/v1.1.9', 'x/v1.1.45', 'y/v9.0.0'], 'x/v'), '1.1.46');
+  assert.equal(parseVerdict('판정: 통과\n근거'), true);
+  assert.equal(parseVerdict('판정: 이상\n판정: 통과 아님'), false);
+  assert.equal(canExecuteRelease('claude'), true);
+  assert.equal(canExecuteRelease('gemini'), false);
+  assert.doesNotMatch(buildReleaseCommand(PROJECTS.lovey, null), /gh workflow/);
+});

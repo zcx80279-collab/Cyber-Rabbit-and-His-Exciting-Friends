@@ -39,7 +39,6 @@ export function App() {
 
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
-  const [autoApprove, setAutoApprove] = useState<boolean | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const prevCountsRef = useRef<CompanionSummary['counts'] | null>(null);
@@ -102,10 +101,6 @@ export function App() {
         // 우체통이 중심 화면이므로 탭과 상관없이 항상 함께 갱신한다.
         const msgs = await companionApi.fetchMailbox(settings.serverUrl, token);
         setMailbox(msgs);
-        void companionApi
-          .getAutoApprove(settings.serverUrl, token)
-          .then((r) => setAutoApprove(r.enabled === true))
-          .catch(() => {});
       } catch (err) {
         setIsConnected(false);
         setSyncError(err instanceof Error ? err.message : 'PC 서버에 연결할 수 없습니다.');
@@ -226,16 +221,6 @@ export function App() {
             onOpenOrder={(order) => setSelectedOrderId(order.id)}
             isConnected={isConnected}
             busy={actionBusy}
-            autoApprove={autoApprove}
-            onToggleAutoApprove={(next) =>
-              runAction(
-                async () => {
-                  const r = await companionApi.setAutoApprove(settings.serverUrl, token, next);
-                  setAutoApprove(r.enabled === true);
-                },
-                next ? '우체통 AI 자동 승인을 켰습니다.' : '우체통 AI 자동 승인을 껐습니다.'
-              )
-            }
             onCompose={() => setComposeOpen(true)}
             onDelete={(id) =>
               runAction(() => companionApi.deleteMailbox(settings.serverUrl, token, id), '편지를 삭제했습니다.')

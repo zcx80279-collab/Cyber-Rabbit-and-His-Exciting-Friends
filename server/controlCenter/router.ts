@@ -10,12 +10,10 @@ import type {
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
+import { rememberTosuniKey } from './releaseFlow.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
-  createGeminiMailAutoReviewer,
-  isMailAutoApproveEnabled,
   rememberMailboxGeminiKey,
-  setMailAutoApproveEnabled,
 } from './mailAutoApprover.ts';
 import {
   checkGeminiQuota,
@@ -241,6 +239,7 @@ export function installControlCenterRoutes(app: Express): void {
       const geminiKey = getGeminiKey(req);
       scheduleMemoryClassification(geminiKey);
       const forceRefresh = req.query.force === '1' || req.query.force === 'true';
+      rememberTosuniKey(getTosuniKey(req));
       const results = await probeAllConnectors({
         geminiKey,
         tosuniKey: getTosuniKey(req),
@@ -367,20 +366,6 @@ export function installControlCenterRoutes(app: Express): void {
     res.json({ ok: true });
   });
 
-  app.get('/api/control-center/mailbox/auto-approve', (_req, res) => {
-    res.json({ ok: true, enabled: isMailAutoApproveEnabled() });
-  });
-
-  app.post('/api/control-center/mailbox/auto-approve', (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    if (typeof body.enabled !== 'boolean') {
-      res.status(400).json({ ok: false, error: 'enabled(boolean) 값을 지정해 주세요.' });
-      return;
-    }
-    const enabled = setMailAutoApproveEnabled(body.enabled);
-    res.json({ ok: true, enabled });
-  });
-
   app.post('/api/control-center/mailbox/send', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const from = String(body.from || 'admin') as AIServiceId | 'admin';
@@ -418,40 +403,6 @@ export function installControlCenterRoutes(app: Express): void {
     }
     const geminiKey = getGeminiKey(req);
     rememberMailboxGeminiKey(geminiKey);
-    if (message.status === 'pending_approval' && !deduplicated) {
-      const reviewer = createGeminiMailAutoReviewer(geminiKey);
-      const review = await reviewer({
-        reviewKind: 'mailbox',
-        title: message.subject,
-        originalInstruction: message.subject,
-        proposalOrRequest: message.body,
-        requester: String(from),
-      });
-      if (review.decision === 'approve') {
-        const updated = approveMailboxMessage(message.id) ?? message;
-        appendRawRecord({
-          kind: 'decision',
-          source: 'work_order',
-          title: message.subject,
-          agent: String(from),
-          text: `[우체통 AI 자동 승인] ${review.reason}`,
-        });
-        res.json({ ok: true, message: updated, deduplicated, autoApproved: true, reviewReason: review.reason });
-        return;
-      }
-      if (review.decision === 'reject') {
-        const updated = rejectMailboxMessage(message.id) ?? message;
-        appendRawRecord({
-          kind: 'decision',
-          source: 'work_order',
-          title: message.subject,
-          agent: String(from),
-          text: `[우체통 AI 제안 반려] ${review.reason}`,
-        });
-        res.json({ ok: true, message: updated, deduplicated, autoRejected: true, reviewReason: review.reason });
-        return;
-      }
-    }
     res.json({ ok: true, message, deduplicated });
   });
 
@@ -594,13 +545,13 @@ export function installControlCenterRoutes(app: Express): void {
     });
     const geminiKey = getGeminiKey(req);
     rememberMailboxGeminiKey(geminiKey);
+    rememberTosuniKey(getTosuniKey(req));
     const job = createAndDispatchWorkOrder(
       {
         title: title || instruction.slice(0, 40),
         instruction: instruction || title,
         assignee,
-      },
-      { autoReview: createGeminiMailAutoReviewer(geminiKey) }
+      }
     );
     if (body.waitForResult === false) {
       // 우체통 접수만 확인하고 즉시 응답, 작업은 백그라운드에서 진행

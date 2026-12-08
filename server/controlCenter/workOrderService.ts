@@ -19,9 +19,13 @@ import { evaluateAgentTaskPermission } from '../../src/modules/controlCenter/eng
 
 import type { MailClassifier } from './mailClassifier.ts';
 import {
-  createGeminiMailAutoReviewer,
-  type MailAutoReviewer,
-} from './mailAutoApprover.ts';
+  buildReleaseCommand,
+  canExecuteRelease,
+  defaultReleaseGate,
+  detectProject,
+  PROJECTS,
+  type ReleaseGate,
+} from './releaseFlow.ts';
 import type { TaskPriority } from '../../src/modules/controlCenter/types/controlCenter.ts';
 
 export type WorkOrderStatus =
@@ -105,14 +109,16 @@ export interface WorkOrder {
     requestedAction?: string;
     requestedAt: string;
   };
-  autoReviewCount?: number;
-  autoReviewNotes?: Array<{
-    at: string;
-    kind: 'permission' | 'proposal';
-    decision: 'approve' | 'reject';
-    requestSummary: string;
-    reason: string;
-  }>;
+  /** 토순이가 검수를 통과시키고 내린 커밋·워크 명령. 있으면 작업자는 이 명령을 실행하는 단계입니다. */
+  release?: {
+    project: 'os' | 'diary' | 'lovey';
+    version: string | null;
+    command: string;
+    issuedAt: string;
+    headBefore: string | null;
+    verdict: string;
+    workReport: string;
+  };
   history: WorkHistoryEntry[];
   approvedAt?: string;
   approvedBy?: '관리자';
@@ -146,7 +152,7 @@ export interface WorkOrderDependencies {
     taskId?: string;
     title?: string;
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
-  autoReview?: MailAutoReviewer;
+  releaseGate?: ReleaseGate;
 }
 
 const workOrders: WorkOrder[] = [];
@@ -579,14 +585,14 @@ export async function createAndDispatchWorkOrder(
     return { ok: true, order };
   }
 
-  return runInitialExecution(order, executeAgent, undefined, deps?.autoReview);
+  return runInitialExecution(order, executeAgent, undefined, gateFor(deps));
 }
 
 async function runInitialExecution(
   order: WorkOrder,
   executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>,
   handoffContext?: string,
-  autoReview: MailAutoReviewer = createGeminiMailAutoReviewer()
+  gate?: ReleaseGate
 ): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
   const assignee = order.currentAssignee;
   if (!assignee) {
@@ -598,9 +604,16 @@ async function runInitialExecution(
   order.failureReason = undefined;
   appendHistory(order, 'system', '업무 배달', `${assignee}에게 업무 지시서 전달 (epoch ${epoch})`);
 
-  const prompt = handoffContext
+  const workPrompt = handoffContext
     ? `${handoffContext}\n\n[최초 업무 지시서]\n제목: ${order.title}\n내용:\n${order.instruction}\n\n[재시작 규칙]\n기존에 완료된 부분은 유지하고, 미완료 작업부터 이어서 진행한 뒤 결과물과 작업 보고서를 제출해 주세요.`
     : `[업무 지시서]\n제목: ${order.title}\n내용:\n${order.instruction}\n\n업무 수행 후 작업 결과물과 작업 보고서를 작성해 제출해 주세요.`;
+
+  const release = order.release;
+  const prompt = release
+    ? [handoffContext, `[최초 업무 지시서]\n제목: ${order.title}\n내용:\n${order.instruction}`, release.command]
+        .filter(Boolean)
+        .join('\n\n')
+    : workPrompt;
 
   const res = await executeAgent({
     serviceId: assignee,
@@ -622,11 +635,7 @@ async function runInitialExecution(
       '- 필요한 권한:',
       '- 사용자 승인 요청 사항:',
       '- 후속 처리 계획:',
-      '[프로젝트 스킬(project-workflow) 및 워크플로 실행 의무]',
-      '- 사이버 토끼 OS: 작업 저장소 수정 및 커밋·Push → 공개 저장소 반영 → "CyberRabbit OS Windows" 워크플로 실행 → 실행 ID 및 결과 확인.',
-      '- 사이버 다이어리: 작업 저장소 수정 및 커밋·Push → 공개 저장소 반영 → "Diary System Android" 워크플로 실행 → 실행 ID 및 결과 확인.',
-      '- 러비러비톡: 작업 저장소 수정 및 커밋·Push (별도 워크플로 실행 없음).',
-      '- OS와 다이어리는 커밋만으로 완료 처리하지 않으며, 워크플로 실행을 임의로 생략하거나 사용자에게 실행 지시를 반복 요구하지 마세요. 빌드가 진행 중이면 완료가 아닌 진행 중으로 보고하세요.',
+      release ? '[커밋·워크] 아래 토순이 명령을 순서대로 빠짐없이 실행하세요.' : COMMIT_HOLD_RULE,
       '[상태 처리 규칙] 실제 작업이 완료된 경우에만 완료로 보고하세요. 권한 부족이나 사용자 승인이 필요한 경우 임의로 실행하거나 승인하지 말고 반드시 [PERMISSION_REQUIRED] 태그와 함께 사유를 적어 보고하고 대기하세요. 추가 개선 방법이나 작업 방식 변경을 제안할 때는 [PROPOSAL] 태그와 함께 제안 내용과 기대 효과를 적어 보고하세요. 오류나 실패를 숨기거나 누락하지 마세요.',
       loadAvailableSkillsSection(),
     ].filter(Boolean).join('\n'),
@@ -656,62 +665,6 @@ async function runInitialExecution(
       '관리자의 권한 승인 또는 제안 검토가 필요한 사항이 감지되었습니다.'
     ).slice(0, 1200);
 
-    let escalationNote = '';
-    if ((order.autoReviewCount ?? 0) < 2) {
-      const review = await autoReview({
-        reviewKind: isProposalEvent ? 'proposal' : 'permission',
-        title: order.title,
-        originalInstruction: order.instruction,
-        currentWorkContext: order.latestOutput || res.text,
-        proposalOrRequest: requestDetail,
-        requester: assignee,
-      });
-
-      if (review.decision === 'approve' || review.decision === 'reject') {
-        const nowIso = new Date().toISOString();
-        order.autoReviewCount = (order.autoReviewCount ?? 0) + 1;
-        order.autoReviewNotes = order.autoReviewNotes ?? [];
-        order.autoReviewNotes.push({
-          at: nowIso,
-          kind: isProposalEvent ? 'proposal' : 'permission',
-          decision: review.decision,
-          requestSummary: requestDetail.slice(0, 200),
-          reason: review.reason,
-        });
-
-        const actionLabel =
-          review.decision === 'approve' ? '우체통 AI 자동 승인' : '우체통 AI 제안 반려';
-        appendHistory(order, 'system', actionLabel, `${assignee}: ${review.reason}`);
-        appendRawRecord({
-          kind: 'decision',
-          source: 'work_order',
-          taskId: order.id,
-          title: order.title,
-          agent: assignee,
-          text: `[${actionLabel}] ${review.reason} (요청: ${requestDetail.slice(0, 160)})`,
-        });
-
-        if (review.decision === 'approve') {
-          order.permissionGranted = true;
-          return runInitialExecution(
-            order,
-            executeAgent,
-            `[우체통 AI 자동 승인됨]\n승인 근거: ${review.reason}\n요청 사항: ${requestDetail}\n사용자 승인 없이 진행 가능하므로 중단된 지점부터 이어서 완료한 뒤 결과물과 보고서를 제출해 주세요.`,
-            autoReview
-          );
-        }
-
-        return runInitialExecution(
-          order,
-          executeAgent,
-          `[우체통 AI 제안 반려됨]\n반려 근거: ${review.reason}\n반려된 제안: ${requestDetail}\n제안된 추가·변경 작업은 진행하지 말고, 최초 업무 지시의 원래 범위만 계속 진행하여 완료해 주세요.`,
-          autoReview
-        );
-      }
-
-      escalationNote = `\n우체통 AI 검토 결과: ${review.reason}`;
-    }
-
     const reason = requestDetail.slice(0, 500);
     order.status = 'pending_permission';
     order.pendingPermission = {
@@ -726,7 +679,7 @@ async function runInitialExecution(
       to: 'admin',
       kind: 'file_op',
       subject: `[${isProposalEvent ? '제안 검토 필요' : '권한 승인 필요'}] ${order.title}`,
-      body: `담당자: ${assignee}\n요청 사유: ${reason}${escalationNote}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.\n[허락]하면 이 업무에 파일 수정과 git · gh · npm 명령 실행을 허용합니다. (현재 Claude 담당 업무에 적용)`,
+      body: `담당자: ${assignee}\n요청 사유: ${reason}\n\n우체통에서 [허락] 또는 [거부]를 선택할 때까지 작업이 일시 정지됩니다.\n[허락]하면 이 업무에 파일 수정과 git · gh · npm 명령 실행을 허용합니다. (현재 Claude 담당 업무에 적용)`,
       workOrderId: order.id,
     });
     await notifyUser({
@@ -763,20 +716,84 @@ async function runInitialExecution(
     return { ok: false, order, error: order.failureReason };
   }
 
-  const autoReviewSection =
-    order.autoReviewNotes && order.autoReviewNotes.length > 0
-      ? [
-          '',
-          '---',
-          '[우체통 AI 자동 검토 내역]',
-          ...order.autoReviewNotes.map(
-            (n, idx) =>
-              `${idx + 1}. [${n.decision === 'approve' ? '자동 승인' : '제안 반려'}] (${n.kind === 'proposal' ? '제안' : '권한'}) ${n.reason} — 요청: ${n.requestSummary}`
-          ),
-        ].join('\n')
-      : '';
-  const finalReportText = `${res.text}${autoReviewSection}`;
+  return proceedAfterWork(order, executeAgent, gate, res.text);
+}
 
+const COMMIT_HOLD_RULE =
+  '[커밋·워크 금지] 파일 수정과 검증까지만 하세요. 커밋, push, 워크플로 실행은 토순이가 검수 후 명령할 때만 합니다.';
+
+type ExecutionResult = { ok: boolean; order: WorkOrder; error?: string };
+
+/** 작업자가 문제없이 끝낸 뒤: 토순이 검수 → 커밋·워크 명령 → 빌드 확인 → 관리자 보고. */
+async function proceedAfterWork(
+  order: WorkOrder,
+  executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>,
+  gate: ReleaseGate | undefined,
+  report: string
+): Promise<ExecutionResult> {
+  const assignee = order.currentAssignee!;
+  const release = order.release;
+
+  if (!gate) return submitForApproval(order, report);
+
+  if (release) {
+    const project = PROJECTS[release.project];
+    appendHistory(order, assignee, '토순이에게 확인 요청', `${release.version ?? '커밋'} 올라갔는지 확인 부탁합니다.`);
+    let result: string;
+    if (project.build && release.version) {
+      const checked = await gate.checkBuild(project, release.version, release.issuedAt);
+      const label = { published: '빌드 완료', failed: '빌드 실패', unconfirmed: '빌드 확인 안 됨' }[checked.status];
+      result = `${label}: ${checked.detail}`;
+    } else {
+      const head = await gate.head(project);
+      result = head && head !== release.headBefore ? `커밋 확인: ${head.slice(0, 7)}` : '커밋 확인 안 됨';
+    }
+    appendHistory(order, 'tosuni', '빌드 확인', result);
+    order.release = undefined;
+    return submitForApproval(
+      order,
+      `[토순이 보고] ${result}\n\n[검수]\n${release.verdict}\n\n[작업 보고]\n${release.workReport}\n\n[커밋·워크 보고]\n${report}`
+    );
+  }
+
+  if (detectWorkCategory(order.title, order.instruction) !== 'development') {
+    return submitForApproval(order, report);
+  }
+
+  const hold = (reason: string) => {
+    appendHistory(order, 'tosuni', '커밋·워크 명령 보류', reason.slice(0, 300));
+    return submitForApproval(order, `[토순이 보고] 커밋·워크를 명령하지 않았습니다.\n${reason}\n\n[작업 보고]\n${report}`);
+  };
+  const project = detectProject(`${order.title}\n${order.instruction}`);
+  if (!project) return hold('어느 프로젝트인지 알 수 없습니다. (OS, 사이버 다이어리, 러비러비톡)');
+  const changes = await gate.changes(project);
+  if (!changes) return hold(`${project.name} 저장소의 변경 내용을 확인하지 못했습니다.`);
+  const verdict = await gate.review({ instruction: `${order.title}\n${order.instruction}`, report, changes });
+  appendHistory(order, 'tosuni', '검수', verdict.text.slice(0, 300));
+  if (!verdict.pass) return hold(verdict.text);
+  if (!canExecuteRelease(assignee)) {
+    return hold(`${verdict.text}\n${assignee}는 커밋을 실행할 수 없습니다. Claude나 안티그라비티에게 인계해 주세요.`);
+  }
+  const version = project.build ? await gate.nextVersion(project) : null;
+  if (project.build && !version) return hold(`${verdict.text}\n마지막 릴리스를 조회하지 못해 버전을 정할 수 없습니다.`);
+
+  order.release = {
+    project: project.id,
+    version,
+    command: buildReleaseCommand(project, version),
+    issuedAt: new Date().toISOString(),
+    headBefore: await gate.head(project),
+    verdict: verdict.text,
+    workReport: report,
+  };
+  // 검수를 통과한 이 업무에만 커밋·워크 권한을 줍니다.
+  order.permissionGranted = true;
+  appendHistory(order, 'tosuni', '커밋·워크 명령', `${assignee}: ${project.name} ${version ?? '커밋'}`);
+  return runInitialExecution(order, executeAgent, undefined, gate);
+}
+
+async function submitForApproval(order: WorkOrder, finalReportText: string): Promise<ExecutionResult> {
+  const assignee = order.currentAssignee!;
   order.latestOutput = finalReportText;
   if (!order.initialReport) {
     order.initialReport = finalReportText;
@@ -803,6 +820,11 @@ async function runInitialExecution(
   }).catch(() => {});
 
   return { ok: true, order };
+}
+
+// 시험에서 실행기만 바꿔 넣은 경우에는 실제 토순이·GitHub를 부르지 않습니다.
+function gateFor(deps?: WorkOrderDependencies): ReleaseGate | undefined {
+  return deps?.releaseGate ?? (deps?.executeAgent ? undefined : defaultReleaseGate);
 }
 
 export function cancelWorkOrderDelivery(id: string): { ok: boolean; order?: WorkOrder; error?: string } {
@@ -856,7 +878,8 @@ export async function grantWorkOrderPermission(
   return runInitialExecution(
     order,
     executeAgent,
-    `[관리자 권한 허락됨]\n요청 사유: ${requestedReason}\n관리자가 해당 작업에 대한 권한을 허락했습니다. 중단된 지점부터 작업을 이어서 진행한 뒤 결과물과 작업 보고서를 제출해 주세요.`
+    `[관리자 권한 허락됨]\n요청 사유: ${requestedReason}\n관리자가 해당 작업에 대한 권한을 허락했습니다. 중단된 지점부터 작업을 이어서 진행한 뒤 결과물과 작업 보고서를 제출해 주세요.`,
+    gateFor(deps)
   );
 }
 
@@ -965,12 +988,12 @@ export async function restartWorkOrder(
       failedStep.replacedByAi = newAssignee;
       failedStep.status = 'pending';
       failedStep.error = undefined;
-      return runCrossReviewQueue(order, executeAgent);
+      return runCrossReviewQueue(order, executeAgent, gateFor(deps));
     }
   }
 
   const handoffContext = prevAssignee ? buildHandoffPackage(order, prevAssignee) : undefined;
-  return runInitialExecution(order, executeAgent, handoffContext);
+  return runInitialExecution(order, executeAgent, handoffContext, gateFor(deps));
 }
 
 export async function requestCrossReview(
@@ -1002,6 +1025,7 @@ export async function requestCrossReview(
     return { ok: false, order, error: '추가 수정 요청 내용을 입력해 주세요.' };
   }
 
+  order.release = undefined;
   order.revisionRequests.push(revisionText);
   order.reviewQueue = uniqueReviewers.map((ai, idx) => ({
     order: idx + 1,
@@ -1018,12 +1042,13 @@ export async function requestCrossReview(
   );
 
   const executeAgent = deps?.executeAgent ?? defaultExecuteAgent;
-  return runCrossReviewQueue(order, executeAgent);
+  return runCrossReviewQueue(order, executeAgent, gateFor(deps));
 }
 
 async function runCrossReviewQueue(
   order: WorkOrder,
-  executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>
+  executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>,
+  gate?: ReleaseGate
 ): Promise<{ ok: boolean; order: WorkOrder; error?: string }> {
   const latestRevision = order.revisionRequests.at(-1) ?? '';
 
@@ -1070,7 +1095,7 @@ async function runCrossReviewQueue(
       title: order.title,
       permissionGranted: order.permissionGranted,
       prompt,
-      systemInstruction: `당신은 교차 검증 ${step.order}단계 담당 직원(${targetAi})입니다.`,
+      systemInstruction: `당신은 교차 검증 ${step.order}단계 담당 직원(${targetAi})입니다.\n${COMMIT_HOLD_RULE}`,
     });
 
     if (order.executionEpoch !== epoch) {
@@ -1117,9 +1142,10 @@ async function runCrossReviewQueue(
     appendHistory(order, 'system', `교차 검증 ${step.order}단계 수거`, `${targetAi} 검증 완료`);
   }
 
-  order.status = 'pending_approval';
   order.currentReviewIndex = -1;
-  appendHistory(order, 'system', '전체 교차 검증 완료', '관리자 최종 승인 대기');
+  appendHistory(order, 'system', '전체 교차 검증 완료', gate ? '토순이 검수' : '관리자 최종 승인 대기');
+  if (gate) return proceedAfterWork(order, executeAgent, gate, order.latestOutput || '');
+  order.status = 'pending_approval';
 
   sendMailboxMessage({
     from: order.currentAssignee ?? 'admin',

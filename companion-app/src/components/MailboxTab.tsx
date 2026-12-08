@@ -8,8 +8,6 @@ interface MailboxTabProps {
   workOrders: WorkOrder[];
   isConnected: boolean;
   busy: boolean;
-  autoApprove: boolean | null;
-  onToggleAutoApprove: (next: boolean) => Promise<void>;
   onCompose: () => void;
   onOpenOrder: (order: WorkOrder) => void;
   onAck: (id: string) => Promise<void>;
@@ -57,8 +55,6 @@ export function MailboxTab(props: MailboxTabProps) {
     workOrders,
     isConnected,
     busy,
-    autoApprove,
-    onToggleAutoApprove,
     onCompose,
     onOpenOrder,
     onAck,
@@ -102,20 +98,6 @@ export function MailboxTab(props: MailboxTabProps) {
           <PenSquare className="h-3.5 w-3.5" /> 편지 쓰기
         </button>
       </div>
-
-      <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-[11px] text-slate-300">
-        <span>
-          <span className="font-semibold text-slate-100">우체통 AI 자동 승인</span>
-          <span className="block text-slate-500">켜면 AI의 요청을 우체통 AI가 검토해 자동으로 처리합니다.</span>
-        </span>
-        <input
-          type="checkbox"
-          disabled={disabled || autoApprove === null}
-          checked={autoApprove === true}
-          onChange={(e) => void onToggleAutoApprove(e.target.checked)}
-          className="h-5 w-5 shrink-0 accent-fuchsia-500"
-        />
-      </label>
 
       {shown.length === 0 && (
         <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center text-xs text-slate-400">
