@@ -7,7 +7,19 @@ import type {
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.5-flash';
+const TOSUNI_MODELS = [
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (기본 추천)' },
+  { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro (고난도 검수)' },
+];
+
+export function resolveTosuniModel(requestedModel?: string | null): string {
+  const trimmed = requestedModel?.trim();
+  if (!trimmed || /^gemini-2\.5/i.test(trimmed)) {
+    return DEFAULT_MODEL;
+  }
+  return trimmed;
+}
 
 let sessionCallCount = 0;
 let lastUpdatedAt: string | null = null;
@@ -47,10 +59,10 @@ export async function probeTosuniConnector(
     modelCatalog: hasApiKey
       ? {
           source: 'configured',
-          models: [{ id: DEFAULT_MODEL, label: DEFAULT_MODEL }],
+          models: TOSUNI_MODELS,
           defaultModelId: DEFAULT_MODEL,
-          supportsRuntimeSelection: false,
-          note: '토순이는 현재 이 모델로 고정되어 있습니다.',
+          supportsRuntimeSelection: true,
+          note: '토순이 검수 모델을 선택할 수 있습니다. (기본: gemini-3.5-flash)',
         }
       : {
           source: 'unavailable',
@@ -115,7 +127,7 @@ export async function executeTosuniConnector(
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const model = req.model?.trim() || DEFAULT_MODEL;
+    const model = resolveTosuniModel(req.model);
     const response = await ai.models.generateContent({ model, contents: promptText });
     sessionCallCount += 1;
     lastUpdatedAt = new Date().toISOString();
