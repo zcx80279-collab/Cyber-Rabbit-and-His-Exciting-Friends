@@ -6,7 +6,6 @@ import {
   Clock,
   ExternalLink,
   FileUp,
-  History,
   Image as ImageIcon,
   Plus,
   RefreshCw,
@@ -19,7 +18,7 @@ import {
 import { createDefaultFolderWindowState, useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
-import { CyberFrameFooter, CyberFrameOrnaments, CyberWindowControls } from './CyberWindowFrame';
+import { CyberFrameOrnaments, CyberWindowControls } from './CyberWindowFrame';
 import { OSIcon } from './OSIconV4';
 import { NotionSchedulePane } from './NotionSchedulePane';
 import {
@@ -202,10 +201,13 @@ const NOTION_PLANNER_STYLES = `
   opacity: 0.5;
   cursor: not-allowed;
 }
+.notion-planner-window .cyber-frame-blossom { display: none; }
 .np-notion-stage {
   flex: 1;
   min-height: 0;
   position: relative;
+  /* 네이티브 노션 화면이 창 테두리를 덮지 않도록 여백 확보 */
+  margin: 0 4px 10px 10px;
   background: #0d0720;
   overflow: hidden;
 }
@@ -1228,28 +1230,6 @@ export const NotionPlannerWindow: React.FC = () => {
               )}
               <button
                 type="button"
-                className="np-mini-btn is-accent"
-                onClick={() => (drawer === 'compose' ? setDrawer('none') : openComposeForDate())}
-              >
-                <FileUp size={12} /> 등록/예약
-              </button>
-              <button
-                type="button"
-                className="np-icon-btn"
-                title="업로드 이력"
-                onClick={() => {
-                  if (drawer === 'history') {
-                    setDrawer('none');
-                  } else {
-                    void refreshHistory();
-                    setDrawer('history');
-                  }
-                }}
-              >
-                <History size={13} />
-              </button>
-              <button
-                type="button"
                 className="np-icon-btn"
                 title="노션 API 설정 (Windows DPAPI)"
                 onClick={() => setDrawer(drawer === 'settings' ? 'none' : 'settings')}
@@ -1755,7 +1735,6 @@ export const NotionPlannerWindow: React.FC = () => {
         />
       </div>
 
-      <CyberFrameFooter kind="archive" />
       {!state.isMaximized && resize.resizeHandles}
     </section>
   );
