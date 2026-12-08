@@ -13,7 +13,7 @@ import type {
   QuotaInfo,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
-import { findCliBinary } from './cliRunner.ts';
+import { findCliBinary, resolveSpawnTarget } from './cliRunner.ts';
 import {
   recordClaudeRateLimitsFromStream,
   recordClaudeUsageError,
@@ -63,10 +63,10 @@ interface ClaudeAuthStatus {
 
 async function checkClaudeAuthStatus(cli: string): Promise<ClaudeAuthStatus> {
   try {
-    const { stdout } = await execFileAsync(cli, ['auth', 'status'], {
+    const target = resolveSpawnTarget(cli, ['auth', 'status']);
+    const { stdout } = await execFileAsync(target.command, target.args, {
       timeout: 5000,
       windowsHide: true,
-      shell: process.platform === 'win32',
     });
     const parsed = JSON.parse(stdout.trim()) as Partial<ClaudeAuthStatus>;
     return {
@@ -151,15 +151,6 @@ export function appendWriteDenialNotice(text: string, output: string): string {
   return denied ? `${text}\n\n[추가 권한 필요] 파일 쓰기가 거부되었습니다.` : text;
 }
 
-// With `shell: true` (needed for claude.cmd on Windows) Node joins args without quoting,
-// so empty or spaced args must be quoted for cmd.exe.
-function quoteForWindowsShell(arg: string): string {
-  if (process.platform !== 'win32') return arg;
-  if (arg === '') return '""';
-  if (!/[\s"&|<>^()]/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '\\"')}"`;
-}
-
 /** 설치 폴더가 아닌 전용 폴더에서 작업합니다. 저장소는 이 안에 복제됩니다. */
 export function resolveClaudeWorkspaceDir(): string {
   return (
@@ -221,13 +212,16 @@ export function runClaudeStreamJson(
   cwd: string = process.cwd()
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const fullArgs = ['-p', '--output-format', 'stream-json', '--verbose', ...args].map(
-      quoteForWindowsShell
-    );
-    const child = spawn(cli, fullArgs, {
+    const target = resolveSpawnTarget(cli, [
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      ...args,
+    ]);
+    const child = spawn(target.command, target.args, {
       cwd,
       env: { ...process.env },
-      shell: process.platform === 'win32',
       windowsHide: true,
     });
 

@@ -8,7 +8,7 @@ import type {
   QuotaInfo,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
-import { findCliBinary } from './cliRunner.ts';
+import { findCliBinary, resolveSpawnTarget } from './cliRunner.ts';
 
 const DEFAULT_CEZAR_COCKPIT_URL = 'http://127.0.0.1:4321';
 
@@ -184,10 +184,10 @@ export async function executeCezarConnector(
 
   try {
     const stdout = await new Promise<string>((resolve, reject) => {
-      const child = spawn(cli, args, {
+      const target = resolveSpawnTarget(cli, args);
+      const child = spawn(target.command, target.args, {
         cwd: repoDir,
         env: { ...process.env },
-        shell: process.platform === 'win32',
         windowsHide: true,
       });
 
