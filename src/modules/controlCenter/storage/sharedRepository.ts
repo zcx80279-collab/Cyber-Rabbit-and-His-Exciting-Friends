@@ -13,6 +13,12 @@ import {
   normalizeRank,
   resolveCommandAuthority,
 } from '../engine/governancePolicy.ts';
+import {
+  createDefaultCodingWorkspacePolicy,
+  createDefaultPipelineConfigs,
+  hydrateCodingWorkspacePolicy,
+  hydratePipelineConfigs,
+} from '../engine/pipelineEngine.ts';
 import { defaultRuntimeBridge, type RuntimeBridge } from '../runtime/runtimeBridge.ts';
 import type {
   AIAgentConfig,
@@ -222,6 +228,8 @@ export function createInitialStore(): SharedControlStore {
     personalGuidelinesById: hydratePersonalGuidelinesMap(agents),
     generalTeamPolicy: createDefaultGeneralTeamPolicy(),
     codingTeamLock: createDefaultCodingTeamLock(),
+    pipelineConfigs: createDefaultPipelineConfigs(),
+    codingWorkspacePolicy: createDefaultCodingWorkspacePolicy(),
     lastChatCleanupAt: new Date().toISOString(),
     lastSavedAt: new Date().toISOString(),
   };
@@ -340,6 +348,10 @@ export function createSharedRepository(
                     : [],
                 }
               : defaultCodingLock,
+          pipelineConfigs: hydratePipelineConfigs(existing.pipelineConfigs),
+          codingWorkspacePolicy: hydrateCodingWorkspacePolicy(
+            existing.codingWorkspacePolicy
+          ),
         };
       }
       const initial = createInitialStore();

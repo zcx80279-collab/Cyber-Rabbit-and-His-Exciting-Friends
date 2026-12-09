@@ -25,8 +25,10 @@ import type {
   AgentPersonalGuideline,
   AgentWorkPermissions,
   CodingTeamLockState,
+  CodingWorkspacePolicy,
   DepartmentId,
   GeneralTeamPolicy,
+  PipelineConfigMap,
   ProjectStoragePaths,
   Rank,
   ReferenceDocumentFormat,
@@ -49,6 +51,7 @@ import {
 } from '../engine/autoClockOutPolicy.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
 import { AiKeyManagementCard } from './AiKeyManagementCard.tsx';
+import { PipelineControlTab } from './PipelineControlTab.tsx';
 import {
   AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
@@ -61,6 +64,7 @@ import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 
 export type ControlCenterSettingsTab =
   | 'connections'
+  | 'pipeline'
   | 'notifications'
   | 'quota'
   | 'guidelines'
@@ -165,6 +169,10 @@ export interface ControlCenterSettingsModalProps {
     agentId: AIServiceId
   ) => Promise<{ ok: boolean; reason?: string }>;
   onReleaseCodingLock: () => void;
+  pipelineConfigs?: PipelineConfigMap;
+  codingWorkspacePolicy?: CodingWorkspacePolicy;
+  onSavePipelineConfigs?: (next: PipelineConfigMap) => Promise<void>;
+  onSaveCodingWorkspacePolicy?: (next: CodingWorkspacePolicy) => Promise<void>;
 }
 
 const SETTINGS_TABS: ReadonlyArray<{
@@ -173,6 +181,7 @@ const SETTINGS_TABS: ReadonlyArray<{
   icon: typeof Activity;
 }> = [
   { id: 'connections', label: 'AI 연동 관리', icon: Activity },
+  { id: 'pipeline', label: '파이프라인 제어', icon: ArrowRightLeft },
   { id: 'notifications', label: '알림 관리 (모바일/PC)', icon: Bell },
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
   { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
@@ -263,6 +272,10 @@ export const ControlCenterSettingsModal = memo(
     onUpdateGeneralTeamPolicy,
     onAcquireCodingLock,
     onReleaseCodingLock,
+    pipelineConfigs,
+    codingWorkspacePolicy,
+    onSavePipelineConfigs,
+    onSaveCodingWorkspacePolicy,
   }: ControlCenterSettingsModalProps) {
     const [activeTab, setActiveTab] =
       useState<ControlCenterSettingsTab>(initialTab);
@@ -1193,6 +1206,21 @@ export const ControlCenterSettingsModal = memo(
                     );
                   })}
                 </section>
+              )}
+
+              {/* 파이프라인 제어 */}
+              {activeTab === 'pipeline' && (
+                <PipelineControlTab
+                  agents={agents}
+                  pipelineConfigs={pipelineConfigs}
+                  codingWorkspacePolicy={codingWorkspacePolicy}
+                  onSavePipelineConfigs={
+                    onSavePipelineConfigs ?? (async () => {})
+                  }
+                  onSaveCodingWorkspacePolicy={
+                    onSaveCodingWorkspacePolicy ?? (async () => {})
+                  }
+                />
               )}
 
               {/* 4-4. 통합 자료실 (보관소 관리 · 프로젝트 관리) */}

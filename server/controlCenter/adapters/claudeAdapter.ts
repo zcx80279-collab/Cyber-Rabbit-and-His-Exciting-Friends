@@ -18,6 +18,8 @@ import {
   recordClaudeRateLimitsFromStream,
   recordClaudeUsageError,
 } from '../claudeUsageStore.ts';
+import { resolveSafeWorkspaceDirSync } from '../pipelineWorkspaceService.ts';
+import type { CodingWorkspacePolicy } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -151,12 +153,11 @@ export function appendWriteDenialNotice(text: string, output: string): string {
   return denied ? `${text}\n\n[추가 권한 필요] 파일 쓰기가 거부되었습니다.` : text;
 }
 
-/** 설치 폴더가 아닌 전용 폴더에서 작업합니다. 저장소는 이 안에 복제됩니다. */
-export function resolveClaudeWorkspaceDir(): string {
-  return (
-    (process.env.CYBERRABBIT_WORKSPACE_DIR || '').trim() ||
-    path.join(os.homedir(), 'CyberRabbitWorkspace')
-  );
+/** 설치 폴더나 C 드라이브 홈이 아닌 전용/임시 작업 폴더에서 작업합니다. */
+export function resolveClaudeWorkspaceDir(
+  policy?: Partial<CodingWorkspacePolicy> | null
+): string {
+  return resolveSafeWorkspaceDirSync(policy);
 }
 
 // Windows의 Claude Code는 PowerShell 도구도 쓰므로 두 도구 모두 허용합니다.
@@ -421,12 +422,13 @@ export async function executeClaudeConnector(
   }
 
   try {
+    const localStore = await readLocalStore();
     const { args, timeoutMs } = buildClaudeExecutionOptions(
       model,
       req.permissionGranted === true,
-      resolveAgentVaultDirs('claude', (await readLocalStore())?.storageVaults)
+      resolveAgentVaultDirs('claude', localStore?.storageVaults)
     );
-    const workspaceDir = resolveClaudeWorkspaceDir();
+    const workspaceDir = resolveClaudeWorkspaceDir(localStore?.codingWorkspacePolicy);
     mkdirSync(workspaceDir, { recursive: true });
     const stdout = await runClaudeStreamJson(cli, args, finalPrompt, timeoutMs, workspaceDir);
 

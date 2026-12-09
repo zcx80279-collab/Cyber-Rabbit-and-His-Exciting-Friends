@@ -11,6 +11,12 @@ import type {
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
 import { defaultReleaseGate, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
+import {
+  captureWorkspaceDiff,
+  cleanupEphemeralWorkspace,
+  isWindowsCDrivePath,
+  resolveSafeWorkspaceDir,
+} from './pipelineWorkspaceService.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
   rememberMailboxGeminiKey,
@@ -1286,6 +1292,48 @@ export function installControlCenterRoutes(app: Express): void {
     } catch (err: unknown) {
       safeServerLog('control-center/notion/command', err);
       res.status(500).json({ ok: false, status: 'error', error: sanitizeUserError('중앙통제실 노션 명령 처리에 실패했습니다.') });
+    }
+  });
+
+  // 모듈형 파이프라인 작업 폴더 상태 조회 (C 드라이브 배제 확인용)
+  app.get('/api/control-center/pipeline/workspace-info', async (_req, res) => {
+    try {
+      const workspaceDir = await resolveSafeWorkspaceDir();
+      res.json({
+        ok: true,
+        workspaceDir,
+        isCDrive: isWindowsCDrivePath(workspaceDir),
+      });
+    } catch (err: unknown) {
+      safeServerLog('control-center/pipeline/workspace-info', err);
+      res.status(500).json({ ok: false, error: sanitizeUserError('작업 폴더 정보를 확인하지 못했습니다.') });
+    }
+  });
+
+  // 2순위/다음 타자 인계용 실시간 git status / diff 스냅샷 추출
+  app.post('/api/control-center/pipeline/workspace-diff', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const projectId = PROJECT_CHOICES.find((p) => p === body.projectId);
+      const workspaceDir = typeof body.workspaceDir === 'string' ? body.workspaceDir : undefined;
+      const diff = await captureWorkspaceDiff({ projectId, workspaceDir });
+      res.json(diff);
+    } catch (err: unknown) {
+      safeServerLog('control-center/pipeline/workspace-diff', err);
+      res.status(500).json({ ok: false, repoDir: null, summary: '' });
+    }
+  });
+
+  // GitHub 임시 작업 모드 완료 후 임시 클론 폴더 정리
+  app.post('/api/control-center/pipeline/workspace-cleanup', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const targetBaseDir = typeof body.baseDir === 'string' ? body.baseDir : undefined;
+      const cleaned = await cleanupEphemeralWorkspace(targetBaseDir);
+      res.json(cleaned);
+    } catch (err: unknown) {
+      safeServerLog('control-center/pipeline/workspace-cleanup', err);
+      res.status(500).json({ ok: false, removedCount: 0, baseDir: '' });
     }
   });
 }

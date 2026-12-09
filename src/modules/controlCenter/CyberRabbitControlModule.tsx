@@ -57,6 +57,12 @@ import {
   isOpenWorkOrderStatus,
 } from './engine/chatModePolicy.ts';
 import {
+  formatPipelinePreview,
+  hydratePipelineConfigs,
+  resolvePipelineTrackForTask,
+  toTaskPipelineExecution,
+} from './engine/pipelineEngine.ts';
+import {
   DEFAULT_LAYOUT_PREFERENCES,
   LAYOUT_BOUNDS,
   clampLayoutPreferences,
@@ -89,10 +95,12 @@ import type {
   AgentPersonalGuideline,
   ChatAttachment,
   ChatMode,
+  CodingWorkspacePolicy,
   ControlCenterLayoutPreferences,
   DepartmentId,
   GeneralTeamPolicy,
   HandoffRecord,
+  PipelineConfigMap,
   ProjectStoragePaths,
   Rank,
   ReferenceDocumentFormat,
@@ -1251,10 +1259,45 @@ export function CyberRabbitControlModule({
 
 ${instruction}` : instruction);
 
-      // 작업자 미지정: 우체통 접수 → 자동 배정 → 바로 실행
+      // 작업자 미지정: 우체통 접수 → 조립된 파이프라인(우선) 또는 자동 배정 → 바로 실행
       if (params.autoDispatchInstruction) {
         const instruction = params.autoDispatchInstruction;
         const title = params.title || instruction.slice(0, 40);
+        const currentStore = engine.getStore();
+        const pipelines = hydratePipelineConfigs(currentStore.pipelineConfigs);
+        const trackId = resolvePipelineTrackForTask({
+          project: params.project,
+          title,
+          instruction,
+        });
+        const activePipeline = pipelines[trackId];
+
+        if (activePipeline.enabled && activePipeline.stages.length > 0) {
+          const execution = toTaskPipelineExecution(activePipeline);
+          const firstAgentId = execution.stages[0]?.blocks[0]?.agentId ?? 'antigravity';
+          const previewLabel = formatPipelinePreview(activePipeline, currentStore.agents);
+          const task = await engine.createManualTask({
+            title,
+            workerItems: [{ agentId: firstAgentId, instruction: direct(instruction) }],
+            project: params.project as TaskProject,
+            priority: params.priority,
+            attachments: params.attachments,
+            pipelineExecution: execution,
+          });
+          await postMailboxLetter({
+            from: 'admin',
+            to: firstAgentId,
+            kind: 'task_assign',
+            subject: `[업무 지시 · 파이프라인] ${title}`,
+            body: `${direct(instruction)}\n\n— 적용 파이프라인: ${previewLabel}`,
+          });
+          const { queued } = await engine.enqueueAndExecuteTask(task.id, true);
+          setUiNotice(
+            `[${activePipeline.name}] ${previewLabel} 흐름으로 접수했습니다.${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
+          );
+          return;
+        }
+
         setUiNotice('업무 지시서를 우체통에 접수했습니다. 담당 AI를 배정합니다...');
         try {
           const res = await fetch('/api/control-center/work-orders/assign', {
@@ -2181,6 +2224,7 @@ ${instruction}` : instruction);
             defaultReportProjectId={store.defaultReportProjectId ?? null}
             referenceStorageDir={store.referenceStorageDir ?? null}
             referenceReportFormat={store.referenceReportFormat ?? 'md'}
+            pipelineConfigs={store.pipelineConfigs}
           />
         </div>
       </main>
@@ -2310,6 +2354,16 @@ ${instruction}` : instruction);
         onUpdateGeneralTeamPolicy={handleUpdateGeneralTeamPolicy}
         onAcquireCodingLock={handleAcquireCodingLock}
         onReleaseCodingLock={handleReleaseCodingLock}
+        pipelineConfigs={store.pipelineConfigs}
+        codingWorkspacePolicy={store.codingWorkspacePolicy}
+        onSavePipelineConfigs={async (next: PipelineConfigMap) => {
+          await engineRef.current?.updatePipelineConfigs(next);
+          setUiNotice('파이프라인 제어 설정이 저장되었습니다.');
+        }}
+        onSaveCodingWorkspacePolicy={async (next: CodingWorkspacePolicy) => {
+          await engineRef.current?.updateCodingWorkspacePolicy(next);
+          setUiNotice('코딩 작업 저장소 정책이 저장되었습니다.');
+        }}
       />
 
       {/* Inter-AI Handoff Verification Modal */}

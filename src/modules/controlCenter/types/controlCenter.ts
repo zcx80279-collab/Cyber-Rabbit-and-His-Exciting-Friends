@@ -598,6 +598,53 @@ export interface TaskRecord {
   lastErrorMessage?: string;
   /** 완료 보고서 독립 검수 이력 */
   independentReviews?: TaskIndependentReviewRecord[];
+  /** 접수 시점의 모듈형 파이프라인 스냅샷 */
+  pipelineExecution?: TaskPipelineExecution;
+}
+
+export type PipelineTrackId = 'general' | 'coding';
+
+export type PipelineStageMode = 'relay_step' | 'fallback_chain' | 'parallel_group';
+
+export interface PipelineAgentBlock {
+  id: string;
+  agentId: AIServiceId;
+  rolePrompt?: string;
+  model?: string;
+}
+
+export interface PipelineStageConfig {
+  id: string;
+  label: string;
+  mode: PipelineStageMode;
+  blocks: PipelineAgentBlock[];
+}
+
+export interface TeamPipelineConfig {
+  trackId: PipelineTrackId;
+  name: string;
+  enabled: boolean;
+  stages: PipelineStageConfig[];
+  tosuniGateEnabled: boolean;
+  updatedAt: string;
+}
+
+export type PipelineConfigMap = Record<PipelineTrackId, TeamPipelineConfig>;
+
+export interface TaskPipelineExecution {
+  trackId: PipelineTrackId;
+  stages: PipelineStageConfig[];
+  tosuniGateEnabled: boolean;
+}
+
+export interface CodingWorkspacePolicy {
+  /** GitHub 중심 임시 작업 모드: 작업 시작 시 --depth 1 클론 후 완료 시 자동 정리 */
+  ephemeralGithubMode: boolean;
+  /** 사용자 지정 작업 폴더 (비어 있으면 D:\CyberRabbitWorkspace 또는 OS 임시 경로 사용, C:\Users 기본 사용 금지) */
+  customWorkspaceDir?: string | null;
+  /** 완료·릴리스 후 임시 작업 폴더 자동 삭제 여부 */
+  autoCleanupOnComplete: boolean;
+  updatedAt: string;
 }
 
 export interface SavedDeliverable {
@@ -655,6 +702,8 @@ export interface SharedControlStore {
   personalGuidelinesById?: Partial<Record<AIServiceId, AgentPersonalGuideline>>;
   generalTeamPolicy?: GeneralTeamPolicy;
   codingTeamLock?: CodingTeamLockState;
+  pipelineConfigs?: PipelineConfigMap;
+  codingWorkspacePolicy?: CodingWorkspacePolicy;
   lastChatCleanupAt?: string;
   lastSavedAt: string;
 }

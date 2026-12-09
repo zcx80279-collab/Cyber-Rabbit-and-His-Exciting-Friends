@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
 import {
+  formatPipelinePreview,
+  hydratePipelineConfigs,
+  resolvePipelineTrackForTask,
+} from '../engine/pipelineEngine.ts';
+import {
   deriveTaskTitle,
   isOpenWorkOrderStatus,
 } from '../engine/chatModePolicy.ts';
@@ -25,6 +30,7 @@ import type {
   ChatAttachment,
   ErrorRecord,
   HandoffRecord,
+  PipelineConfigMap,
   ReferenceDocumentFormat,
   ReferenceProject,
   SavedDeliverable,
@@ -156,6 +162,7 @@ interface RightOperationsPanelProps {
   defaultReportProjectId?: string | null;
   referenceStorageDir?: string | null;
   referenceReportFormat?: ReferenceDocumentFormat;
+  pipelineConfigs?: PipelineConfigMap;
 }
 
 type TaskFilter = 'all' | TaskDisplayGroup;
@@ -207,6 +214,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   defaultReportProjectId = null,
   referenceStorageDir = null,
   referenceReportFormat = 'md',
+  pipelineConfigs,
 }: RightOperationsPanelProps) {
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -545,6 +553,24 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                         );
                       })}
                     </div>
+                    {selectedWorkerIds.length === 0 && (() => {
+                      const hydrated = hydratePipelineConfigs(pipelineConfigs);
+                      const trackId = resolvePipelineTrackForTask({
+                        project: composerProject,
+                        title: composerTitle,
+                        instruction: composerDirective,
+                      });
+                      const active = hydrated[trackId];
+                      if (!active.enabled || active.stages.length === 0) return null;
+                      return (
+                        <div className="rounded-lg border border-cyan-400/30 bg-[#0d1424] px-2.5 py-1.5 text-[11px] text-cyan-100">
+                          <span className="font-semibold text-cyan-300">
+                            적용 파이프라인 ({active.name}):
+                          </span>{' '}
+                          {formatPipelinePreview(active, agents)}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {selectedWorkerIds.length > 0 && (

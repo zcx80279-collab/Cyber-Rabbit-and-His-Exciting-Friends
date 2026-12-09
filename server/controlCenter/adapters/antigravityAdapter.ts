@@ -11,6 +11,7 @@ import type {
   ExecuteConnectorResponse,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
+import { resolveSafeWorkspaceDirSync } from '../pipelineWorkspaceService.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -242,8 +243,12 @@ export async function executeAntigravityConnector(
         executedAt: now,
       };
     }
-    const workspace = resolveAgyWorkspace();
-    const vaultDirs = resolveAgentVaultDirs('antigravity', (await readLocalStore())?.storageVaults);
+    const localStore = await readLocalStore();
+    const workspace =
+      resolveAgyWorkspace() ??
+      resolveSafeWorkspaceDirSync(localStore?.codingWorkspacePolicy);
+    fs.mkdirSync(workspace, { recursive: true });
+    const vaultDirs = resolveAgentVaultDirs('antigravity', localStore?.storageVaults);
     const running = execFileAsync(
       agyBinary,
       buildAgyArgs(safePrompt, model, workspace, vaultDirs, req.permissionGranted === true),

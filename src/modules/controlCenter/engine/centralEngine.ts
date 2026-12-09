@@ -1,5 +1,15 @@
 import { COMMIT_HOLD_RULE, defaultTosuniStage, type TosuniStage } from './tosuniStage.ts';
-import type { TaskProject } from '../types/controlCenter.ts';
+import {
+  buildPipelineHandoffPrompt,
+  hydrateCodingWorkspacePolicy,
+  hydratePipelineConfigs,
+} from './pipelineEngine.ts';
+import type {
+  CodingWorkspacePolicy,
+  PipelineConfigMap,
+  TaskPipelineExecution,
+  TaskProject,
+} from '../types/controlCenter.ts';
 import {
   AI_CONNECTORS,
   deriveWorkStatusFromProbe,
@@ -363,6 +373,39 @@ export class CentralControlEngine {
   private abortController: AbortController | null = null;
   /** 업무 지시서 실행이 끝났을 때 (우체통 보고서 등록용) */
   public tosuniStage: TosuniStage = defaultTosuniStage;
+  /** 파이프라인 인계용 실시간 저장소 diff 및 임시 폴더 정리 */
+  public workspaceDiffStage: {
+    captureDiff: (project?: TaskProject) => Promise<string>;
+    cleanupEphemeral: () => Promise<void>;
+  } = {
+    captureDiff: async (project) => {
+      try {
+        const res = await fetch('/api/control-center/pipeline/workspace-diff', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ projectId: project }),
+        });
+        if (!res.ok) return '';
+        const data = (await res.json().catch(() => null)) as { summary?: string } | null;
+        return typeof data?.summary === 'string' ? data.summary : '';
+      } catch {
+        return '';
+      }
+    },
+    cleanupEphemeral: async () => {
+      try {
+        await fetch('/api/control-center/pipeline/workspace-cleanup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({}),
+        });
+      } catch {
+        // ignore cleanup failure
+      }
+    },
+  };
 
   public onManualTaskFinished:
     | ((info: {
@@ -4039,6 +4082,28 @@ export class CentralControlEngine {
     }
   }
 
+  public async updatePipelineConfigs(
+    next: PipelineConfigMap
+  ): Promise<PipelineConfigMap> {
+    const hydrated = hydratePipelineConfigs(next);
+    await this.commitStrict((prev) => ({
+      ...prev,
+      pipelineConfigs: hydrated,
+    }));
+    return hydrated;
+  }
+
+  public async updateCodingWorkspacePolicy(
+    next: CodingWorkspacePolicy
+  ): Promise<CodingWorkspacePolicy> {
+    const hydrated = hydrateCodingWorkspacePolicy(next);
+    await this.commitStrict((prev) => ({
+      ...prev,
+      codingWorkspacePolicy: hydrated,
+    }));
+    return hydrated;
+  }
+
   /**
    * 관리자가 직접 업무 지시서를 작성해 예약(대기) 상태로 등록합니다.
    * 실행 버튼을 누르기 전까지 실행되지 않습니다.
@@ -4049,6 +4114,7 @@ export class CentralControlEngine {
     priority?: TaskRecord['priority'];
     attachments?: ChatAttachment[];
     project?: TaskProject;
+    pipelineExecution?: TaskPipelineExecution;
   }): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const cleanTitle = params.title.trim() || '제목 없는 업무 지시서';
@@ -4085,6 +4151,7 @@ export class CentralControlEngine {
       targetAiId: items[0]?.agentId,
       assignedAgentIds: Array.from(new Set(items.map((w) => w.agentId))),
       workerItems: items,
+      pipelineExecution: params.pipelineExecution,
       chatMode: 'work_order',
       centralLeadAtCreation: centralLead.id,
       status: 'QUEUED',
@@ -4738,12 +4805,459 @@ export class CentralControlEngine {
     }
   }
 
+  private async runPipelineTask(
+    task: TaskRecord,
+    userApprovedExecution: boolean
+  ): Promise<void> {
+    const pipeline = task.pipelineExecution;
+    if (!pipeline || pipeline.stages.length === 0) return;
+
+    const taskId = task.id;
+    this.activeManualTaskId = taskId;
+    const controller = new AbortController();
+    this.abortController = controller;
+    const signal = controller.signal;
+
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'IN_PROGRESS',
+              finalSummary: `${pipeline.trackId === 'coding' ? '코딩팀' : '일반팀'} 파이프라인 실행 중...`,
+              updatedAt: new Date().toISOString(),
+            }
+          : t
+      ),
+    }));
+
+    const collectedOutputs: string[] = [];
+    const executedAgentIds: AIServiceId[] = [];
+    let lastSuccessfulAgentId: AIServiceId | null = null;
+    let successCount = 0;
+    let failCount = 0;
+    let quotaExhausted = false;
+    let latestWorkspaceDiff = '';
+    let confirmationDetected: {
+      kind: 'clarification' | 'attachment' | 'revision' | 'permission' | 'decision';
+      reason: string;
+      requestedBy?: AIServiceId;
+    } | null = null;
+    let lastErrorCode: string | undefined;
+    let lastErrorMessage: string | undefined;
+
+    const runBlock = async (params: {
+      agent: AIAgentConfig;
+      block: NonNullable<TaskRecord['pipelineExecution']>['stages'][number]['blocks'][number];
+      stageIndex: number;
+      totalStages: number;
+      stageMode: NonNullable<TaskRecord['pipelineExecution']>['stages'][number]['mode'];
+      diffSnapshot: string;
+    }) => {
+      const liveTask = this.store.tasks.find((t) => t.id === taskId) ?? task;
+      const followUpSection =
+        liveTask.followUpNotes && liveTask.followUpNotes.length > 0
+          ? `[추가 설명 · 수정 지시 기록]\n${liveTask.followUpNotes
+              .map((n, nIdx) => `${nIdx + 1}. ${n.content}`)
+              .join('\n')}`
+          : undefined;
+      const previousReportSection =
+        liveTask.finalReport && (liveTask.restartCount ?? 0) > 0
+          ? `[이전 작업 보고서 및 진행 상황 (완료된 작업은 반복하지 마세요)]\n${liveTask.finalReport}`
+          : undefined;
+
+      const prompt = buildPipelineHandoffPrompt({
+        taskTitle: liveTask.title ?? liveTask.commandText,
+        baseInstruction: liveTask.commandText,
+        block: params.block,
+        stageIndex: params.stageIndex,
+        totalStages: params.totalStages,
+        stageMode: params.stageMode,
+        priorOutputs: collectedOutputs,
+        workspaceDiffSummary: params.diffSnapshot,
+        followUpSection,
+        previousReportSection,
+      });
+
+      const res = await this.executeSingleAgent({
+        taskId,
+        agent: params.agent,
+        prompt,
+        systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[params.agent.department].name}] 소속 [${params.agent.rank}] 등급 AI(${params.agent.name})입니다. 파이프라인 ${params.stageIndex + 1}/${params.totalStages}단계 담당 조각으로서 맡은 역할을 정확히 수행하고 결과를 보고하세요. 추가 설명, 첨부파일, 권한 허락 또는 사용자 판단이 필요하면 임의로 완료 보고하지 말고 명확히 요청하세요.${pipeline.trackId === 'coding' && liveTask.project ? `\n${COMMIT_HOLD_RULE}` : ''}`,
+        userApprovedExecution,
+        modelOverride: params.block.model,
+        attachments: liveTask.attachments,
+        signal,
+      });
+
+      const doneAt = new Date().toISOString();
+      const itemOutput = res.ok ? res.text : res.blockedReason ?? '실행 불가';
+
+      const msg: CommonAIMessage = {
+        id: uid('msg'),
+        taskId,
+        fromId: params.agent.id,
+        toId: 'CENTRAL_ENGINE',
+        fromRank: params.agent.rank,
+        department: params.agent.department,
+        messageType: res.ok ? 'AI_RESPONSE' : 'BLOCKED',
+        chatMode: 'work_order',
+        modelUsed: res.modelUsed ?? undefined,
+        content: itemOutput,
+        hopCount: params.stageIndex + 1,
+        timestamp: doneAt,
+      };
+
+      await this.commit((prev) => ({
+        ...prev,
+        messages: [...prev.messages, msg],
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                totalAiCalls: (t.totalAiCalls ?? 0) + 1,
+                latestOutput: itemOutput,
+                updatedAt: doneAt,
+              }
+            : t
+        ),
+      }));
+
+      return { res, itemOutput };
+    };
+
+    try {
+      const stages = pipeline.stages;
+      for (let sIdx = 0; sIdx < stages.length; sIdx += 1) {
+        if (signal.aborted || confirmationDetected) break;
+        const stage = stages[sIdx];
+
+        await this.commit((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  finalSummary: `${stage.label || `${sIdx + 1}단계`} 진행 중 (${sIdx + 1}/${stages.length})`,
+                  updatedAt: new Date().toISOString(),
+                }
+              : t
+          ),
+        }));
+
+        if (stage.mode === 'parallel_group' && stage.blocks.length > 1) {
+          const runnable = stage.blocks
+            .map((b) => ({
+              block: b,
+              agent: this.store.agents.find((a) => a.id === b.agentId),
+            }))
+            .filter(
+              (entry): entry is { block: typeof entry.block; agent: AIAgentConfig } =>
+                Boolean(entry.agent)
+            );
+
+          const results = await Promise.all(
+            runnable.map(async ({ block, agent }) => {
+              executedAgentIds.push(agent.id);
+              const { res, itemOutput } = await runBlock({
+                agent,
+                block,
+                stageIndex: sIdx,
+                totalStages: stages.length,
+                stageMode: stage.mode,
+                diffSnapshot: latestWorkspaceDiff,
+              });
+              return { agent, res, itemOutput };
+            })
+          );
+
+          for (const { agent, res, itemOutput } of results) {
+            if (res.ok) {
+              const confirmCheck = this.detectWorkConfirmationRequest(res.text);
+              if (confirmCheck.isConfirmation) {
+                confirmationDetected = {
+                  kind: confirmCheck.kind,
+                  reason: confirmCheck.reason,
+                  requestedBy: agent.id,
+                };
+              } else {
+                successCount += 1;
+                lastSuccessfulAgentId = agent.id;
+              }
+              collectedOutputs.push(`[${agent.name} · ${stage.label}]\n${res.text}`);
+            } else {
+              failCount += 1;
+              lastErrorCode = res.errorCode;
+              lastErrorMessage = itemOutput;
+              if (res.errorCode === 'QUOTA_EXHAUSTED' || res.errorCode === 'RATE_LIMITED') {
+                quotaExhausted = true;
+              }
+              collectedOutputs.push(`[${agent.name} 오류]\n${itemOutput}`);
+            }
+          }
+          continue;
+        }
+
+        if (stage.mode === 'fallback_chain') {
+          let stageSucceeded = false;
+          for (let bIdx = 0; bIdx < stage.blocks.length; bIdx += 1) {
+            if (signal.aborted) break;
+            const block = stage.blocks[bIdx];
+            const agent = this.store.agents.find((a) => a.id === block.agentId);
+            if (!agent) continue;
+
+            if (bIdx > 0 && pipeline.trackId === 'coding') {
+              latestWorkspaceDiff = await this.workspaceDiffStage.captureDiff(task.project);
+            }
+
+            executedAgentIds.push(agent.id);
+            const { res, itemOutput } = await runBlock({
+              agent,
+              block,
+              stageIndex: sIdx,
+              totalStages: stages.length,
+              stageMode: stage.mode,
+              diffSnapshot: latestWorkspaceDiff,
+            });
+
+            if (res.ok) {
+              const confirmCheck = this.detectWorkConfirmationRequest(res.text);
+              if (confirmCheck.isConfirmation) {
+                confirmationDetected = {
+                  kind: confirmCheck.kind,
+                  reason: confirmCheck.reason,
+                  requestedBy: agent.id,
+                };
+                collectedOutputs.push(`[${agent.name}]\n${res.text}`);
+                stageSucceeded = true;
+                break;
+              }
+              successCount += 1;
+              lastSuccessfulAgentId = agent.id;
+              collectedOutputs.push(
+                `[${agent.name}${bIdx > 0 ? ` (${bIdx + 1}순위 대타 완수)` : ''}]\n${res.text}`
+              );
+              stageSucceeded = true;
+              break;
+            }
+
+            // 1순위 실패/한도 시 다음 대타로 넘기기 위한 기록 보존
+            lastErrorCode = res.errorCode;
+            lastErrorMessage = itemOutput;
+            collectedOutputs.push(
+              `[${agent.name} 중단 (${res.errorCode ?? 'ERROR'}) → 다음 순위 대타 인계]\n${itemOutput}`
+            );
+            if (
+              bIdx === stage.blocks.length - 1 &&
+              (res.errorCode === 'QUOTA_EXHAUSTED' || res.errorCode === 'RATE_LIMITED')
+            ) {
+              quotaExhausted = true;
+            }
+          }
+          if (!stageSucceeded && !confirmationDetected) {
+            failCount += 1;
+          }
+          continue;
+        }
+
+        // relay_step (기본 순차 릴레이: 1번 작업 후 git diff + 보고서를 2번으로 넘김)
+        const block = stage.blocks[0];
+        if (!block) continue;
+        const agent = this.store.agents.find((a) => a.id === block.agentId);
+        if (!agent) {
+          failCount += 1;
+          lastErrorCode = 'AGENT_NOT_FOUND';
+          lastErrorMessage = `담당 AI(${block.agentId})를 찾을 수 없습니다.`;
+          continue;
+        }
+
+        executedAgentIds.push(agent.id);
+        const { res, itemOutput } = await runBlock({
+          agent,
+          block,
+          stageIndex: sIdx,
+          totalStages: stages.length,
+          stageMode: stage.mode,
+          diffSnapshot: latestWorkspaceDiff,
+        });
+
+        if (res.ok) {
+          const confirmCheck = this.detectWorkConfirmationRequest(res.text);
+          if (confirmCheck.isConfirmation) {
+            confirmationDetected = {
+              kind: confirmCheck.kind,
+              reason: confirmCheck.reason,
+              requestedBy: agent.id,
+            };
+          } else {
+            successCount += 1;
+            lastSuccessfulAgentId = agent.id;
+          }
+          collectedOutputs.push(`[${sIdx + 1}단계 · ${agent.name}]\n${res.text}`);
+
+          // 다음 릴레이 단계가 남아있다면 코딩 저장소의 실제 git diff 스냅샷을 캡처해 넘긴다
+          if (sIdx + 1 < stages.length && pipeline.trackId === 'coding') {
+            latestWorkspaceDiff = await this.workspaceDiffStage.captureDiff(task.project);
+          }
+        } else {
+          failCount += 1;
+          lastErrorCode = res.errorCode;
+          lastErrorMessage = itemOutput;
+          if (res.errorCode === 'QUOTA_EXHAUSTED' || res.errorCode === 'RATE_LIMITED') {
+            quotaExhausted = true;
+          } else if (res.errorCode === 'PERMISSION_DENIED' || res.errorCode === 'APPROVAL_REQUIRED') {
+            confirmationDetected = {
+              kind: 'permission',
+              reason: itemOutput,
+              requestedBy: agent.id,
+            };
+          }
+          collectedOutputs.push(`[${sIdx + 1}단계 · ${agent.name} 오류]\n${itemOutput}`);
+          if (pipeline.trackId === 'coding') {
+            latestWorkspaceDiff = await this.workspaceDiffStage.captureDiff(task.project);
+          }
+          break;
+        }
+      }
+
+      // 토순이 마무리 단계
+      let tosuniResult = '';
+      if (
+        pipeline.tosuniGateEnabled &&
+        !signal.aborted &&
+        !quotaExhausted &&
+        !confirmationDetected &&
+        failCount === 0 &&
+        successCount > 0
+      ) {
+        if (pipeline.trackId === 'coding' && task.project && task.project !== 'etc' && lastSuccessfulAgentId) {
+          const stageOutcome = await this.runTosuniReviewStage({
+            taskId,
+            task,
+            project: task.project,
+            assigneeId: lastSuccessfulAgentId,
+            collectedOutputs,
+            userApprovedExecution,
+            signal,
+          });
+          tosuniResult = stageOutcome.tosuniResult;
+          if (stageOutcome.quotaExhausted) quotaExhausted = true;
+          if (stageOutcome.confirmationDetected) confirmationDetected = stageOutcome.confirmationDetected;
+          if (stageOutcome.failed) {
+            failCount += 1;
+            lastErrorCode = stageOutcome.errorCode;
+            lastErrorMessage = stageOutcome.errorMessage;
+          }
+          const wsPolicy = this.store.codingWorkspacePolicy;
+          if (
+            !stageOutcome.failed &&
+            !stageOutcome.confirmationDetected &&
+            wsPolicy?.ephemeralGithubMode &&
+            wsPolicy?.autoCleanupOnComplete
+          ) {
+            await this.workspaceDiffStage.cleanupEphemeral();
+          }
+        } else if (pipeline.trackId === 'general') {
+          const tosuniAgent = this.store.agents.find((a) => a.id === 'tosuni');
+          if (tosuniAgent && tosuniAgent.connectionStatus === '연결됨') {
+            const summaryRes = await this.executeSingleAgent({
+              taskId,
+              agent: tosuniAgent,
+              prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n[일반팀 AI 작업 결과 목록]\n${collectedOutputs.join('\n\n---\n\n')}\n\n위 결과들을 중복 없이 핵심만 사용자에게 보고하기 좋게 종합 정리해 주세요.`,
+              systemInstruction: '당신은 중앙통제실의 보고 정리 담당 토순이입니다. 일반팀 AI들의 응답을 검증·요약하여 사용자에게 깔끔한 최종 보고서를 작성하세요.',
+              userApprovedExecution,
+              signal,
+            });
+            if (summaryRes.ok && summaryRes.text.trim()) {
+              tosuniResult = '토순이 종합 완료';
+              collectedOutputs.unshift(`[토순이 종합 보고]\n${summaryRes.text.trim()}`);
+            }
+          }
+        }
+      }
+
+      const nowDone = new Date().toISOString();
+      const finalStatus: TaskStatus = signal.aborted || quotaExhausted
+        ? 'STOPPED'
+        : confirmationDetected
+          ? 'WORK_CONFIRMATION_REQUESTED'
+          : failCount > 0
+            ? 'ERROR'
+            : successCount > 0
+              ? 'NEEDS_USER_CONFIRMATION'
+              : 'ERROR';
+      const finalSummary =
+        finalStatus === 'NEEDS_USER_CONFIRMATION'
+          ? `파이프라인 완료·승인 대기 (${successCount}단계)${tosuniResult ? ` · ${tosuniResult}` : ''}`
+          : finalStatus === 'WORK_CONFIRMATION_REQUESTED'
+            ? `업무 확인 요청 — ${confirmationDetected?.reason ?? '사용자 확인 필요'}`
+            : finalStatus === 'STOPPED'
+              ? quotaExhausted
+                ? '한도 소진으로 파이프라인 중단'
+                : '사용자에 의해 파이프라인 중단됨'
+              : `파이프라인 오류 (성공 ${successCount} / 실패 ${failCount})`;
+
+      const uniqueAgents = Array.from(new Set(executedAgentIds));
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                assignedAgentIds: uniqueAgents.length > 0 ? uniqueAgents : t.assignedAgentIds,
+                status: finalStatus,
+                finalSummary,
+                finalReport: collectedOutputs.join('\n\n---\n\n'),
+                confirmationRequest: confirmationDetected
+                  ? {
+                      kind: confirmationDetected.kind,
+                      reason: confirmationDetected.reason,
+                      requestedBy: confirmationDetected.requestedBy,
+                      requestedAt: nowDone,
+                    }
+                  : t.confirmationRequest,
+                lastErrorCode,
+                lastErrorMessage,
+                updatedAt: nowDone,
+              }
+            : t
+        ),
+      }));
+
+      try {
+        this.onManualTaskFinished?.({
+          taskId,
+          title: task.title ?? task.commandText,
+          status: finalStatus,
+          summary: finalSummary,
+          report: collectedOutputs.join('\n\n---\n\n'),
+          agentIds: uniqueAgents,
+        });
+      } catch {
+        // ignore report notification error
+      }
+    } finally {
+      if (this.activeManualTaskId === taskId) {
+        this.activeManualTaskId = null;
+      }
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+    }
+  }
+
   private async runSingleManualTask(
     taskId: string,
     userApprovedExecution: boolean
   ): Promise<void> {
     const task = this.store.tasks.find((t) => t.id === taskId);
     if (!task) return;
+
+    if (task.pipelineExecution && task.pipelineExecution.stages.length > 0) {
+      await this.runPipelineTask(task, userApprovedExecution);
+      return;
+    }
 
     this.activeManualTaskId = taskId;
     const controller = new AbortController();
@@ -4851,10 +5365,15 @@ export class CentralControlEngine {
             ? `\n\n[이전 작업 보고서 및 진행 상황 (완료된 작업은 반복하지 마세요)]\n${liveTask.finalReport}`
             : '';
 
+        const priorWorkerSection =
+          collectedOutputs.length > 0
+            ? `\n\n[이전 작업자 진행 기록 (이미 완료된 내용은 반복하지 말고 이어서 진행하세요)]\n${collectedOutputs.join('\n\n---\n\n')}`
+            : '';
+
         const res = await this.executeSingleAgent({
           taskId,
           agent,
-          prompt: `[업무 지시서: ${liveTask.title ?? liveTask.commandText}]\n${item.instruction}${followUpSection}${previousReportSection}`,
+          prompt: `[업무 지시서: ${liveTask.title ?? liveTask.commandText}]\n${item.instruction}${followUpSection}${previousReportSection}${priorWorkerSection}`,
           systemInstruction: `당신은 AI 중앙통제실의 [${DEPARTMENTS[agent.department].name}] 소속 [${agent.rank}] 등급 AI(${agent.name})입니다. 관리자가 배정한 업무를 정확히 수행하고 결과를 보고하세요. 추가 설명, 첨부파일, 권한 허락 또는 사용자 판단이 필요하면 임의로 완료 보고하지 말고 명확히 요청하세요.${liveTask.project ? `\n${COMMIT_HOLD_RULE}` : ''}`,
           userApprovedExecution,
           modelOverride: 'model' in item ? item.model : undefined,

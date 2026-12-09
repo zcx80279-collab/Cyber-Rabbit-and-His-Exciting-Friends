@@ -10,6 +10,7 @@ import { resolveAgyWorkspace } from './adapters/antigravityAdapter.ts';
 import { resolveClaudeRepoDirs } from './adapters/claudeAdapter.ts';
 import { listSkills } from './adapters/gptSkills.ts';
 import { executeTosuniConnector } from './adapters/tosuniAdapter.ts';
+import { resolveSafeWorkspaceDir } from './pipelineWorkspaceService.ts';
 
 const run = promisify(execFile);
 const OWNER = 'zcx80279-collab';
@@ -113,7 +114,8 @@ async function output(command: string, args: string[], cwd?: string): Promise<st
 }
 
 async function localChanges(project: ReleaseProject): Promise<string> {
-  const dirs = new Set([resolveAgyWorkspace(), ...resolveClaudeRepoDirs()].filter((d): d is string => Boolean(d)));
+  const safeDir = await resolveSafeWorkspaceDir();
+  const dirs = new Set([resolveAgyWorkspace(), safeDir, ...resolveClaudeRepoDirs()].filter((d): d is string => Boolean(d)));
   const repoName = project.repo.split('/')[1].toLowerCase();
   const parts: string[] = [];
   for (const dir of dirs) {
