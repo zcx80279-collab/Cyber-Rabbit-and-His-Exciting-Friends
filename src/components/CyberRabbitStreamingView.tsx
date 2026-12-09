@@ -13,10 +13,7 @@ import {
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { CyberWindowControls } from './CyberWindowFrame';
-import lakeStreamTopFill from '../assets/images/lake_stream_filled_1796231905013.jpg';
-import streamFocusBg from '../assets/images/stream_focus_bg.png';
-import streamIconFocus from '../assets/images/stream_icon_focus.png';
-import streamIconNormal from '../assets/images/stream_icon_normal.png';
+import streamFocusBg from '../assets/images/stream_focus_bg.jpg';
 import streamIconSplit from '../assets/images/stream_icon_split.png';
 
 interface CyberRabbitStreamingViewProps {
@@ -34,8 +31,6 @@ interface StreamBookmark {
 const DEFAULT_WEB_URL = 'https://www.youtube.com/';
 const DEFAULT_LEFT_WEB_URL = 'https://www.google.com/';
 const STREAM_BOOKMARKS_STORAGE_KEY = 'cyber_rabbit_stream_bookmarks_v1';
-// Wide jade-lake frame (lotus, koi, lily pads, lantern, water) without the old AI chat panel.
-const STREAM_PNG_BACKGROUND_URL = '/assets/aistudio/stream_lake_wide_frame.webp';
 
 function normalizeBookmarkUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -78,24 +73,23 @@ export function CyberRabbitStreamingView({
   const { closeWindow } = useWindowManager();
   const videoAreaRef = useRef<HTMLDivElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
-  const leftIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const leftAreaRef = useRef<HTMLDivElement | null>(null);
 
   const [webUrlInput, setWebUrlInput] = useState(DEFAULT_WEB_URL);
   const [isWebActive, setIsWebActive] = useState(false);
   const [webError, setWebError] = useState('');
   // 모드 전환은 CSS 배치만 바꾼다. 웹 뷰를 다시 열지 않아야 재생 상태가 유지된다.
-  const [viewMode, setViewMode] = useState<'normal' | 'focus' | 'split'>('normal');
-  const isFocusMode = viewMode === 'focus';
+  const [viewMode, setViewMode] = useState<'focus' | 'split'>('focus');
+  const isFocusMode = true;
   const isSplitMode = viewMode === 'split';
-  const isExtendedFrame = isFocusMode || isSplitMode;
+  const isExtendedFrame = true;
 
   const [splitRatio, setSplitRatio] = useState(50);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
   const [leftUrlInput, setLeftUrlInput] = useState(DEFAULT_LEFT_WEB_URL);
-  const [leftHistory, setLeftHistory] = useState<string[]>([DEFAULT_LEFT_WEB_URL]);
-  const [leftHistoryIndex, setLeftHistoryIndex] = useState(0);
-  const [leftReloadKey, setLeftReloadKey] = useState(0);
+  const [isLeftWebActive, setIsLeftWebActive] = useState(false);
+  const [leftWebError, setLeftWebError] = useState('');
 
   const [bookmarks, setBookmarks] = useState<StreamBookmark[]>(() => loadSavedBookmarks());
   const [isBookmarkListOpen, setIsBookmarkListOpen] = useState(false);
@@ -247,36 +241,112 @@ export function CyberRabbitStreamingView({
     setBookmarks((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const currentLeftUrl = leftHistory[leftHistoryIndex] ?? DEFAULT_LEFT_WEB_URL;
+  const getLeftAreaBounds = useCallback(() => {
+    const el = leftAreaRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.max(1, Math.round(rect.width)),
+      height: Math.max(1, Math.round(rect.height)),
+    };
+  }, []);
+
+  const closeLeftWebView = useCallback(() => {
+    setIsLeftWebActive(false);
+    setLeftWebError('');
+    const webView = window.cyberRabbitDesktop?.streamDeck?.webView as any;
+    if (webView) {
+      void webView.close('left').catch(() => {});
+    }
+  }, []);
+
+  const openLeftWebUrl = useCallback(
+    async (rawUrl: string) => {
+      const webView = window.cyberRabbitDesktop?.streamDeck?.webView as any;
+      if (!webView) {
+        setLeftWebError('Windows Electron 데스크톱 앱에서만 웹 뷰어를 지원합니다.');
+        return;
+      }
+      const bounds = getLeftAreaBounds();
+      if (!bounds) return;
+      setLeftWebError('');
+      try {
+        const res = await webView.open({ url: rawUrl, bounds, slot: 'left' });
+        if (res?.url) setLeftUrlInput(res.url);
+        setIsLeftWebActive(true);
+      } catch (error) {
+        setIsLeftWebActive(false);
+        setLeftWebError(
+          error instanceof Error ? error.message : '웹 페이지를 열지 못했습니다.'
+        );
+      }
+    },
+    [getLeftAreaBounds]
+  );
+
+  // Open/close left WebContentsView when split mode toggles
+  useEffect(() => {
+    if (!isSplitMode) {
+      closeLeftWebView();
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      void openLeftWebUrl(leftUrlInput || DEFAULT_LEFT_WEB_URL);
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      closeLeftWebView();
+    };
+  }, [isSplitMode, closeLeftWebView, openLeftWebUrl]);
+
+  // Keep left WebContentsView strictly bounded to leftAreaRef
+  useEffect(() => {
+    if (!isSplitMode || !isLeftWebActive) return;
+    const webView = window.cyberRabbitDesktop?.streamDeck?.webView as any;
+    const el = leftAreaRef.current;
+    if (!webView || !el) return;
+
+    const syncBounds = () => {
+      const bounds = getLeftAreaBounds();
+      if (bounds) {
+        void webView.setBounds(bounds, 'left').catch(() => {});
+      }
+    };
+
+    syncBounds();
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(el);
+    window.addEventListener('resize', syncBounds);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', syncBounds);
+    };
+  }, [getLeftAreaBounds, isLeftWebActive, isSplitMode]);
 
   const handleLeftNavigate = useCallback(
     (rawUrl: string) => {
       const normalized = normalizeBookmarkUrl(rawUrl);
       setLeftUrlInput(normalized);
-      setLeftHistory((prev) => {
-        const next = prev.slice(0, leftHistoryIndex + 1);
-        next.push(normalized);
-        return next;
-      });
-      setLeftHistoryIndex((prev) => prev + 1);
+      void openLeftWebUrl(normalized);
     },
-    [leftHistoryIndex]
+    [openLeftWebUrl]
   );
 
   const handleLeftBack = useCallback(() => {
-    if (leftHistoryIndex > 0) {
-      const nextIdx = leftHistoryIndex - 1;
-      setLeftHistoryIndex(nextIdx);
-      setLeftUrlInput(leftHistory[nextIdx] ?? DEFAULT_LEFT_WEB_URL);
-    }
-  }, [leftHistory, leftHistoryIndex]);
+    const webView = window.cyberRabbitDesktop?.streamDeck?.webView as any;
+    void webView?.navigate('back', 'left');
+  }, []);
 
   const handleLeftHome = useCallback(() => {
     handleLeftNavigate(DEFAULT_LEFT_WEB_URL);
   }, [handleLeftNavigate]);
 
   const handleLeftReload = useCallback(() => {
-    setLeftReloadKey((prev) => prev + 1);
+    const webView = window.cyberRabbitDesktop?.streamDeck?.webView as any;
+    void webView?.navigate('reload', 'left');
   }, []);
 
   const handleSplitPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -315,20 +385,11 @@ export function CyberRabbitStreamingView({
       data-focused={isFocused}
       data-focus-mode={isFocusMode}
       data-split-mode={isSplitMode}
-      aria-label="CYBER RABBIT OS 스트리밍 페이지"
+      aria-label="스트리밍"
       style={{
-        backgroundImage: `url('${isExtendedFrame ? streamFocusBg : STREAM_PNG_BACKGROUND_URL}')`,
+        backgroundImage: `url('${streamFocusBg}')`,
       }}
     >
-      {/* Seamless lake water top-band extension connecting naturally into the frame below */}
-      <div
-        className="cyber-stream-top-fill"
-        aria-hidden="true"
-        style={{
-          backgroundImage: `url('${lakeStreamTopFill}')`,
-        }}
-      />
-
       {/* Top drag handle so the window remains draggable */}
       <div {...titleBarProps} className="cyber-stream-drag-strip" />
 
@@ -345,7 +406,6 @@ export function CyberRabbitStreamingView({
               <button
                 type="button"
                 onClick={handleLeftBack}
-                disabled={leftHistoryIndex <= 0}
                 className="cyber-stream-split-nav-btn"
                 title="뒤로 가기"
                 aria-label="왼쪽 브라우저 뒤로 가기"
@@ -396,14 +456,20 @@ export function CyberRabbitStreamingView({
               </button>
             </form>
           </div>
-          <iframe
-            ref={leftIframeRef}
-            key={leftReloadKey}
-            src={currentLeftUrl}
-            title="왼쪽 웹 브라우저"
+          <div
+            ref={leftAreaRef}
             className="cyber-stream-split-iframe"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-          />
+            aria-label="왼쪽 웹 브라우저"
+          >
+            {leftWebError && (
+              <div
+                className="cyber-stream-overlay-msg cyber-stream-overlay-msg--error"
+                role="alert"
+              >
+                <p>{leftWebError}</p>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Center Draggable Divider */}
@@ -572,25 +638,10 @@ export function CyberRabbitStreamingView({
         </button>
         <button
           type="button"
-          onClick={() => setViewMode((prev) => (prev === 'focus' ? 'normal' : 'focus'))}
-          className={`cyber-stream-icon-btn cyber-stream-icon-btn--focus ${isFocusMode ? 'is-active' : ''}`}
-          title={isFocusMode ? '일반 모드로 복귀' : '집중 모드 전환'}
-          aria-label={isFocusMode ? '일반 모드로 복귀' : '집중 모드 전환'}
-          aria-pressed={isFocusMode}
-        >
-          <img
-            src={isFocusMode ? streamIconNormal : streamIconFocus}
-            alt=""
-            className="cyber-stream-png-icon"
-            aria-hidden="true"
-          />
-        </button>
-        <button
-          type="button"
-          onClick={() => setViewMode((prev) => (prev === 'split' ? 'normal' : 'split'))}
+          onClick={() => setViewMode((prev) => (prev === 'split' ? 'focus' : 'split'))}
           className={`cyber-stream-icon-btn cyber-stream-icon-btn--split ${isSplitMode ? 'is-active' : ''}`}
-          title={isSplitMode ? '일반 모드로 복귀' : '반반 무많이 모드 전환'}
-          aria-label={isSplitMode ? '일반 모드로 복귀' : '반반 무많이 모드 전환'}
+          title={isSplitMode ? '전체화면 모드로 복귀' : '반반 모드 전환'}
+          aria-label={isSplitMode ? '전체화면 모드로 복귀' : '반반 모드 전환'}
           aria-pressed={isSplitMode}
         >
           <img

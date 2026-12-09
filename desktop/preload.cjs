@@ -31,18 +31,20 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
         if (!result.ok) throw new Error(result.error);
         return result.value;
       },
-      setBounds: async (bounds) => {
-        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-bounds', bounds);
+      setBounds: async (bounds, slot) => {
+        const payload = slot ? { bounds, slot } : bounds;
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-bounds', payload);
         if (!result.ok) throw new Error(result.error);
         return result.value;
       },
-      navigate: async (action) => {
-        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-nav', action);
+      navigate: async (action, slot) => {
+        const payload = slot ? { action, slot } : action;
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-nav', payload);
         if (!result.ok) throw new Error(result.error);
         return result.value;
       },
-      close: async () => {
-        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-close');
+      close: async (slot) => {
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-close', slot);
         if (!result.ok) throw new Error(result.error);
         return result.value;
       },

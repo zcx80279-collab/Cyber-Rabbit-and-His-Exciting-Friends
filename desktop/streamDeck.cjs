@@ -11,24 +11,29 @@ const inputScriptPath = (directory = __dirname) =>
   path.join(directory, 'streamDeckInput.ps1').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
 
 function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow, isAuthorized, platform = process.platform}) {
-  let streamWebView = null;
+  const streamWebViews = { main: null, left: null };
+  const getSlot = (slot) => (slot === 'left' ? 'left' : 'main');
   // 영상(HTML) 전체화면 중에는 렌더러가 보낸 위치를 보관만 하고, 끝나면 되돌린다.
   let htmlFullScreen = false;
   let windowWasFullScreen = false;
   let viewBounds = null;
 
-  const applyViewBounds = (win, bounds) => {
-    viewBounds = bounds;
-    if (htmlFullScreen) return;
-    windowWasFullScreen = Boolean(win?.isFullScreen?.());
-    streamWebView.setBounds(bounds);
+  const applyViewBounds = (win, bounds, slot = 'main') => {
+    const s = getSlot(slot);
+    if (s === 'main') {
+      viewBounds = bounds;
+      if (htmlFullScreen) return;
+      windowWasFullScreen = Boolean(win?.isFullScreen?.());
+    }
+    const view = streamWebViews[s];
+    if (view) view.setBounds(bounds);
   };
 
   const fillWindow = () => {
     const win = typeof getWindow === 'function' ? getWindow() : null;
-    if (!htmlFullScreen || !streamWebView || !win || win.isDestroyed()) return;
+    if (!htmlFullScreen || !streamWebViews.main || !win || win.isDestroyed()) return;
     const {width, height} = win.getContentBounds();
-    streamWebView.setBounds({x:0, y:0, width, height});
+    streamWebViews.main.setBounds({x:0, y:0, width, height});
   };
 
   const enterHtmlFullScreen = () => {
@@ -47,7 +52,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
     if (!win || win.isDestroyed()) return;
     win.removeListener('resize', fillWindow);
     if (!windowWasFullScreen) win.setFullScreen(false);
-    if (streamWebView && viewBounds) streamWebView.setBounds(viewBounds);
+    if (streamWebViews.main && viewBounds) streamWebViews.main.setBounds(viewBounds);
   };
 
   const sanitizeBounds = (raw) => {
@@ -69,21 +74,25 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
     return parsed.href;
   };
 
-  const destroyStreamWebView = () => {
-    if (!streamWebView) return;
-    try {
-      leaveHtmlFullScreen();
-      const win = typeof getWindow === 'function' ? getWindow() : null;
-      if (win && !win.isDestroyed() && win.contentView) {
-        win.contentView.removeChildView(streamWebView);
+  const destroyStreamWebView = (slot) => {
+    const slots = slot ? [getSlot(slot)] : ['main', 'left'];
+    for (const s of slots) {
+      const view = streamWebViews[s];
+      if (!view) continue;
+      try {
+        if (s === 'main') leaveHtmlFullScreen();
+        const win = typeof getWindow === 'function' ? getWindow() : null;
+        if (win && !win.isDestroyed() && win.contentView) {
+          win.contentView.removeChildView(view);
+        }
+        if (view.webContents && !view.webContents.isDestroyed()) {
+          view.webContents.close();
+        }
+      } catch {
+        // ignore cleanup errors
+      } finally {
+        streamWebViews[s] = null;
       }
-      if (streamWebView.webContents && !streamWebView.webContents.isDestroyed()) {
-        streamWebView.webContents.close();
-      }
-    } catch {
-      // ignore cleanup errors
-    } finally {
-      streamWebView = null;
     }
   };
 
@@ -93,10 +102,11 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
     const win = typeof getWindow === 'function' ? getWindow() : null;
     if (!win || win.isDestroyed()) return {ok:false,error:'메인 창을 찾을 수 없습니다.'};
     try {
+      const slot = getSlot(payload?.slot);
       const targetUrl = normalizeWebUrl(payload?.url);
       const bounds = sanitizeBounds(payload?.bounds);
-      if (!streamWebView) {
-        streamWebView = new WebContentsView({
+      if (!streamWebViews[slot]) {
+        const view = new WebContentsView({
           webPreferences: {
             sandbox: true,
             contextIsolation: true,
@@ -104,48 +114,56 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
             webSecurity: true,
           },
         });
-        streamWebView.setBackgroundColor('#070b18');
-        streamWebView.webContents.setWindowOpenHandler(({ url }) => {
+        view.setBackgroundColor('#070b18');
+        view.webContents.setWindowOpenHandler(({ url }) => {
           try {
             const parsed = new URL(url);
             if (['https:', 'http:'].includes(parsed.protocol)) {
-              void streamWebView?.webContents.loadURL(parsed.href);
+              void view.webContents.loadURL(parsed.href);
             }
           } catch {}
           return { action: 'deny' };
         });
-        streamWebView.webContents.on('enter-html-full-screen', enterHtmlFullScreen);
-        streamWebView.webContents.on('leave-html-full-screen', leaveHtmlFullScreen);
-        win.contentView.addChildView(streamWebView);
-        win.once('closed', destroyStreamWebView);
+        if (slot === 'main') {
+          view.webContents.on('enter-html-full-screen', enterHtmlFullScreen);
+          view.webContents.on('leave-html-full-screen', leaveHtmlFullScreen);
+        }
+        streamWebViews[slot] = view;
+        win.contentView.addChildView(view);
+        win.once('closed', () => destroyStreamWebView(slot));
       }
-      applyViewBounds(win, bounds);
-      await streamWebView.webContents.loadURL(targetUrl);
+      applyViewBounds(win, bounds, slot);
+      await streamWebViews[slot].webContents.loadURL(targetUrl);
       return {ok:true,value:{url:targetUrl}};
     } catch (error) {
       return {ok:false,error:error?.message || '웹 페이지를 열지 못했습니다.'};
     }
   });
 
-  ipcMain.handle('magicrabbit-stream-webview-bounds', async (event, bounds) => {
+  ipcMain.handle('magicrabbit-stream-webview-bounds', async (event, payload) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
-    if (!streamWebView) return {ok:true,value:false};
+    const slot = getSlot(payload?.slot);
+    const bounds = payload?.bounds || payload;
+    if (!streamWebViews[slot]) return {ok:true,value:false};
     try {
-      applyViewBounds(getWindow(), sanitizeBounds(bounds));
+      applyViewBounds(getWindow(), sanitizeBounds(bounds), slot);
       return {ok:true,value:true};
     } catch (error) {
       return {ok:false,error:error?.message || String(error)};
     }
   });
 
-  ipcMain.handle('magicrabbit-stream-webview-nav', async (event, action) => {
+  ipcMain.handle('magicrabbit-stream-webview-nav', async (event, payload) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
-    if (!streamWebView || streamWebView.webContents.isDestroyed()) return {ok:true,value:false};
+    const action = typeof payload === 'string' ? payload : payload?.action;
+    const slot = getSlot(typeof payload === 'object' ? payload?.slot : 'main');
+    const view = streamWebViews[slot];
+    if (!view || view.webContents.isDestroyed()) return {ok:true,value:false};
     try {
-      if (action === 'back' && streamWebView.webContents.canGoBack()) {
-        streamWebView.webContents.goBack();
+      if (action === 'back' && view.webContents.canGoBack()) {
+        view.webContents.goBack();
       } else if (action === 'reload') {
-        streamWebView.webContents.reload();
+        view.webContents.reload();
       }
       return {ok:true,value:true};
     } catch (error) {
@@ -153,9 +171,9 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
     }
   });
 
-  ipcMain.handle('magicrabbit-stream-webview-close', async (event) => {
+  ipcMain.handle('magicrabbit-stream-webview-close', async (event, slot) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
-    destroyStreamWebView();
+    destroyStreamWebView(slot);
     return {ok:true,value:true};
   });
   ipcMain.handle('magicrabbit-deck-list-windows', async (event) => {
