@@ -266,8 +266,10 @@ export function CyberRabbitStreamingView({
         )}
       </div>
 
-      {/* Bottom Control Bar: URL Input + Go + Bookmarks spanning the full player width */}
-      <div className="cyber-stream-control-bar" data-no-drag="true">
+      {/* Top/Bottom Control Bar & Feature Icon Strip */}
+      <div className="cyber-stream-top-bar">
+        {/* Bottom Control Bar: URL Input + Go + Bookmarks spanning the full player width */}
+        <div className="cyber-stream-control-bar" data-no-drag="true">
         <form
           className="cyber-stream-url-form"
           aria-label="웹 뷰어 제어 영역"
@@ -418,6 +420,7 @@ export function CyberRabbitStreamingView({
         onClose={handleCloseStreamWindow}
         className="cyber-stream-win-controls"
       />
+      </div>
     </div>
   );
 }

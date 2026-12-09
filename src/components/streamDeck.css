@@ -1279,26 +1279,45 @@
   border-bottom: 1px solid rgba(94, 234, 212, 0.25);
 }
 
-.cyber-stream-shell.is-focus-mode .cyber-stream-right-strip {
+.cyber-stream-top-bar {
+  display: contents;
+}
+
+.cyber-stream-shell.is-focus-mode .cyber-stream-top-bar {
+  position: absolute;
   top: 14px;
   left: 28px;
-  right: auto;
+  right: 28px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  z-index: 16;
+  pointer-events: none;
+}
+
+.cyber-stream-shell.is-focus-mode .cyber-stream-right-strip {
+  position: static;
+  order: 1;
+  flex-shrink: 0;
   height: 40px;
   gap: 12px;
   align-items: center;
-  z-index: 16;
+  pointer-events: auto;
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-control-bar {
-  top: 14px;
-  left: clamp(206px, 21cqw, 236px);
-  right: clamp(144px, 15cqw, 168px);
+  position: static;
+  order: 2;
+  flex: 1;
+  min-width: 0;
   width: auto;
   height: 40px;
+  margin-left: 10px;
+  margin-right: 10px;
   padding: 5px 12px;
   gap: 12px;
   align-items: center;
-  z-index: 16;
+  pointer-events: auto;
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-url-form {
@@ -1318,12 +1337,14 @@
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-win-controls {
-  top: 14px;
-  right: 28px;
+  position: static;
+  order: 3;
+  flex-shrink: 0;
   height: 40px;
   display: flex;
   align-items: center;
   gap: 10px;
+  pointer-events: auto;
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-video-area {
