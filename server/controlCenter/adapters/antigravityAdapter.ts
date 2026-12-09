@@ -192,6 +192,17 @@ export async function probeAntigravityConnector(): Promise<ConnectorProbeResult>
   };
 }
 
+/** 윈도우 명령줄은 약 32,000자까지라, 긴 지시는 파일로 넘깁니다. */
+export function fitCommandLine(prompt: string, workspace: string): string {
+  if (prompt.length <= 24_000) return prompt;
+  const dir = path.join(workspace, '_attachments');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.gitignore'), '*\n');
+  const file = path.join(dir, `prompt-${Date.now()}.md`);
+  fs.writeFileSync(file, prompt, 'utf8');
+  return `지시 내용이 길어 파일에 저장했습니다. 다음 파일을 끝까지 읽고 그 지시를 수행하세요: ${file}`;
+}
+
 export async function executeAntigravityConnector(
   req: ExecuteConnectorRequest
 ): Promise<ExecuteConnectorResponse> {
@@ -251,7 +262,7 @@ export async function executeAntigravityConnector(
     const vaultDirs = resolveAgentVaultDirs('antigravity', localStore?.storageVaults);
     const running = execFileAsync(
       agyBinary,
-      buildAgyArgs(safePrompt, model, workspace, vaultDirs, req.permissionGranted === true),
+      buildAgyArgs(fitCommandLine(safePrompt, workspace), model, workspace, vaultDirs, req.permissionGranted === true),
       {
         cwd: workspace,
         timeout: AGY_TIMEOUT_MS,

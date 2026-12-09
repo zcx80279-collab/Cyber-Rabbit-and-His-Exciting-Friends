@@ -13,7 +13,7 @@ export const ALLOWED_SERVICES = new Set<AIServiceId>([
   'claude',
 ]);
 
-export const MAX_PROMPT_LENGTH = 20_000;
+export const MAX_PROMPT_LENGTH = 100_000;
 export const MAX_SYSTEM_INSTRUCTION_LENGTH = 10_000;
 export const MAX_CONTEXT_MESSAGES = 12;
 export const MAX_CONTEXT_MESSAGE_LENGTH = 8_000;

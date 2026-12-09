@@ -14,8 +14,11 @@ import { defaultReleaseGate, planRelease, PROJECT_CHOICES, PROJECTS, rememberTos
 import {
   captureWorkspaceDiff,
   isWindowsCDrivePath,
+  resolveSafeWorkspaceDirSync,
   resolveSafeWorkspaceDir,
 } from './pipelineWorkspaceService.ts';
+import { saveImageAttachments } from './attachmentFiles.ts';
+import { resolveAgyWorkspace } from './adapters/antigravityAdapter.ts';
 import { createGeminiMailClassifier } from './mailClassifier.ts';
 import {
   rememberMailboxGeminiKey,
@@ -290,13 +293,21 @@ export function installControlCenterRoutes(app: Express): void {
       const rawAttachments = Array.isArray((req.body as { attachments?: unknown })?.attachments)
         ? ((req.body as { attachments: ChatAttachment[] }).attachments)
         : undefined;
-      const enrichedPayload = rawAttachments?.length
-        ? {
-            ...validated.payload,
-            prompt: buildPromptWithAttachments(validated.payload.prompt, rawAttachments),
-            attachments: rawAttachments,
-          }
-        : validated.payload;
+      let enrichedPayload = validated.payload;
+      if (rawAttachments?.length) {
+        // 화면에서 이미 붙인 첨부 목록은 다시 붙이지 않습니다.
+        let prompt = validated.payload.prompt.includes('[사용자 첨부 자료 목록]')
+          ? validated.payload.prompt
+          : buildPromptWithAttachments(validated.payload.prompt, rawAttachments);
+        if (serviceId === 'claude' || serviceId === 'antigravity') {
+          const policy = (await readLocalStore())?.codingWorkspacePolicy;
+          const workspace =
+            (serviceId === 'antigravity' ? resolveAgyWorkspace() : null) ??
+            resolveSafeWorkspaceDirSync(policy);
+          prompt += saveImageAttachments(rawAttachments, workspace);
+        }
+        enrichedPayload = { ...validated.payload, prompt, attachments: rawAttachments };
+      }
 
       appendRawRecord({ kind: 'request', source: 'connector', agent: serviceId, text: validated.payload.prompt });
       const guide = storageGuideFor(serviceId, (await readLocalStore())?.storageVaults);

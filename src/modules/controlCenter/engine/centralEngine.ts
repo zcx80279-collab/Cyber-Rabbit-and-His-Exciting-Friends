@@ -102,7 +102,16 @@ import {
 
 /** 모든 업무 실행에 붙는 의무 보고 규칙 */
 export const MANDATORY_REPORT_RULE =
-  '[의무 보고] 성공·실패와 관계없이 답변 끝에 반드시 "[업무 보고]" 제목을 달고 결과(완료/실패/보류), 한 일, 발생한 오류와 원인, 해결 방법을 짧게 적으세요. 해당이 없으면 "없음"으로 적고, 실제로 하지 않은 일을 완료로 쓰지 마세요.';
+  '[의무 보고] 성공·실패와 관계없이 답변 끝에 반드시 "[업무 보고]" 제목을 달고 결과(완료/실패/보류), 한 일, 발생한 오류와 원인, 해결 방법을 짧게 적으세요. 이 보고는 사용자가 읽으므로 영어·전문용어·파일 경로 없이 쉬운 우리말로 항목당 한 줄만 쓰세요. 해당이 없으면 "없음"으로 적고, 실제로 하지 않은 일을 완료로 쓰지 마세요.';
+
+/** 마지막 "[업무 보고]"를 맨 위 쉬운 요약으로 올립니다. 자세한 기록은 아래에 둡니다. */
+export function withEasySummary(outputs: ReadonlyArray<string>): string {
+  const full = outputs.join('\n\n---\n\n');
+  const at = full.lastIndexOf('[업무 보고]');
+  if (at < 0) return full;
+  const summary = full.slice(at + '[업무 보고]'.length).split('\n---')[0].trim();
+  return `[쉬운 요약]\n${summary}\n\n---\n\n${full}`;
+}
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -5186,7 +5195,7 @@ export class CentralControlEngine {
                 assignedAgentIds: uniqueAgents.length > 0 ? uniqueAgents : t.assignedAgentIds,
                 status: finalStatus,
                 finalSummary,
-                finalReport: collectedOutputs.join('\n\n---\n\n'),
+                finalReport: withEasySummary(collectedOutputs),
                 confirmationRequest: confirmationDetected
                   ? {
                       kind: confirmationDetected.kind,
@@ -5209,7 +5218,7 @@ export class CentralControlEngine {
           title: task.title ?? task.commandText,
           status: finalStatus,
           summary: finalSummary,
-          report: collectedOutputs.join('\n\n---\n\n'),
+          report: withEasySummary(collectedOutputs),
           agentIds: uniqueAgents,
         });
       } catch {

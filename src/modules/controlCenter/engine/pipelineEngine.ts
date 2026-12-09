@@ -265,6 +265,13 @@ export function formatPipelinePreview(
   return stageParts.join(' → ');
 }
 
+/** 인계 내용이 너무 길면 줄입니다. 기록은 최신(뒤)을, 변경 내역은 앞을 남깁니다. */
+function clip(text: string, max: number, keep: 'start' | 'end'): string {
+  if (text.length <= max) return text;
+  const note = '(길어서 일부 생략 — 필요하면 저장소에서 직접 확인)';
+  return keep === 'end' ? `${note}\n${text.slice(-max)}` : `${text.slice(0, max)}\n${note}`;
+}
+
 export function buildPipelineHandoffPrompt(params: {
   taskTitle: string;
   baseInstruction: string;
@@ -290,13 +297,13 @@ export function buildPipelineHandoffPrompt(params: {
 
   if (params.priorOutputs.length > 0) {
     parts.push(
-      `[이전 파이프라인 단계 완료/중단 기록 (이미 수행된 작업은 반복하지 말고 이어서 진행하세요)]\n${params.priorOutputs.join('\n\n---\n\n')}`
+      `[이전 파이프라인 단계 완료/중단 기록 (이미 수행된 작업은 반복하지 말고 이어서 진행하세요)]\n${clip(params.priorOutputs.join('\n\n---\n\n'), 12_000, 'end')}`
     );
   }
 
   if (params.workspaceDiffSummary && params.workspaceDiffSummary.trim()) {
     parts.push(
-      `[현재 작업 저장소의 실제 변경 내역 (git status / diff 스냅샷)]\n${params.workspaceDiffSummary.trim()}`
+      `[현재 작업 저장소의 실제 변경 내역 (git status / diff 스냅샷)]\n${clip(params.workspaceDiffSummary.trim(), 12_000, 'start')}`
     );
   }
 
