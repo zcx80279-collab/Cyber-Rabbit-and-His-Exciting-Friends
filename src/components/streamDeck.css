@@ -1263,16 +1263,10 @@
 }
 
 .cyber-stream-shell.is-focus-mode {
-  background:
-    radial-gradient(circle at 12% 10%, rgba(34, 211, 238, 0.18), transparent 36%),
-    radial-gradient(circle at 88% 12%, rgba(192, 132, 252, 0.22), transparent 38%),
-    radial-gradient(circle at 50% 100%, rgba(168, 85, 247, 0.16), transparent 45%),
-    linear-gradient(180deg, #0b1026 0%, #070b1a 55%, #090d20 100%);
-  border: 1.5px solid rgba(56, 189, 248, 0.42);
-  border-radius: 16px;
-  box-shadow:
-    inset 0 0 24px rgba(168, 85, 247, 0.22),
-    0 0 24px rgba(34, 211, 238, 0.16);
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-color: #070b18;
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-top-fill {
@@ -1280,39 +1274,96 @@
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-drag-strip {
-  height: 76px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 6px;
-  background: linear-gradient(180deg, rgba(15, 23, 54, 0.96) 0%, rgba(9, 14, 34, 0.92) 100%);
-  border-bottom: 1px solid rgba(56, 189, 248, 0.3);
-  border-top-left-radius: 15px;
-  border-top-right-radius: 15px;
+  height: 16%;
+  background: transparent;
+  border-bottom: none;
 }
 
-.cyber-stream-title-badge {
-  display: inline-flex;
+.cyber-stream-exact-bar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.cyber-stream-exact-btn {
+  position: absolute;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 14px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, rgba(34, 211, 238, 0.14), rgba(168, 85, 247, 0.18));
-  border: 1px solid rgba(103, 232, 249, 0.35);
-  color: #e0f2fe;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-shadow: 0 0 8px rgba(34, 211, 238, 0.6);
+  justify-content: center;
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.cyber-stream-exact-btn:hover {
+  filter: brightness(1.18) drop-shadow(0 0 6px rgba(56, 189, 248, 0.55));
+}
+
+.cyber-stream-exact-btn:active {
+  transform: scale(0.96);
+}
+
+.cyber-stream-exact-btn.is-active {
+  filter: brightness(1.25) drop-shadow(0 0 8px rgba(34, 211, 238, 0.8));
+}
+
+.cyber-stream-exact-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+.cyber-stream-exact-btn--home    { left: 4.17%;  top: 7.54%; width: 5.34%;  height: 7.17%; }
+.cyber-stream-exact-btn--back    { left: 10.42%; top: 7.54%; width: 5.40%;  height: 7.17%; }
+.cyber-stream-exact-btn--refresh { left: 16.73%; top: 7.54%; width: 5.47%;  height: 7.17%; }
+.cyber-stream-exact-btn--tab     { left: 23.11%; top: 7.54%; width: 5.40%;  height: 7.17%; }
+.cyber-stream-exact-btn--split   { left: 29.49%; top: 7.54%; width: 5.34%;  height: 7.17%; }
+.cyber-stream-exact-btn--go      { left: 67.19%; top: 8.78%; width: 5.53%;  height: 4.70%; }
+.cyber-stream-exact-btn--favorite{ left: 73.44%; top: 8.65%; width: 10.61%; height: 5.07%; }
+.cyber-stream-exact-btn--min     { left: 85.74%; top: 8.28%; width: 2.99%;  height: 5.81%; }
+.cyber-stream-exact-btn--max     { left: 89.32%; top: 8.28%; width: 3.06%;  height: 5.81%; }
+.cyber-stream-exact-btn--close   { left: 92.97%; top: 8.28%; width: 3.06%;  height: 5.81%; }
+
+.cyber-stream-exact-address-bar {
+  position: absolute;
+  left: 35.74%;
+  top: 7.54%;
+  width: 49.22%;
+  height: 7.17%;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
   pointer-events: none;
 }
 
-.cyber-stream-title-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #22d3ee;
-  box-shadow: 0 0 8px #22d3ee;
+.cyber-stream-exact-address-form {
+  display: contents;
+}
+
+.cyber-stream-exact-address-input {
+  position: absolute;
+  left: 37.6%;
+  top: 8.90%;
+  width: 29.2%;
+  height: 4.45%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #e0f2fe;
+  font-size: 13px;
+  padding: 0 8px;
+  pointer-events: auto;
+}
+
+.cyber-stream-exact-popover {
+  top: 15.2% !important;
+  left: 23.11% !important;
+  right: auto !important;
+  pointer-events: auto;
 }
 
 .cyber-stream-top-bar {
@@ -1384,18 +1435,14 @@
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-video-area {
-  top: 84px;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
-  width: auto;
-  height: auto;
+  left: 3.06%;
+  top: 18.05%;
+  width: 93.81%;
+  height: 78.00%;
+  right: auto;
+  bottom: auto;
   border-radius: 14px;
   overflow: hidden;
-  border: 1.5px solid rgba(56, 189, 248, 0.42);
-  box-shadow:
-    0 0 18px rgba(34, 211, 238, 0.16),
-    inset 0 0 12px rgba(168, 85, 247, 0.16);
 }
 
 /* =========================================================

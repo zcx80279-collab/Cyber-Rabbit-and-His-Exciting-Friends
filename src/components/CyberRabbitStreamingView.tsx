@@ -13,7 +13,18 @@ import {
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { CyberWindowControls } from './CyberWindowFrame';
-import streamIconSplit from '../assets/images/stream_icon_split.png';
+import frameStreamingPng from '../assets/images/streaming_ui/frame_streaming.png';
+import addressBarPng from '../assets/images/streaming_ui/address_bar.png';
+import btnHomePng from '../assets/images/streaming_ui/btn_home.png';
+import btnBackPng from '../assets/images/streaming_ui/btn_back.png';
+import btnRefreshPng from '../assets/images/streaming_ui/btn_refresh.png';
+import btnTabPng from '../assets/images/streaming_ui/btn_tab.png';
+import btnSplitPng from '../assets/images/streaming_ui/btn_split.png';
+import btnGoPng from '../assets/images/streaming_ui/btn_go.png';
+import btnFavoritePng from '../assets/images/streaming_ui/btn_favorite.png';
+import btnMinPng from '../assets/images/streaming_ui/btn_min.png';
+import btnMaxPng from '../assets/images/streaming_ui/btn_max.png';
+import btnClosePng from '../assets/images/streaming_ui/btn_close.png';
 
 interface CyberRabbitStreamingViewProps {
   titleBarProps: React.HTMLAttributes<HTMLDivElement>;
@@ -69,7 +80,7 @@ export function CyberRabbitStreamingView({
   isFocused,
   onBack,
 }: CyberRabbitStreamingViewProps) {
-  const { closeWindow } = useWindowManager();
+  const { closeWindow, minimizeWindow, toggleMaximizeWindow } = useWindowManager();
   const videoAreaRef = useRef<HTMLDivElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const leftAreaRef = useRef<HTMLDivElement | null>(null);
@@ -385,14 +396,12 @@ export function CyberRabbitStreamingView({
       data-focus-mode={isFocusMode}
       data-split-mode={isSplitMode}
       aria-label="스트리밍"
+      style={{
+        backgroundImage: `url('${frameStreamingPng}')`,
+      }}
     >
-      {/* Top drag handle + centered title */}
-      <div {...titleBarProps} className="cyber-stream-drag-strip">
-        <div className="cyber-stream-title-badge" aria-hidden="true">
-          <span className="cyber-stream-title-dot" />
-          <span>스트리밍</span>
-        </div>
-      </div>
+      {/* Top drag handle */}
+      <div {...titleBarProps} className="cyber-stream-drag-strip" />
 
       {/* Split & Video Viewport Container */}
       <div ref={splitContainerRef} className="cyber-stream-viewport-container">
@@ -507,160 +516,164 @@ export function CyberRabbitStreamingView({
         </div>
       </div>
 
-      {/* Top/Bottom Control Bar & Feature Icon Strip */}
-      <div className="cyber-stream-top-bar">
-        {/* Bottom Control Bar: URL Input + Go + Bookmarks spanning the full player width */}
-        <div className="cyber-stream-control-bar" data-no-drag="true">
+      {/* Exact 1536x809 Top Bar Controls */}
+      <div className="cyber-stream-exact-bar" data-no-drag="true">
+        <button
+          type="button"
+          onClick={handleBackToMacro}
+          className="cyber-stream-exact-btn cyber-stream-exact-btn--home"
+          title="매크로 페이지로 복귀"
+          aria-label="매크로 페이지 복귀"
+        >
+          <img src={btnHomePng} alt="" draggable={false} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleWebBack}
+          className="cyber-stream-exact-btn cyber-stream-exact-btn--back"
+          title="웹페이지 뒤로 가기"
+          aria-label="웹페이지 뒤로 가기"
+        >
+          <img src={btnBackPng} alt="" draggable={false} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleWebReload}
+          className="cyber-stream-exact-btn cyber-stream-exact-btn--refresh"
+          title="웹페이지 새로고침"
+          aria-label="웹페이지 새로고침"
+        >
+          <img src={btnRefreshPng} alt="" draggable={false} />
+        </button>
+
+        {bookmarks.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setIsBookmarkListOpen((prev) => !prev)}
+            className={`cyber-stream-exact-btn cyber-stream-exact-btn--tab ${isBookmarkListOpen ? 'is-active' : ''}`}
+            title="저장된 즐겨찾기 목록"
+            aria-label="저장된 즐겨찾기 목록"
+            aria-expanded={isBookmarkListOpen}
+          >
+            <img src={btnTabPng} alt="" draggable={false} />
+          </button>
+        ) : (
+          <div className="cyber-stream-exact-btn cyber-stream-exact-btn--tab" aria-hidden="true">
+            <img src={btnTabPng} alt="" draggable={false} />
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setViewMode((prev) => (prev === 'split' ? 'focus' : 'split'))}
+          className={`cyber-stream-exact-btn cyber-stream-exact-btn--split ${isSplitMode ? 'is-active' : ''}`}
+          title={isSplitMode ? '전체화면 모드로 복귀' : '반반 모드 전환'}
+          aria-label={isSplitMode ? '전체화면 모드로 복귀' : '반반 모드 전환'}
+          aria-pressed={isSplitMode}
+        >
+          <img src={btnSplitPng} alt="" draggable={false} />
+        </button>
+
+        <div
+          className="cyber-stream-exact-address-bar"
+          style={{ backgroundImage: `url('${addressBarPng}')` }}
+          aria-hidden="true"
+        />
+
         <form
-          className="cyber-stream-url-form"
+          className="cyber-stream-exact-address-form"
           aria-label="웹 뷰어 제어 영역"
           onSubmit={(e) => {
             e.preventDefault();
             void openWebUrl(webUrlInput);
           }}
         >
-          <div className="cyber-stream-url-input-wrap">
-            <Link2 className="cyber-stream-url-icon" aria-hidden="true" />
-            <input
-              type="text"
-              value={webUrlInput}
-              onChange={(e) => setWebUrlInput(e.target.value)}
-              placeholder="https://www.youtube.com/"
-              className="cyber-stream-url-input"
-              aria-label="웹사이트 URL 입력"
-            />
-          </div>
+          <input
+            type="text"
+            value={webUrlInput}
+            onChange={(e) => setWebUrlInput(e.target.value)}
+            placeholder="https://www.youtube.com/"
+            className="cyber-stream-exact-address-input"
+            aria-label="웹사이트 URL 입력"
+          />
           <button
             type="submit"
-            className="cyber-stream-ctrl-btn--start"
+            className="cyber-stream-exact-btn cyber-stream-exact-btn--go"
             title="이동"
             aria-label="이동"
           >
-            <ExternalLink className="cyber-stream-btn-icon" aria-hidden="true" />
-            <span>이동</span>
+            <img src={btnGoPng} alt="" draggable={false} />
           </button>
         </form>
 
-        <div className="cyber-stream-bookmarks-slot" aria-label="즐겨찾기 영역">
-          <button
-            type="button"
-            onClick={handleToggleBookmark}
-            className={`cyber-stream-bookmark-btn ${isCurrentBookmarked ? 'is-bookmarked' : ''}`}
-            title={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
-            aria-label={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
-          >
-            <Star
-              className="cyber-stream-bookmark-star shrink-0"
-              fill={isCurrentBookmarked ? 'currentColor' : 'none'}
-            />
-            <span>{isCurrentBookmarked ? '즐겨찾기됨' : '즐겨찾기에 추가'}</span>
-          </button>
-
-          {bookmarks.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setIsBookmarkListOpen((prev) => !prev)}
-              className={`cyber-stream-bookmark-list-btn ${
-                isBookmarkListOpen ? 'is-active' : ''
-              }`}
-              title="저장된 즐겨찾기 목록"
-              aria-label="저장된 즐겨찾기 목록"
-              aria-expanded={isBookmarkListOpen}
-            >
-              <Bookmark className="cyber-stream-bookmark-list-icon" />
-              <span>{bookmarks.length}</span>
-            </button>
-          )}
-
-          {isBookmarkListOpen && bookmarks.length > 0 && (
-            <div className="cyber-stream-bookmark-popover" role="menu" aria-label="즐겨찾기 목록">
-              {bookmarks.map((bm) => (
-                <div key={bm.id} className="cyber-stream-bookmark-item">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenBookmark(bm.url)}
-                    className="cyber-stream-bookmark-link"
-                    title={bm.url}
-                  >
-                    <Star className="w-3 h-3 shrink-0" fill="currentColor" />
-                    <span>{bm.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveBookmark(bm.id)}
-                    className="cyber-stream-bookmark-del"
-                    aria-label={`${bm.title} 즐겨찾기 삭제`}
-                    title="삭제"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Top Feature Icon Strip (moved into the upper water band) */}
-      <div
-        className="cyber-stream-right-strip"
-        aria-label="기능 아이콘 영역"
-        data-no-drag="true"
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-      >
         <button
           type="button"
-          onClick={handleBackToMacro}
-          className="cyber-stream-back-btn"
-          title="매크로 페이지로 복귀"
-          aria-label="매크로 페이지 복귀"
+          onClick={handleToggleBookmark}
+          className={`cyber-stream-exact-btn cyber-stream-exact-btn--favorite ${isCurrentBookmarked ? 'is-active' : ''}`}
+          title={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
+          aria-label={isCurrentBookmarked ? '즐겨찾기에서 제거' : '현재 주소를 즐겨찾기에 추가'}
         >
-          <Home className="cyber-stream-nav-svg" aria-hidden="true" />
+          <img src={btnFavoritePng} alt="" draggable={false} />
         </button>
-        <button
-          type="button"
-          onClick={handleWebBack}
-          className="cyber-stream-icon-btn cyber-stream-icon-btn--back"
-          title="웹페이지 뒤로 가기"
-          aria-label="웹페이지 뒤로 가기"
-        >
-          <ArrowLeft className="cyber-stream-nav-svg" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={handleWebReload}
-          className="cyber-stream-icon-btn cyber-stream-icon-btn--reload"
-          title="웹페이지 새로고침"
-          aria-label="웹페이지 새로고침"
-        >
-          <RotateCw className="cyber-stream-nav-svg" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setViewMode((prev) => (prev === 'split' ? 'focus' : 'split'))}
-          className={`cyber-stream-icon-btn cyber-stream-icon-btn--split ${isSplitMode ? 'is-active' : ''}`}
-          title={isSplitMode ? '전체화면 모드로 복귀' : '반반 모드 전환'}
-          aria-label={isSplitMode ? '전체화면 모드로 복귀' : '반반 모드 전환'}
-          aria-pressed={isSplitMode}
-        >
-          <img
-            src={streamIconSplit}
-            alt=""
-            className="cyber-stream-png-icon"
-            aria-hidden="true"
-          />
-        </button>
-      </div>
 
-      {/* Top-right Window Controls (Minimize / Maximize-Restore / Close) */}
-      <CyberWindowControls
-        windowId="stream_deck"
-        windowLabel="CYBER RABBIT DECK"
-        onClose={handleCloseStreamWindow}
-        className="cyber-stream-win-controls"
-      />
+        {isBookmarkListOpen && bookmarks.length > 0 && (
+          <div className="cyber-stream-bookmark-popover cyber-stream-exact-popover" role="menu" aria-label="즐겨찾기 목록">
+            {bookmarks.map((bm) => (
+              <div key={bm.id} className="cyber-stream-bookmark-item">
+                <button
+                  type="button"
+                  onClick={() => handleOpenBookmark(bm.url)}
+                  className="cyber-stream-bookmark-link"
+                  title={bm.url}
+                >
+                  <Star className="w-3 h-3 shrink-0" fill="currentColor" />
+                  <span>{bm.title}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveBookmark(bm.id)}
+                  className="cyber-stream-bookmark-del"
+                  aria-label={`${bm.title} 즐겨찾기 삭제`}
+                  title="삭제"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => minimizeWindow('stream_deck')}
+          className="cyber-stream-exact-btn cyber-stream-exact-btn--min"
+          title="최소화"
+          aria-label="최소화"
+        >
+          <img src={btnMinPng} alt="" draggable={false} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleMaximizeWindow('stream_deck')}
+          className="cyber-stream-exact-btn cyber-stream-exact-btn--max"
+          title="최대화/복원"
+          aria-label="최대화/복원"
+        >
+          <img src={btnMaxPng} alt="" draggable={false} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleCloseStreamWindow}
+          className="cyber-stream-exact-btn cyber-stream-exact-btn--close"
+          title="닫기"
+          aria-label="닫기"
+        >
+          <img src={btnClosePng} alt="" draggable={false} />
+        </button>
       </div>
     </div>
   );
