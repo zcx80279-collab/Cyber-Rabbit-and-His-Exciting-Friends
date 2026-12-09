@@ -115,6 +115,11 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
           },
         });
         view.setBackgroundColor('#070b18');
+        try {
+          if (typeof view.setBorderRadius === 'function') {
+            view.setBorderRadius(14);
+          }
+        } catch {}
         view.webContents.setWindowOpenHandler(({ url }) => {
           try {
             const parsed = new URL(url);
