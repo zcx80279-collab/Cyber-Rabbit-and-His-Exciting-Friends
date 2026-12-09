@@ -1274,40 +1274,63 @@
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-drag-strip {
-  height: 42px;
+  height: 68px;
   background: linear-gradient(180deg, rgba(4, 34, 44, 0.96) 0%, rgba(3, 22, 29, 0.92) 100%);
   border-bottom: 1px solid rgba(94, 234, 212, 0.25);
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-right-strip {
-  top: 6px;
-  left: 8px;
+  top: 14px;
+  left: 28px;
   right: auto;
-  height: 30px;
-  gap: 5px;
+  height: 40px;
+  gap: 12px;
+  align-items: center;
   z-index: 16;
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-control-bar {
-  top: 6px;
-  left: clamp(148px, 16cqw, 180px);
-  right: clamp(106px, 11cqw, 124px);
+  top: 14px;
+  left: clamp(206px, 21cqw, 236px);
+  right: clamp(144px, 15cqw, 168px);
   width: auto;
-  height: 30px;
-  padding: 2px;
+  height: 40px;
+  padding: 5px 12px;
+  gap: 12px;
+  align-items: center;
   z-index: 16;
 }
 
+.cyber-stream-shell.is-focus-mode .cyber-stream-url-form {
+  gap: 10px;
+  align-items: center;
+}
+
+.cyber-stream-shell.is-focus-mode .cyber-stream-bookmarks-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cyber-stream-shell.is-focus-mode .cyber-stream-control-bar .cyber-stream-go-btn,
+.cyber-stream-shell.is-focus-mode .cyber-stream-control-bar .cyber-stream-bookmark-btn {
+  margin-left: 0;
+}
+
 .cyber-stream-shell.is-focus-mode .cyber-stream-win-controls {
-  top: 6px;
-  right: 8px;
+  top: 14px;
+  right: 28px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-video-area {
-  top: 42px;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
+  top: 78px;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
   width: auto;
   height: auto;
   border-radius: 8px;
