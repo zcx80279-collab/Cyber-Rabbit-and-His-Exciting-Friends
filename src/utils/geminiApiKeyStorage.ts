@@ -1,6 +1,8 @@
 // In-memory & multi-layer API key store for CyberRabbit OS
 // Keeps key synced across RAM memory, window global object, sessionStorage, localStorage, and DOM inputs.
 
+import { syncServerSecret } from './serverSecretSync.ts';
+
 let inMemoryApiKey: string = '';
 const listeners: Set<(key: string) => void> = new Set();
 const STORAGE_KEY = 'cyberrabbit_runtime_gemini_key';
@@ -82,6 +84,7 @@ export const setGeminiApiKey = (key: string): void => {
     } catch {}
   }
 
+  syncServerSecret('gemini', cleaned);
   listeners.forEach((listener) => {
     try {
       listener(cleaned);
@@ -91,6 +94,7 @@ export const setGeminiApiKey = (key: string): void => {
 
 export const clearGeminiApiKey = (): void => {
   inMemoryApiKey = '';
+  syncServerSecret('gemini', '');
   if (typeof window !== 'undefined') {
     (window as any).__CYBERRABBIT_GEMINI_KEY__ = '';
     try {

@@ -1,41 +1,15 @@
 import type { Express, Request } from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
-import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+import { clearSecret, installSecretRoutes, open, readSecret, saveSecret, seal } from './secretStore.ts';
 
 export const AI_MODELS = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const COOKIE = 'cyberrabbit_gemini';
-let secret: Buffer;
-
-function encryptionKey() {
-  if (secret) return secret;
-  const dir = path.resolve(process.env.CYBERRABBIT_PRIVATE_DIR || '.local');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, 'credential.key');
-  try { secret = readFileSync(file); } catch {
-    secret = randomBytes(32);
-    try { writeFileSync(file, secret, { mode: 0o600, flag: 'wx' }); } catch { secret = readFileSync(file); }
-  }
-  if (secret.length !== 32) throw new Error('API 키 암호화 설정을 확인해 주세요.');
-  return secret;
-}
-
-function seal(key: string) {
-  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
-  const data = Buffer.concat([cipher.update(key, 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64url');
-}
 
 function browserKey(req: Request) {
   const cookie = String(req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(COOKIE + '='));
   if (!cookie) return '';
   try {
-    const data = Buffer.from(decodeURIComponent(cookie.slice(COOKIE.length + 1)), 'base64url');
-    if (data.length < 29) return '';
-    const cipher = createDecipheriv('aes-256-gcm', encryptionKey(), data.subarray(0, 12));
-    cipher.setAuthTag(data.subarray(12, 28));
-    return Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString('utf8');
+    return open(decodeURIComponent(cookie.slice(COOKIE.length + 1)));
   } catch { return ''; }
 }
 
@@ -51,7 +25,7 @@ export function getTosuniKey(req: Request): string {
   }
   const env = process.env.TOSUNI_API_KEY || '';
   if (env.trim() && env.trim() !== 'MY_GEMINI_API_KEY') return env.trim();
-  return '';
+  return readSecret('tosuni');
 }
 
 export function getGeminiKey(req: Request): string {
@@ -63,6 +37,8 @@ export function getGeminiKey(req: Request): string {
   if (cookieKey && cookieKey.trim() && cookieKey.trim() !== 'MY_GEMINI_API_KEY') {
     return cookieKey.trim();
   }
+  const saved = readSecret('gemini');
+  if (saved && saved !== 'MY_GEMINI_API_KEY') return saved;
   const env = process.env.GEMINI_API_KEY || '';
   if (env && env.trim() && env.trim() !== 'MY_GEMINI_API_KEY' && !env.startsWith('ya29.')) {
     return env.trim();
@@ -186,14 +162,15 @@ export function installGeminiTools(
       },
     })
 ) {
+  installSecretRoutes(app);
   app.get('/api/gemini/settings', (req, res) => res.json({ configured: !!getGeminiKey(req), source: (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') ? 'server' : browserKey(req) ? 'browser' : 'none', models: AI_MODELS }));
   app.post('/api/gemini/settings', (req, res) => {
     const key = str(req.body?.apiKey, 513).trim();
     if (key.length < 10 || key.length > 512 || /\s|[\x00-\x1f]/.test(key)) return void res.status(400).json({ error: 'API 키를 확인해 주세요.' });
-    try { res.setHeader('Set-Cookie', `${COOKIE}=${seal(key)}; ${cookieOptions(req, 30 * 86400)}`); res.status(200).json({ configured: true }); }
+    try { saveSecret('gemini', key); res.setHeader('Set-Cookie', `${COOKIE}=${seal(key)}; ${cookieOptions(req, 30 * 86400)}`); res.status(200).json({ configured: true }); }
     catch { res.status(500).json({ error: 'API 키 저장에 실패했어요. 서버 저장 권한을 확인해 주세요.' }); }
   });
-  app.delete('/api/gemini/settings', (req, res) => { res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieOptions(req, 0)}`); res.json({ ok: true }); });
+  app.delete('/api/gemini/settings', (req, res) => { try { clearSecret('gemini'); } catch { /* 쿠키만 지워도 됩니다 */ } res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieOptions(req, 0)}`); res.json({ ok: true }); });
   
   app.post('/api/gemini/test', async (req, res) => {
     const key = getGeminiKey(req);

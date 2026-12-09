@@ -246,7 +246,7 @@ async function defaultProbeAvailability(): Promise<AvailabilityMap> {
 const SKILLS_CANDIDATE_DIRS = [
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'skills'),
   path.resolve(process.cwd(), 'server/controlCenter/skills'),
-  'D:\\OS 중앙통제실\\스킬',
+  path.join(process.env.CYBERRABBIT_CONTROL_DIR || 'D:\\OS 중앙통제실', '스킬'),
 ];
 
 function resolveSkillsDir(): string | null {

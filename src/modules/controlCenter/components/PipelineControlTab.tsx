@@ -101,48 +101,24 @@ export const PipelineControlTab = memo(function PipelineControlTab({
     }));
   };
 
-  const applyCodingPreset = (preset: 'anti_claude_relay' | 'claude_anti_relay' | 'anti_claude_fallback') => {
-    const now = new Date().toISOString();
-    if (preset === 'anti_claude_fallback') {
-      updateTrack('coding', (prev) => ({
-        ...prev,
-        enabled: true,
-        stages: [
-          {
-            id: uid('stg'),
-            label: '1순위 → 대타 체인',
-            mode: 'fallback_chain',
-            blocks: [
-              { id: uid('blk'), agentId: 'antigravity', rolePrompt: '1순위 전담 개발' },
-              { id: uid('blk'), agentId: 'claude', rolePrompt: '한도/오류 시 2순위 대타 이어받기' },
-            ],
-          },
-        ],
-        updatedAt: now,
-      }));
-      return;
-    }
-
-    const first: AIServiceId = preset === 'anti_claude_relay' ? 'antigravity' : 'claude';
-    const second: AIServiceId = preset === 'anti_claude_relay' ? 'claude' : 'antigravity';
+  const applyCodingPreset = (preset: 'anti_claude_fallback' | 'claude_anti_fallback') => {
+    const first: AIServiceId = preset === 'anti_claude_fallback' ? 'antigravity' : 'claude';
+    const second: AIServiceId = preset === 'anti_claude_fallback' ? 'claude' : 'antigravity';
     updateTrack('coding', (prev) => ({
       ...prev,
       enabled: true,
       stages: [
         {
           id: uid('stg'),
-          label: '1단계',
-          mode: 'relay_step',
-          blocks: [{ id: uid('blk'), agentId: first, rolePrompt: '1차 분석·코드 작성 및 수정' }],
-        },
-        {
-          id: uid('stg'),
-          label: '2단계',
-          mode: 'relay_step',
-          blocks: [{ id: uid('blk'), agentId: second, rolePrompt: '앞 단계 변경분 이어받아 마무리·검증' }],
+          label: '우선순위',
+          mode: 'fallback_chain',
+          blocks: [
+            { id: uid('blk'), agentId: first, rolePrompt: '1순위: 지침서를 받아 끝까지 작업' },
+            { id: uid('blk'), agentId: second, rolePrompt: '2순위: 1순위가 한도 소진 등으로 멈추면 이어받아 작업' },
+          ],
         },
       ],
-      updatedAt: now,
+      updatedAt: new Date().toISOString(),
     }));
   };
 
@@ -310,29 +286,27 @@ export const PipelineControlTab = memo(function PipelineControlTab({
         </div>
 
         {isCoding && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10.5px] text-slate-400">빠른 조립:</span>
-            <button
-              type="button"
-              onClick={() => applyCodingPreset('anti_claude_relay')}
-              className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-1 text-[10.5px] font-medium text-fuchsia-100 hover:bg-fuchsia-500/25 cursor-pointer"
-            >
-              1. 안티 → 2. 클로드 (릴레이)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyCodingPreset('claude_anti_relay')}
-              className="rounded border border-purple-400/35 bg-purple-500/15 px-2 py-1 text-[10.5px] font-medium text-purple-100 hover:bg-purple-500/25 cursor-pointer"
-            >
-              1. 클로드 → 2. 안티 (릴레이)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyCodingPreset('anti_claude_fallback')}
-              className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10.5px] font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
-            >
-              1순위 안티 / 대타 클로드
-            </button>
+          <div className="space-y-1.5">
+            <p className="text-[10.5px] text-slate-300">
+              숫자는 우선순위입니다. 1순위 AI 한 명이 끝까지 작업하고, 한도가 소진되거나 연결이 안 될 때만 다음 순위가 이어받습니다.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10.5px] text-slate-400">빠른 설정:</span>
+              <button
+                type="button"
+                onClick={() => applyCodingPreset('anti_claude_fallback')}
+                className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10.5px] font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+              >
+                1순위 안티 / 2순위 클로드
+              </button>
+              <button
+                type="button"
+                onClick={() => applyCodingPreset('claude_anti_fallback')}
+                className="rounded border border-purple-400/35 bg-purple-500/15 px-2 py-1 text-[10.5px] font-medium text-purple-100 hover:bg-purple-500/25 cursor-pointer"
+              >
+                1순위 클로드 / 2순위 안티
+              </button>
+            </div>
           </div>
         )}
 
@@ -347,7 +321,7 @@ export const PipelineControlTab = memo(function PipelineControlTab({
                 <span className="text-[11px] font-semibold text-purple-200">
                   {stage.label || `${sIdx + 1}단계`}
                 </span>
-                <select
+                {!isCoding && <select
                   aria-label={`${config.name} ${sIdx + 1}단계 실행 방식`}
                   value={stage.mode}
                   onChange={(e) =>
@@ -361,10 +335,8 @@ export const PipelineControlTab = memo(function PipelineControlTab({
                 >
                   <option value="relay_step">순차 릴레이 (완료 후 다음 단계로 인계)</option>
                   <option value="fallback_chain">우선순위 대타 (1순위 막히면 다음 대타 투입)</option>
-                  {!isCoding && (
-                    <option value="parallel_group">동시 실행 묶음 (여러 AI 동시 응답)</option>
-                  )}
-                </select>
+                  <option value="parallel_group">동시 실행 묶음 (여러 AI 동시 응답)</option>
+                </select>}
               </div>
 
               <div className="space-y-1.5">
@@ -550,7 +522,7 @@ export const PipelineControlTab = memo(function PipelineControlTab({
                   updatedAt: new Date().toISOString(),
                 }))
               }
-              placeholder="비어 있으면 D:\CyberRabbitWorkspace 또는 임시 폴더 사용 (C:\Users 미사용)"
+              placeholder="비어 있으면 통합 자료실의 프로젝트 모음실(D:\OS 중앙통제실\프로젝트 모음실) 사용"
               className="min-w-[240px] flex-1 rounded border border-emerald-400/30 bg-[#0b1318] px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
             />
           </div>

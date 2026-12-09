@@ -82,25 +82,18 @@ export function createDefaultPipelineConfigs(): PipelineConfigMap {
       stages: [
         {
           id: 'code_stage_1',
-          label: '1단계',
-          mode: 'relay_step',
+          label: '우선순위',
+          mode: 'fallback_chain',
           blocks: [
             {
               id: 'code_block_1',
               agentId: 'antigravity',
-              rolePrompt: '1차 분석·코드 작성 및 수정',
+              rolePrompt: '1순위: 지침서를 받아 끝까지 작업',
             },
-          ],
-        },
-        {
-          id: 'code_stage_2',
-          label: '2단계',
-          mode: 'relay_step',
-          blocks: [
             {
               id: 'code_block_2',
               agentId: 'claude',
-              rolePrompt: '앞 단계 변경분 이어받아 마무리·검증',
+              rolePrompt: '2순위: 1순위가 한도 소진 등으로 멈추면 이어받아 작업',
             },
           ],
         },
@@ -130,8 +123,8 @@ function sanitizeBlock(raw: unknown): PipelineAgentBlock | null {
 }
 
 /**
- * 코딩팀은 동일 저장소 동시 수정 충돌을 방지하기 위해 parallel_group을 허용하지 않고
- * 순차 릴레이(relay_step) 또는 우선순위 대타(fallback_chain)로 정규화합니다.
+ * 코딩팀은 동일 저장소 동시 수정 충돌을 방지하기 위해 한 명만 작업합니다.
+ * 모든 설정은 우선순위 대타(fallback_chain) 한 단계로 정규화됩니다.
  */
 export function sanitizePipelineConfig(
   config: TeamPipelineConfig
@@ -168,6 +161,27 @@ export function sanitizePipelineConfig(
         blocks,
       });
     }
+  }
+
+  if (isCoding && cleanedStages.length > 0) {
+    // 코딩팀: 숫자는 작업 순서가 아니라 우선순위. 모든 단계의 AI를 순서대로 모아
+    // 1순위가 끝까지 작업하고, 한도 소진 등으로 막힐 때만 다음 순위가 이어받는다.
+    const seen = new Set<AIServiceId>();
+    const ranked = cleanedStages
+      .flatMap((s) => s.blocks)
+      .filter((b) => (seen.has(b.agentId) ? false : (seen.add(b.agentId), true)));
+    return {
+      ...config,
+      stages: [
+        {
+          id: cleanedStages[0].id,
+          label: '우선순위',
+          mode: 'fallback_chain',
+          blocks: ranked,
+        },
+      ],
+      updatedAt: config.updatedAt || new Date().toISOString(),
+    };
   }
 
   return {

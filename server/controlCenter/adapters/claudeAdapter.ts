@@ -155,9 +155,10 @@ export function appendWriteDenialNotice(text: string, output: string): string {
 
 /** 설치 폴더나 C 드라이브 홈이 아닌 전용/임시 작업 폴더에서 작업합니다. */
 export function resolveClaudeWorkspaceDir(
-  policy?: Partial<CodingWorkspacePolicy> | null
+  policy?: Partial<CodingWorkspacePolicy> | null,
+  vaults?: Parameters<typeof resolveSafeWorkspaceDirSync>[2]
 ): string {
-  return resolveSafeWorkspaceDirSync(policy);
+  return resolveSafeWorkspaceDirSync(policy, process.env, vaults);
 }
 
 // Windows의 Claude Code는 PowerShell 도구도 쓰므로 두 도구 모두 허용합니다.
@@ -428,7 +429,7 @@ export async function executeClaudeConnector(
       req.permissionGranted === true,
       resolveAgentVaultDirs('claude', localStore?.storageVaults)
     );
-    const workspaceDir = resolveClaudeWorkspaceDir(localStore?.codingWorkspacePolicy);
+    const workspaceDir = resolveClaudeWorkspaceDir(localStore?.codingWorkspacePolicy, localStore?.storageVaults);
     mkdirSync(workspaceDir, { recursive: true });
     const stdout = await runClaudeStreamJson(cli, args, finalPrompt, timeoutMs, workspaceDir);
 

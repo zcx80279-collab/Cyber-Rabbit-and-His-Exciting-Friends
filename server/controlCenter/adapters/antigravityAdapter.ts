@@ -257,7 +257,7 @@ export async function executeAntigravityConnector(
     const localStore = await readLocalStore();
     const workspace =
       resolveAgyWorkspace() ??
-      resolveSafeWorkspaceDirSync(localStore?.codingWorkspacePolicy);
+      resolveSafeWorkspaceDirSync(localStore?.codingWorkspacePolicy, process.env, localStore?.storageVaults);
     fs.mkdirSync(workspace, { recursive: true });
     const vaultDirs = resolveAgentVaultDirs('antigravity', localStore?.storageVaults);
     const running = execFileAsync(

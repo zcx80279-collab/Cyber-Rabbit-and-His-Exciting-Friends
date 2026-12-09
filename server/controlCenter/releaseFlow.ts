@@ -12,6 +12,7 @@ import { resolveClaudeRepoDirs } from './adapters/claudeAdapter.ts';
 import { listSkills } from './adapters/gptSkills.ts';
 import { executeTosuniConnector } from './adapters/tosuniAdapter.ts';
 import { resolveSafeWorkspaceDir } from './pipelineWorkspaceService.ts';
+import { readSecret } from '../secretStore.ts';
 
 const run = promisify(execFile);
 const OWNER = 'zcx80279-collab';
@@ -236,7 +237,7 @@ async function reviewByTosuni(input: { instruction: string; report: string; chan
       ].join('\n'),
       prompt: `[업무 지시]\n${input.instruction}\n\n[작업자 보고서]\n${input.report.slice(0, 8000)}\n\n[실제 변경 내용]\n${input.changes}\n\n[스킬·지침]\n${rules || '(없음)'}`,
     },
-    tosuniKey
+    tosuniKey || readSecret('tosuni')
   );
   return res.ok
     ? { pass: parseVerdict(res.text), text: res.text }

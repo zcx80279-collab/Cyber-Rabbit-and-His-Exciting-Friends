@@ -1,4 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  fetchServerSecretStatus,
+  syncServerSecret,
+  type ServerSecretName,
+} from '../../../utils/serverSecretSync.ts';
 import {
   clearGeminiApiKey,
   getGeminiApiKey,
@@ -11,6 +16,7 @@ import {
 } from '../../../utils/tosuniApiKeyStorage.ts';
 
 interface KeyRowProps {
+  secretName: ServerSecretName;
   label: string;
   hint: string;
   placeholder: string;
@@ -20,10 +26,24 @@ interface KeyRowProps {
   onChanged: () => void;
 }
 
-function KeyRow({ label, hint, placeholder, getKey, saveKey, clearKey, onChanged }: KeyRowProps) {
+function KeyRow({ secretName, label, hint, placeholder, getKey, saveKey, clearKey, onChanged }: KeyRowProps) {
   const [draft, setDraft] = useState('');
   const [saved, setSaved] = useState(() => Boolean(getKey()));
   const [notice, setNotice] = useState('');
+
+  // 서버(앱 데이터 폴더)에 저장된 키가 있으면 업데이트 후에도 "등록됨"으로 보이고,
+  // 이 화면에만 있던 옛 키는 서버에도 한 번 저장해 둡니다.
+  useEffect(() => {
+    let active = true;
+    fetchServerSecretStatus().then((status) => {
+      if (!active || !status) return;
+      if (status[secretName]) setSaved(true);
+      else if (getKey()) syncServerSecret(secretName, getKey());
+    });
+    return () => {
+      active = false;
+    };
+  }, [secretName, getKey]);
 
   const handleSave = () => {
     const cleaned = draft.replace(/\s/g, '');
@@ -102,10 +122,11 @@ export function AiKeyManagementCard({ onChanged }: { onChanged?: () => void }) {
       <div>
         <div className="font-semibold text-purple-100">AI 키 관리</div>
         <p className="mt-0.5 text-[11px] text-slate-400">
-          우체통과 토순이는 서로 다른 키를 씁니다. 키는 이 기기 안에서만 보관됩니다.
+          우체통과 토순이는 서로 다른 키를 씁니다. 키는 이 기기의 앱 데이터 폴더에 암호화되어 저장되고, 업데이트해도 유지됩니다.
         </p>
       </div>
       <KeyRow
+        secretName="gemini"
         label="우체통 (무료 키)"
         hint="결제수단이 없는 Google 무료 키입니다. 우체통의 분류·자동 승인에 쓰입니다."
         placeholder="Gemini API 키 (AIza...)"
@@ -115,6 +136,7 @@ export function AiKeyManagementCard({ onChanged }: { onChanged?: () => void }) {
         onChanged={handleChanged}
       />
       <KeyRow
+        secretName="tosuni"
         label="토순이 (유료 키)"
         hint="결제수단이 연결된 Google 유료 키입니다. 우체통 키로는 대신 실행하지 않습니다."
         placeholder="토순이 전용 API 키 (AIza...)"

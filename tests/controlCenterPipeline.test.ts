@@ -67,7 +67,7 @@ function createMockBridge(
   };
 }
 
-test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시 git diff와 1번 보고가 2번에 인계되고 토순이 검수까지 이어진다', async () => {
+test('코딩팀 기본 설정은 1순위 안티 한 명이 끝까지 작업하고 2순위 클로드는 투입되지 않으며 토순이 검수까지 이어진다', async () => {
   const initial = createInitialStore();
   initial.agents = initial.agents.map((a) => ({
     ...a,
@@ -119,7 +119,7 @@ test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시
   };
   engine.tosuniStage = {
     review: async ({ assignee }) => {
-      assert.equal(assignee, 'claude');
+      assert.equal(assignee, 'antigravity');
       return {
         release: {
           project: 'os',
@@ -150,11 +150,8 @@ test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시
   const updated = engine.getStore().tasks.find((t) => t.id === task.id)!;
   assert.equal(updated.status, 'NEEDS_USER_CONFIRMATION');
   assert.equal(calls[0].serviceId, 'antigravity');
-  assert.equal(calls[1].serviceId, 'claude');
-  assert.match(calls[1].prompt, /1차로 src\/app\.ts 구조를 수정했습니다/);
-  assert.match(calls[1].prompt, /git diff HEAD/);
-  assert.match(calls[1].prompt, /by antigravity/);
-  assert.equal(diffCaptured, 1);
+  assert.ok(!calls.some((c) => c.serviceId === 'claude'), '1순위가 끝냈으면 2순위는 일하지 않는다');
+  assert.equal(diffCaptured, 0);
   assert.match(updated.finalSummary, /빌드 완료/);
 });
 
@@ -231,6 +228,48 @@ test('우선순위 대타 체인에서 1순위 안티 한도 소진 시 git diff
   assert.match(calls[1].prompt, /대타 인계 지침/);
 });
 
+test('1순위가 권한·승인 요청이나 일반 오류로 멈추면 2순위로 넘기지 않고 그대로 보고한다', async () => {
+  for (const errorCode of ['PERMISSION_DENIED', 'EXECUTION_FAILED']) {
+    const initial = createInitialStore();
+    initial.agents = initial.agents.map((a) => ({
+      ...a,
+      connectionStatus: '연결됨',
+      workStatus: '근무 중',
+    }));
+
+    const calls: string[] = [];
+    const engine = new CentralControlEngine({
+      initialStore: initial,
+      storage: createMemoryStorage(initial),
+      bridge: createMockBridge(async (req) => {
+        calls.push(req.serviceId);
+        return {
+          ok: false,
+          serviceId: req.serviceId,
+          channelUsed: 'mock',
+          text: '',
+          errorCode,
+          errorMessage: '막힘',
+          executedAt: new Date().toISOString(),
+        };
+      }),
+      onStoreChange: () => {},
+    });
+    engine.workspaceDiffStage = { captureDiff: async () => '' };
+
+    const task = await engine.createManualTask({
+      title: '대타 금지 테스트',
+      project: 'etc',
+      workerItems: [{ agentId: 'antigravity', instruction: '작업 진행' }],
+      pipelineExecution: toTaskPipelineExecution(createDefaultPipelineConfigs().coding),
+    });
+    await engine.enqueueAndExecuteTask(task.id, true);
+    await new Promise((r) => setTimeout(r, 150));
+
+    assert.deepEqual(calls, ['antigravity'], `${errorCode}: 2순위가 투입되면 안 된다`);
+  }
+});
+
 test('일반팀 동시 묶음([GPT + Gemini]) 실행 후 토순이가 결과를 종합 정리한다', async () => {
   const initial = createInitialStore();
   initial.agents = initial.agents.map((a) => ({
@@ -292,12 +331,25 @@ test('코딩팀에 parallel_group을 넣어도 순차 relay_step으로 안전 �
     ],
   });
 
-  assert.equal(sanitized.stages.length, 2);
-  assert.ok(sanitized.stages.every((s) => s.mode === 'relay_step'));
+  // 코딩팀은 한 명이 끝까지 작업: 모든 설정이 우선순위 대타 한 단계로 모인다.
+  assert.equal(sanitized.stages.length, 1);
+  assert.equal(sanitized.stages[0].mode, 'fallback_chain');
+  assert.deepEqual(sanitized.stages[0].blocks.map((b) => b.agentId), ['antigravity', 'claude']);
 
   const initial = createInitialStore();
   const preview = formatPipelinePreview(sanitized, initial.agents);
-  assert.match(preview, /1\. Antigravity → 2\. Claude → 토순이\(검수·릴리스\) → 사용자 보고/);
+  assert.match(preview, /\(1순위 Antigravity \/ 대타 2순위 Claude\) → 토순이\(검수·릴리스\) → 사용자 보고/);
+
+  // 옛 2단계 릴레이 설정도 같은 우선순위로 바뀐다.
+  const legacy = sanitizePipelineConfig({
+    ...defaults.coding,
+    stages: [
+      { id: 'a', label: '1단계', mode: 'relay_step', blocks: [{ id: 'b1', agentId: 'claude' }] },
+      { id: 'b', label: '2단계', mode: 'relay_step', blocks: [{ id: 'b2', agentId: 'antigravity' }] },
+    ],
+  });
+  assert.equal(legacy.stages.length, 1);
+  assert.deepEqual(legacy.stages[0].blocks.map((b) => b.agentId), ['claude', 'antigravity']);
 });
 
 test('작업 저장소 경로 해석은 C 드라이브 홈(os.homedir)을 기본값으로 사용하지 않는다', () => {

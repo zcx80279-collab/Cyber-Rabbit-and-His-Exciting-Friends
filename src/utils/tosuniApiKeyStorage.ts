@@ -1,6 +1,8 @@
 // 토순이 전용(유료) API 키 저장소.
 // 우체통(무료) 키는 geminiApiKeyStorage.ts가 맡고, 둘은 절대 섞지 않는다.
 
+import { syncServerSecret } from './serverSecretSync.ts';
+
 const STORAGE_KEY = 'cyberrabbit_runtime_tosuni_key';
 const listeners: Set<(key: string) => void> = new Set();
 let inMemoryKey = '';
@@ -39,6 +41,7 @@ export const setTosuniApiKey = (key: string): void => {
       }
     } catch {}
   }
+  syncServerSecret('tosuni', cleaned);
   listeners.forEach((listener) => {
     try {
       listener(cleaned);

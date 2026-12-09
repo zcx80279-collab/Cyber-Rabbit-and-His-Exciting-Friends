@@ -27,17 +27,32 @@ export function isWindowsCDrivePath(targetPath: string): boolean {
   return /^[cC]:[\\/]/.test(targetPath.trim());
 }
 
+/** 폴더를 만들고 실제로 쓸 수 있는지 확인합니다. */
+function isWritableDir(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type WorkspaceVaults = { project_hub?: { driveD?: string | null } | null } | null;
+
 /**
  * C 드라이브(os.homedir()) 기본 사용을 배제하고 작업 폴더를 해석합니다.
  * 우선순위:
  * 1) CYBERRABBIT_WORKSPACE_DIR 환경변수
  * 2) 중앙통제실 저장소의 customWorkspaceDir
- * 3) Windows D:\ 드라이브가 존재하면 D:\CyberRabbitWorkspace
- * 4) 그 외 환경에서는 os.tmpdir()/CyberRabbitWorkspace
+ * 3) 환경설정 > 통합 자료실에 저장된 프로젝트 모음실 경로 (쓸 수 있을 때만)
+ * 4) <중앙통제실 폴더>\프로젝트 모음실 (쓸 수 있을 때만)
+ * 5) os.tmpdir()/CyberRabbitWorkspace
  */
 export function resolveSafeWorkspaceDirSync(
   policy?: Partial<CodingWorkspacePolicy> | null,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  vaults?: WorkspaceVaults
 ): string {
   const envDir = env.CYBERRABBIT_WORKSPACE_DIR?.trim();
   if (envDir) return envDir;
@@ -45,8 +60,15 @@ export function resolveSafeWorkspaceDirSync(
   const customDir = policy?.customWorkspaceDir?.trim();
   if (customDir) return customDir;
 
-  if (process.platform === 'win32' && fs.existsSync('D:\\')) {
-    return 'D:\\CyberRabbitWorkspace';
+  const savedHub = vaults?.project_hub?.driveD?.trim();
+  if (savedHub && isWritableDir(savedHub)) return savedHub;
+
+  if (process.platform === 'win32') {
+    const controlDir = env.CYBERRABBIT_CONTROL_DIR?.trim() || 'D:\\OS 중앙통제실';
+    if (fs.existsSync(controlDir)) {
+      const hub = path.join(controlDir, '프로젝트 모음실');
+      if (isWritableDir(hub)) return hub;
+    }
   }
 
   return path.join(os.tmpdir(), 'CyberRabbitWorkspace');
@@ -56,7 +78,7 @@ export async function resolveSafeWorkspaceDir(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<string> {
   const store = await readLocalStore().catch(() => null);
-  return resolveSafeWorkspaceDirSync(store?.codingWorkspacePolicy, env);
+  return resolveSafeWorkspaceDirSync(store?.codingWorkspacePolicy, env, store?.storageVaults);
 }
 
 async function runGit(args: string[], cwd: string): Promise<string> {

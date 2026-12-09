@@ -104,6 +104,10 @@ import {
 export const MANDATORY_REPORT_RULE =
   '[의무 보고] 성공·실패와 관계없이 답변 끝에 반드시 "[업무 보고]" 제목을 달고 결과(완료/실패/보류), 한 일, 발생한 오류와 원인, 해결 방법을 짧게 적으세요. 이 보고는 사용자가 읽으므로 영어·전문용어·파일 경로 없이 쉬운 우리말로 항목당 한 줄만 쓰세요. 해당이 없으면 "없음"으로 적고, 실제로 하지 않은 일을 완료로 쓰지 마세요.';
 
+/** 지침 + 계획서·자료실 블록의 전체 한도, 그리고 지침이 길어도 남겨 둘 계획서·자료실 최소 분량 */
+const MAX_INSTRUCTION_CHARS = 30_000;
+const MIN_EXTRA_BLOCK_CHARS = 2_000;
+
 /** 마지막 "[업무 보고]"를 맨 위 쉬운 요약으로 올립니다. 자세한 기록은 아래에 둡니다. */
 export function withEasySummary(outputs: ReadonlyArray<string>): string {
   const full = outputs.join('\n\n---\n\n');
@@ -2256,10 +2260,12 @@ export class CentralControlEngine {
     const extraBlocks = [workPlanBlock, refBlock].filter(Boolean).join('\n\n');
     if (!extraBlocks) return baseInstruction;
 
+    // 지침(baseInstruction)은 절대 자르지 않습니다. 계획서·자료실 블록만 남는 자리만큼 줄이되,
+    // 지침이 길어도 최소 분량은 남겨 통째로 사라지지 않게 합니다.
     const combined = `${baseInstruction}\n\n${extraBlocks}`;
-    return combined.length <= 9600
-      ? combined
-      : `${baseInstruction}\n\n${extraBlocks.slice(0, Math.max(0, 9600 - baseInstruction.length - 2))}`;
+    if (combined.length <= MAX_INSTRUCTION_CHARS) return combined;
+    const room = Math.max(MIN_EXTRA_BLOCK_CHARS, MAX_INSTRUCTION_CHARS - baseInstruction.length - 2);
+    return `${baseInstruction}\n\n${extraBlocks.slice(0, room)}`;
   }
 
   /**
@@ -2354,19 +2360,23 @@ export class CentralControlEngine {
         resolveAgentSelectedModel(agent, this.store.selectedModelsByAgent);
       // Read the live store for every request, including existing chat sessions.
       const personal = this.store.personalGuidelinesById?.[agent.id];
-      const promptBlocks = params.generalChatPrompt
-        ? [
-            ['Central guidelines', this.store.unifiedGuidelines?.content],
-            ['Shared team prompt', this.store.teamPrompts?.unified?.content],
-            ['General chat prompt', this.store.teamPrompts?.general?.content],
-            ['Assigned work', personal?.assignedWork],
-            ['Personal role', personal?.personalRole],
-            ['Work rules', personal?.workRules],
-            ['Personal prompt', personal?.content],
-          ]
-            .filter((block): block is [string, string] => Boolean(block[1]?.trim()))
-            .map(([label, content]) => `[${label}]\n${content.trim()}`)
-        : [];
+      // 중앙 지침·팀·개인 프롬프트는 대화뿐 아니라 업무 지시서·파이프라인·토순이 단계에도 붙입니다.
+      const isDevAgent = agent.department === 'development';
+      const promptBlocks = [
+        ['Central guidelines', this.store.unifiedGuidelines?.content],
+        ['Shared team prompt', this.store.teamPrompts?.unified?.content],
+        [
+          'General chat prompt',
+          params.generalChatPrompt || !isDevAgent ? this.store.teamPrompts?.general?.content : '',
+        ],
+        ['Coding team prompt', isDevAgent ? this.store.teamPrompts?.coding?.content : ''],
+        ['Assigned work', personal?.assignedWork],
+        ['Personal role', personal?.personalRole],
+        ['Work rules', personal?.workRules],
+        ['Personal prompt', personal?.content],
+      ]
+        .filter((block): block is [string, string] => Boolean(block[1]?.trim()))
+        .map(([label, content]) => `[${label}]\n${content.trim()}`);
       // 업무 실행(대화·회의 제외)은 반드시 보고를 남기게 합니다.
       const reportRule = params.generalChatPrompt ? '' : MANDATORY_REPORT_RULE;
       const activeInstruction = [...promptBlocks, params.systemInstruction, reportRule]
@@ -5038,9 +5048,31 @@ export class CentralControlEngine {
               break;
             }
 
-            // 1순위 실패/한도 시 다음 대타로 넘기기 위한 기록 보존
             lastErrorCode = res.errorCode;
             lastErrorMessage = itemOutput;
+
+            // 권한·승인 요청은 대타가 해결할 수 없으므로 넘기지 않고 사용자에게 바로 보고합니다.
+            if (res.errorCode === 'PERMISSION_DENIED' || res.errorCode === 'APPROVAL_REQUIRED') {
+              confirmationDetected = {
+                kind: 'permission',
+                reason: itemOutput,
+                requestedBy: agent.id,
+              };
+              collectedOutputs.push(`[${agent.name} 오류]\n${itemOutput}`);
+              break;
+            }
+
+            // 한도 소진·속도 제한·미연결처럼 이 AI가 일할 수 없을 때만 다음 순위가 이어받습니다.
+            // 그 밖의 오류는 대타로 넘기지 않고 그대로 보고합니다.
+            const canHandOff =
+              res.errorCode === 'QUOTA_EXHAUSTED' ||
+              res.errorCode === 'RATE_LIMITED' ||
+              res.errorCode === 'NOT_CONNECTED' ||
+              res.errorCode === 'CLI_NOT_AVAILABLE';
+            if (!canHandOff) {
+              collectedOutputs.push(`[${agent.name} 오류]\n${itemOutput}`);
+              break;
+            }
             collectedOutputs.push(
               `[${agent.name} 중단 (${res.errorCode ?? 'ERROR'}) → 다음 순위 대타 인계]\n${itemOutput}`
             );

@@ -638,7 +638,7 @@ export interface TaskPipelineExecution {
 }
 
 export interface CodingWorkspacePolicy {
-  /** 사용자 지정 작업 폴더 (비어 있으면 D:\CyberRabbitWorkspace 또는 OS 임시 경로 사용, C:\Users 기본 사용 금지) */
+  /** 사용자 지정 작업 폴더 (비어 있으면 통합 자료실의 프로젝트 모음실(D:\OS 중앙통제실\프로젝트 모음실), 없으면 OS 임시 경로 사용) */
   customWorkspaceDir?: string | null;
   updatedAt: string;
 }

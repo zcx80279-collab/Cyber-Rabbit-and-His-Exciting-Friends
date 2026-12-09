@@ -300,10 +300,10 @@ export function installControlCenterRoutes(app: Express): void {
           ? validated.payload.prompt
           : buildPromptWithAttachments(validated.payload.prompt, rawAttachments);
         if (serviceId === 'claude' || serviceId === 'antigravity') {
-          const policy = (await readLocalStore())?.codingWorkspacePolicy;
+          const savedStore = await readLocalStore();
           const workspace =
             (serviceId === 'antigravity' ? resolveAgyWorkspace() : null) ??
-            resolveSafeWorkspaceDirSync(policy);
+            resolveSafeWorkspaceDirSync(savedStore?.codingWorkspacePolicy, process.env, savedStore?.storageVaults);
           prompt += saveImageAttachments(rawAttachments, workspace);
         }
         enrichedPayload = { ...validated.payload, prompt, attachments: rawAttachments };
