@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const OWNER = 'zcx80279-collab';
 const REPO = 'Cyber-Rabbit-and-His-Exciting-Friends';
 const RELEASES = `https://github.com/${OWNER}/${REPO}/releases`;
-const UPDATE_FEED = `https://raw.githubusercontent.com/${OWNER}/${REPO}/update-feeds/cyberrabbit-os/test/windows`;
+const UPDATE_FEED = `https://raw.githubusercontent.com/${OWNER}/${REPO}/update-feeds/cyberrabbit-os/windows`;
 
 function createCredentialStore(safeStorage, directory) {
   const filename = path.join(directory, 'private', 'github-update-connection.bin');
