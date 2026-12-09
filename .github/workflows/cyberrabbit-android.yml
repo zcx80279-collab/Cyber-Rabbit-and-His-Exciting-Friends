@@ -22,9 +22,9 @@ jobs:
         with: {persist-credentials: false}
       - name: Generate Source Reader installation token
         id: source_reader
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.CYBERRABBIT_SOURCE_READER_APP_ID }}
+          client-id: ${{ vars.CYBERRABBIT_SOURCE_READER_APP_ID }}
           private-key: ${{ secrets.CYBERRABBIT_SOURCE_READER_APP_PRIVATE_KEY }}
           owner: zcx80279-collab
           repositories: Magic-Rabbit
