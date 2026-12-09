@@ -17,6 +17,7 @@ import lakeStreamTopFill from '../assets/images/lake_stream_filled_1796231905013
 import streamFocusBg from '../assets/images/stream_focus_bg.png';
 import streamIconFocus from '../assets/images/stream_icon_focus.png';
 import streamIconNormal from '../assets/images/stream_icon_normal.png';
+import streamIconSplit from '../assets/images/stream_icon_split.png';
 
 interface CyberRabbitStreamingViewProps {
   titleBarProps: React.HTMLAttributes<HTMLDivElement>;
@@ -31,6 +32,7 @@ interface StreamBookmark {
 }
 
 const DEFAULT_WEB_URL = 'https://www.youtube.com/';
+const DEFAULT_LEFT_WEB_URL = 'https://www.google.com/';
 const STREAM_BOOKMARKS_STORAGE_KEY = 'cyber_rabbit_stream_bookmarks_v1';
 // Wide jade-lake frame (lotus, koi, lily pads, lantern, water) without the old AI chat panel.
 const STREAM_PNG_BACKGROUND_URL = '/assets/aistudio/stream_lake_wide_frame.webp';
@@ -75,12 +77,25 @@ export function CyberRabbitStreamingView({
 }: CyberRabbitStreamingViewProps) {
   const { closeWindow } = useWindowManager();
   const videoAreaRef = useRef<HTMLDivElement | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const leftIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const [webUrlInput, setWebUrlInput] = useState(DEFAULT_WEB_URL);
   const [isWebActive, setIsWebActive] = useState(false);
   const [webError, setWebError] = useState('');
   // 모드 전환은 CSS 배치만 바꾼다. 웹 뷰를 다시 열지 않아야 재생 상태가 유지된다.
-  const [isFocusMode, setIsFocusMode] = useState(false);
+  const [viewMode, setViewMode] = useState<'normal' | 'focus' | 'split'>('normal');
+  const isFocusMode = viewMode === 'focus';
+  const isSplitMode = viewMode === 'split';
+  const isExtendedFrame = isFocusMode || isSplitMode;
+
+  const [splitRatio, setSplitRatio] = useState(50);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+
+  const [leftUrlInput, setLeftUrlInput] = useState(DEFAULT_LEFT_WEB_URL);
+  const [leftHistory, setLeftHistory] = useState<string[]>([DEFAULT_LEFT_WEB_URL]);
+  const [leftHistoryIndex, setLeftHistoryIndex] = useState(0);
+  const [leftReloadKey, setLeftReloadKey] = useState(0);
 
   const [bookmarks, setBookmarks] = useState<StreamBookmark[]>(() => loadSavedBookmarks());
   const [isBookmarkListOpen, setIsBookmarkListOpen] = useState(false);
@@ -232,14 +247,77 @@ export function CyberRabbitStreamingView({
     setBookmarks((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const currentLeftUrl = leftHistory[leftHistoryIndex] ?? DEFAULT_LEFT_WEB_URL;
+
+  const handleLeftNavigate = useCallback(
+    (rawUrl: string) => {
+      const normalized = normalizeBookmarkUrl(rawUrl);
+      setLeftUrlInput(normalized);
+      setLeftHistory((prev) => {
+        const next = prev.slice(0, leftHistoryIndex + 1);
+        next.push(normalized);
+        return next;
+      });
+      setLeftHistoryIndex((prev) => prev + 1);
+    },
+    [leftHistoryIndex]
+  );
+
+  const handleLeftBack = useCallback(() => {
+    if (leftHistoryIndex > 0) {
+      const nextIdx = leftHistoryIndex - 1;
+      setLeftHistoryIndex(nextIdx);
+      setLeftUrlInput(leftHistory[nextIdx] ?? DEFAULT_LEFT_WEB_URL);
+    }
+  }, [leftHistory, leftHistoryIndex]);
+
+  const handleLeftHome = useCallback(() => {
+    handleLeftNavigate(DEFAULT_LEFT_WEB_URL);
+  }, [handleLeftNavigate]);
+
+  const handleLeftReload = useCallback(() => {
+    setLeftReloadKey((prev) => prev + 1);
+  }, []);
+
+  const handleSplitPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingSplit(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isDraggingSplit) return;
+    const handlePointerMove = (e: PointerEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rawRatio = ((e.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(80, Math.max(20, rawRatio));
+      setSplitRatio(Math.round(clamped * 10) / 10);
+    };
+    const handlePointerUp = () => {
+      setIsDraggingSplit(false);
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isDraggingSplit]);
+
   return (
     <div
-      className={`cyber-stream-shell ${isFocusMode ? 'is-focus-mode' : ''}`}
+      className={`cyber-stream-shell ${isExtendedFrame ? 'is-focus-mode' : ''} ${isSplitMode ? 'is-split-mode' : ''} ${isDraggingSplit ? 'is-dragging-split' : ''}`}
       data-focused={isFocused}
       data-focus-mode={isFocusMode}
+      data-split-mode={isSplitMode}
       aria-label="CYBER RABBIT OS 스트리밍 페이지"
       style={{
-        backgroundImage: `url('${isFocusMode ? streamFocusBg : STREAM_PNG_BACKGROUND_URL}')`,
+        backgroundImage: `url('${isExtendedFrame ? streamFocusBg : STREAM_PNG_BACKGROUND_URL}')`,
       }}
     >
       {/* Seamless lake water top-band extension connecting naturally into the frame below */}
@@ -254,16 +332,112 @@ export function CyberRabbitStreamingView({
       {/* Top drag handle so the window remains draggable */}
       <div {...titleBarProps} className="cyber-stream-drag-strip" />
 
-      {/* Web Viewer Viewport (full-width player frame) */}
-      <div ref={videoAreaRef} className="cyber-stream-video-area">
-        {webError && (
+      {/* Split & Video Viewport Container */}
+      <div ref={splitContainerRef} className="cyber-stream-viewport-container">
+        {/* Left Browser Pane (kept mounted when in split mode; hidden otherwise to preserve state) */}
+        <div
+          className="cyber-stream-split-left"
+          style={isSplitMode ? { width: `calc(${splitRatio}% - 5px)` } : { display: 'none' }}
+          aria-hidden={!isSplitMode}
+        >
+          <div className="cyber-stream-split-toolbar" data-no-drag="true">
+            <div className="cyber-stream-split-nav">
+              <button
+                type="button"
+                onClick={handleLeftBack}
+                disabled={leftHistoryIndex <= 0}
+                className="cyber-stream-split-nav-btn"
+                title="뒤로 가기"
+                aria-label="왼쪽 브라우저 뒤로 가기"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleLeftReload}
+                className="cyber-stream-split-nav-btn"
+                title="새로고침"
+                aria-label="왼쪽 브라우저 새로고침"
+              >
+                <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleLeftHome}
+                className="cyber-stream-split-nav-btn"
+                title="홈으로"
+                aria-label="왼쪽 브라우저 홈"
+              >
+                <Home className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <form
+              className="cyber-stream-split-url-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleLeftNavigate(leftUrlInput);
+              }}
+            >
+              <input
+                type="text"
+                value={leftUrlInput}
+                onChange={(e) => setLeftUrlInput(e.target.value)}
+                placeholder="https://www.google.com/"
+                className="cyber-stream-split-url-input"
+                aria-label="왼쪽 브라우저 URL 입력"
+              />
+              <button
+                type="submit"
+                className="cyber-stream-split-go-btn"
+                title="이동"
+                aria-label="왼쪽 브라우저 이동"
+              >
+                이동
+              </button>
+            </form>
+          </div>
+          <iframe
+            ref={leftIframeRef}
+            key={leftReloadKey}
+            src={currentLeftUrl}
+            title="왼쪽 웹 브라우저"
+            className="cyber-stream-split-iframe"
+            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+          />
+        </div>
+
+        {/* Center Draggable Divider */}
+        {isSplitMode && (
           <div
-            className="cyber-stream-overlay-msg cyber-stream-overlay-msg--error"
-            role="alert"
+            className="cyber-stream-split-divider"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="화면 분할 비율 조절"
+            aria-valuenow={Math.round(splitRatio)}
+            aria-valuemin={20}
+            aria-valuemax={80}
+            data-no-drag="true"
+            onPointerDown={handleSplitPointerDown}
           >
-            <p>{webError}</p>
+            <div className="cyber-stream-split-divider-handle" />
           </div>
         )}
+
+        {/* Right / Main Web Viewer Viewport (YouTube WebContentsView) */}
+        <div
+          ref={videoAreaRef}
+          className="cyber-stream-video-area"
+          style={isSplitMode ? { width: `calc(${100 - splitRatio}% - 5px)` } : undefined}
+        >
+          {webError && (
+            <div
+              className="cyber-stream-overlay-msg cyber-stream-overlay-msg--error"
+              role="alert"
+            >
+              <p>{webError}</p>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Top/Bottom Control Bar & Feature Icon Strip */}
@@ -398,7 +572,7 @@ export function CyberRabbitStreamingView({
         </button>
         <button
           type="button"
-          onClick={() => setIsFocusMode((prev) => !prev)}
+          onClick={() => setViewMode((prev) => (prev === 'focus' ? 'normal' : 'focus'))}
           className={`cyber-stream-icon-btn cyber-stream-icon-btn--focus ${isFocusMode ? 'is-active' : ''}`}
           title={isFocusMode ? '일반 모드로 복귀' : '집중 모드 전환'}
           aria-label={isFocusMode ? '일반 모드로 복귀' : '집중 모드 전환'}
@@ -406,6 +580,21 @@ export function CyberRabbitStreamingView({
         >
           <img
             src={isFocusMode ? streamIconNormal : streamIconFocus}
+            alt=""
+            className="cyber-stream-png-icon"
+            aria-hidden="true"
+          />
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode((prev) => (prev === 'split' ? 'normal' : 'split'))}
+          className={`cyber-stream-icon-btn cyber-stream-icon-btn--split ${isSplitMode ? 'is-active' : ''}`}
+          title={isSplitMode ? '일반 모드로 복귀' : '반반 무많이 모드 전환'}
+          aria-label={isSplitMode ? '일반 모드로 복귀' : '반반 무많이 모드 전환'}
+          aria-pressed={isSplitMode}
+        >
+          <img
+            src={streamIconSplit}
             alt=""
             className="cyber-stream-png-icon"
             aria-hidden="true"
