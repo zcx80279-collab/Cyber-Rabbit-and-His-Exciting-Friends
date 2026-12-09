@@ -1,8 +1,8 @@
-version: 1.1.88
+version: 1.1.89
 files:
-  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.1.88/CyberRabbitOS-Setup-1.1.88.exe
-    sha512: wOQd3jkk/9HwUbj7imnmS3Cds9Uy9eKMJK+ubJLPdUyM6igGpcpjijL3znqucB7uIoOx6BY7Ks8PL9Ye6tremA==
-    size: 169135865
-path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.1.88/CyberRabbitOS-Setup-1.1.88.exe
-sha512: wOQd3jkk/9HwUbj7imnmS3Cds9Uy9eKMJK+ubJLPdUyM6igGpcpjijL3znqucB7uIoOx6BY7Ks8PL9Ye6tremA==
-releaseDate: '2026-12-09T13:44:49.855Z'
+  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.1.89/CyberRabbitOS-Setup-1.1.89.exe
+    sha512: M3KmfHeOkuu0d6+s86jkf4zasirbEBI1Wv9Q6W7ug8FnAUjBkEvfUCPIw+Vk5A0+pb3cMuOcfIlu14MBMi8PXg==
+    size: 169227691
+path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.1.89/CyberRabbitOS-Setup-1.1.89.exe
+sha512: M3KmfHeOkuu0d6+s86jkf4zasirbEBI1Wv9Q6W7ug8FnAUjBkEvfUCPIw+Vk5A0+pb3cMuOcfIlu14MBMi8PXg==
+releaseDate: '2026-12-09T13:54:20.686Z'
