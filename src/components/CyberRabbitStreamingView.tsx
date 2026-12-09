@@ -13,8 +13,6 @@ import {
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
 import { CyberWindowControls } from './CyberWindowFrame';
-import streamFocusBg from '../assets/images/stream_focus_bg.jpg';
-import streamSplitBg from '../assets/images/stream_split_bg.jpg';
 import streamIconSplit from '../assets/images/stream_icon_split.png';
 
 interface CyberRabbitStreamingViewProps {
@@ -387,12 +385,14 @@ export function CyberRabbitStreamingView({
       data-focus-mode={isFocusMode}
       data-split-mode={isSplitMode}
       aria-label="스트리밍"
-      style={{
-        backgroundImage: `url('${isSplitMode ? streamSplitBg : streamFocusBg}')`,
-      }}
     >
-      {/* Top drag handle so the window remains draggable */}
-      <div {...titleBarProps} className="cyber-stream-drag-strip" />
+      {/* Top drag handle + centered title */}
+      <div {...titleBarProps} className="cyber-stream-drag-strip">
+        <div className="cyber-stream-title-badge" aria-hidden="true">
+          <span className="cyber-stream-title-dot" />
+          <span>스트리밍</span>
+        </div>
+      </div>
 
       {/* Split & Video Viewport Container */}
       <div ref={splitContainerRef} className="cyber-stream-viewport-container">
