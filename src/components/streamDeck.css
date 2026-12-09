@@ -1328,9 +1328,9 @@
 
 .cyber-stream-shell.is-focus-mode .cyber-stream-video-area {
   top: 78px;
-  left: 26px;
-  right: 26px;
-  bottom: 26px;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
   width: auto;
   height: auto;
   border-radius: 8px;
