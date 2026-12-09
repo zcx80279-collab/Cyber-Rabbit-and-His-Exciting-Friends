@@ -199,14 +199,16 @@ export function CyberRabbitStreamingView({
     };
 
     syncBounds();
+    const frameId = window.requestAnimationFrame(syncBounds);
     const observer = new ResizeObserver(syncBounds);
     observer.observe(el);
     window.addEventListener('resize', syncBounds);
     return () => {
+      window.cancelAnimationFrame(frameId);
       observer.disconnect();
       window.removeEventListener('resize', syncBounds);
     };
-  }, [getVideoAreaBounds, isWebActive]);
+  }, [getVideoAreaBounds, isWebActive, isSplitMode]);
 
   const handleBackToMacro = useCallback(() => {
     closeWebView();
