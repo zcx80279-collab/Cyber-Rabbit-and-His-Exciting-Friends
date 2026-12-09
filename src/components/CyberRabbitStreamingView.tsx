@@ -84,7 +84,6 @@ export function CyberRabbitStreamingView({
 
   const [bookmarks, setBookmarks] = useState<StreamBookmark[]>(() => loadSavedBookmarks());
   const [isBookmarkListOpen, setIsBookmarkListOpen] = useState(false);
-  const [isFocusMode, setIsFocusMode] = useState(false);
 
   useEffect(() => {
     try {
