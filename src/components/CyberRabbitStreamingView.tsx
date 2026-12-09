@@ -14,6 +14,12 @@ import {
 import { useWindowManager } from '../context/WindowManagerContext';
 import { CyberWindowControls } from './CyberWindowFrame';
 import frameStreamingPng from '../assets/images/streaming_ui/frame_streaming.png';
+import frameStreamingSplitPng from '../assets/images/streaming_split_ui/frame_streaming_split.png';
+import addressLeftPng from '../assets/images/streaming_split_ui/address_left.png';
+import btnLeftBackPng from '../assets/images/streaming_split_ui/btn_left_back.png';
+import btnLeftRefreshPng from '../assets/images/streaming_split_ui/btn_left_refresh.png';
+import btnLeftHomePng from '../assets/images/streaming_split_ui/btn_left_home.png';
+import btnLeftGoPng from '../assets/images/streaming_split_ui/btn_left_go.png';
 import addressBarPng from '../assets/images/streaming_ui/address_bar.png';
 import btnHomePng from '../assets/images/streaming_ui/btn_home.png';
 import btnBackPng from '../assets/images/streaming_ui/btn_back.png';
@@ -397,7 +403,7 @@ export function CyberRabbitStreamingView({
       data-split-mode={isSplitMode}
       aria-label="스트리밍"
       style={{
-        backgroundImage: `url('${frameStreamingPng}')`,
+        backgroundImage: `url('${isSplitMode ? frameStreamingSplitPng : frameStreamingPng}')`,
       }}
     >
       {/* Top drag handle */}
@@ -405,44 +411,42 @@ export function CyberRabbitStreamingView({
 
       {/* Split & Video Viewport Container */}
       <div ref={splitContainerRef} className="cyber-stream-viewport-container">
-        {/* Left Browser Pane (kept mounted when in split mode; hidden otherwise to preserve state) */}
-        <div
-          className="cyber-stream-split-left"
-          style={isSplitMode ? { width: `calc(${splitRatio}% - 5px)` } : { display: 'none' }}
-          aria-hidden={!isSplitMode}
-        >
-          <div className="cyber-stream-split-toolbar" data-no-drag="true">
-            <div className="cyber-stream-split-nav">
-              <button
-                type="button"
-                onClick={handleLeftBack}
-                className="cyber-stream-split-nav-btn"
-                title="뒤로 가기"
-                aria-label="왼쪽 브라우저 뒤로 가기"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={handleLeftReload}
-                className="cyber-stream-split-nav-btn"
-                title="새로고침"
-                aria-label="왼쪽 브라우저 새로고침"
-              >
-                <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={handleLeftHome}
-                className="cyber-stream-split-nav-btn"
-                title="홈으로"
-                aria-label="왼쪽 브라우저 홈"
-              >
-                <Home className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
+        {isSplitMode && (
+          <div className="cyber-stream-split-exact-toolbar" data-no-drag="true">
+            <button
+              type="button"
+              onClick={handleLeftBack}
+              className="cyber-stream-exact-btn cyber-stream-split-btn--back"
+              title="뒤로 가기"
+              aria-label="왼쪽 브라우저 뒤로 가기"
+            >
+              <img src={btnLeftBackPng} alt="" draggable={false} />
+            </button>
+            <button
+              type="button"
+              onClick={handleLeftReload}
+              className="cyber-stream-exact-btn cyber-stream-split-btn--refresh"
+              title="새로고침"
+              aria-label="왼쪽 브라우저 새로고침"
+            >
+              <img src={btnLeftRefreshPng} alt="" draggable={false} />
+            </button>
+            <button
+              type="button"
+              onClick={handleLeftHome}
+              className="cyber-stream-exact-btn cyber-stream-split-btn--home"
+              title="홈으로"
+              aria-label="왼쪽 브라우저 홈"
+            >
+              <img src={btnLeftHomePng} alt="" draggable={false} />
+            </button>
+            <div
+              className="cyber-stream-split-exact-address"
+              style={{ backgroundImage: `url('${addressLeftPng}')` }}
+              aria-hidden="true"
+            />
             <form
-              className="cyber-stream-split-url-form"
+              className="cyber-stream-exact-address-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 handleLeftNavigate(leftUrlInput);
@@ -453,57 +457,42 @@ export function CyberRabbitStreamingView({
                 value={leftUrlInput}
                 onChange={(e) => setLeftUrlInput(e.target.value)}
                 placeholder="https://www.google.com/"
-                className="cyber-stream-split-url-input"
+                className="cyber-stream-split-exact-input"
                 aria-label="왼쪽 브라우저 URL 입력"
               />
               <button
                 type="submit"
-                className="cyber-stream-split-go-btn"
+                className="cyber-stream-exact-btn cyber-stream-split-btn--go"
                 title="이동"
                 aria-label="왼쪽 브라우저 이동"
               >
-                이동
+                <img src={btnLeftGoPng} alt="" draggable={false} />
               </button>
             </form>
           </div>
-          <div
-            ref={leftAreaRef}
-            className="cyber-stream-split-iframe"
-            aria-label="왼쪽 웹 브라우저"
-          >
-            {leftWebError && (
-              <div
-                className="cyber-stream-overlay-msg cyber-stream-overlay-msg--error"
-                role="alert"
-              >
-                <p>{leftWebError}</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Center Draggable Divider */}
-        {isSplitMode && (
-          <div
-            className="cyber-stream-split-divider"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="화면 분할 비율 조절"
-            aria-valuenow={Math.round(splitRatio)}
-            aria-valuemin={20}
-            aria-valuemax={80}
-            data-no-drag="true"
-            onPointerDown={handleSplitPointerDown}
-          >
-            <div className="cyber-stream-split-divider-handle" />
-          </div>
         )}
+
+        {/* Left Browser Pane (WebContentsView slot: 'left') */}
+        <div
+          ref={leftAreaRef}
+          className="cyber-stream-split-left-exact"
+          style={isSplitMode ? undefined : { display: 'none' }}
+          aria-hidden={!isSplitMode}
+        >
+          {leftWebError && (
+            <div
+              className="cyber-stream-overlay-msg cyber-stream-overlay-msg--error"
+              role="alert"
+            >
+              <p>{leftWebError}</p>
+            </div>
+          )}
+        </div>
 
         {/* Right / Main Web Viewer Viewport (YouTube WebContentsView) */}
         <div
           ref={videoAreaRef}
           className="cyber-stream-video-area"
-          style={isSplitMode ? { width: `calc(${100 - splitRatio}% - 5px)` } : undefined}
         >
           {webError && (
             <div

@@ -1352,12 +1352,77 @@
   height: 4.45%;
   background: transparent;
   border: none;
+  border-radius: 6px;
   outline: none;
   color: #e0f2fe;
   font-size: 13px;
   line-height: 1;
   padding: 0 10px 0 28px;
   pointer-events: auto;
+}
+
+/* Split Mode Exact 1536x809 Layout */
+.cyber-stream-split-exact-toolbar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+}
+
+.cyber-stream-split-btn--back    { left: 3.97%; top: 19.04%; width: 2.47%; height: 4.70%; }
+.cyber-stream-split-btn--refresh { left: 6.64%; top: 19.04%; width: 2.47%; height: 4.70%; }
+.cyber-stream-split-btn--home    { left: 9.31%; top: 19.04%; width: 2.47%; height: 4.70%; }
+.cyber-stream-split-btn--go      { left: 43.68%; top: 19.04%; width: 4.17%; height: 4.70%; }
+
+.cyber-stream-split-exact-address {
+  position: absolute;
+  left: 12.37%;
+  top: 19.04%;
+  width: 30.86%;
+  height: 4.70%;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.cyber-stream-split-exact-input {
+  position: absolute;
+  left: 13.15%;
+  top: 20.02%;
+  width: 29.49%;
+  height: 2.72%;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  outline: none;
+  color: #e0f2fe;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 8px;
+  pointer-events: auto;
+}
+
+.cyber-stream-split-left-exact {
+  position: absolute;
+  left: 3.125%;
+  top: 24.72%;
+  width: 45.57%;
+  height: 71.57%;
+  border-radius: 10px;
+  overflow: hidden;
+  z-index: 10;
+}
+
+.cyber-stream-shell.is-split-mode .cyber-stream-video-area {
+  position: absolute;
+  left: 51.37%;
+  top: 17.92%;
+  width: 45.57%;
+  height: 78.37%;
+  right: auto;
+  bottom: auto;
+  border-radius: 12px;
+  overflow: hidden;
 }
 
 .cyber-stream-exact-popover {
