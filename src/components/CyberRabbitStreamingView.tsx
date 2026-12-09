@@ -14,6 +14,9 @@ import {
 import { useWindowManager } from '../context/WindowManagerContext';
 import { CyberWindowControls } from './CyberWindowFrame';
 import lakeStreamTopFill from '../assets/images/lake_stream_filled_1796231905013.jpg';
+import streamFocusBg from '../assets/images/stream_focus_bg.png';
+import streamIconFocus from '../assets/images/stream_icon_focus.png';
+import streamIconNormal from '../assets/images/stream_icon_normal.png';
 
 interface CyberRabbitStreamingViewProps {
   titleBarProps: React.HTMLAttributes<HTMLDivElement>;
@@ -231,12 +234,12 @@ export function CyberRabbitStreamingView({
 
   return (
     <div
-      className="cyber-stream-shell"
+      className={`cyber-stream-shell ${isFocusMode ? 'is-focus-mode' : ''}`}
       data-focused={isFocused}
-      data-mode={isFocusMode ? 'focus' : 'normal'}
+      data-focus-mode={isFocusMode}
       aria-label="CYBER RABBIT OS 스트리밍 페이지"
       style={{
-        backgroundImage: `url('${STREAM_PNG_BACKGROUND_URL}')`,
+        backgroundImage: `url('${isFocusMode ? streamFocusBg : STREAM_PNG_BACKGROUND_URL}')`,
       }}
     >
       {/* Seamless lake water top-band extension connecting naturally into the frame below */}
@@ -394,15 +397,17 @@ export function CyberRabbitStreamingView({
         <button
           type="button"
           onClick={() => setIsFocusMode((prev) => !prev)}
-          className="cyber-stream-icon-btn cyber-stream-icon-btn--focus"
-          title={isFocusMode ? '일반 모드로 복귀' : '집중 모드'}
-          aria-label={isFocusMode ? '일반 모드로 복귀' : '집중 모드'}
+          className={`cyber-stream-icon-btn cyber-stream-icon-btn--focus ${isFocusMode ? 'is-active' : ''}`}
+          title={isFocusMode ? '일반 모드로 복귀' : '집중 모드 전환'}
+          aria-label={isFocusMode ? '일반 모드로 복귀' : '집중 모드 전환'}
+          aria-pressed={isFocusMode}
         >
-          {isFocusMode ? (
-            <Minimize2 className="cyber-stream-nav-svg" aria-hidden="true" />
-          ) : (
-            <Maximize2 className="cyber-stream-nav-svg" aria-hidden="true" />
-          )}
+          <img
+            src={isFocusMode ? streamIconNormal : streamIconFocus}
+            alt=""
+            className="cyber-stream-png-icon"
+            aria-hidden="true"
+          />
         </button>
       </div>
 

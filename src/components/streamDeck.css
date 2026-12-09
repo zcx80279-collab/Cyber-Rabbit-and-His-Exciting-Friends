@@ -1246,38 +1246,69 @@
   box-shadow: 0 0 10px rgba(255, 143, 181, 0.5), inset 0 0 7px rgba(255, 143, 181, 0.25);
 }
 
-/* Focus mode: drop the decorative frame and give the web view the whole window. */
-.cyber-stream-shell[data-mode='focus'] .cyber-stream-top-fill {
+/* Focus Mode: minimize decorative chrome and maximize browser/video area */
+.cyber-stream-png-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.cyber-stream-icon-btn--focus.is-active {
+  background: rgba(13, 86, 98, 0.94);
+  border-color: rgba(165, 243, 252, 0.95);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(94, 234, 212, 0.45), inset 0 0 8px rgba(103, 232, 249, 0.25);
+}
+
+.cyber-stream-shell.is-focus-mode {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-color: #03151b;
+}
+
+.cyber-stream-shell.is-focus-mode .cyber-stream-top-fill {
   display: none;
 }
 
-.cyber-stream-shell[data-mode='focus'] .cyber-stream-drag-strip {
-  height: 44px;
+.cyber-stream-shell.is-focus-mode .cyber-stream-drag-strip {
+  height: 42px;
+  background: linear-gradient(180deg, rgba(4, 34, 44, 0.96) 0%, rgba(3, 22, 29, 0.92) 100%);
+  border-bottom: 1px solid rgba(94, 234, 212, 0.25);
 }
 
-.cyber-stream-shell[data-mode='focus'] .cyber-stream-right-strip {
-  left: 8px;
+.cyber-stream-shell.is-focus-mode .cyber-stream-right-strip {
   top: 6px;
-  height: 32px;
+  left: 8px;
+  right: auto;
+  height: 30px;
+  gap: 5px;
+  z-index: 16;
 }
 
-.cyber-stream-shell[data-mode='focus'] .cyber-stream-win-controls {
-  top: 7px;
+.cyber-stream-shell.is-focus-mode .cyber-stream-control-bar {
+  top: 6px;
+  left: clamp(148px, 16cqw, 180px);
+  right: clamp(106px, 11cqw, 124px);
+  width: auto;
+  height: 30px;
+  padding: 2px;
+  z-index: 16;
+}
+
+.cyber-stream-shell.is-focus-mode .cyber-stream-win-controls {
+  top: 6px;
   right: 8px;
 }
 
-.cyber-stream-shell[data-mode='focus'] .cyber-stream-video-area {
-  left: 4px;
-  top: 44px;
-  width: calc(100% - 8px);
-  height: calc(100% - 90px);
-  border-radius: 6px;
-}
-
-.cyber-stream-shell[data-mode='focus'] .cyber-stream-control-bar {
-  left: 4px;
-  top: auto;
-  bottom: 4px;
-  width: calc(100% - 8px);
-  height: 38px;
+.cyber-stream-shell.is-focus-mode .cyber-stream-video-area {
+  top: 42px;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
 }
