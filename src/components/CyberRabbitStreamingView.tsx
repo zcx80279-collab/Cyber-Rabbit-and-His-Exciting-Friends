@@ -14,6 +14,7 @@ import {
 import { useWindowManager } from '../context/WindowManagerContext';
 import { CyberWindowControls } from './CyberWindowFrame';
 import streamFocusBg from '../assets/images/stream_focus_bg.jpg';
+import streamSplitBg from '../assets/images/stream_split_bg.jpg';
 import streamIconSplit from '../assets/images/stream_icon_split.png';
 
 interface CyberRabbitStreamingViewProps {
@@ -387,7 +388,7 @@ export function CyberRabbitStreamingView({
       data-split-mode={isSplitMode}
       aria-label="스트리밍"
       style={{
-        backgroundImage: `url('${streamFocusBg}')`,
+        backgroundImage: `url('${isSplitMode ? streamSplitBg : streamFocusBg}')`,
       }}
     >
       {/* Top drag handle so the window remains draggable */}
