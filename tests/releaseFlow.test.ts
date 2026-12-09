@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { commitAndPush, executeRelease, findChangedRepos } from '../server/controlCenter/releaseFlow.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -20,6 +25,7 @@ function fakeGate(overrides: Partial<ReleaseGate> = {}): ReleaseGate {
   return {
     review: async () => ({ pass: true, text: '판정: 통과' }),
     changes: async () => 'diff',
+    publish: async () => '저장 완료',
     nextVersion: async () => '1.1.46',
     head: async () => 'abc',
     checkBuild: async () => ({ status: 'published', detail: '1.1.46 릴리스 확인' }),
@@ -131,5 +137,39 @@ test('고른 작업 대상의 저장소를 작업자에게 못 박고, 기타는
     );
     assert.equal(prompts.length, project === 'etc' ? 1 : 2);
     assert.match(prompts[0], project === 'etc' ? /커밋, push/ : /Magic-Rabbit--K2/);
+  }
+});
+
+test('통과 기록이 없으면 올리지 않는다', async () => {
+  await assert.rejects(executeRelease({} as never, 'none'), /검수를 통과한 기록/);
+});
+
+test('커밋만 해 둔 변경까지 main에 올리고 비밀 설정 파일은 남긴다', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-'));
+  const git = (dir: string, ...args: string[]) => execFileSync('git', args, { cwd: dir }).toString().trim();
+  try {
+    const bare = path.join(root, 'Magic-Rabbit.git');
+    git(root, 'init', '-q', '--bare', '-b', 'main', bare);
+    const work = path.join(root, 'ws', 'Magic-Rabbit');
+    git(root, 'clone', '-q', bare, work);
+    git(work, 'config', 'user.email', 't@example.com');
+    git(work, 'config', 'user.name', 't');
+    fs.mkdirSync(path.join(work, '.private'));
+    fs.writeFileSync(path.join(work, '.private', 's.json'), '1');
+    fs.writeFileSync(path.join(work, 'a.txt'), '1');
+    git(work, 'add', '-A');
+    git(work, 'commit', '-qm', 'init');
+    git(work, 'push', '-q', 'origin', 'HEAD:main');
+    fs.writeFileSync(path.join(work, 'a.txt'), '2');
+    git(work, 'commit', '-qam', 'worker');
+    fs.writeFileSync(path.join(work, '새 파일.txt'), 'n');
+    fs.writeFileSync(path.join(work, '.private', 's.json'), '2');
+    const [repo] = await findChangedRepos(PROJECTS.os, [path.join(root, 'ws')]);
+    await commitAndPush(repo, 'release');
+    assert.equal(git(bare, 'show', 'main:a.txt'), '2');
+    assert.equal(git(bare, 'show', 'main:새 파일.txt'), 'n');
+    assert.equal(git(bare, 'show', 'main:.private/s.json'), '1');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

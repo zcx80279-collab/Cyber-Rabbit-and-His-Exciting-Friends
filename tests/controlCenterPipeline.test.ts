@@ -131,6 +131,7 @@ test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시
         },
       };
     },
+    execute: async () => '저장 완료',
     verify: async () => '빌드 완료',
   };
 
@@ -153,8 +154,6 @@ test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시
   assert.match(calls[1].prompt, /1차로 src\/app\.ts 구조를 수정했습니다/);
   assert.match(calls[1].prompt, /git diff HEAD/);
   assert.match(calls[1].prompt, /by antigravity/);
-  assert.equal(calls[2].serviceId, 'claude');
-  assert.match(calls[2].prompt, /토순이 명령/);
   assert.equal(diffCaptured, 1);
   assert.match(updated.finalSummary, /빌드 완료/);
 });

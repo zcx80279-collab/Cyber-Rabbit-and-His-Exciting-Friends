@@ -5654,44 +5654,26 @@ export class CentralControlEngine {
           break;
         }
 
-        if (agent) {
-          collectedOutputs.push(`[토순이 검수]\n${planned.release.verdict}`);
-          await this.commit((prev) => ({
-            ...prev,
-            tasks: prev.tasks.map((t) =>
-              t.id === taskId
-                ? { ...t, permissionGranted: true, finalSummary: `${agent.name} 커밋·워크 실행 중` }
-                : t
-            ),
-          }));
-          const res = await this.executeSingleAgent({
-            taskId,
-            agent,
-            prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n${planned.release.command}`,
-            systemInstruction: '당신은 AI 중앙통제실의 담당 직원입니다. 토순이 명령을 순서대로 실행하고 결과를 보고하세요.',
-            userApprovedExecution,
-            signal,
-          });
-          const text = res.ok ? res.text : res.blockedReason ?? '실행 불가';
-          collectedOutputs.push(`[${agent.name} 커밋·워크 보고]\n${text}`);
-          const confirm = res.ok ? this.detectWorkConfirmationRequest(res.text) : null;
-          if (confirm?.isConfirmation) {
-            confirmationDetected = { kind: confirm.kind, reason: confirm.reason, requestedBy: agent.id };
-          } else if (!res.ok) {
-            if (res.errorCode === 'QUOTA_EXHAUSTED' || res.errorCode === 'RATE_LIMITED') {
-              quotaExhausted = true;
-            } else if (res.errorCode === 'PERMISSION_DENIED' || res.errorCode === 'APPROVAL_REQUIRED') {
-              confirmationDetected = { kind: 'permission', reason: text, requestedBy: agent.id };
-            } else {
-              failed = true;
-              errorCode = res.errorCode;
-              errorMessage = text;
-            }
-          } else {
-            tosuniResult = await this.tosuniStage.verify(planned.release, signal);
-            collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
-          }
+        collectedOutputs.push(`[토순이 검수]\n${planned.release.verdict}`);
+        await this.commit((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId ? { ...t, finalSummary: '토순이 커밋·워크 실행 중' } : t
+          ),
+        }));
+        if (signal.aborted) break;
+        try {
+          collectedOutputs.push(`[토순이 커밋·워크] ${await this.tosuniStage.execute(planned.release)}`);
+        } catch (err: unknown) {
+          failed = true;
+          errorCode = 'EXECUTION_FAILED';
+          errorMessage = err instanceof Error ? err.message : '커밋·워크를 실행하지 못했습니다.';
+          tosuniResult = '커밋·워크 실패';
+          collectedOutputs.push(`[토순이] ${errorMessage}`);
+          break;
         }
+        tosuniResult = await this.tosuniStage.verify(planned.release, signal);
+        collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
         break;
       }
     } catch (err: unknown) {

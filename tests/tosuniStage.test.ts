@@ -73,6 +73,8 @@ async function runWithStage(hold: boolean, project: "os" | "etc") {
         ? { hold: "판정: 이상" }
         : { release: { project, version: "1.1.46", command: "[토순이 명령] 1.1.46", issuedAt: "", headBefore: null, verdict: "판정: 통과" } };
     },
+    execute: async () => '저장 완료',
+
     verify: async () => "빌드 완료",
   };
   const task = await engine.createManualTask({ title: "수정", workerItems: [{ agentId: "claude", instruction: "코드 수정" }], project });
@@ -83,8 +85,8 @@ async function runWithStage(hold: boolean, project: "os" | "etc") {
 
 test("업무 목록에서 검수 통과 시 명령을 내리고 빌드 결과를 보고한다", async () => {
   const { prompts, task } = await runWithStage(false, "os");
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /토순이 명령/);
+  assert.equal(prompts.length, 1); // 커밋·워크는 작업자에게 시키지 않음
+  assert.ok(prompts.every((p) => !/토순이 명령/.test(p)));
   assert.equal(task.status, "NEEDS_USER_CONFIRMATION");
   assert.match(task.finalSummary, /빌드 완료/);
 });
@@ -138,6 +140,8 @@ test("검수 불통과 시 토순이가 재작업을 지시하고 재검수 통�
         },
       };
     },
+    execute: async () => '저장 완료',
+
     verify: async () => "빌드 완료",
   };
 
@@ -151,9 +155,9 @@ test("검수 불통과 시 토순이가 재작업을 지시하고 재검수 통�
 
   const updated = engine.getStore().tasks.find((t) => t.id === task.id)!;
   assert.equal(reviewCount, 2);
-  assert.equal(prompts.length, 3);
+  assert.equal(prompts.length, 2);
   assert.match(prompts[1], /토순이 재작업 지시/);
-  assert.match(prompts[2], /토순이 명령/);
+  assert.ok(prompts.every((p) => !/토순이 명령/.test(p)));
   assert.equal(updated.status, "NEEDS_USER_CONFIRMATION");
   assert.match(updated.finalSummary, /빌드 완료/);
 });
@@ -200,6 +204,8 @@ test("첨부파일·확인 단어가 포함된 정상 완료 보고는 첨부파
         },
       };
     },
+    execute: async () => '저장 완료',
+
     verify: async () => "빌드 완료",
   };
 
@@ -267,6 +273,8 @@ test("승인 규칙(삭제·공개 배포·비용·권한 변경·범위 외 작
       reviewCalls += 1;
       return { hold: "판정: 이상" };
     },
+    execute: async () => '저장 완료',
+
     verify: async () => "빌드 완료",
   };
 
@@ -319,6 +327,8 @@ test("수동 토순이 전달(forwardTaskToTosuni)로 업무를 토순이 검수
         },
       };
     },
+    execute: async () => '저장 완료',
+
     verify: async () => "빌드 완료",
   };
 
@@ -363,8 +373,8 @@ test("수동 토순이 전달(forwardTaskToTosuni)로 업무를 토순이 검수
   const forwarded = await engineWithConfirm.forwardTaskToTosuni(task.id, true);
   assert.equal(forwarded.ok, true);
   assert.equal(reviewCalls, 1);
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /토순이 명령/);
+  assert.equal(prompts.length, 1); // 커밋·워크는 작업자에게 시키지 않음
+  assert.ok(prompts.every((p) => !/토순이 명령/.test(p)));
   assert.equal(forwarded.task?.status, "NEEDS_USER_CONFIRMATION");
   assert.equal(forwarded.task?.confirmationRequest, undefined);
   assert.match(forwarded.task?.finalSummary ?? "", /빌드 완료/);
@@ -417,6 +427,8 @@ test("권한 요청 시 권한 수락 버튼 대상이 되고, 수락하면 perm
         },
       };
     },
+    execute: async () => '저장 완료',
+
     verify: async () => "빌드 완료",
   };
 

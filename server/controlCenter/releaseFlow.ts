@@ -1,6 +1,7 @@
-// 개발 업무의 토순이 단계: 검수 → 커밋·워크 명령 → 빌드 확인.
-// 토순이에게는 개발 권한이 없습니다. 이 파일의 git·gh 호출은 모두 읽기 전용입니다.
+// 개발 업무의 토순이 단계: 검수 → 커밋·워크 직접 실행 → 빌드 확인.
+// 토순이(AI)는 판정만 합니다. 통과한 변경은 작업자를 거치지 않고 앱이 정해진 순서로 올립니다.
 import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -105,6 +106,7 @@ export interface ReleaseGate {
   changes(project: ReleaseProject): Promise<string>;
   nextVersion(project: ReleaseProject): Promise<string | null>;
   head(project: ReleaseProject): Promise<string | null>;
+  publish(project: ReleaseProject, version: string | null, reviewed: string): Promise<string>;
   checkBuild(project: ReleaseProject, version: string, since: string, limit?: number): Promise<{ status: BuildStatus; detail: string }>;
 }
 
@@ -113,27 +115,96 @@ async function output(command: string, args: string[], cwd?: string): Promise<st
   return stdout.trim();
 }
 
-async function localChanges(project: ReleaseProject): Promise<string> {
-  const safeDir = await resolveSafeWorkspaceDir();
-  const dirs = new Set([resolveAgyWorkspace(), safeDir, ...resolveClaudeRepoDirs()].filter((d): d is string => Boolean(d)));
-  const repoName = project.repo.split('/')[1].toLowerCase();
-  const parts: string[] = [];
-  for (const dir of dirs) {
+interface ChangedRepo {
+  dir: string;
+  base: string;
+  text: string;
+}
+
+const names = async (dir: string, [command, ...args]: string[]) =>
+  (await output('git', [command, '-z', ...args], dir)).split('\0').filter(Boolean);
+
+/** 아직 main에 올라가지 않은 변경(작업자가 커밋만 해 둔 것 포함)이 있는 저장소를 찾습니다. */
+export async function findChangedRepos(project: ReleaseProject, bases: string[]): Promise<ChangedRepo[]> {
+  const repoName = project.repo.split('/')[1];
+  const found: ChangedRepo[] = [];
+  for (const dir of new Set(bases.flatMap((b) => [b, path.join(b, repoName)]))) {
     try {
-      const remote = (await output('git', ['remote', 'get-url', 'origin'], dir)).replace(/\.git$|\/$/g, '');
-      if (!remote.toLowerCase().endsWith(`/${repoName}`)) continue;
-      const diff = await output('git', ['diff', 'HEAD', '--', '.', ...DIFF_EXCLUDES], dir);
-      const added = await output('git', ['ls-files', '--others', '--exclude-standard', '--', '.', ...DIFF_EXCLUDES], dir);
-      const addedText = added
-        .split('\n')
-        .filter(Boolean)
-        .map((file) => `[새 파일] ${file}\n${fs.readFileSync(path.join(dir, file), 'utf8').slice(0, 4000)}`);
-      parts.push(...[diff, ...addedText].filter(Boolean));
+      if (!fs.existsSync(path.join(dir, '.git'))) continue;
+      const remote = (await output('git', ['remote', 'get-url', 'origin'], dir)).replaceAll('\\', '/').replace(/\.git$|\/$/g, '');
+      if (!remote.toLowerCase().endsWith(`/${repoName.toLowerCase()}`)) continue;
+      await output('git', ['fetch', '-q', 'origin', 'main'], dir);
+      const base = await output('git', ['merge-base', 'HEAD', 'origin/main'], dir);
+      const diff = await output('git', ['diff', base, '--', '.', ...DIFF_EXCLUDES], dir);
+      const added = await names(dir, ['ls-files', '--others', '--exclude-standard', '--', '.', ...DIFF_EXCLUDES]);
+      const addedText = added.map((file) => {
+        const content = fs.readFileSync(path.join(dir, file));
+        const hash = createHash('sha256').update(content).digest('hex');
+        return `[새 파일] ${file} (${hash.slice(0, 12)})\n${content.toString('utf8').slice(0, 4000)}`;
+      });
+      const text = [diff, ...addedText].filter(Boolean).join('\n\n');
+      if (text) found.push({ dir, base, text });
     } catch {
-      // 읽지 못한 폴더는 건너뜁니다. 결과가 비면 명령을 내리지 않습니다.
+      // 읽지 못한 폴더는 건너뜁니다. 결과가 비면 올리지 않습니다.
     }
   }
-  return parts.join('\n\n').slice(0, MAX_DIFF);
+  return found;
+}
+
+async function workspaceBases(): Promise<string[]> {
+  const safeDir = await resolveSafeWorkspaceDir();
+  return [resolveAgyWorkspace(), safeDir, ...resolveClaudeRepoDirs()].filter((d): d is string => Boolean(d));
+}
+
+async function localChanges(project: ReleaseProject): Promise<string> {
+  const repos = await findChangedRepos(project, await workspaceBases());
+  // 여러 폴더에 변경이 있으면 어느 것을 올릴지 알 수 없으므로 보류합니다.
+  return repos.length === 1 ? repos[0].text.slice(0, MAX_DIFF) : '';
+}
+
+/** 검수한 변경만 커밋해 main에 올립니다. 강제 push는 하지 않습니다. */
+export async function commitAndPush(repo: ChangedRepo, message: string): Promise<string> {
+  const { dir, base } = repo;
+  const all = await names(dir, ['diff', '--name-only', base, 'HEAD']);
+  const allowed = await names(dir, ['diff', '--name-only', base, 'HEAD', '--', '.', ...DIFF_EXCLUDES]);
+  if (all.length !== allowed.length) throw new Error('올리면 안 되는 비밀·설정 파일이 커밋에 들어 있어 멈췄습니다.');
+  const files = [
+    ...(await names(dir, ['diff', '--name-only', '--no-renames', 'HEAD', '--', '.', ...DIFF_EXCLUDES])),
+    ...(await names(dir, ['ls-files', '--others', '--exclude-standard', '--', '.', ...DIFF_EXCLUDES])),
+  ];
+  if (files.length) {
+    await output('git', ['reset', '-q'], dir);
+    await output('git', ['add', '-A', '--', ...files], dir);
+    await output('git', ['commit', '-q', '-m', message], dir);
+  }
+  await output('git', ['push', '-q', 'origin', 'HEAD:main'], dir);
+  return output('git', ['rev-parse', 'HEAD'], dir);
+}
+
+async function publish(project: ReleaseProject, version: string | null, reviewed: string): Promise<string> {
+  const repos = await findChangedRepos(project, await workspaceBases());
+  if (repos.length !== 1 || fingerprint(repos[0].text.slice(0, MAX_DIFF)) !== reviewed) {
+    throw new Error('검수한 뒤에 파일이 바뀌어 올리지 않았습니다. 다시 검수해 주세요.');
+  }
+  const sha = await commitAndPush(repos[0], `chore: 토순이 검수 통과${version ? ` ${version}` : ''}`);
+  if (!project.build) return `저장 완료 (${sha.slice(0, 7)})`;
+  await output('gh', ['workflow', 'run', project.build.workflowFile, '-R', PUBLIC_REPO,
+    '-f', 'source_ref=main', '-f', `version=${version}`, '-f', 'publish=true']);
+  return `저장 완료 (${sha.slice(0, 7)}), ${version} 배포 시작`;
+}
+
+export function fingerprint(changes: string): string {
+  return createHash('sha256').update(changes).digest('hex');
+}
+
+const approved = new Map<string, ReleaseOrder>();
+
+/** 서버에서 검수를 통과한 건만, 한 번만 실행합니다. */
+export async function executeRelease(gate: ReleaseGate, id: string): Promise<string> {
+  const order = approved.get(id);
+  if (!order) throw new Error('검수를 통과한 기록이 없어 올리지 않았습니다. 다시 검수해 주세요.');
+  approved.delete(id);
+  return gate.publish(PROJECTS[order.project], order.version, order.fingerprint!);
 }
 
 let tosuniKey = '';
@@ -207,6 +278,7 @@ async function checkBuild(project: ReleaseProject, version: string, since: strin
 export const defaultReleaseGate: ReleaseGate = {
   review: reviewByTosuni,
   changes: localChanges,
+  publish,
   async nextVersion(project) {
     if (!project.build) return null;
     try {
@@ -233,6 +305,8 @@ export interface ReleaseOrder {
   issuedAt: string;
   headBefore: string | null;
   verdict: string;
+  id?: string;
+  fingerprint?: string;
 }
 
 /** 검수하고, 통과하면 커밋·워크 명령을 만듭니다. 통과하지 못하면 보류 사유를 돌려줍니다. */
@@ -250,16 +324,18 @@ export async function planRelease(
   }
   const version = project.build ? await gate.nextVersion(project) : null;
   if (project.build && !version) return { hold: `${verdict.text}\n마지막 릴리스를 조회하지 못해 버전을 정할 수 없습니다.` };
-  return {
-    release: {
-      project: project.id,
-      version,
-      command: buildReleaseCommand(project, version),
-      issuedAt: new Date().toISOString(),
-      headBefore: await gate.head(project),
-      verdict: verdict.text,
-    },
+  const release: ReleaseOrder = {
+    id: randomUUID(),
+    fingerprint: fingerprint(changes),
+    project: project.id,
+    version,
+    command: buildReleaseCommand(project, version),
+    issuedAt: new Date().toISOString(),
+    headBefore: await gate.head(project),
+    verdict: verdict.text,
   };
+  approved.set(release.id!, release);
+  return { release };
 }
 
 export async function verifyRelease(

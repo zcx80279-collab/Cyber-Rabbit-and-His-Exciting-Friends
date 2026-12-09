@@ -10,7 +10,7 @@ import type {
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
-import { defaultReleaseGate, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
+import { defaultReleaseGate, executeRelease, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
 import {
   captureWorkspaceDiff,
   isWindowsCDrivePath,
@@ -522,6 +522,19 @@ export function installControlCenterRoutes(app: Express): void {
     } catch (err: unknown) {
       safeServerLog('control-center/tosuni/review', err);
       res.status(500).json({ ok: false, error: sanitizeUserError('토순이 검수 중 오류가 발생했습니다.') });
+    }
+  });
+
+  app.post('/api/control-center/tosuni/execute', async (req, res) => {
+    try {
+      const result = await executeRelease(defaultReleaseGate, String(req.body?.id || ''));
+      res.json({ ok: true, result });
+    } catch (err: unknown) {
+      safeServerLog('control-center/tosuni/execute', err);
+      const reason = err instanceof Error && /[가-힣]/.test(err.message) && !err.message.startsWith('Command failed')
+        ? err.message
+        : '저장하거나 배포를 시작하지 못했습니다.';
+      res.status(500).json({ ok: false, error: reason });
     }
   });
 
