@@ -373,10 +373,9 @@ export class CentralControlEngine {
   private abortController: AbortController | null = null;
   /** 업무 지시서 실행이 끝났을 때 (우체통 보고서 등록용) */
   public tosuniStage: TosuniStage = defaultTosuniStage;
-  /** 파이프라인 인계용 실시간 저장소 diff 및 임시 폴더 정리 */
+  /** 파이프라인 인계용 실시간 저장소 diff */
   public workspaceDiffStage: {
     captureDiff: (project?: TaskProject) => Promise<string>;
-    cleanupEphemeral: () => Promise<void>;
   } = {
     captureDiff: async (project) => {
       try {
@@ -391,18 +390,6 @@ export class CentralControlEngine {
         return typeof data?.summary === 'string' ? data.summary : '';
       } catch {
         return '';
-      }
-    },
-    cleanupEphemeral: async () => {
-      try {
-        await fetch('/api/control-center/pipeline/workspace-cleanup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({}),
-        });
-      } catch {
-        // ignore cleanup failure
       }
     },
   };
@@ -5148,15 +5135,6 @@ export class CentralControlEngine {
             failCount += 1;
             lastErrorCode = stageOutcome.errorCode;
             lastErrorMessage = stageOutcome.errorMessage;
-          }
-          const wsPolicy = this.store.codingWorkspacePolicy;
-          if (
-            !stageOutcome.failed &&
-            !stageOutcome.confirmationDetected &&
-            wsPolicy?.ephemeralGithubMode &&
-            wsPolicy?.autoCleanupOnComplete
-          ) {
-            await this.workspaceDiffStage.cleanupEphemeral();
           }
         } else if (pipeline.trackId === 'general') {
           const tosuniAgent = this.store.agents.find((a) => a.id === 'tosuni');

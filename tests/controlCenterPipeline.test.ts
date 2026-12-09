@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { PROJECTS } from '../server/controlCenter/releaseFlow.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -17,6 +20,7 @@ import type {
   SharedControlStore,
 } from '../src/modules/controlCenter/types/controlCenter.ts';
 import {
+  captureWorkspaceDiff,
   isWindowsCDrivePath,
   resolveSafeWorkspaceDirSync,
 } from '../server/controlCenter/pipelineWorkspaceService.ts';
@@ -63,7 +67,7 @@ function createMockBridge(
   };
 }
 
-test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시 git diff와 1번 보고가 2번에 인계되고 토순이 검수 후 임시 폴더가 정리된다', async () => {
+test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시 git diff와 1번 보고가 2번에 인계되고 토순이 검수까지 이어진다', async () => {
   const initial = createInitialStore();
   initial.agents = initial.agents.map((a) => ({
     ...a,
@@ -107,14 +111,10 @@ test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시
   });
 
   let diffCaptured = 0;
-  let cleanedUp = 0;
   engine.workspaceDiffStage = {
     captureDiff: async () => {
       diffCaptured += 1;
       return '[git status]\n M src/app.ts\n[git diff HEAD]\n+console.log("by antigravity");';
-    },
-    cleanupEphemeral: async () => {
-      cleanedUp += 1;
     },
   };
   engine.tosuniStage = {
@@ -156,7 +156,6 @@ test('2번 그림 코딩팀 순차 릴레이(1.안티 -> 2.클로드) 실행 시
   assert.equal(calls[2].serviceId, 'claude');
   assert.match(calls[2].prompt, /토순이 명령/);
   assert.equal(diffCaptured, 1);
-  assert.equal(cleanedUp, 1);
   assert.match(updated.finalSummary, /빌드 완료/);
 });
 
@@ -198,7 +197,6 @@ test('우선순위 대타 체인에서 1순위 안티 한도 소진 시 git diff
 
   engine.workspaceDiffStage = {
     captureDiff: async () => '[git status]\n M src/partial.ts',
-    cleanupEphemeral: async () => {},
   };
 
   const task = await engine.createManualTask({
@@ -317,4 +315,19 @@ test('작업 저장소 경로 해석은 C 드라이브 홈(os.homedir)을 기본
   assert.equal(custom, 'D:\\MyWorkspace');
   assert.equal(isWindowsCDrivePath('C:\\Users\\test\\repo'), true);
   assert.equal(isWindowsCDrivePath('D:\\CyberRabbitWorkspace'), false);
+});
+
+test('diff 인계는 요청한 프로젝트의 저장소가 아니면 넘기지 않는다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diff-match-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/someone/Other.git'], { cwd: dir });
+    const other = await captureWorkspaceDiff({ projectId: 'os', workspaceDir: dir });
+    assert.notEqual(other.repoDir, dir);
+    execFileSync('git', ['remote', 'set-url', 'origin', `https://github.com/${PROJECTS.os.repo}.git`], { cwd: dir });
+    const own = await captureWorkspaceDiff({ projectId: 'os', workspaceDir: dir });
+    assert.equal(own.repoDir, dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

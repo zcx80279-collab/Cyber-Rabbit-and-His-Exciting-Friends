@@ -69,26 +69,20 @@ async function runGit(args: string[], cwd: string): Promise<string> {
   return stdout.trim();
 }
 
-function findMatchingRepoDir(
-  project: ReleaseProject | undefined,
+/** origin 주소가 해당 프로젝트인 저장소만 고릅니다. 다른 저장소의 변경분은 넘기지 않습니다. */
+async function findMatchingRepoDir(
+  project: ReleaseProject,
   candidateDirs: string[]
-): string | null {
-  for (const dir of candidateDirs) {
-    if (!dir || !fs.existsSync(dir)) continue;
-    try {
-      const gitDir = path.join(dir, '.git');
-      if (fs.existsSync(gitDir)) {
-        return dir;
-      }
-      if (project) {
-        const repoName = project.repo.split('/')[1];
-        const nested = path.join(dir, repoName);
-        if (fs.existsSync(path.join(nested, '.git'))) {
-          return nested;
-        }
-      }
-    } catch {
-      // ignore unreadable candidate
+): Promise<string | null> {
+  const repoName = project.repo.split('/')[1];
+  const wanted = project.repo.toLowerCase();
+  for (const base of candidateDirs) {
+    if (!base) continue;
+    for (const dir of [base, path.join(base, repoName)]) {
+      if (!fs.existsSync(path.join(dir, '.git'))) continue;
+      const url = await runGit(['remote', 'get-url', 'origin'], dir).catch(() => '');
+      const slug = url.replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase();
+      if (slug.endsWith(`/${wanted}`) || slug.endsWith(`:${wanted}`)) return dir;
     }
   }
   return null;
@@ -114,13 +108,15 @@ export async function captureWorkspaceDiff(params: {
     .filter(Boolean);
   const agyDir = process.env.MAGIC_RABBIT_AGY_WORKSPACE?.trim();
 
-  const repoDir = findMatchingRepoDir(project, [
-    params.workspaceDir?.trim() || '',
-    agyDir || '',
-    ...extraDirs,
-    safeBase,
-    process.cwd(),
-  ]);
+  const repoDir = project
+    ? await findMatchingRepoDir(project, [
+        params.workspaceDir?.trim() || '',
+        agyDir || '',
+        ...extraDirs,
+        safeBase,
+        process.cwd(),
+      ])
+    : null;
 
   if (!repoDir) {
     return {
@@ -178,33 +174,5 @@ export async function captureWorkspaceDiff(params: {
       repoDir,
       summary: `저장소 diff 확인 실패: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
     };
-  }
-}
-
-/**
- * GitHub 임시 작업 모드에서 생성된 임시 클론 폴더(ephemeral-*)를 정리해 디스크 용량을 회수합니다.
- * 사용자의 일반 저장소는 절대 삭제하지 않습니다.
- */
-export async function cleanupEphemeralWorkspace(
-  targetBaseDir?: string
-): Promise<{ ok: boolean; removedCount: number; baseDir: string }> {
-  const baseDir = targetBaseDir?.trim() || (await resolveSafeWorkspaceDir());
-  if (!fs.existsSync(baseDir)) {
-    return { ok: true, removedCount: 0, baseDir };
-  }
-
-  let removedCount = 0;
-  try {
-    const entries = fs.readdirSync(baseDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory() && entry.name.startsWith('ephemeral-')) {
-        const fullPath = path.join(baseDir, entry.name);
-        fs.rmSync(fullPath, { recursive: true, force: true });
-        removedCount += 1;
-      }
-    }
-    return { ok: true, removedCount, baseDir };
-  } catch {
-    return { ok: false, removedCount, baseDir };
   }
 }

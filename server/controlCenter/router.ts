@@ -13,7 +13,6 @@ import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
 import { defaultReleaseGate, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
 import {
   captureWorkspaceDiff,
-  cleanupEphemeralWorkspace,
   isWindowsCDrivePath,
   resolveSafeWorkspaceDir,
 } from './pipelineWorkspaceService.ts';
@@ -1315,25 +1314,11 @@ export function installControlCenterRoutes(app: Express): void {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const projectId = PROJECT_CHOICES.find((p) => p === body.projectId);
-      const workspaceDir = typeof body.workspaceDir === 'string' ? body.workspaceDir : undefined;
-      const diff = await captureWorkspaceDiff({ projectId, workspaceDir });
+      const diff = await captureWorkspaceDiff({ projectId });
       res.json(diff);
     } catch (err: unknown) {
       safeServerLog('control-center/pipeline/workspace-diff', err);
       res.status(500).json({ ok: false, repoDir: null, summary: '' });
-    }
-  });
-
-  // GitHub 임시 작업 모드 완료 후 임시 클론 폴더 정리
-  app.post('/api/control-center/pipeline/workspace-cleanup', async (req, res) => {
-    try {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const targetBaseDir = typeof body.baseDir === 'string' ? body.baseDir : undefined;
-      const cleaned = await cleanupEphemeralWorkspace(targetBaseDir);
-      res.json(cleaned);
-    } catch (err: unknown) {
-      safeServerLog('control-center/pipeline/workspace-cleanup', err);
-      res.status(500).json({ ok: false, removedCount: 0, baseDir: '' });
     }
   });
 }

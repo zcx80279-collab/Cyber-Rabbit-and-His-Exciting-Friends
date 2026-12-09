@@ -638,12 +638,8 @@ export interface TaskPipelineExecution {
 }
 
 export interface CodingWorkspacePolicy {
-  /** GitHub 중심 임시 작업 모드: 작업 시작 시 --depth 1 클론 후 완료 시 자동 정리 */
-  ephemeralGithubMode: boolean;
   /** 사용자 지정 작업 폴더 (비어 있으면 D:\CyberRabbitWorkspace 또는 OS 임시 경로 사용, C:\Users 기본 사용 금지) */
   customWorkspaceDir?: string | null;
-  /** 완료·릴리스 후 임시 작업 폴더 자동 삭제 여부 */
-  autoCleanupOnComplete: boolean;
   updatedAt: string;
 }
 

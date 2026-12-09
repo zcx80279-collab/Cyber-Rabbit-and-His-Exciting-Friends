@@ -27,9 +27,7 @@ function uid(prefix: string): string {
 
 export function createDefaultCodingWorkspacePolicy(): CodingWorkspacePolicy {
   return {
-    ephemeralGithubMode: true,
     customWorkspaceDir: null,
-    autoCleanupOnComplete: true,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -40,18 +38,10 @@ export function hydrateCodingWorkspacePolicy(
   const defaults = createDefaultCodingWorkspacePolicy();
   if (!raw || typeof raw !== 'object') return defaults;
   return {
-    ephemeralGithubMode:
-      typeof raw.ephemeralGithubMode === 'boolean'
-        ? raw.ephemeralGithubMode
-        : defaults.ephemeralGithubMode,
     customWorkspaceDir:
       typeof raw.customWorkspaceDir === 'string' && raw.customWorkspaceDir.trim()
         ? raw.customWorkspaceDir.trim()
         : null,
-    autoCleanupOnComplete:
-      typeof raw.autoCleanupOnComplete === 'boolean'
-        ? raw.autoCleanupOnComplete
-        : defaults.autoCleanupOnComplete,
     updatedAt: raw.updatedAt ?? defaults.updatedAt,
   };
 }

@@ -58,7 +58,6 @@ export const PipelineControlTab = memo(function PipelineControlTab({
     isCDrive: boolean;
   } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [cleaning, setCleaning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -264,31 +263,6 @@ export const PipelineControlTab = memo(function PipelineControlTab({
       setNotice(err instanceof Error ? err.message : '저장에 실패했습니다.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleCleanupEphemeral = async () => {
-    setCleaning(true);
-    setNotice(null);
-    try {
-      const res = await fetch('/api/control-center/pipeline/workspace-cleanup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ baseDir: wsDraft.customWorkspaceDir || undefined }),
-      });
-      const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; removedCount?: number; baseDir?: string }
-        | null;
-      if (data?.ok) {
-        setNotice(`임시 작업 폴더 정리 완료 (${data.removedCount ?? 0}개 삭제 · ${data.baseDir ?? ''})`);
-      } else {
-        setNotice('임시 작업 폴더 정리에 실패했습니다.');
-      }
-    } catch {
-      setNotice('임시 작업 폴더 정리 요청 중 오류가 발생했습니다.');
-    } finally {
-      setCleaning(false);
     }
   };
 
@@ -542,13 +516,13 @@ export const PipelineControlTab = memo(function PipelineControlTab({
       {renderTrackCard('general')}
       {renderTrackCard('coding')}
 
-      {/* C 드라이브 배제 & GitHub 임시 작업 모드 */}
+      {/* 코딩 작업 폴더 */}
       <section className="space-y-3 rounded-xl border border-emerald-400/30 bg-[#101c22] p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FolderGit2 className="h-4 w-4 text-emerald-300" />
             <h4 className="text-xs font-bold text-emerald-100">
-              코딩 작업 저장소 정책 (C 드라이브 배제 · GitHub 중심)
+              코딩 작업 저장소 정책 (작업 폴더 위치)
             </h4>
           </div>
           {serverWorkspaceInfo && (
@@ -565,40 +539,6 @@ export const PipelineControlTab = memo(function PipelineControlTab({
         </div>
 
         <div className="space-y-2 text-[11px] text-slate-300">
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={wsDraft.ephemeralGithubMode}
-              onChange={(e) =>
-                setWsDraft((prev) => ({
-                  ...prev,
-                  ephemeralGithubMode: e.target.checked,
-                  updatedAt: new Date().toISOString(),
-                }))
-              }
-              className="accent-emerald-400"
-            />
-            <span>
-              GitHub 중심 임시 작업 모드 (로컬 저장소를 상시 보관하지 않고 임시 경로에서 작업)
-            </span>
-          </label>
-
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={wsDraft.autoCleanupOnComplete}
-              onChange={(e) =>
-                setWsDraft((prev) => ({
-                  ...prev,
-                  autoCleanupOnComplete: e.target.checked,
-                  updatedAt: new Date().toISOString(),
-                }))
-              }
-              className="accent-emerald-400"
-            />
-            <span>토순이 검수 · 푸시 완료 후 임시 작업 폴더 자동 정리</span>
-          </label>
-
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <input
               type="text"
@@ -613,14 +553,6 @@ export const PipelineControlTab = memo(function PipelineControlTab({
               placeholder="비어 있으면 D:\CyberRabbitWorkspace 또는 임시 폴더 사용 (C:\Users 미사용)"
               className="min-w-[240px] flex-1 rounded border border-emerald-400/30 bg-[#0b1318] px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
             />
-            <button
-              type="button"
-              disabled={cleaning}
-              onClick={handleCleanupEphemeral}
-              className="rounded border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-40 cursor-pointer"
-            >
-              {cleaning ? '정리 중...' : '임시 폴더 지금 정리'}
-            </button>
           </div>
         </div>
       </section>
