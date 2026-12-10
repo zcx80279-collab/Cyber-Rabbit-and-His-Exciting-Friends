@@ -24,3 +24,12 @@ test('GPT skills: list, read, and write gating', async () => {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('도구 블록 뒤에 짧은 깨진 문자가 붙어도 요청으로 인식하고, 긴 설명 속 블록은 무시한다', async () => {
+  const { parseGptMcpCall } = await import('../server/mcp/mcpToolBridge.ts');
+  const call = parseGptMcpCall('```mcp\n{"action":"call","server":"github","tool":"get_file_contents","arguments":{}}\n```】【：】【“】【user');
+  assert.equal(call?.tool, 'get_file_contents');
+  assert.ok(parseSkillCall('먼저 읽겠습니다.\n```skill\n{"action":"memory_list"}\n```'));
+  const long = '설명 '.repeat(120) + '\n```skill\n{"action":"memory_list"}\n```';
+  assert.equal(parseSkillCall(long), null);
+});

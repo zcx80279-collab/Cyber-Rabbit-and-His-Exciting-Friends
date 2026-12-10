@@ -1,4 +1,5 @@
 import type { GoogleGenAI } from '@google/genai';
+import { extractToolBlock } from '../controlCenter/adapters/gptSkills.ts';
 import type { AIServiceId } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import type { McpSelectionPolicy, McpToolInfo } from '../../src/modules/controlCenter/types/mcp.ts';
 import { defaultMcpClientManager, type McpClientManager } from './mcpClientManager.ts';
@@ -425,10 +426,10 @@ export interface ParsedGptMcpCall {
 }
 
 export function parseGptMcpCall(text: string): ParsedGptMcpCall | null {
-  const match = text.trim().match(/^```mcp\s*\n([\s\S]*?)\n```$/);
-  if (!match) return null;
+  const body = extractToolBlock(text, 'mcp');
+  if (body === null) return null;
   try {
-    const parsed = JSON.parse(match[1]) as Record<string, unknown>;
+    const parsed = JSON.parse(body) as Record<string, unknown>;
     const action = parsed.action;
     if (action === 'call' && typeof parsed.server === 'string' && typeof parsed.tool === 'string') {
       return {

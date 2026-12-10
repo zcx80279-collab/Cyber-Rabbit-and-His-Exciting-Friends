@@ -60,11 +60,22 @@ export function skillInstructions(): string {
   ].join('\n');
 }
 
+/**
+ * 답변에서 ```<tag> 블록 하나를 찾아 안쪽 글을 돌려줍니다.
+ * 블록 바깥 글이 짧으면(깨진 문자 등) 도구 요청으로 인정하고, 길면 일반 답변으로 봅니다.
+ */
+export function extractToolBlock(text: string, tag: string): string | null {
+  const match = text.match(new RegExp('```' + tag + '\\s*\\n([\\s\\S]*?)\\n```'));
+  if (!match || match.index === undefined) return null;
+  const outside = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+  return outside.length <= 200 ? match[1] : null;
+}
+
 export function parseSkillCall(text: string): Record<string, unknown> | null {
-  const match = text.trim().match(/^```skill\s*\n([\s\S]*?)\n```$/);
-  if (!match) return null;
+  const body = extractToolBlock(text, 'skill');
+  if (body === null) return null;
   try {
-    const value = JSON.parse(match[1]);
+    const value = JSON.parse(body);
     return value && typeof value.action === 'string' ? value : null;
   } catch {
     return null;
