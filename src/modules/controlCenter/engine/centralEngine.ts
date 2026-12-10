@@ -8,6 +8,7 @@ import type {
   CodingWorkspacePolicy,
   PipelineConfigMap,
   TaskPipelineExecution,
+  TaskPipelineTracker,
   TaskProject,
 } from '../types/controlCenter.ts';
 import {
@@ -5613,21 +5614,44 @@ export class CentralControlEngine {
       requestedBy?: AIServiceId;
     } | null = null;
 
+    const setTrackerStep = async (
+      patch: Partial<TaskPipelineTracker>,
+      summaryOverride?: string
+    ) => {
+      const ts = new Date().toISOString();
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const base: TaskPipelineTracker = t.pipelineTracker ?? {
+            aiWork: {
+              state: 'done',
+              label: `${agent?.name ?? assigneeId} 작업 완료`,
+              updatedAt: ts,
+            },
+            tosuniReview: { state: 'pending', label: '대기 중', updatedAt: ts },
+            buildCommand: { state: 'pending', label: '미명령', updatedAt: ts },
+            buildVerify: { state: 'pending', label: '대기 중', updatedAt: ts },
+          };
+          return {
+            ...t,
+            pipelineTracker: { ...base, ...patch },
+            ...(summaryOverride ? { finalSummary: summaryOverride } : {}),
+            updatedAt: ts,
+          };
+        }),
+      }));
+    };
+
     try {
       for (let reworkAttempt = 0; reworkAttempt <= MAX_TOSUNI_REWORK_ATTEMPTS; reworkAttempt += 1) {
         if (signal.aborted) break;
-        await this.commit((prev) => ({
-          ...prev,
-          tasks: prev.tasks.map((t) =>
-            t.id === taskId
-              ? {
-                  ...t,
-                  finalSummary:
-                    reworkAttempt === 0 ? '토순이 검수 중' : `토순이 재검수 중 (${reworkAttempt}차)`,
-                }
-              : t
-          ),
-        }));
+        const reviewLabel =
+          reworkAttempt === 0 ? '토순이 검수 중' : `토순이 재검수 중 (${reworkAttempt}차)`;
+        await setTrackerStep(
+          { tosuniReview: { state: 'running', label: reviewLabel, updatedAt: new Date().toISOString() } },
+          reviewLabel
+        );
 
         const planned = await this.tosuniStage.review({
           project,
@@ -5645,14 +5669,15 @@ export class CentralControlEngine {
           ) {
             const round = reworkAttempt + 1;
             collectedOutputs.push(`[토순이 검수 불통과 — 재작업 지시 (${round}차)]\n${planned.hold}`);
-            await this.commit((prev) => ({
-              ...prev,
-              tasks: prev.tasks.map((t) =>
-                t.id === taskId
-                  ? { ...t, finalSummary: `${agent.name} 토순이 재작업 중 (${round}차)` }
-                  : t
-              ),
-            }));
+            const nowTs = new Date().toISOString();
+            await setTrackerStep(
+              {
+                tosuniReview: { state: 'hold', label: `검수 불통과 · 재작업 지시 (${round}차)`, updatedAt: nowTs },
+                aiWork: { state: 'running', label: `${agent.name} 재작업 명령 수신 · 수정 중 (${round}차)`, updatedAt: nowTs },
+                buildCommand: { state: 'pending', label: '재작업 후 재검수 대기', updatedAt: nowTs },
+              },
+              `${agent.name} 토순이 재작업 중 (${round}차)`
+            );
             const reworkRes = await this.executeSingleAgent({
               taskId,
               agent,
@@ -5664,6 +5689,15 @@ export class CentralControlEngine {
             });
             const reworkText = reworkRes.ok ? reworkRes.text : reworkRes.blockedReason ?? '실행 불가';
             collectedOutputs.push(`[${agent.name} 재작업 보고 (${round}차)]\n${reworkText}`);
+            await setTrackerStep({
+              aiWork: {
+                state: reworkRes.ok ? 'done' : 'failed',
+                label: reworkRes.ok
+                  ? `${agent.name} 재작업 완료 (${round}차)`
+                  : `${agent.name} 재작업 중단 (${round}차)`,
+                updatedAt: new Date().toISOString(),
+              },
+            });
             if (!reworkRes.ok) {
               if (reworkRes.errorCode === 'QUOTA_EXHAUSTED' || reworkRes.errorCode === 'RATE_LIMITED') {
                 quotaExhausted = true;
@@ -5694,34 +5728,67 @@ export class CentralControlEngine {
 
           tosuniResult = '커밋·워크 보류';
           collectedOutputs.push(`[토순이] 커밋·워크를 명령하지 않았습니다.\n${planned.hold}`);
+          const holdTs = new Date().toISOString();
+          await setTrackerStep({
+            tosuniReview: { state: 'hold', label: '검수 보류 (통과 안 됨)', updatedAt: holdTs },
+            buildCommand: { state: 'hold', label: '빌드 명령 안 내림 (보류)', updatedAt: holdTs },
+            buildVerify: { state: 'skipped', label: '미실행', updatedAt: holdTs },
+          });
           break;
         }
 
         collectedOutputs.push(`[토순이 검수]\n${planned.release.verdict}`);
-        await this.commit((prev) => ({
-          ...prev,
-          tasks: prev.tasks.map((t) =>
-            t.id === taskId ? { ...t, finalSummary: '토순이 커밋·워크 실행 중' } : t
-          ),
-        }));
+        const passTs = new Date().toISOString();
+        await setTrackerStep(
+          {
+            tosuniReview: { state: 'done', label: '토순이 검수 통과', updatedAt: passTs },
+            buildCommand: { state: 'running', label: '커밋·빌드 명령 실행 중', updatedAt: passTs },
+          },
+          '토순이 커밋·워크 실행 중'
+        );
         if (signal.aborted) break;
+        let execSummary = '';
         try {
-          collectedOutputs.push(`[토순이 커밋·워크] ${await this.tosuniStage.execute(planned.release)}`);
+          execSummary = await this.tosuniStage.execute(planned.release);
+          collectedOutputs.push(`[토순이 커밋·워크] ${execSummary}`);
         } catch (err: unknown) {
           failed = true;
           errorCode = 'EXECUTION_FAILED';
           errorMessage = err instanceof Error ? err.message : '커밋·워크를 실행하지 못했습니다.';
           tosuniResult = '커밋·워크 실패';
           collectedOutputs.push(`[토순이] ${errorMessage}`);
+          const failTs = new Date().toISOString();
+          await setTrackerStep({
+            buildCommand: { state: 'failed', label: '커밋·빌드 명령 실패', updatedAt: failTs },
+            buildVerify: { state: 'skipped', label: '미실행', updatedAt: failTs },
+          });
           break;
         }
+        const verifyStartTs = new Date().toISOString();
+        await setTrackerStep(
+          {
+            buildCommand: { state: 'done', label: `명령 완료 (${execSummary.slice(0, 36)})`, updatedAt: verifyStartTs },
+            buildVerify: { state: 'running', label: '빌드 결과 확인 중', updatedAt: verifyStartTs },
+          },
+          '토순이 빌드 결과 확인 중'
+        );
         tosuniResult = await this.tosuniStage.verify(planned.release, signal);
         collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
+        await setTrackerStep({
+          buildVerify: {
+            state: /실패|오류|안 됨|확인 못/.test(tosuniResult) ? 'failed' : 'done',
+            label: tosuniResult,
+            updatedAt: new Date().toISOString(),
+          },
+        });
         break;
       }
     } catch (err: unknown) {
       tosuniResult = '토순이 확인 못 함';
       collectedOutputs.push(`[토순이] ${err instanceof Error ? err.message : '확인하지 못했습니다.'}`);
+      await setTrackerStep({
+        tosuniReview: { state: 'failed', label: '토순이 확인 못 함', updatedAt: new Date().toISOString() },
+      });
     }
 
     return {

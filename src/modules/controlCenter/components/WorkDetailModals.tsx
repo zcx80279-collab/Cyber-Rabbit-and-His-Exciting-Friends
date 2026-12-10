@@ -561,6 +561,36 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                   style={{ width: barMeta.widthPercent }}
                 />
               </div>
+              {task.pipelineTracker && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1.5">
+                  {(
+                    [
+                      { key: 'aiWork', title: '1. AI 명령 수신·실행' },
+                      { key: 'tosuniReview', title: '2. 토순이 검수' },
+                      { key: 'buildCommand', title: '3. 커밋·빌드 명령' },
+                      { key: 'buildVerify', title: '4. 빌드 결과 확인' },
+                    ] as const
+                  ).map(({ key, title }) => {
+                    const step = task.pipelineTracker![key];
+                    const badgeCls =
+                      step.state === 'done'
+                        ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200'
+                        : step.state === 'running'
+                          ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100'
+                          : step.state === 'hold'
+                            ? 'border-amber-400/45 bg-amber-500/12 text-amber-200'
+                            : step.state === 'failed'
+                              ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                              : 'border-slate-600/40 bg-[#120d24] text-slate-400';
+                    return (
+                      <div key={key} className={`rounded-md border px-2 py-1 text-[10px] ${badgeCls}`}>
+                        <div className="font-semibold truncate">{title}</div>
+                        <div className="truncate opacity-90">{step.label}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })()}

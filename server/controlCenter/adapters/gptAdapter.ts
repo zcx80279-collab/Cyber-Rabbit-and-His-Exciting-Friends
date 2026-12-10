@@ -278,6 +278,7 @@ export async function executeGptConnector(
     let totalPromptEst = estimateTokens(`${instructions || ''}\n${userInput}`);
     let totalCompletionEst = estimateTokens(result.text);
     let mcpUsed = false;
+    const mcpCallsUsed: string[] = [];
     for (let step = 0; step < 6; step++) {
       const skillCall = parseSkillCall(result.text);
       const mcpCall = !skillCall && mcpCtx ? parseGptMcpCall(result.text) : null;
@@ -288,6 +289,11 @@ export async function executeGptConnector(
         output = await runSkillCall(skillCall, req);
       } else if (mcpCall && mcpCtx) {
         mcpUsed = true;
+        mcpCallsUsed.push(
+          mcpCall.action === 'call'
+            ? `${mcpCall.server}.${mcpCall.tool}`
+            : `mcp_${mcpCall.action}`
+        );
         output = await runGptMcpCall(mcpCall, mcpCtx.prepared);
       } else {
         break;
@@ -318,7 +324,10 @@ export async function executeGptConnector(
         ? `ChatGPT plan / ${requestedModel} · MCP`
         : `ChatGPT plan / ${requestedModel}`,
       modelUsed: requestedModel,
-      text: result.text,
+      text:
+        mcpCallsUsed.length > 0
+          ? `${result.text}\n\n[MCP 실행 기록: ${Array.from(new Set(mcpCallsUsed)).join(', ')} (${mcpCallsUsed.length}회)]`
+          : result.text,
       quotaUpdate: quota(),
       executedAt: new Date().toISOString(),
     };

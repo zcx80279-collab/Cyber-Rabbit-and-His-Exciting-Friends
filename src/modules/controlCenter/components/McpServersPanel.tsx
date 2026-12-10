@@ -150,12 +150,14 @@ export const McpServersPanel = memo(function McpServersPanel() {
       base.argsText = '-y\n@modelcontextprotocol/server-memory';
     } else if (preset === 'github') {
       base.id = 'github';
-      base.name = 'GitHub';
-      base.description = 'GitHub 저장소 커밋·이슈·PR 조회 및 관리 (GPT 전용 권장)';
-      base.command = 'npx';
-      base.argsText = '-y\n@modelcontextprotocol/server-github';
+      base.name = 'GitHub (공식 원격)';
+      base.description = 'GitHub 공식 원격 MCP 서버 (Streamable HTTP · PAT 인증)';
+      base.transport = 'streamable-http';
+      base.url = 'https://api.githubcopilot.com/mcp/';
+      base.command = '';
+      base.argsText = '';
       base.allowedAgents = ['gpt'];
-      base.envRows = [{ key: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: '' }];
+      base.headerRows = [{ key: 'Authorization', value: 'Bearer ' }];
     } else if (preset === 'notion') {
       base.id = 'notion';
       base.name = 'Notion';

@@ -600,6 +600,29 @@ export interface TaskRecord {
   independentReviews?: TaskIndependentReviewRecord[];
   /** 접수 시점의 모듈형 파이프라인 스냅샷 */
   pipelineExecution?: TaskPipelineExecution;
+  /** 기본 파이프라인 4단계 실시간 상태 (AI 명령 수신·실행 → 토순이 검수 → 커밋·빌드 명령 → 빌드 확인) */
+  pipelineTracker?: TaskPipelineTracker;
+}
+
+export type PipelineTrackerStepState =
+  | 'pending'
+  | 'running'
+  | 'done'
+  | 'hold'
+  | 'failed'
+  | 'skipped';
+
+export interface PipelineTrackerStep {
+  state: PipelineTrackerStepState;
+  label: string;
+  updatedAt: string;
+}
+
+export interface TaskPipelineTracker {
+  aiWork: PipelineTrackerStep;
+  tosuniReview: PipelineTrackerStep;
+  buildCommand: PipelineTrackerStep;
+  buildVerify: PipelineTrackerStep;
 }
 
 export type PipelineTrackId = 'general' | 'coding';
