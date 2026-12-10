@@ -96,6 +96,14 @@ test('GPT mcp block parser, Gemini schema sanitizer, and releaseFlow Tosuni isol
     arguments: { path: 'a.md' },
   });
 
+  // Tolerates stray trailing tokens or brief prefix text from GPT stream responses
+  const parsedWithTrailing = parseGptMcpCall(
+    '```mcp\n{"action":"call","server":"github","tool":"get_file_contents","arguments":{"owner":"zcx80279-collab","repo":"Magic-Rabbit","path":""}}\n```】〔:〕〔“〕〔user'
+  );
+  assert.equal(parsedWithTrailing?.action, 'call');
+  assert.equal(parsedWithTrailing?.server, 'github');
+  assert.equal(parsedWithTrailing?.tool, 'get_file_contents');
+
   const parsedChain = parseGptMcpCall('```mcp\n{"action":"chain","steps":[{"id":"s1","server":"fs","tool":"read_file"}],"returnStep":"s1"}\n```');
   assert.equal(parsedChain?.action, 'chain');
   assert.equal(parsedChain?.steps?.length, 1);
