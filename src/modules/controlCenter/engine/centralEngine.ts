@@ -5864,4 +5864,146 @@ export class CentralControlEngine {
       }
     }
   }
+
+  /**
+   * 자동 커밋·워크가 누락되었거나 즉시 배포가 필요한 경우 보고서의 버튼으로
+   * 토순이 검수를 건너뛰고 강제로 커밋·푸시·워크플로를 실행합니다.
+   */
+  public async forceCommitAndWorkflow(
+    taskId: string
+  ): Promise<{ ok: boolean; error?: string; task?: TaskRecord }> {
+    const task = this.store.tasks.find((t) => t.id === taskId);
+    if (!task) {
+      return { ok: false, error: '대상 업무를 찾을 수 없습니다.' };
+    }
+    if (task.status === 'IN_PROGRESS' || task.status === 'QUEUED' || this.activeManualTaskId === taskId) {
+      return { ok: false, error: '이미 실행 중인 업무입니다.' };
+    }
+    if (task.project === 'etc') {
+      return { ok: false, error: '기타 업무는 커밋·워크 대상이 아닙니다.' };
+    }
+
+    const project: Exclude<TaskProject, 'etc'> =
+      task.project ?? inferTaskProjectFromText(`${task.title ?? ''}\n${task.commandText}`);
+    const assigneeId = task.workerItems?.at(-1)?.agentId ?? task.assignedAgentIds?.at(-1);
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.activeManualTaskId = taskId;
+    this.abortController = controller;
+
+    const nowStart = new Date().toISOString();
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              project,
+              status: 'IN_PROGRESS',
+              finalSummary: '토순이 강제 커밋·워크 실행 중',
+              confirmationRequest: undefined,
+              updatedAt: nowStart,
+            }
+          : t
+      ),
+    }));
+
+    const existingReport = (task.finalReport ?? task.latestOutput ?? '').trim();
+    const collectedOutputs: string[] = existingReport ? [existingReport] : [];
+    if (collectedOutputs.length === 0 && task.workerItems) {
+      for (const item of task.workerItems) {
+        if (item.output?.trim()) {
+          collectedOutputs.push(`[${item.agentId}]\n${item.output.trim()}`);
+        }
+      }
+    }
+
+    let tosuniResult = '';
+    let failed = false;
+    let errorCode: string | undefined;
+    let errorMessage: string | undefined;
+
+    try {
+      if (!this.tosuniStage.forceExecute) {
+        throw new Error('강제 커밋·워크 실행기가 연결되지 않았습니다.');
+      }
+      const forced = await this.tosuniStage.forceExecute(project);
+      collectedOutputs.push(`[토순이 강제 커밋·워크] ${forced.result}`);
+      if (!signal.aborted) {
+        try {
+          tosuniResult = await this.tosuniStage.verify(forced.release, signal);
+          collectedOutputs.push(`[토순이 보고] ${tosuniResult}`);
+        } catch (err: unknown) {
+          tosuniResult = '토순이 확인 못 함';
+          collectedOutputs.push(`[토순이] ${err instanceof Error ? err.message : '확인하지 못했습니다.'}`);
+        }
+      }
+    } catch (err: unknown) {
+      failed = true;
+      errorCode = 'EXECUTION_FAILED';
+      errorMessage = err instanceof Error ? err.message : '강제 커밋·워크를 실행하지 못했습니다.';
+      tosuniResult = '강제 커밋·워크 실패';
+      collectedOutputs.push(`[토순이] ${errorMessage}`);
+    }
+
+    try {
+      const nowDone = new Date().toISOString();
+      const finalStatus: TaskStatus = signal.aborted
+        ? 'STOPPED'
+        : failed
+          ? 'ERROR'
+          : 'NEEDS_USER_CONFIRMATION';
+
+      const workerCount = task.workerItems?.length ?? Math.max(task.assignedAgentIds?.length ?? 0, 1);
+      const finalSummary =
+        finalStatus === 'NEEDS_USER_CONFIRMATION'
+          ? `완료 보고·승인 대기 (${workerCount}/${workerCount}명)${tosuniResult ? ` · ${tosuniResult}` : ''}`
+          : finalStatus === 'STOPPED'
+            ? '사용자에 의해 업무 중단됨'
+            : `오류 보고 (${errorMessage ?? '강제 커밋·워크 실행 오류'})`;
+
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                project,
+                status: finalStatus,
+                finalSummary,
+                finalReport: collectedOutputs.join('\n\n---\n\n'),
+                confirmationRequest: undefined,
+                lastErrorCode: errorCode,
+                lastErrorMessage: errorMessage,
+                updatedAt: nowDone,
+              }
+            : t
+        ),
+      }));
+
+      try {
+        this.onManualTaskFinished?.({
+          taskId,
+          title: task.title ?? task.commandText,
+          status: finalStatus,
+          summary: finalSummary,
+          report: collectedOutputs.join('\n\n---\n\n'),
+          agentIds: task.workerItems?.map((w) => w.agentId) ?? (assigneeId ? [assigneeId] : []),
+        });
+      } catch {
+        // 보고 실패가 업무 실행 결과에 영향을 주지 않도록 한다
+      }
+
+      const updated = this.store.tasks.find((t) => t.id === taskId);
+      return failed ? { ok: false, error: errorMessage, task: updated } : { ok: true, task: updated };
+    } finally {
+      if (this.activeManualTaskId === taskId) {
+        this.activeManualTaskId = null;
+      }
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+    }
+  }
 }

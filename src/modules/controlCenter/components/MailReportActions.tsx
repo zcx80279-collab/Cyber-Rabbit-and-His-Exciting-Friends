@@ -235,11 +235,13 @@ export function MailReportActions({
           <button
             type="button"
             disabled={disabled}
-            onClick={() => void run(() => onForwardToTosuni(task.id), '토순이에게 검수를 전달했습니다.')}
+            onClick={() => void run(() => onForwardToTosuni(task.id), '강제 커밋·워크 명령을 완료했습니다.')}
+            title="토순이 검수를 건너뛰고 강제로 커밋 및 워크플로 실행"
+            aria-label="토순이 검수를 건너뛰고 강제로 커밋 및 워크플로 실행"
             className={`${buttonClass} bg-fuchsia-500/25 text-fuchsia-100 ring-fuchsia-400/50`}
           >
             <Send className="h-3.5 w-3.5" />
-            <span>토순이 전달</span>
+            <span>강제 커밋·워크</span>
           </button>
         )}
         {permissionPending && (

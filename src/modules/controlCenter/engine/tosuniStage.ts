@@ -20,6 +20,7 @@ export interface TosuniStage {
     { release: TosuniRelease } | { hold: string }
   >;
   execute(release: TosuniRelease): Promise<string>;
+  forceExecute?(project: Exclude<TaskProject, 'etc'>): Promise<{ release: TosuniRelease; result: string }>;
   verify(release: TosuniRelease, signal: AbortSignal): Promise<string>;
 }
 
@@ -39,6 +40,7 @@ async function post(url: string, body: unknown) {
 export const defaultTosuniStage: TosuniStage = {
   review: (input) => post('/api/control-center/tosuni/review', input),
   execute: async (release) => (await post('/api/control-center/tosuni/execute', { id: release.id })).result,
+  forceExecute: (project) => post('/api/control-center/tosuni/force', { project }),
   async verify(release, signal) {
     let result = '빌드 확인 안 됨';
     // 1분 간격, 최대 40번. 워크플로가 아예 안 보이면 3번 만에 끝냅니다.

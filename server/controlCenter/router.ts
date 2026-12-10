@@ -10,7 +10,7 @@ import type {
   RuntimeInfo,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
 import { getGeminiKey, getTosuniKey } from '../geminiTools.ts';
-import { defaultReleaseGate, executeRelease, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
+import { defaultReleaseGate, executeRelease, forceRelease, planRelease, PROJECT_CHOICES, PROJECTS, rememberTosuniKey, verifyRelease } from './releaseFlow.ts';
 import {
   captureWorkspaceDiff,
   isWindowsCDrivePath,
@@ -534,6 +534,25 @@ export function installControlCenterRoutes(app: Express): void {
       const reason = err instanceof Error && /[가-힣]/.test(err.message) && !err.message.startsWith('Command failed')
         ? err.message
         : '저장하거나 배포를 시작하지 못했습니다.';
+      res.status(500).json({ ok: false, error: reason });
+    }
+  });
+
+  app.post('/api/control-center/tosuni/force', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const id = body.project as keyof typeof PROJECTS;
+    if (!PROJECTS[id]) {
+      res.status(400).json({ ok: false, error: '작업 대상이 올바르지 않습니다.' });
+      return;
+    }
+    try {
+      const forced = await forceRelease(defaultReleaseGate, id);
+      res.json({ ok: true, ...forced });
+    } catch (err: unknown) {
+      safeServerLog('control-center/tosuni/force', err);
+      const reason = err instanceof Error && /[가-힣]/.test(err.message) && !err.message.startsWith('Command failed')
+        ? err.message
+        : '강제 커밋·워크를 실행하지 못했습니다.';
       res.status(500).json({ ok: false, error: reason });
     }
   });

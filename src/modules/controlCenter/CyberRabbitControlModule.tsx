@@ -1457,9 +1457,9 @@ ${instruction}` : instruction);
   const handleForwardToTosuni = useCallback(async (taskId: string) => {
     const engine = engineRef.current;
     if (!engine) return { ok: false, error: '중앙통제실 엔진이 초기화되지 않았습니다.' };
-    const res = await engine.forwardTaskToTosuni(taskId, true);
+    const res = await engine.forceCommitAndWorkflow(taskId);
     if (res.ok) {
-      setUiNotice('토순이에게 업무 보고를 전달했습니다.');
+      setUiNotice('토순이에게 강제 커밋·워크를 명령했습니다.');
     } else if (res.error) {
       setUiNotice(res.error);
     }

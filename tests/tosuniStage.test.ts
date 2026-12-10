@@ -473,3 +473,67 @@ test("권한 요청 시 권한 수락 버튼 대상이 되고, 수락하면 perm
   assert.equal(finished.status, "NEEDS_USER_CONFIRMATION");
   assert.match(finished.finalSummary, /빌드 완료/);
 });
+
+test("강제 커밋·워크(forceCommitAndWorkflow)는 토순이 검수를 건너뛰고 즉시 실행·검증한다", async () => {
+  const initial = createInitialStore();
+  initial.agents = initial.agents.map((a) => ({ ...a, connectionStatus: "연결됨", workStatus: "근무 중" }));
+  const engine = new CentralControlEngine({
+    initialStore: initial,
+    storage: createMemoryStorage(initial) as never,
+    bridge: createMockBridge(async (req) => ({
+      ok: true,
+      serviceId: req.serviceId,
+      channelUsed: "mock",
+      text: "작업 완료",
+      executedAt: new Date().toISOString(),
+    })),
+    onStoreChange: () => {},
+  });
+
+  let reviewCalls = 0;
+  let forceCalls = 0;
+  let verifyCalls = 0;
+  engine.tosuniStage = {
+    review: async () => {
+      reviewCalls += 1;
+      return { hold: "판정: 이상" };
+    },
+    execute: async () => "저장 완료",
+    forceExecute: async (project) => {
+      forceCalls += 1;
+      return {
+        result: "저장 완료 (abc1234), 1.1.78 배포 시작",
+        release: {
+          project,
+          version: "1.1.78",
+          command: "[토순이 명령] 1.1.78",
+          issuedAt: new Date().toISOString(),
+          headBefore: "0000000",
+          verdict: "판정: 강제 커밋·워크 명령",
+        },
+      };
+    },
+    verify: async () => {
+      verifyCalls += 1;
+      return "빌드 완료: 1.1.78 릴리스 확인";
+    },
+  };
+
+  const task = await engine.createManualTask({
+    title: "강제 커밋 테스트",
+    workerItems: [{ agentId: "claude", instruction: "수정 작업" }],
+    project: "os",
+  });
+  await engine.enqueueAndExecuteTask(task.id, true);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const reviewBeforeForce = reviewCalls;
+  const forced = await engine.forceCommitAndWorkflow(task.id);
+  assert.equal(forced.ok, true);
+  assert.equal(reviewCalls, reviewBeforeForce);
+  assert.equal(forceCalls, 1);
+  assert.equal(verifyCalls, 1);
+  assert.equal(forced.task?.status, "NEEDS_USER_CONFIRMATION");
+  assert.match(forced.task?.finalSummary ?? "", /빌드 완료/);
+  assert.match(forced.task?.finalReport ?? "", /\[토순이 강제 커밋·워크\]/);
+});

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commitAndPush, executeRelease, findChangedRepos } from '../server/controlCenter/releaseFlow.ts';
+import { commitAndPush, executeRelease, findChangedRepos, forceRelease } from '../server/controlCenter/releaseFlow.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -172,4 +172,25 @@ test('커밋만 해 둔 변경까지 main에 올리고 비밀 설정 파일은 �
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('forceRelease는 토순이 검수 없이 바로 커밋·워크를 실행한다', async () => {
+  let reviews = 0;
+  let published = '';
+  const gate = fakeGate({
+    review: async () => {
+      reviews += 1;
+      return { pass: false, text: '판정: 이상' };
+    },
+    publish: async (_project, version) => {
+      published = `저장 완료 (${version})`;
+      return published;
+    },
+  });
+  const forced = await forceRelease(gate, 'os');
+  assert.equal(reviews, 0);
+  assert.equal(forced.result, '저장 완료 (1.1.46)');
+  assert.equal(forced.release.project, 'os');
+  assert.equal(forced.release.version, '1.1.46');
+  assert.equal(forced.release.verdict, '판정: 강제 커밋·워크 명령');
 });

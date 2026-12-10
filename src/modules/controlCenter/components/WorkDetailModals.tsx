@@ -261,9 +261,9 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
     try {
       const res = await onForwardToTosuni(task.id);
       if (!res.ok) {
-        setActionError(res.error ?? '토순이 전달에 실패했습니다.');
+        setActionError(res.error ?? '강제 커밋·워크 실행에 실패했습니다.');
       } else {
-        setActionFeedback('토순이에게 검수를 전달했습니다.');
+        setActionFeedback('강제 커밋·워크 명령을 완료했습니다.');
       }
     } finally {
       setIsForwardingToTosuni(false);
@@ -510,12 +510,12 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 type="button"
                 disabled={isForwardingToTosuni || task.status === 'IN_PROGRESS' || task.status === 'QUEUED'}
                 onClick={triggerForwardToTosuni}
-                title="토순이에게 검수 수동 전달"
-                aria-label="토순이에게 검수 수동 전달"
+                title="토순이 검수를 건너뛰고 강제로 커밋 및 워크플로 실행"
+                aria-label="토순이 검수를 건너뛰고 강제로 커밋 및 워크플로 실행"
                 className="inline-flex items-center gap-1 rounded-md border border-fuchsia-400/60 bg-fuchsia-500/25 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-100 hover:bg-fuchsia-500/40 disabled:opacity-50 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>{isForwardingToTosuni ? '전달 중...' : '토순이 전달'}</span>
+                <span>{isForwardingToTosuni ? '실행 중...' : '강제 커밋·워크'}</span>
               </button>
             )}
             {onRequestDeleteTask && (

@@ -339,6 +339,33 @@ export async function planRelease(
   return { release };
 }
 
+/** 토순이 검수를 건너뛰고 로컬 변경사항을 강제로 커밋·push·워크플로 실행합니다. */
+export async function forceRelease(
+  gate: Pick<ReleaseGate, 'changes' | 'nextVersion' | 'head' | 'publish'>,
+  projectId: ReleaseProject['id']
+): Promise<{ release: ReleaseOrder; result: string }> {
+  const project = PROJECTS[projectId];
+  const changes = await gate.changes(project);
+  if (!changes) {
+    throw new Error(`${project.name} 저장소의 변경 내용을 확인하지 못했습니다.`);
+  }
+  const version = project.build ? await gate.nextVersion(project) : null;
+  if (project.build && !version) {
+    throw new Error('마지막 릴리스를 조회하지 못해 버전을 정할 수 없습니다.');
+  }
+  const headBefore = await gate.head(project);
+  const result = await gate.publish(project, version, fingerprint(changes));
+  const release: ReleaseOrder = {
+    project: project.id,
+    version,
+    command: buildReleaseCommand(project, version),
+    issuedAt: new Date().toISOString(),
+    headBefore,
+    verdict: '판정: 강제 커밋·워크 명령',
+  };
+  return { release, result };
+}
+
 export async function verifyRelease(
   gate: ReleaseGate,
   release: Pick<ReleaseOrder, 'project' | 'version' | 'issuedAt' | 'headBefore'>,
