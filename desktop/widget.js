@@ -262,7 +262,7 @@
 
   async function pollSummary() {
     try {
-      const headers = DESKTOP_TOKEN ? { 'x-desktop-token': DESKTOP_TOKEN } : {};
+      const headers = DESKTOP_TOKEN ? { 'x-magic-rabbit-desktop': DESKTOP_TOKEN } : {};
       const res = await fetch(API_URL, { cache: 'no-store', headers });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();

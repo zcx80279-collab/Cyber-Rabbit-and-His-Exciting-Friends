@@ -56,6 +56,7 @@ function createDesktopWidget({ app, BrowserWindow, ipcMain, screen, origin, toke
       transparent: true,
       resizable: false,
       movable: false,
+      focusable: false,
       maximizable: false,
       minimizable: false,
       skipTaskbar: true,
@@ -84,6 +85,10 @@ function createDesktopWidget({ app, BrowserWindow, ipcMain, screen, origin, toke
     widgetWindow.once('ready-to-show', () => {
       if (settings.visible && widgetWindow && !widgetWindow.isDestroyed()) {
         widgetWindow.showInactive();
+        const mainWin = getMainWindow();
+        if (mainWin && !mainWin.isDestroyed() && mainWin.isVisible()) {
+          mainWin.focus();
+        }
       }
     });
 
