@@ -471,11 +471,7 @@ export const googleSignIn = async (options?: {
     isSigningIn = true;
     try {
       const authManager = getGoogleAuthManager();
-      const currentState = authManager.getState();
-      const ok =
-        !options?.forceAccountSelect && currentState.status === 'reauth-required'
-          ? await authManager.verifyDriveAccess()
-          : await authManager.signIn();
+      const ok = await authManager.signIn();
 
       if (!ok) {
         const after = authManager.getState();
