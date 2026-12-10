@@ -127,7 +127,7 @@ export const McpServersPanel = memo(function McpServersPanel() {
     void loadAll();
   }, [loadAll]);
 
-  const openNewForm = (preset?: 'filesystem' | 'fetch' | 'memory' | 'github') => {
+  const openNewForm = (preset?: 'filesystem' | 'fetch' | 'memory' | 'github' | 'notion') => {
     const base = createEmptyForm();
     if (preset === 'filesystem') {
       base.id = 'filesystem';
@@ -138,9 +138,9 @@ export const McpServersPanel = memo(function McpServersPanel() {
     } else if (preset === 'fetch') {
       base.id = 'fetch';
       base.name = '웹 Fetch';
-      base.description = '웹 페이지 내용 가져오기';
-      base.command = 'npx';
-      base.argsText = '-y\n@modelcontextprotocol/server-fetch';
+      base.description = '공식 Anthropic 웹 페이지 Fetch 서버 (uvx)';
+      base.command = 'uvx';
+      base.argsText = 'mcp-server-fetch';
     } else if (preset === 'memory') {
       base.id = 'memory';
       base.name = '지식 그래프 메모리';
@@ -155,6 +155,14 @@ export const McpServersPanel = memo(function McpServersPanel() {
       base.argsText = '-y\n@modelcontextprotocol/server-github';
       base.allowedAgents = ['gpt'];
       base.envRows = [{ key: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: '' }];
+    } else if (preset === 'notion') {
+      base.id = 'notion';
+      base.name = 'Notion';
+      base.description = '공식 Notion 페이지·데이터베이스·개발일지 검색 및 조회';
+      base.command = 'npx';
+      base.argsText = '-y\n@notionhq/notion-mcp-server';
+      base.allowedAgents = ['tosuni', 'gpt', 'gemini_work'];
+      base.envRows = [{ key: 'NOTION_TOKEN', value: '' }];
     }
     setForm(base);
     setShowForm(true);
@@ -587,6 +595,13 @@ export const McpServersPanel = memo(function McpServersPanel() {
                   className="rounded border border-cyan-400/35 bg-[#130e24] px-2 py-0.5 text-[10.5px] text-cyan-200 hover:bg-cyan-600/25 cursor-pointer"
                 >
                   프리셋: GitHub
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewForm('notion')}
+                  className="rounded border border-emerald-400/35 bg-[#130e24] px-2 py-0.5 text-[10.5px] text-emerald-200 hover:bg-emerald-600/25 cursor-pointer"
+                >
+                  프리셋: Notion
                 </button>
               </div>
             )}
