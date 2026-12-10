@@ -741,8 +741,6 @@ export interface ExecuteConnectorRequest {
   }>;
   /** 실제 AI 인식을 위한 첨부 자료 목록 */
   attachments?: ChatAttachment[];
-  /** true이면 자동 검수 등 MCP 도구 개입이 금지된 호출에서 MCP 도구 주입을 비활성화합니다. */
-  disableMcpTools?: boolean;
 }
 
 export interface ExecuteConnectorResponse {

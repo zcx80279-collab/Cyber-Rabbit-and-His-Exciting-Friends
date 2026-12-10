@@ -228,7 +228,6 @@ async function reviewByTosuni(input: { instruction: string; report: string; chan
     {
       serviceId: 'tosuni',
       userApprovedExecution: true,
-      disableMcpTools: true,
       systemInstruction: [
         '당신은 중앙통제실의 검수 담당 토순이입니다. 코드를 고치거나 명령을 실행하지 않습니다.',
         '업무 지시, 작업자 보고서, 실제 변경 내용, 스킬·지침을 비교해 검수하세요.',

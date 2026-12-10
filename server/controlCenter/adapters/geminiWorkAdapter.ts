@@ -1,5 +1,4 @@
 import { GoogleGenAI } from '@google/genai';
-import { runGeminiWithMcpTools } from '../../mcp/mcpToolBridge.ts';
 import type {
   ConnectorProbeResult,
   ExecuteConnectorRequest,
@@ -87,22 +86,16 @@ export async function executeGeminiWorkConnector(
       const promptText = req.systemInstruction
         ? `[시스템 지시]\n${req.systemInstruction}\n\n${req.prompt}`
         : req.prompt;
-      const result = await runGeminiWithMcpTools({
-        ai,
+      const response = await ai.models.generateContent({
         model,
-        promptText,
-        rawUserPrompt: req.prompt,
-        serviceId: 'gemini_work',
-        disableMcpTools: req.disableMcpTools,
+        contents: promptText,
       });
       return {
         ok: true,
         serviceId: 'gemini_work',
-        channelUsed: result.mcpUsed
-          ? '@google/genai SDK (GEMINI_API_KEY · MCP)'
-          : '@google/genai SDK (GEMINI_API_KEY)',
+        channelUsed: '@google/genai SDK (GEMINI_API_KEY)',
         modelUsed: model,
-        text: result.text,
+        text: response.text ?? '',
         executedAt: new Date().toISOString(),
       };
     } catch (err: unknown) {
