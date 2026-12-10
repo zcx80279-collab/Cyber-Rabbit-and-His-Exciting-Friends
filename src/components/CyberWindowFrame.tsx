@@ -38,7 +38,10 @@ export const CyberFrameMark = memo(function CyberFrameMark({ kind, className = '
 
 export const CyberFrameOrnaments = memo(function CyberFrameOrnaments({ kind }: { kind: CyberFrameKind }) {
   return (
-    <div className="cyber-frame-ornaments" aria-hidden="true">
+    <div className="cyber-frame-ornaments" data-kind={kind} aria-hidden="true">
+      {kind === 'subboard' && (
+        <img className="subboard-window-frame-img" src="/assets/aistudio/subboard_window_frame.png" alt="" aria-hidden="true" />
+      )}
       {['tl', 'tr', 'bl', 'br'].map(corner => (
         <svg key={corner} className={`cyber-frame-corner cyber-frame-corner-${corner}`} viewBox="0 0 40 40" fill="none">
           <path d="M2 37V14L14 2H37" stroke="currentColor" strokeWidth="2" />
@@ -115,24 +118,6 @@ export const CyberFrameFooter = memo(function CyberFrameFooter({ kind }: { kind:
 
   return (
     <div className="cyber-frame-footer">
-      <span className="cyber-frame-footer-caption">{frame.caption}</span>
-      <span
-        ref={containerRef}
-        className={`cyber-frame-signal cyber-frame-signal-${kind}`}
-        style={{ animationPlayState: isVisible ? 'running' : 'paused' }}
-        aria-hidden="true"
-      >
-        {[0, 1, 2, 3, 4, 5, 6].map(i => (
-          <i
-            key={i}
-            style={{
-              animation: 'subboardBarBounce 1.5s infinite ease-in-out',
-              animationDelay: `${i * 0.2}s`,
-              animationPlayState: isVisible ? 'running' : 'paused'
-            }}
-          />
-        ))}
-      </span>
       <span className="cyber-frame-footer-wordmark" aria-hidden="true">CYBER RABBIT OS</span>
     </div>
   );

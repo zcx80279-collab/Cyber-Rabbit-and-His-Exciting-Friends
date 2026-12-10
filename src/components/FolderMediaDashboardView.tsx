@@ -60,6 +60,7 @@ const DashboardClock = memo(function DashboardClock({ active }: { active: boolea
 
   return (
     <section className="subboard-clock interior-panel" aria-label="날짜와 시계">
+      <img className="subboard-panel-frame subboard-panel-frame--clock" src="/assets/aistudio/subboard_frame_clock.png" alt="" aria-hidden="true" />
       <div className="subboard-date">
         <CalendarDays size={14} />
         {now.toLocaleDateString('sv-SE').replaceAll('-', '.')}
@@ -281,6 +282,13 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
           </button>
           <button type="button" title="다음 사진" disabled={slides.length < 2} onClick={() => { setSource('slides'); setIndex(i => (i + 1) % slides.length); }}><ChevronRight size={15} /></button>
           <small>{source === 'slides' ? `${currentIndex + 1} / ${slides.length}` : '로컬 영상'}</small>
+          {source === 'slides' && slides.length > 1 && (
+            <span className="subboard-slide-dots" aria-hidden="true">
+              {slides.slice(0, 8).map((_, i) => (
+                <i key={i} data-active={i === currentIndex % Math.min(slides.length, 8)} />
+              ))}
+            </span>
+          )}
         </div>
         <div>
           {onDelete && source === 'slides' && <button type="button" title="현재 사진 삭제" onClick={() => setDeleteConfirmation(currentIndex)}><X size={13} /></button>}
@@ -299,6 +307,48 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const waveFrameRef = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    const el = waveFrameRef.current;
+    if (!el || !isPlaying || !isVisible) {
+      if (el) {
+        el.style.removeProperty('--beat-scale');
+        el.style.removeProperty('--beat-bright');
+      }
+      return;
+    }
+    const audioEl = document.querySelector('audio') as (HTMLAudioElement & { __subboardAnalyser?: AnalyserNode }) | null;
+    if (!audioEl) return;
+    let analyser = audioEl.__subboardAnalyser;
+    if (!analyser) {
+      try {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new Ctx();
+        const src = ctx.createMediaElementSource(audioEl);
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        analyser.connect(ctx.destination);
+        audioEl.__subboardAnalyser = analyser;
+      } catch {
+        return;
+      }
+    }
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    let raf = 0;
+    const tick = () => {
+      analyser!.getByteFrequencyData(data);
+      let bass = 0;
+      for (let i = 0; i < 6; i += 1) bass += data[i] || 0;
+      const level = bass / (6 * 255);
+      el.style.setProperty('--beat-scale', (0.9 + level * 0.45).toFixed(3));
+      el.style.setProperty('--beat-bright', (0.9 + level * 0.55).toFixed(3));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [isPlaying, isVisible]);
 
   const slides = useMemo(() => mediaSlides?.length ? mediaSlides : [bannerImageUrl || '/assets/aistudio/1793230512950_1__1__1d7eec28.png'], [mediaSlides, bannerImageUrl]);
   const current = tracks[currentTrackIndex] || tracks[0];
@@ -307,10 +357,9 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
   return (
     <div className="cyber-interior subboard-interior" data-interior="subboard">
       <div className="subboard-layout">
-        <img className="subboard-frame-overlay" src="/assets/aistudio/subboard_frame.png" alt="" aria-hidden="true" />
         <MediaViewer slides={slides} active={isVisible} autoSlide={autoSlideEnabled} interval={slideInterval} onFiles={props.onAddMediaFiles} onDelete={props.onDeleteMediaSlide} onOpenSettings={props.onOpenSettings} />
         <DashboardClock active={isVisible} />
-        <section className="subboard-music interior-panel" aria-label="뮤직 플레이어" onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); props.onAddTracks?.(e.dataTransfer.files); }}>
+        <section className="subboard-music interior-panel" data-tracks-open={tracksOpen} aria-label="뮤직 플레이어" onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); props.onAddTracks?.(e.dataTransfer.files); }}>
           <header className="interior-panel-heading">
             <span><Headphones size={14} />뮤직</span>
             <div>
@@ -320,7 +369,8 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
             </div>
           </header>
 
-          <div className="subboard-player-body">
+          <div className="subboard-music-stage">
+            <div className="subboard-player-body">
             <div className="subboard-vinyl animate-vinyl" data-playing={isPlaying && isVisible} aria-hidden="true"><Disc3 size={35} /></div>
             <div className="subboard-player-info">
               <small>NOW PLAYING</small>
@@ -355,6 +405,7 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
             </button>
             <input type="range" aria-label="음량" min={0} max={1} step={0.01} value={isMuted ? 0 : volume} onChange={e => props.onVolumeChange(Number(e.target.value))} />
             <small>{tracks.length} TRACKS</small>
+          </div>
           </div>
 
           {tracksOpen && (

@@ -388,7 +388,7 @@ export default function App() {
     type: FolderType;
   }> = [
     { id: 'folder-2', name: '자료수집', category: '세력', type: 'link' },
-    { id: 'folder-3', name: '인물 사전', category: '인물', type: 'media_dashboard' },
+    { id: 'folder-3', name: '서브보드', category: '인물', type: 'media_dashboard' },
     { id: 'folder-4', name: '아카이브', category: '세계관', type: 'archive' },
     { id: 'folder-6', name: '자캐 설정집', category: '인물', type: 'unclassified' },
   ];
