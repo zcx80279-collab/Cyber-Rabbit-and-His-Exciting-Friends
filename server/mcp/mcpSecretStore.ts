@@ -217,7 +217,16 @@ export class McpSecretStore {
         if (rawVal === null) {
           delete target[key];
         } else if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
-          target[key] = rawVal.trim();
+          let value = rawVal.trim();
+          if (key === 'NOTION_TOKEN') {
+            value = value.replace(/^["'`]+|["'`]+$/g, '').replace(/^bearer\s+/i, '').replace(/\s+/g, '');
+            if (!/^(ntn|secret)_/.test(value)) {
+              throw new Error(
+                'NOTION_TOKEN은 노션 연동 키여야 합니다("ntn_" 또는 "secret_"로 시작). 페이지·데이터베이스 ID나 다른 서비스 키를 넣은 것은 아닌지 확인해 주세요.'
+              );
+            }
+          }
+          target[key] = value;
         }
         // Empty string preserves existing value so UI edits don't wipe secrets.
       }
