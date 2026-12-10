@@ -602,6 +602,8 @@ export interface TaskRecord {
   pipelineExecution?: TaskPipelineExecution;
   /** 기본 파이프라인 4단계 실시간 상태 (AI 명령 수신·실행 → 토순이 검수 → 커밋·빌드 명령 → 빌드 확인) */
   pipelineTracker?: TaskPipelineTracker;
+  /** AI끼리 서로 도운 기록. 업무 담당자(assignedAgentIds)는 바뀌지 않습니다. */
+  collaborations?: AiCollaborationRecord[];
 }
 
 export type PipelineTrackerStepState =
@@ -623,6 +625,52 @@ export interface TaskPipelineTracker {
   tosuniReview: PipelineTrackerStep;
   buildCommand: PipelineTrackerStep;
   buildVerify: PipelineTrackerStep;
+}
+
+/** 협업(도움 요청) 진행 상태 */
+export type AiCollaborationStatus =
+  | 'REQUESTED'
+  | 'IN_PROGRESS'
+  | 'RESULT_RETURNED'
+  | 'REVIEWING'
+  | 'RESUMING'
+  | 'RESUMED'
+  | 'FAILED'
+  | 'NEEDS_APPROVAL';
+
+export type AiCollaborationRequestType =
+  | 'code_review'
+  | 'image_generation'
+  | 'research'
+  | 'tech_advice'
+  | 'general_support';
+
+export interface AiCollaborationRecord {
+  id: string;
+  taskId: string;
+  /** 한 업무 안에서 몇 번째 도움 요청인지 (1부터) */
+  round: number;
+  requesterId: AIServiceId;
+  responderId: AIServiceId;
+  requestType: AiCollaborationRequestType;
+  /** 화면에 보이는 한 줄 요약 */
+  requestSummary: string;
+  /** 도와주는 AI에게 실제로 전달한 요청 */
+  instruction: string;
+  status: AiCollaborationStatus;
+  resultReturned: boolean;
+  resultSummary?: string;
+  /** 도와준 결과물을 한 번 더 확인한 검수 담당(토순이, 안 되면 GPT) */
+  reviewerId?: AIServiceId;
+  reviewVerdict?: 'pass' | 'revise' | 'failed';
+  reviewSummary?: string;
+  errorMessage?: string;
+  resumedOriginalTask: boolean;
+  /** 중단 시점까지 담당 AI가 낸 내용 */
+  checkpointSummary?: string;
+  createdAt: string;
+  completedAt?: string;
+  resumedAt?: string;
 }
 
 export type PipelineTrackId = 'general' | 'coding';

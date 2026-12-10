@@ -30,6 +30,9 @@ import { DepartmentRosterPanel } from './components/DepartmentRosterPanel.tsx';
 import { useEmployeeUsageLimits } from './hooks/useEmployeeUsageLimits.ts';
 import type { EmployeeUsageLimitsMap } from './types/usageLimits.ts';
 import { PLAN_APPROVAL_REASON } from './engine/chatModePolicy.ts';
+import type { AiCollaborationRecord } from './types/controlCenter.ts';
+import { CollaborationFlowBar } from './components/CollaborationFlowBar.tsx';
+import { collectCollaborationRows } from './components/collaborationBar.ts';
 import { DevVillageView } from './components/DevVillageView.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
 import { RightOperationsPanel } from './components/RightOperationsPanel.tsx';
@@ -513,6 +516,38 @@ export function CyberRabbitControlModule({
   );
 
   const chiefAgent = useMemo(() => getChiefAgent(store.agents), [store.agents]);
+  // 서버 업무 지시서(우편함) 흐름의 협업 기록도 막대에 함께 보여 줍니다.
+  const [workOrderCollabSources, setWorkOrderCollabSources] = useState<
+    Array<{ collaborations?: AiCollaborationRecord[] }>
+  >([]);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch('/api/control-center/work-orders', { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { orders?: Array<{ collaborations?: AiCollaborationRecord[] }> };
+        if (!cancelled) {
+          setWorkOrderCollabSources(
+            (data.orders ?? []).filter((o) => (o.collaborations?.length ?? 0) > 0)
+          );
+        }
+      } catch {
+        /* 서버가 없으면 화면 흐름 기록만 보여 줍니다. */
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  const collaborationRows = useMemo(
+    () => collectCollaborationRows([...store.tasks, ...workOrderCollabSources]),
+    [store.tasks, workOrderCollabSources]
+  );
 
   const primaryTargetAgent = useMemo(
     () =>
@@ -2107,6 +2142,8 @@ ${instruction}` : instruction);
           </button>
         </div>
       )}
+
+      <CollaborationFlowBar rows={collaborationRows} />
 
       {/* Resizable, Collapsible Workspace (Dev / Work Room Only) */}
       <main
