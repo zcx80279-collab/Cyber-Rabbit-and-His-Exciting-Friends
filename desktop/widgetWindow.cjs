@@ -55,10 +55,11 @@ function createDesktopWidget({ app, BrowserWindow, ipcMain, screen, origin, getM
       frame: false,
       transparent: true,
       resizable: false,
+      movable: false,
       maximizable: false,
       minimizable: false,
       skipTaskbar: true,
-      alwaysOnTop: true,
+      alwaysOnTop: false,
       hasShadow: false,
       show: false,
       webPreferences: {
