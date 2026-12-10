@@ -467,7 +467,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
         role="dialog"
         aria-modal="true"
         aria-label={`업무 상세: ${taskTitle}`}
-        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -656,7 +656,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 <div className="text-[11px] font-semibold text-purple-200">
                   초기 지시 내용
                 </div>
-                <p className="whitespace-pre-wrap leading-relaxed text-slate-100">
+                <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100">
                   {task.commandText}
                 </p>
               </div>
@@ -676,7 +676,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                           <span>추가 요청 #{idx + 1}</span>
                           <span>{formatDateTimeCompact(note.createdAt)}</span>
                         </div>
-                        <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-slate-200">
+                        <p className="mt-1 select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
                           {note.content}
                         </p>
                       </div>
@@ -692,7 +692,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                       최근 AI 응답 (검토 대상 · 자동 완료되지 않음)
                     </span>
                   </div>
-                  <p className="max-h-56 overflow-y-auto whitespace-pre-wrap leading-relaxed text-[11.5px] text-slate-200">
+                  <p className="max-h-[45vh] select-text overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
                     {task.latestOutput}
                   </p>
                 </div>
