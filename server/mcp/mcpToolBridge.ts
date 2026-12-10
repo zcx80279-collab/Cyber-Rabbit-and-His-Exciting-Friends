@@ -479,37 +479,41 @@ export async function runGptMcpCall(
   manager: McpClientManager = defaultMcpClientManager,
   serviceId: AIServiceId = 'gpt'
 ): Promise<string> {
-  if (call.action === 'search') {
-    return executePreparedToolCall({
-      name: META_TOOL_SEARCH,
-      args: { query: call.query || '' },
+  try {
+    if (call.action === 'search') {
+      return await executePreparedToolCall({
+        name: META_TOOL_SEARCH,
+        args: { query: call.query || '' },
+        serviceId,
+        prepared,
+        manager,
+      });
+    }
+    if (call.action === 'chain') {
+      return await executePreparedToolCall({
+        name: META_TOOL_CHAIN,
+        args: { steps: call.steps || [], returnStep: call.returnStep },
+        serviceId,
+        prepared,
+        manager,
+      });
+    }
+    const serverId = call.server || '';
+    const toolName = call.tool || '';
+    const allowed = prepared.selection.permittedTools.find(
+      (t) => t.serverId === serverId && t.name === toolName
+    );
+    if (!allowed) {
+      return `[MCP 권한 거부] ${serviceId}에 허용되지 않았거나 존재하지 않는 도구입니다: ${serverId}.${toolName}`;
+    }
+    const res = await manager.callTool({
+      serverId,
+      toolName,
+      args: call.arguments || {},
       serviceId,
-      prepared,
-      manager,
     });
+    return res.text;
+  } catch (err: unknown) {
+    return `[MCP 호출 오류] ${err instanceof Error ? err.message : String(err)}`;
   }
-  if (call.action === 'chain') {
-    return executePreparedToolCall({
-      name: META_TOOL_CHAIN,
-      args: { steps: call.steps || [], returnStep: call.returnStep },
-      serviceId,
-      prepared,
-      manager,
-    });
-  }
-  const serverId = call.server || '';
-  const toolName = call.tool || '';
-  const allowed = prepared.selection.permittedTools.find(
-    (t) => t.serverId === serverId && t.name === toolName
-  );
-  if (!allowed) {
-    return `[MCP 권한 거부] ${serviceId}에 허용되지 않았거나 존재하지 않는 도구입니다: ${serverId}.${toolName}`;
-  }
-  const res = await manager.callTool({
-    serverId,
-    toolName,
-    args: call.arguments || {},
-    serviceId,
-  });
-  return res.text;
 }
