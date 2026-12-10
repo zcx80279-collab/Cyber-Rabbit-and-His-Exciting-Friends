@@ -127,7 +127,7 @@ export const McpServersPanel = memo(function McpServersPanel() {
     void loadAll();
   }, [loadAll]);
 
-  const openNewForm = (preset?: 'filesystem' | 'fetch' | 'memory') => {
+  const openNewForm = (preset?: 'filesystem' | 'fetch' | 'memory' | 'github') => {
     const base = createEmptyForm();
     if (preset === 'filesystem') {
       base.id = 'filesystem';
@@ -147,6 +147,14 @@ export const McpServersPanel = memo(function McpServersPanel() {
       base.description = '로컬 지식 그래프 메모 저장·조회';
       base.command = 'npx';
       base.argsText = '-y\n@modelcontextprotocol/server-memory';
+    } else if (preset === 'github') {
+      base.id = 'github';
+      base.name = 'GitHub';
+      base.description = 'GitHub 저장소 커밋·이슈·PR 조회 및 관리 (GPT 전용 권장)';
+      base.command = 'npx';
+      base.argsText = '-y\n@modelcontextprotocol/server-github';
+      base.allowedAgents = ['gpt'];
+      base.envRows = [{ key: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: '' }];
     }
     setForm(base);
     setShowForm(true);
@@ -572,6 +580,13 @@ export const McpServersPanel = memo(function McpServersPanel() {
                   className="rounded border border-purple-400/30 bg-[#130e24] px-2 py-0.5 text-[10.5px] text-purple-200 hover:bg-purple-600/25 cursor-pointer"
                 >
                   프리셋: Memory
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewForm('github')}
+                  className="rounded border border-cyan-400/35 bg-[#130e24] px-2 py-0.5 text-[10.5px] text-cyan-200 hover:bg-cyan-600/25 cursor-pointer"
+                >
+                  프리셋: GitHub
                 </button>
               </div>
             )}

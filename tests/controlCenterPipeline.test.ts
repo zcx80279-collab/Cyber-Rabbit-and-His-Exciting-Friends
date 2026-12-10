@@ -9,6 +9,7 @@ import { CentralControlEngine } from '../src/modules/controlCenter/engine/centra
 import {
   createDefaultPipelineConfigs,
   formatPipelinePreview,
+  resolvePipelineTrackForTask,
   sanitizePipelineConfig,
   toTaskPipelineExecution,
 } from '../src/modules/controlCenter/engine/pipelineEngine.ts';
@@ -381,4 +382,38 @@ test('diff 인계는 요청한 프로젝트의 저장소가 아니면 넘기지 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('검색/조사 · 기타(etc) 업무는 커밋·서버 단어가 포함되어도 개발팀이 아닌 일반팀 파이프라인으로 연결된다', () => {
+  assert.equal(
+    resolvePipelineTrackForTask({
+      project: 'etc',
+      title: '깃허브에서 최근 커밋 5개를 조회하고 변경 사항 요약',
+      instruction: '깃허브에서 최근 커밋 5개를 조회하고 변경 사항 요약',
+    }),
+    'general'
+  );
+  assert.equal(
+    resolvePipelineTrackForTask({
+      project: 'etc',
+      title: '서버 API 구조 검색/조사',
+      instruction: 'MCP 서버 구조 조사해줘',
+    }),
+    'general'
+  );
+  assert.equal(
+    resolvePipelineTrackForTask({
+      title: '검색/조사: 깃허브 커밋 요약',
+      instruction: '최근 커밋 내역을 조회해서 요약해줘',
+    }),
+    'general'
+  );
+  assert.equal(
+    resolvePipelineTrackForTask({
+      project: 'os',
+      title: '스트림덱 UI 수정',
+      instruction: '반반모드 버튼 위치 조정',
+    }),
+    'coding'
+  );
 });
