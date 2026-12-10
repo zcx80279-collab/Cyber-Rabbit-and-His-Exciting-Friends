@@ -307,6 +307,7 @@ export const FolderMediaDashboardView: React.FC<FolderMediaDashboardViewProps> =
   return (
     <div className="cyber-interior subboard-interior" data-interior="subboard">
       <div className="subboard-layout">
+        <img className="subboard-frame-overlay" src="/assets/aistudio/subboard_frame.png" alt="" aria-hidden="true" />
         <MediaViewer slides={slides} active={isVisible} autoSlide={autoSlideEnabled} interval={slideInterval} onFiles={props.onAddMediaFiles} onDelete={props.onDeleteMediaSlide} onOpenSettings={props.onOpenSettings} />
         <DashboardClock active={isVisible} />
         <section className="subboard-music interior-panel" aria-label="뮤직 플레이어" onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); props.onAddTracks?.(e.dataTransfer.files); }}>

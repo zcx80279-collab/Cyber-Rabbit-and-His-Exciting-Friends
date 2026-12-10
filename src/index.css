@@ -965,7 +965,8 @@ button:active {
 .interior-link-add:hover { border-color: var(--frame-accent); background: #4b2f5957; }
 /* Sub board: media (left column full height) | clock & music (right column). */
 .subboard-interior { display: flex; flex-direction: column; padding: 7px; gap: 6px; overflow-y: auto; }
-.subboard-layout { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); grid-template-rows: minmax(180px,1fr) minmax(235px,1fr); grid-template-areas: 'media clock' 'media music'; gap: 9px; flex: 1; min-height: 440px; }
+.subboard-layout { position: relative; display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); grid-template-rows: minmax(180px,1fr) minmax(235px,1fr); grid-template-areas: 'media clock' 'media music'; gap: 9px; flex: 1; min-height: 440px; }
+.subboard-frame-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; z-index: 20; }
 .subboard-viewer { grid-area: media; overflow: hidden; display: flex; flex-direction: column; }
 .subboard-clock { grid-area: clock; align-items: center; justify-content: center; padding: 12px; background: radial-gradient(ellipse at 75% 80%, #66396c40, transparent 60%), #160b24; }
 .subboard-date { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; color: #f1d3f5; font: 12px/1.4 'JetBrains Mono', monospace; border: 1px solid #b383c858; border-radius: 6px 2px; padding: 7px 13px; background: #271437; }
