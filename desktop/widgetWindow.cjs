@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 
-function createDesktopWidget({ app, BrowserWindow, ipcMain, screen, origin, getMainWindow }) {
+function createDesktopWidget({ app, BrowserWindow, ipcMain, screen, origin, token, getMainWindow }) {
   let widgetWindow = null;
   const settingsPath = path.join(app.getPath('userData'), 'widget-settings.json');
   const boundsPath = path.join(app.getPath('userData'), 'widget-bounds.json');
@@ -88,7 +88,7 @@ function createDesktopWidget({ app, BrowserWindow, ipcMain, screen, origin, getM
     });
 
     void widgetWindow.loadFile(path.join(__dirname, 'widget.html'), {
-      query: { origin },
+      query: { origin, token: token || '' },
     });
 
     return widgetWindow;

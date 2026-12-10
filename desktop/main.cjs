@@ -232,6 +232,7 @@ async function start() {
     ipcMain,
     screen,
     origin: ORIGIN,
+    token,
     getMainWindow: () => mainWindow,
   });
   const isTrustedGitHubUrl = (raw) => {

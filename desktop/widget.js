@@ -1,6 +1,7 @@
 (() => {
   const params = new URLSearchParams(location.search);
   const SERVER_ORIGIN = params.get('origin') || 'http://localhost:47831';
+  const DESKTOP_TOKEN = params.get('token') || '';
   const API_URL = `${SERVER_ORIGIN}/api/control-center/companion/summary`;
   const POLL_INTERVAL_MS = 2500;
 
@@ -261,7 +262,8 @@
 
   async function pollSummary() {
     try {
-      const res = await fetch(API_URL, { cache: 'no-store' });
+      const headers = DESKTOP_TOKEN ? { 'x-desktop-token': DESKTOP_TOKEN } : {};
+      const res = await fetch(API_URL, { cache: 'no-store', headers });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (!data || !data.ok) throw new Error(data?.error || '응답 오류');
