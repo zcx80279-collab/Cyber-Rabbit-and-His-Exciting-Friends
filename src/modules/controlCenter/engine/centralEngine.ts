@@ -78,7 +78,10 @@ import {
   MAX_SUPPORT_ROUNDS,
   buildCollaborationProtocolInstruction,
   buildResumeAfterSupportPrompt,
+  buildResumeContext,
+  buildSupportContext,
   buildSupportPrompt,
+  buildSupportReviewContext,
   buildSupportReviewPrompt,
   getAiDisplayName,
   parseSupportRequest,
@@ -2469,9 +2472,9 @@ export class CentralControlEngine {
             prompt: buildSupportPrompt({
               requesterName: agent.name,
               taskTitle: task?.title ?? task?.commandText ?? taskId,
-              originalPrompt: params.prompt,
               instruction: parsed.instruction,
             }),
+            contextMessages: buildSupportContext({ originalPrompt: params.prompt }),
             systemInstruction: params.systemInstruction,
             userApprovedExecution: params.userApprovedExecution,
             signal,
@@ -2536,6 +2539,9 @@ export class CentralControlEngine {
           prompt: buildSupportReviewPrompt({
             requesterName: agent.name,
             responderName: getAiDisplayName(parsed.responderId),
+          }),
+          contextMessages: buildSupportReviewContext({
+            responderName: getAiDisplayName(parsed.responderId),
             instruction: parsed.instruction,
             resultText: stripSupportTags(support.text),
           }),
@@ -2572,14 +2578,21 @@ export class CentralControlEngine {
         ...params,
         prompt: buildResumeAfterSupportPrompt({
           originalPrompt: params.prompt,
-          checkpoint,
           responderName: getAiDisplayName(parsed.responderId),
           succeeded: !supportFailed,
-          resultText: supportFailed ? undefined : stripSupportTags(support.text),
-          errorMessage: supportError,
-          reviewerName,
-          reviewText,
         }),
+        contextMessages: [
+          ...(params.contextMessages ?? []),
+          ...buildResumeContext({
+            checkpoint,
+            responderName: getAiDisplayName(parsed.responderId),
+            succeeded: !supportFailed,
+            resultText: supportFailed ? undefined : stripSupportTags(support.text),
+            errorMessage: supportError,
+            reviewerName,
+            reviewText,
+          }),
+        ],
         systemInstruction: params.systemInstruction,
       });
 

@@ -37,7 +37,10 @@ import {
   MAX_SUPPORT_ROUNDS,
   buildCollaborationProtocolInstruction,
   buildResumeAfterSupportPrompt,
+  buildResumeContext,
+  buildSupportContext,
   buildSupportPrompt,
+  buildSupportReviewContext,
   buildSupportReviewPrompt,
   getAiDisplayName,
   parseSupportRequest,
@@ -180,6 +183,8 @@ export interface WorkOrderDependencies {
     title?: string;
     model?: string;
     priority?: TaskPriority;
+    /** 이전 AI 전달 기록(인용 자료). 직무 제한 검사 대상이 아닙니다. */
+    contextMessages?: Array<{ from: string; content: string }>;
   }) => Promise<{ ok: boolean; text: string; errorCode?: string; errorMessage?: string }>;
   releaseGate?: ReleaseGate;
 }
@@ -347,6 +352,7 @@ async function defaultExecuteAgent(params: {
   title?: string;
   model?: string;
   priority?: TaskPriority;
+  contextMessages?: Array<{ from: string; content: string }>;
 }) {
   // 환경설정에서 고른 모델을 업무 지시 작업에도 적용 (미선택이면 어댑터 기본값)
   const model = params.model || (await readLocalStore())?.selectedModelsByAgent?.[params.serviceId];
@@ -359,6 +365,7 @@ async function defaultExecuteAgent(params: {
     systemInstruction: params.systemInstruction,
     userApprovedExecution: true,
     permissionGranted: params.permissionGranted,
+    contextMessages: params.contextMessages,
   }));
   appendRawRecord({
     kind: 'report',
@@ -497,9 +504,9 @@ async function executeWithCollaboration(
         prompt: buildSupportPrompt({
           requesterName: getAiDisplayName(requester),
           taskTitle: order.title,
-          originalPrompt: params.prompt,
           instruction: parsed.instruction,
         }),
+        contextMessages: buildSupportContext({ originalPrompt: params.prompt }),
         systemInstruction: params.systemInstruction,
       });
     } catch (err) {
@@ -551,6 +558,9 @@ async function executeWithCollaboration(
           prompt: buildSupportReviewPrompt({
             requesterName: getAiDisplayName(requester),
             responderName,
+          }),
+          contextMessages: buildSupportReviewContext({
+            responderName,
             instruction: parsed.instruction,
             resultText: supportText,
           }),
@@ -590,14 +600,21 @@ async function executeWithCollaboration(
       ...params,
       prompt: buildResumeAfterSupportPrompt({
         originalPrompt: params.prompt,
-        checkpoint,
         responderName,
         succeeded: !supportFailed,
-        resultText: supportFailed ? undefined : supportText,
-        errorMessage: supportError,
-        reviewerName,
-        reviewText,
       }),
+      contextMessages: [
+        ...(params.contextMessages ?? []),
+        ...buildResumeContext({
+          checkpoint,
+          responderName,
+          succeeded: !supportFailed,
+          resultText: supportFailed ? undefined : supportText,
+          errorMessage: supportError,
+          reviewerName,
+          reviewText,
+        }),
+      ],
     });
     if (order.executionEpoch !== epoch) return current;
 

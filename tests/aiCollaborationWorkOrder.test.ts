@@ -19,7 +19,7 @@ function tag(payload: Record<string, unknown>): string {
 }
 
 async function run(
-  handler: (p: { serviceId: string; prompt: string; systemInstruction?: string }) => Promise<{
+  handler: (p: { serviceId: string; prompt: string; systemInstruction?: string; contextMessages?: Array<{ from: string; content: string }> }) => Promise<{
     ok: boolean;
     text: string;
     errorMessage?: string;
@@ -35,7 +35,7 @@ async function run(
       probeAvailability: availability,
       executeAgent: async (p) => {
         calls.push(p.serviceId);
-        prompts.push(p.prompt);
+        prompts.push(p.prompt + '\n' + JSON.stringify(p.contextMessages ?? []));
         return handler(p);
       },
     }
