@@ -8,6 +8,8 @@ import path from 'node:path';
 export interface SkillContext {
   prompt: string;
   permissionGranted?: boolean;
+  /** 기억 기록에 남길 작성자 이름. 기본은 gpt. */
+  by?: string;
 }
 
 interface Skill {
@@ -105,6 +107,7 @@ export async function runSkillCall(call: Record<string, unknown>, ctx: SkillCont
   if (trigger && !(ctx.permissionGranted && trigger.test(ctx.prompt))) {
     return '거부: 관리자 권한 허락과 사용자의 해당 지시가 있어야 기억을 쓸 수 있습니다.';
   }
+  const by = ctx.by || 'gpt';
   let result: string;
   if (action === 'read') {
     const skill = listSkills().find((s) => s.name === call.name);
@@ -122,13 +125,13 @@ export async function runSkillCall(call: Record<string, unknown>, ctx: SkillCont
   } else if (action === 'memory_pending') {
     result = await runMemoryTool(['pending']);
   } else if (action === 'memory_add') {
-    const input = { by: 'gpt', memories: call.memories, upto: call.upto };
+    const input = { by, memories: call.memories, upto: call.upto };
     result = await withTempFile(JSON.stringify(input), (f) => runMemoryTool(['add', f]));
   } else if (action === 'memory_note') {
-    result = await withTempFile(String(call.text ?? ''), (f) => runMemoryTool(['note', String(call.id), 'gpt', f]));
+    result = await withTempFile(String(call.text ?? ''), (f) => runMemoryTool(['note', String(call.id), by, f]));
   } else if (action === 'memory_apply') {
     const { id, text, type, project, status } = call;
-    const input = { id, text, type, project, status, by: 'gpt', userSaid: ctx.prompt.slice(0, 500) };
+    const input = { id, text, type, project, status, by, userSaid: ctx.prompt.slice(0, 500) };
     result = await withTempFile(JSON.stringify(input), (f) => runMemoryTool(['apply', f]));
   } else {
     result = '지원하지 않는 action입니다.';

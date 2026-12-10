@@ -697,7 +697,7 @@ export const NotionPlannerWindow: React.FC = () => {
 
   const state =
     windows.notion_planner ||
-    createDefaultFolderWindowState('notion_planner', '노션 · 일정');
+    createDefaultFolderWindowState('notion_planner', '다이어리');
   const drag = useDraggableWindow('notion_planner', ref);
   const resize = useResizableWindow('notion_planner', ref, { width: 760, height: 460 });
   const focused = isWindowFocused('notion_planner');
@@ -1112,7 +1112,7 @@ export const NotionPlannerWindow: React.FC = () => {
       ref={ref}
       data-window-id="notion_planner"
       role="dialog"
-      aria-label="노션 · 일정"
+      aria-label="다이어리"
       onPointerDownCapture={() => bringToFront('notion_planner')}
       className="notion-planner-window"
       style={{
@@ -1134,7 +1134,7 @@ export const NotionPlannerWindow: React.FC = () => {
       <header {...drag.titleBarProps} className={`np-titlebar ${drag.titleBarProps.className || ""}`.trim()}>
         <div className="np-title-left">
           <OSIcon kind="diary" />
-          <span className="np-title-text">노션 · 일정 관리 공간</span>
+          <span className="np-title-text">다이어리</span>
           <span className="np-conn-pill" title={connStatus?.error || 'Notion API 상태'}>
             <span
               className={`np-conn-dot ${
@@ -1157,7 +1157,7 @@ export const NotionPlannerWindow: React.FC = () => {
         <div onPointerDown={(e) => e.stopPropagation()}>
           <CyberWindowControls
             windowId="notion_planner"
-            windowLabel="노션 · 일정"
+            windowLabel="다이어리"
             onClose={() => closeWindow('notion_planner')}
           />
         </div>

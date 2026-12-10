@@ -86,6 +86,16 @@ export function maskNotionToken(token: string): string {
   return `${trimmed.slice(0, 6)}...${trimmed.slice(-4)}`;
 }
 
+/** 붙여넣기 때 따라오는 공백·따옴표·보이지 않는 글자·"Bearer " 접두어를 제거합니다. */
+export function normalizeNotionToken(raw: string): string {
+  return raw
+    .replace(/[​-‍﻿]/g, '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/^bearer\s+/i, '')
+    .replace(/\s+/g, '');
+}
+
 export class NotionDpapiTokenStore {
   private readonly privateDir: string;
   private readonly tokenFilePath: string;
@@ -103,9 +113,14 @@ export class NotionDpapiTokenStore {
   }
 
   async saveToken(rawToken: string): Promise<{ maskedToken: string; storage: 'windows-dpapi' }> {
-    const token = rawToken.trim();
+    const token = normalizeNotionToken(rawToken);
     if (!token || token.length < 10) {
       throw new Error('유효한 Notion Integration Token을 입력해 주세요.');
+    }
+    if (!/^(ntn|secret)_/.test(token)) {
+      throw new Error(
+        '노션 키 형식이 아닙니다. 노션 키는 "ntn_" 또는 "secret_"로 시작합니다. 다른 서비스(예: 제미나이·구글) 키를 넣은 것은 아닌지 확인해 주세요. 노션 내 연동(Integration) 설정에서 "내부 연동 시크릿"을 복사해 넣으세요.'
+      );
     }
     const encryptedBase64 = (await this.backend.protect(token)).trim();
     if (!encryptedBase64) {

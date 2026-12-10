@@ -115,7 +115,7 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
     size: { width: 1180, height: 740 },
   },
   notion_planner: {
-    ...createDefaultFolderWindowState('notion_planner', '노션 · 일정'),
+    ...createDefaultFolderWindowState('notion_planner', '다이어리'),
     size: { width: 1220, height: 760 },
     position: { x: 0, y: 0 },
   },

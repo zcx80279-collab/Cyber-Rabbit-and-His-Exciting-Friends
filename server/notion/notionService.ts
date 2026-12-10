@@ -165,6 +165,11 @@ export class NotionWorkspaceService {
 
     try {
       const token = await this.requireToken();
+      if (!/^(ntn|secret)_/.test(token)) {
+        throw new Error(
+          '저장된 키가 노션 키 형식이 아닙니다(노션 키는 "ntn_" 또는 "secret_"로 시작). 다른 서비스 키가 들어간 것 같으니 키를 삭제하고 노션 연동의 내부 연동 시크릿을 다시 넣어 주세요.'
+        );
+      }
       const me = await this.apiClient.checkConnection(token);
       await this.appendHistory({
         action: 'connection_check',

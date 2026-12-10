@@ -820,7 +820,7 @@ export default function App() {
   }> = [
     {
       slotKey: 'slot-notion-planner',
-      label: '노션 · 일정',
+      label: '다이어리',
       iconKind: 'diary',
       defaultId: 'notion_planner',
       defaultType: 'media_dashboard',
@@ -858,7 +858,7 @@ export default function App() {
         usedIds.add(matched.id);
       }
       const folderObj = isNotionPlanner
-        ? { id: 'notion_planner', name: '노션 · 일정', category: '기본', type: 'media_dashboard' as FolderType }
+        ? { id: 'notion_planner', name: '다이어리', category: '기본', type: 'media_dashboard' as FolderType }
         : isConvenience
           ? { id: 'convenience', name: '작업실', category: '기본', type: 'media_dashboard' as FolderType }
           : matched || {
@@ -918,7 +918,7 @@ export default function App() {
     {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
     {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
     {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
-    {id:'notion_planner', label:'노션 · 일정', description:'노션 연동 · 예약 업로드 · 달력 일정', icon:'diary', onOpen:()=>openWindow('notion_planner')},
+    {id:'notion_planner', label:'다이어리', description:'노션 연동 · 예약 업로드 · 달력 일정', icon:'diary', onOpen:()=>openWindow('notion_planner')},
     {id:'convenience', label:'작업실', description:'파일 탐색기 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
