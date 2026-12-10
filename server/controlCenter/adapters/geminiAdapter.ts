@@ -47,6 +47,10 @@ export function resumeGeminiAfterLimit(): void {
   lastUpdatedAt = new Date().toISOString();
 }
 
+// agy에는 자체 도구(MCP 등)가 있어서, 모델이 그걸 직접 부르면 읽기 전용 모드에서 거부되고 답이 빈 채로 끝납니다.
+const NO_DIRECT_TOOLS_NOTICE =
+  '[도구 사용 규칙]\n이 환경에서는 당신이 직접 도구(MCP·검색·파일·명령)를 호출할 수 없고, 호출하면 거부되어 답이 비게 됩니다. 도구가 필요하면 위에 안내된 ```skill 또는 ```mcp 블록으로만 요청하세요. 안내된 도구가 없으면 도구를 쓸 수 없다고 밝히고, 알고 있는 범위에서 답하세요. 어떤 경우에도 빈 답변은 안 됩니다.';
+
 export function buildGeminiArgs(prompt: string, model?: string): string[] {
   const selected = model && /^gemini-[a-z0-9.-]+$/i.test(model) ? model : DEFAULT_MODEL;
   return [
@@ -139,6 +143,7 @@ export async function executeGeminiConnector(
     req.systemInstruction ? `[시스템 지시]\n${req.systemInstruction}` : '',
     skillInstructions(),
     mcpCtx?.instructions || '',
+    NO_DIRECT_TOOLS_NOTICE,
     '조사·답변 업무입니다. 계획서를 만들거나 승인을 묻지 말고, 모드 설명 없이 최종 답만 쓰세요.',
     context,
     req.prompt,
@@ -164,9 +169,9 @@ export async function executeGeminiConnector(
     const runWithRetry = async (prompt: string): Promise<{ text: string; args: string[] }> => {
       const first = await runOnce(prompt);
       if (first.text) return first;
-      // 간헐적 빈 응답 시 1회 자동 재시도
+      // 빈 응답이면 같은 요청을 그대로 보내지 않고, 직접 도구 호출 금지를 한 번 더 강조해 재시도
       await new Promise((resolve) => setTimeout(resolve, 400));
-      return runOnce(prompt);
+      return runOnce(`${prompt}\n\n${NO_DIRECT_TOOLS_NOTICE}\n지금 바로 텍스트로 답하세요.`);
     };
     let { text, args } = await runWithRetry(basePrompt);
     // GPT와 같이, 스킬/기억 도구를 요청하면 실행해 결과를 돌려줍니다(횟수 제한).
