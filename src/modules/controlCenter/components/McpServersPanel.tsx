@@ -27,6 +27,7 @@ import {
 const AGENT_LABELS: Record<string, string> = {
   tosuni: '토순이',
   gpt: 'GPT',
+  gemini: '제미나이',
   gemini_work: '제미나이 워크',
 };
 
@@ -161,7 +162,7 @@ export const McpServersPanel = memo(function McpServersPanel() {
       base.description = '공식 Notion 페이지·데이터베이스·개발일지 검색 및 조회';
       base.command = 'npx';
       base.argsText = '-y\n@notionhq/notion-mcp-server';
-      base.allowedAgents = ['tosuni', 'gpt', 'gemini_work'];
+      base.allowedAgents = ['tosuni', 'gpt', 'gemini', 'gemini_work'];
       base.envRows = [{ key: 'NOTION_TOKEN', value: '' }];
     }
     setForm(base);
@@ -397,7 +398,7 @@ export const McpServersPanel = memo(function McpServersPanel() {
             <span>MCP 서버 관리 (단일 인프로세스 엔진)</span>
           </h3>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-            토순이 · GPT · 제미나이 워크가 외부 MCP 서버 도구를 사용합니다. 지연 연결·LRU 캐시(lazy-tool), 업무별 자동 선별(justbetter-mcp), 연속 실행(slop-mcp)이 추가 프록시 없이 통합 동작합니다.
+            토순이 · GPT · 제미나이 · 제미나이 워크가 외부 MCP 서버 도구를 사용합니다. 지연 연결·LRU 캐시(lazy-tool), 업무별 자동 선별(justbetter-mcp), 연속 실행(slop-mcp)이 추가 프록시 없이 통합 동작합니다.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

@@ -368,10 +368,11 @@ export async function runGeminiWithMcpTools(params: {
  */
 export async function buildGptMcpContext(
   prompt: string,
-  manager: McpClientManager = defaultMcpClientManager
+  manager: McpClientManager = defaultMcpClientManager,
+  serviceId: AIServiceId = 'gpt'
 ): Promise<{ instructions: string; prepared: PreparedMcpContext }> {
   const prepared = await prepareMcpContextForAgent({
-    serviceId: 'gpt',
+    serviceId,
     prompt,
     manager,
   });
@@ -462,13 +463,14 @@ export function parseGptMcpCall(text: string): ParsedGptMcpCall | null {
 export async function runGptMcpCall(
   call: ParsedGptMcpCall,
   prepared: PreparedMcpContext,
-  manager: McpClientManager = defaultMcpClientManager
+  manager: McpClientManager = defaultMcpClientManager,
+  serviceId: AIServiceId = 'gpt'
 ): Promise<string> {
   if (call.action === 'search') {
     return executePreparedToolCall({
       name: META_TOOL_SEARCH,
       args: { query: call.query || '' },
-      serviceId: 'gpt',
+      serviceId,
       prepared,
       manager,
     });
@@ -477,7 +479,7 @@ export async function runGptMcpCall(
     return executePreparedToolCall({
       name: META_TOOL_CHAIN,
       args: { steps: call.steps || [], returnStep: call.returnStep },
-      serviceId: 'gpt',
+      serviceId,
       prepared,
       manager,
     });
@@ -488,13 +490,13 @@ export async function runGptMcpCall(
     (t) => t.serverId === serverId && t.name === toolName
   );
   if (!allowed) {
-    return `[MCP 권한 거부] GPT에 허용되지 않았거나 존재하지 않는 도구입니다: ${serverId}.${toolName}`;
+    return `[MCP 권한 거부] ${serviceId}에 허용되지 않았거나 존재하지 않는 도구입니다: ${serverId}.${toolName}`;
   }
   const res = await manager.callTool({
     serverId,
     toolName,
     args: call.arguments || {},
-    serviceId: 'gpt',
+    serviceId,
   });
   return res.text;
 }

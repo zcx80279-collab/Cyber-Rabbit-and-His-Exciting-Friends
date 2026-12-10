@@ -4,7 +4,7 @@ export type McpTransportType = 'stdio' | 'streamable-http' | 'sse';
 
 export type McpConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-export const MCP_PHASE1_AGENTS: readonly AIServiceId[] = ['tosuni', 'gpt', 'gemini_work'] as const;
+export const MCP_PHASE1_AGENTS: readonly AIServiceId[] = ['tosuni', 'gpt', 'gemini', 'gemini_work'] as const;
 
 export interface McpServerConfig {
   id: string;
