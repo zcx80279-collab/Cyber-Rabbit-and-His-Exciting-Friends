@@ -4,6 +4,7 @@ import {
   resolveVaultDir,
   storageGuideFor,
 } from './vaultService.ts';
+import { installMcpRoutes } from '../mcp/mcpRouter.ts';
 import type { Express } from 'express';
 import type {
   AIServiceId,
@@ -1364,5 +1365,7 @@ export function installControlCenterRoutes(app: Express): void {
       res.status(500).json({ ok: false, repoDir: null, summary: '' });
     }
   });
+
+  installMcpRoutes(app);
 }
 

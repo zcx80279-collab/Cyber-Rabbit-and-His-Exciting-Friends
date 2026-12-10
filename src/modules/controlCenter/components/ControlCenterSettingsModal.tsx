@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { X, SlidersHorizontal, Shield, Save, Lock, Unlock, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity } from 'lucide-react';
+import { X, SlidersHorizontal, Shield, Save, Lock, Unlock, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity, Wrench } from 'lucide-react';
 import { emitSystemStateNotification } from '../../../utils/trayQuickBackup';
 import {
   AI_ASSIGNABLE_RANKS,
@@ -51,6 +51,7 @@ import {
 } from '../engine/autoClockOutPolicy.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
 import { AiKeyManagementCard } from './AiKeyManagementCard.tsx';
+import { McpServersPanel } from './McpServersPanel.tsx';
 import { PipelineControlTab } from './PipelineControlTab.tsx';
 import {
   AGENT_ICONS,
@@ -64,6 +65,7 @@ import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 
 export type ControlCenterSettingsTab =
   | 'connections'
+  | 'mcp'
   | 'pipeline'
   | 'notifications'
   | 'quota'
@@ -181,6 +183,7 @@ const SETTINGS_TABS: ReadonlyArray<{
   icon: typeof Activity;
 }> = [
   { id: 'connections', label: 'AI 연동 관리', icon: Activity },
+  { id: 'mcp', label: 'MCP 서버', icon: Wrench },
   { id: 'pipeline', label: '파이프라인 제어', icon: ArrowRightLeft },
   { id: 'notifications', label: '알림 관리 (모바일/PC)', icon: Bell },
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
@@ -795,6 +798,9 @@ export const ControlCenterSettingsModal = memo(
                   </div>
                 </div>
               )}
+
+              {/* 4-1-1. MCP 서버 관리 */}
+              {activeTab === 'mcp' && <McpServersPanel />}
 
               {/* 4-1-2. 알림 관리 (모바일/PC) */}
               {activeTab === 'notifications' && (

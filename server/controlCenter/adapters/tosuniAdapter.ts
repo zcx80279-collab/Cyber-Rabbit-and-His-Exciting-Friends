@@ -6,6 +6,7 @@ import type {
   QuotaInfo,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
+import { runGeminiWithMcpTools } from '../../mcp/mcpToolBridge.ts';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash';
 const TOSUNI_MODELS = [
@@ -128,15 +129,24 @@ export async function executeTosuniConnector(
   try {
     const ai = new GoogleGenAI({ apiKey });
     const model = resolveTosuniModel(req.model);
-    const response = await ai.models.generateContent({ model, contents: promptText });
+    const result = await runGeminiWithMcpTools({
+      ai,
+      model,
+      promptText,
+      rawUserPrompt: req.prompt,
+      serviceId: 'tosuni',
+      disableMcpTools: req.disableMcpTools,
+    });
     sessionCallCount += 1;
     lastUpdatedAt = new Date().toISOString();
     return {
       ok: true,
       serviceId: 'tosuni',
-      channelUsed: '@google/genai SDK (토순이 유료 키)',
+      channelUsed: result.mcpUsed
+        ? '@google/genai SDK (토순이 유료 키 · MCP)'
+        : '@google/genai SDK (토순이 유료 키)',
       modelUsed: model,
-      text: (response.text ?? '').trim(),
+      text: result.text,
       quotaUpdate: buildQuota(),
       executedAt: new Date().toISOString(),
     };
