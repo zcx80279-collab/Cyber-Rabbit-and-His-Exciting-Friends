@@ -6,6 +6,7 @@ const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const { createDesktopStreamDeck } = require('./streamDeck.cjs');
 const { createDesktopNotionWebView } = require('./notionWebView.cjs');
+const { createDesktopWidget } = require('./widgetWindow.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -23,6 +24,7 @@ let server;
 let quitting = false;
 let desktopUpdater;
 let desktopGoogleAuth;
+let desktopWidget;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -66,6 +68,8 @@ function makeMenu() {
     { label: '보기', submenu: [
       { role: 'resetZoom', label: '기본 배율' }, { role: 'zoomIn', label: '확대' },
       { role: 'zoomOut', label: '축소' }, { role: 'toggleDevTools', label: '문제 확인 도구' },
+      { type: 'separator' },
+      { label: '바탕화면 위젯 표시', type: 'checkbox', checked: desktopWidget?.isVisible() ?? true, click: (item) => desktopWidget?.setVisible(item.checked) },
     ] },
     { label: '업데이트', submenu: [
       { label: '새 버전 확인', click: () => void desktopUpdater.check(true) },
@@ -222,6 +226,14 @@ async function start() {
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
   });
+  desktopWidget = createDesktopWidget({
+    app,
+    BrowserWindow,
+    ipcMain,
+    screen,
+    origin: ORIGIN,
+    getMainWindow: () => mainWindow,
+  });
   const isTrustedGitHubUrl = (raw) => {
     try {
       const parsed = new URL(raw);
@@ -321,7 +333,8 @@ async function start() {
     }
   });
   makeMenu();
-  mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.setBounds(screen.getPrimaryDisplay().workArea); mainWindow.maximize(); mainWindow.show(); } });
+  mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.setBounds(screen.getPrimaryDisplay().workArea); mainWindow.maximize(); mainWindow.show(); desktopWidget.create(); } });
+  mainWindow.on('closed', () => { desktopWidget?.dispose(); });
   mainWindow.webContents.on('render-process-gone', () => {
     if (!quitting) void dialog.showMessageBox({ type: 'error', message: '화면을 불러오는 중 문제가 생겼어요. 앱을 다시 실행해 주세요.' });
   });
@@ -337,7 +350,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; desktopWidget?.dispose(); desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });
