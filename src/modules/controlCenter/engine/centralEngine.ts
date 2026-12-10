@@ -4978,6 +4978,7 @@ export class CentralControlEngine {
             })
           );
 
+          const stageHasSuccess = results.some((r) => r.res.ok);
           for (const { agent, res, itemOutput } of results) {
             if (res.ok) {
               const confirmCheck = this.detectWorkConfirmationRequest(res.text);
@@ -4992,6 +4993,16 @@ export class CentralControlEngine {
                 lastSuccessfulAgentId = agent.id;
               }
               collectedOutputs.push(`[${agent.name} · ${stage.label}]\n${res.text}`);
+            } else if (stageHasSuccess && res.errorCode === 'PERMISSION_DENIED') {
+              // 병렬 협업 단계에서 다른 AI가 정상 성공했고, 해당 AI는 역할 권한 제외인 경우 전체 오류로 처리하지 않습니다.
+              collectedOutputs.push(`[${agent.name} 참고 · 역할 제외로 건너뜀]\n${itemOutput}`);
+            } else if (
+              stageHasSuccess &&
+              res.errorCode === 'EXECUTION_FAILED' &&
+              /빈\s*응답/.test(itemOutput)
+            ) {
+              // 병렬 협업 단계에서 다른 AI가 정상 성공했고, 일시적 빈 응답만 발생한 경우 전체 파이프라인을 실패시키지 않습니다.
+              collectedOutputs.push(`[${agent.name} 참고 · 응답 미수신으로 건너뜀]\n${itemOutput}`);
             } else {
               failCount += 1;
               lastErrorCode = res.errorCode;

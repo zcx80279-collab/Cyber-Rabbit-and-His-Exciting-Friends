@@ -143,14 +143,22 @@ export async function executeGeminiConnector(
     const cwd = path.join(os.tmpdir(), 'cyberrabbit-gemini');
     fs.mkdirSync(cwd, { recursive: true });
     const args = buildGeminiArgs(prompt, req.model?.trim());
-    const running = execFileAsync(binary, args, {
-      cwd,
-      timeout: TIMEOUT_MS,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    });
-    running.child.stdin?.end();
-    const text = parseGeminiOutput((await running).stdout);
+    const runOnce = async (): Promise<string> => {
+      const running = execFileAsync(binary, args, {
+        cwd,
+        timeout: TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      });
+      running.child.stdin?.end();
+      return parseGeminiOutput((await running).stdout);
+    };
+    let text = await runOnce();
+    if (!text) {
+      // 간헐적 빈 응답 시 1회 자동 재시도
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      text = await runOnce();
+    }
     if (!text) return fail('EXECUTION_FAILED', 'Gemini가 빈 응답을 반환했습니다.');
     sessionCallCount += 1;
     lastUpdatedAt = new Date().toISOString();

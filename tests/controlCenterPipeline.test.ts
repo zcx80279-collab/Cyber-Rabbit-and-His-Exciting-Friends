@@ -417,3 +417,121 @@ test('검색/조사 · 기타(etc) 업무는 커밋·서버 단어가 포함되�
     'coding'
   );
 });
+
+test('일반팀 병렬 단계에서 GPT가 성공하고 Gemini가 역할 권한 제외(PERMISSION_DENIED)이면 전체 오류 대신 토순이 종합까지 정상 완료된다', async () => {
+  const initial = createInitialStore();
+  initial.agents = initial.agents.map((a) => ({
+    ...a,
+    connectionStatus: '연결됨',
+    workStatus: '근무 중',
+  }));
+  const engine = new CentralControlEngine({
+    initialStore: initial,
+    storage: createMemoryStorage(initial),
+    bridge: createMockBridge(async (req) => {
+      if (req.serviceId === 'gpt') {
+        return {
+          ok: true,
+          serviceId: 'gpt',
+          channelUsed: 'gpt',
+          text: '깃허브 최근 커밋 5건 요약 완료',
+          executedAt: new Date().toISOString(),
+        };
+      }
+      if (req.serviceId === 'gemini') {
+        return {
+          ok: false,
+          serviceId: 'gemini',
+          channelUsed: null,
+          text: '',
+          errorCode: 'PERMISSION_DENIED',
+          errorMessage: 'Gemini 권한 제한: GitHub 저장소 직접 접근 제외',
+          executedAt: new Date().toISOString(),
+        };
+      }
+      return {
+        ok: true,
+        serviceId: req.serviceId,
+        channelUsed: req.serviceId,
+        text: '토순이 종합: 깃허브 최근 커밋 5건 정리 완료',
+        executedAt: new Date().toISOString(),
+      };
+    }),
+    onStoreChange: () => {},
+  });
+
+  const defaults = createDefaultPipelineConfigs();
+  const task = await engine.createManualTask({
+    title: '깃허브 최근 커밋 5개 조회',
+    project: 'etc',
+    workerItems: [{ agentId: 'gpt', instruction: '깃허브 최근 커밋 5개 조회 및 요약' }],
+    pipelineExecution: toTaskPipelineExecution(defaults.general),
+  });
+
+  await engine.enqueueAndExecuteTask(task.id, true);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const updated = engine.getStore().tasks.find((t) => t.id === task.id)!;
+  assert.equal(updated.status, 'NEEDS_USER_CONFIRMATION');
+  assert.match(updated.finalReport ?? '', /깃허브 최근 커밋 5건 요약 완료/);
+  assert.match(updated.finalReport ?? '', /역할 제외로 건너뜀/);
+});
+
+test('일반팀 병렬 단계에서 GPT가 성공하고 Gemini가 일시적 빈 응답이면 전체 오류 대신 토순이 종합까지 정상 완료된다', async () => {
+  const initial = createInitialStore();
+  initial.agents = initial.agents.map((a) => ({
+    ...a,
+    connectionStatus: '연결됨',
+    workStatus: '근무 중',
+  }));
+  const engine = new CentralControlEngine({
+    initialStore: initial,
+    storage: createMemoryStorage(initial),
+    bridge: createMockBridge(async (req) => {
+      if (req.serviceId === 'gpt') {
+        return {
+          ok: true,
+          serviceId: 'gpt',
+          channelUsed: 'gpt',
+          text: '노션 개발일지 최근 작업 3건 정리 완료',
+          executedAt: new Date().toISOString(),
+        };
+      }
+      if (req.serviceId === 'gemini') {
+        return {
+          ok: false,
+          serviceId: 'gemini',
+          channelUsed: null,
+          text: '',
+          errorCode: 'EXECUTION_FAILED',
+          errorMessage: 'Gemini가 빈 응답을 반환했습니다.',
+          executedAt: new Date().toISOString(),
+        };
+      }
+      return {
+        ok: true,
+        serviceId: req.serviceId,
+        channelUsed: req.serviceId,
+        text: '토순이 종합: 노션 개발일지 3건 요약 완료',
+        executedAt: new Date().toISOString(),
+      };
+    }),
+    onStoreChange: () => {},
+  });
+
+  const defaults = createDefaultPipelineConfigs();
+  const task = await engine.createManualTask({
+    title: '노션 개발일지 조회',
+    project: 'etc',
+    workerItems: [{ agentId: 'gpt', instruction: '노션 개발일지 최근 3건 조회' }],
+    pipelineExecution: toTaskPipelineExecution(defaults.general),
+  });
+
+  await engine.enqueueAndExecuteTask(task.id, true);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const updated = engine.getStore().tasks.find((t) => t.id === task.id)!;
+  assert.equal(updated.status, 'NEEDS_USER_CONFIRMATION');
+  assert.match(updated.finalReport ?? '', /응답 미수신으로 건너뜀/);
+  assert.match(updated.finalReport ?? '', /토순이 종합 보고/);
+});
