@@ -29,7 +29,25 @@ import {
   type ProjectChoice,
   type ReleaseGate,
 } from './releaseFlow.ts';
-import type { TaskPriority } from '../../src/modules/controlCenter/types/controlCenter.ts';
+import type {
+  AiCollaborationRecord,
+  TaskPriority,
+} from '../../src/modules/controlCenter/types/controlCenter.ts';
+import {
+  MAX_SUPPORT_ROUNDS,
+  buildCollaborationProtocolInstruction,
+  buildResumeAfterSupportPrompt,
+  buildSupportPrompt,
+  buildSupportReviewPrompt,
+  getAiDisplayName,
+  parseSupportRequest,
+  listSupportReviewers,
+  parseSupportReviewVerdict,
+  requiresApprovalForSupportRequest,
+  shouldReviewSupportResult,
+  stripSupportTags,
+  summarizeText,
+} from '../../src/modules/controlCenter/engine/collaborationRelay.ts';
 
 export type WorkOrderStatus =
   | 'pending_delivery'
@@ -127,6 +145,8 @@ export interface WorkOrder {
   model?: string;
   priority?: TaskPriority;
   history: WorkHistoryEntry[];
+  /** AI끼리 서로 도운 기록. 담당자(currentAssignee)는 바뀌지 않습니다. */
+  collaborations?: AiCollaborationRecord[];
   approvedAt?: string;
   approvedBy?: '관리자';
   savedToArchive: boolean;
@@ -367,6 +387,240 @@ function appendHistory(
   const now = new Date().toISOString();
   order.history.push({ at: now, actor, action, detail });
   order.updatedAt = now;
+}
+
+const COLLABORATION_CANDIDATES: AIServiceId[] = [
+  'gpt',
+  'gemini',
+  'gemini_work',
+  'antigravity',
+  'claude',
+  'tosuni',
+];
+
+type AgentRunParams = Parameters<NonNullable<WorkOrderDependencies['executeAgent']>>[0];
+type AgentRunResult = Awaited<ReturnType<NonNullable<WorkOrderDependencies['executeAgent']>>>;
+
+function patchCollaboration(
+  order: WorkOrder,
+  recordId: string,
+  patch: Partial<AiCollaborationRecord>
+): void {
+  order.collaborations = (order.collaborations ?? []).map((c) =>
+    c.id === recordId ? { ...c, ...patch } : c
+  );
+  order.updatedAt = new Date().toISOString();
+}
+
+/**
+ * 담당 AI를 실행하되, 답변에 도움 요청 문구가 있으면 도와주는 AI를 실제로 실행하고
+ * 결과를 넣어 같은 담당 AI를 같은 업무로 이어서 실행합니다. 업무 담당자와 epoch는 그대로입니다.
+ */
+async function executeWithCollaboration(
+  order: WorkOrder,
+  executeAgent: NonNullable<WorkOrderDependencies['executeAgent']>,
+  params: AgentRunParams
+): Promise<AgentRunResult> {
+  const requester = params.serviceId;
+  const epoch = order.executionEpoch;
+  const protocol = buildCollaborationProtocolInstruction(
+    requester,
+    COLLABORATION_CANDIDATES.map((id) => ({ id, name: getAiDisplayName(id) })),
+    MAX_SUPPORT_ROUNDS - (order.collaborations?.length ?? 0)
+  );
+  let current = await executeAgent({
+    ...params,
+    systemInstruction: [params.systemInstruction, protocol].filter(Boolean).join('\n'),
+  });
+
+  for (;;) {
+    if (!current.ok || order.executionEpoch !== epoch) return current;
+    const parsed = parseSupportRequest(current.text ?? '', { requesterId: requester });
+    if (parsed.kind === 'none') return current;
+    if (parsed.kind === 'invalid') {
+      appendHistory(order, 'system', '협업 요청 무시', parsed.reason);
+      return { ...current, text: `${parsed.cleanedText}\n\n[협업 요청 무시됨: ${parsed.reason}]`.trim() };
+    }
+
+    const used = order.collaborations?.length ?? 0;
+    if (used >= MAX_SUPPORT_ROUNDS) {
+      appendHistory(order, 'system', '협업 요청 무시', `부탁 횟수(${MAX_SUPPORT_ROUNDS}회) 초과`);
+      return {
+        ...current,
+        text: `${parsed.cleanedText}\n\n[협업 요청 무시됨: 한 업무당 부탁 횟수(${MAX_SUPPORT_ROUNDS}회)를 모두 썼습니다.]`.trim(),
+      };
+    }
+
+    const checkpoint = parsed.cleanedText;
+    const record: AiCollaborationRecord = {
+      id: `collab_${crypto.randomUUID().slice(0, 8)}`,
+      taskId: order.id,
+      round: used + 1,
+      requesterId: requester,
+      responderId: parsed.responderId,
+      requestType: parsed.requestType,
+      requestSummary: parsed.summary,
+      instruction: parsed.instruction,
+      status: 'REQUESTED',
+      resultReturned: false,
+      resumedOriginalTask: false,
+      checkpointSummary: summarizeText(checkpoint, 400),
+      createdAt: new Date().toISOString(),
+    };
+    const responderName = getAiDisplayName(parsed.responderId);
+
+    if (requiresApprovalForSupportRequest(parsed)) {
+      record.status = 'NEEDS_APPROVAL';
+      record.errorMessage = '삭제·공개 배포·비용·권한 변경·범위 외 작업이 포함되어 사용자 승인이 필요합니다.';
+      order.collaborations = [...(order.collaborations ?? []), record];
+      appendHistory(order, 'system', '협업 요청 승인 대기', `${requester} → ${responderName}: ${parsed.summary}`);
+      // 기존 권한 승인 흐름(pending_permission)으로 넘깁니다.
+      return {
+        ...current,
+        text: `${checkpoint}\n\n[PERMISSION_REQUIRED] ${responderName}에게 보낼 부탁에 삭제·공개 배포·비용·권한 변경·범위 외 작업이 포함되어 사용자 승인이 필요합니다: ${parsed.summary}`.trim(),
+      };
+    }
+
+    order.collaborations = [...(order.collaborations ?? []), record];
+    appendHistory(order, requester, '협업 요청', `${responderName}에게: ${parsed.summary}`);
+    patchCollaboration(order, record.id, { status: 'IN_PROGRESS' });
+
+    let support: AgentRunResult;
+    try {
+      support = await executeAgent({
+        serviceId: parsed.responderId,
+        taskId: order.id,
+        title: order.title,
+        permissionGranted: order.permissionGranted,
+        model: undefined,
+        priority: order.priority,
+        prompt: buildSupportPrompt({
+          requesterName: getAiDisplayName(requester),
+          taskTitle: order.title,
+          originalPrompt: params.prompt,
+          instruction: parsed.instruction,
+        }),
+        systemInstruction: params.systemInstruction,
+      });
+    } catch (err) {
+      support = {
+        ok: false,
+        text: '',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      } as AgentRunResult;
+    }
+    if (order.executionEpoch !== epoch) return current;
+
+    const supportText = stripSupportTags(support.text ?? '');
+    const supportFailed = !support.ok || !supportText.trim();
+    const supportError = support.errorMessage ?? (supportFailed ? '응답이 비어 있습니다.' : undefined);
+    patchCollaboration(order, record.id, {
+      status: supportFailed ? 'FAILED' : 'RESULT_RETURNED',
+      resultReturned: !supportFailed,
+      resultSummary: supportFailed ? undefined : summarizeText(supportText, 200),
+      errorMessage: supportFailed ? supportError : undefined,
+      completedAt: new Date().toISOString(),
+    });
+    appendHistory(
+      order,
+      parsed.responderId,
+      supportFailed ? '협업 실패' : '협업 결과 반환',
+      supportFailed ? `${responderName}: ${supportError}` : summarizeText(supportText, 200)
+    );
+
+    // 도와준 결과물은 토순이(안 되면 GPT)가 한 번 더 검수합니다. 검수가 실패해도 업무는 계속합니다.
+    let reviewerName: string | undefined;
+    let reviewText: string | undefined;
+    const reviewerIds =
+      !supportFailed && shouldReviewSupportResult(parsed.requestType)
+        ? listSupportReviewers(requester, parsed.responderId)
+        : [];
+    let reviewDone = false;
+    let lastReviewError = '';
+    for (const reviewerId of reviewerIds) {
+      if (reviewDone) break;
+      patchCollaboration(order, record.id, { status: 'REVIEWING', reviewerId });
+      let reviewRes: AgentRunResult;
+      try {
+        reviewRes = await executeAgent({
+          serviceId: reviewerId,
+          taskId: order.id,
+          title: order.title,
+          permissionGranted: false,
+          priority: order.priority,
+          prompt: buildSupportReviewPrompt({
+            requesterName: getAiDisplayName(requester),
+            responderName,
+            instruction: parsed.instruction,
+            resultText: supportText,
+          }),
+          systemInstruction: params.systemInstruction,
+        });
+      } catch (err) {
+        reviewRes = { ok: false, text: '', errorMessage: err instanceof Error ? err.message : String(err) } as AgentRunResult;
+      }
+      if (order.executionEpoch !== epoch) return current;
+      if (!reviewRes.ok || !(reviewRes.text ?? '').trim()) {
+        lastReviewError = reviewRes.errorMessage ?? '검수하지 못했습니다.';
+        appendHistory(order, reviewerId, '협업 결과 검수 실패', `${getAiDisplayName(reviewerId)}: ${lastReviewError}`);
+        continue; // 토순이가 안 되면 GPT가 이어서 검수합니다.
+      }
+      const verdict = parseSupportReviewVerdict(reviewRes.text ?? '');
+      reviewerName = getAiDisplayName(reviewerId);
+      reviewText = reviewRes.text;
+      reviewDone = true;
+      patchCollaboration(order, record.id, {
+        status: 'RESULT_RETURNED',
+        reviewerId,
+        reviewVerdict: verdict === 'pass' ? 'pass' : verdict === 'revise' ? 'revise' : 'failed',
+        reviewSummary: summarizeText(reviewRes.text ?? '', 200),
+      });
+      appendHistory(order, reviewerId, '협업 결과 검수', summarizeText(reviewRes.text ?? '', 200));
+    }
+    if (reviewerIds.length > 0 && !reviewDone) {
+      patchCollaboration(order, record.id, {
+        status: 'RESULT_RETURNED',
+        reviewVerdict: 'failed',
+        reviewSummary: lastReviewError,
+      });
+    }
+
+    patchCollaboration(order, record.id, { status: 'RESUMING', resumedAt: new Date().toISOString() });
+    const resumed = await executeAgent({
+      ...params,
+      prompt: buildResumeAfterSupportPrompt({
+        originalPrompt: params.prompt,
+        checkpoint,
+        responderName,
+        succeeded: !supportFailed,
+        resultText: supportFailed ? undefined : supportText,
+        errorMessage: supportError,
+        reviewerName,
+        reviewText,
+      }),
+    });
+    if (order.executionEpoch !== epoch) return current;
+
+    if (!resumed.ok) {
+      // 재개가 실패해도 중단 전 내용과 도움 결과는 잃지 않습니다.
+      patchCollaboration(order, record.id, {
+        status: supportFailed ? 'FAILED' : 'RESULT_RETURNED',
+        errorMessage: resumed.errorMessage ?? record.errorMessage,
+      });
+      return {
+        ...resumed,
+        text: [checkpoint, supportFailed ? '' : `[${responderName}의 결과]\n${supportText}`]
+          .filter(Boolean)
+          .join('\n\n'),
+      };
+    }
+    patchCollaboration(order, record.id, {
+      status: supportFailed ? 'FAILED' : 'RESUMED',
+      resumedOriginalTask: true,
+    });
+    appendHistory(order, requester, '업무 재개', `${responderName} ${supportFailed ? '지원 실패 후' : '결과를 받아'} 업무를 이어서 진행`);
+    current = resumed;
+  }
 }
 
 export function formatMandatoryWorkReport(params: {
@@ -663,7 +917,11 @@ async function runInitialExecution(
         .join('\n\n')
     : workPrompt;
 
-  const res = await executeAgent({
+  // 커밋·워크 명령 단계에서는 다른 AI에게 부탁하지 않습니다.
+  const run = release
+    ? executeAgent
+    : (p: Parameters<typeof executeAgent>[0]) => executeWithCollaboration(order, executeAgent, p);
+  const res = await run({
     serviceId: assignee,
     taskId: order.id,
     title: order.title,
