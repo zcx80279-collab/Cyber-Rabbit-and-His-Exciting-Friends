@@ -382,10 +382,22 @@ export async function buildGptMcpContext(
     return { instructions: '', prepared };
   }
 
+  const formatCompactParams = (schema: Record<string, unknown>): string => {
+    const props =
+      schema && typeof schema.properties === 'object' && schema.properties !== null
+        ? Object.keys(schema.properties as Record<string, unknown>)
+        : [];
+    if (props.length === 0) return '';
+    const reqSet = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
+    const list = props.slice(0, 8).map((p) => (reqSet.has(p) ? `${p}*` : p));
+    return ` (params: ${list.join(', ')})`;
+  };
+
   const lines = [
     '[연결된 MCP 도구]',
     ...prepared.selection.selectedTools.map(
-      (t) => `- server="${t.serverId}", tool="${t.name}": ${t.description || '(설명 없음)'}`
+      (t) =>
+        `- server="${t.serverId}", tool="${t.name}"${formatCompactParams(t.inputSchema)}: ${t.description || '(설명 없음)'}`
     ),
     '',
     'MCP 도구가 필요할 때는 답변 전체를 아래 ```mcp 블록 하나로만 작성하세요. 결과를 받은 뒤 이어서 답합니다.',

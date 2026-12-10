@@ -9,25 +9,29 @@ import type { McpSelectionPolicy, McpToolInfo } from '../../src/modules/controlC
  */
 
 export const DEFAULT_MCP_SELECTION_POLICY: McpSelectionPolicy = {
-  topK: 6,
+  topK: 8,
   minScore: 0.15,
   enableChainTool: true,
   enableReactiveSearch: true,
 };
 
 const SYNONYM_GROUPS: readonly (readonly string[])[] = [
-  ['파일', '문서', '폴더', '디렉터리', '경로', '읽기', '목록', 'file', 'files', 'folder', 'directory', 'dir', 'path', 'read', 'list', 'fs', 'filesystem'],
+  ['파일', '문서', '폴더', '디렉터리', '경로', '읽기', '목록', 'file', 'files', 'folder', 'directory', 'dir', 'path', 'read', 'list', 'fs', 'filesystem', 'contents'],
   ['쓰기', '저장', '수정', '편집', '생성', 'write', 'save', 'edit', 'create', 'update', 'patch'],
   ['삭제', '제거', '지워', 'delete', 'remove', 'rm'],
-  ['검색', '조사', '찾아', '조회', '웹', '인터넷', 'search', 'query', 'find', 'web', 'fetch', 'browse', 'url', 'http'],
-  ['노션', '페이지', '데이터베이스', 'notion', 'page', 'database', 'wiki', 'block'],
+  ['검색', '조사', '찾아', '조회', '웹', '인터넷', '확인', 'search', 'query', 'find', 'retrieve', 'get', 'list', 'web', 'fetch', 'browse', 'url', 'http'],
+  ['노션', '페이지', '데이터베이스', '개발일지', '일지', '글', '본문', '내용', 'notion', 'page', 'pages', 'database', 'markdown', 'block', 'children', 'retrieve', 'search', 'query', 'wiki'],
   ['구글', '드라이브', '메일', '지메일', '캘린더', '일정', '시트', 'google', 'drive', 'gmail', 'mail', 'email', 'calendar', 'event', 'sheet', 'docs'],
-  ['깃허브', '깃', '이슈', '풀리퀘', '커밋', '저장소', 'github', 'git', 'issue', 'pr', 'commit', 'repo', 'repository', 'branch'],
+  ['깃허브', '깃', '이슈', '풀리퀘', '커밋', '저장소', '버전', '최신', 'github', 'git', 'issue', 'pr', 'commit', 'commits', 'repo', 'repository', 'repositories', 'contents', 'file', 'search', 'branch'],
   ['시간', '날짜', '시계', '타임존', 'time', 'date', 'clock', 'timezone'],
   ['메모', '기억', '노트', '다이어리', '일기', 'memory', 'note', 'memo', 'diary', 'knowledge'],
   ['슬랙', '디스코드', '메시지', '알림', '채팅', 'slack', 'discord', 'message', 'notify', 'chat'],
   ['데이터', '디비', '쿼리', 'sql', 'db', 'sqlite', 'postgres', 'table', 'schema'],
 ];
+
+const READ_INTENT_RE = /조회|검색|찾아|읽어|읽기|요약|정리|확인|목록|최신|버전|글|내용|본문|알려|보여|search|read|list|get|find|summary/i;
+const WRITE_INTENT_RE = /(?:수정|작성|생성|추가|삭제|제거|편집|업데이트|바꿔|고쳐|올려|만들어)(?!\s*(?:금지|하지|않|불가))/i;
+const READ_TOOL_NAME_RE = /(?:^|[_-])(read|get|list|search|query|retrieve|find|fetch|tree|info|markdown|children|contents|commits)(?:$|[_-])/i;
 
 const SYNONYM_LOOKUP = new Map<string, string[]>();
 for (const group of SYNONYM_GROUPS) {
@@ -186,6 +190,9 @@ export function selectMcpToolsForPrompt(params: {
   const k1 = 1.2;
   const b = 0.75;
 
+  const isReadOnlyPrompt =
+    READ_INTENT_RE.test(params.prompt) && !WRITE_INTENT_RE.test(params.prompt);
+
   const scored: ScoredMcpTool[] = [];
   for (const doc of docTokensList) {
     const tf = new Map<string, number>();
@@ -214,6 +221,16 @@ export function selectMcpToolsForPrompt(params: {
       const idf = Math.log(1 + (docCount - termDf + 0.5) / (termDf + 0.5));
       const bm25 = (freq * (k1 + 1)) / (freq + k1 * (1 - b + (b * docLen) / avgDocLen));
       rawScore += qWeight * idf * bm25;
+    }
+
+    // Apply read-only intent weighting so search/read/markdown tools are never crowded out by write/create tools.
+    if (isReadOnlyPrompt && rawScore > 0) {
+      const isSearchOrRead = READ_TOOL_NAME_RE.test(doc.tool.name);
+      if (doc.tool.isMutation && !isSearchOrRead) {
+        rawScore *= 0.25;
+      } else if (isSearchOrRead) {
+        rawScore *= 1.45;
+      }
     }
 
     // Normalize score into a predictable range
