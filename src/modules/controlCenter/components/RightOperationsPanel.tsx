@@ -405,7 +405,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                   <div className="space-y-1.5">
                     <span className="block text-xs font-semibold text-purple-200">작업 대상 (필수)</span>
                     <div className="flex flex-wrap gap-1.5">
-                      {[['os', 'OS'], ['diary', '다이어리'], ['lovey', '러비러비톡'], ['etc', '기타']].map(([id, label]) => (
+                      {[['os', 'OS'], ['diary', '다이어리'], ['lovey', '러비러비톡'], ['etc', '검색/조사']].map(([id, label]) => (
                         <button
                           key={id}
                           type="button"
