@@ -246,6 +246,11 @@ function createTargetStore(userDataDir, fsModule = fs) {
   };
 }
 
+/** 바탕화면 알림창에 백업 결과를 올린다. (알림창이 없으면 아무 일도 하지 않는다) */
+function postFeed(level, title, body) {
+  try { globalThis.__cyberRabbitFeedPost?.({ level, source: '백업', title, body: body || '' }); } catch {}
+}
+
 function createDesktopLocalBackup({
   app,
   dialog,
@@ -789,8 +794,11 @@ function createDesktopLocalBackup({
       return { ok: false, error: '요청한 창을 확인할 수 없어요.' };
     }
     try {
-      return { ok: true, value: await writeAutoSave(payload) };
+      const value = await writeAutoSave(payload);
+      postFeed(value?.ok === false ? 'error' : 'success', value?.ok === false ? '자동 백업에 실패했어요' : '자동 백업을 저장했어요', value?.ok === false ? value?.error : value?.fileName);
+      return { ok: true, value };
     } catch (err) {
+      postFeed('error', '자동 백업에 실패했어요', err?.message);
       return { ok: false, error: err?.message || '자동 백업 저장 중 오류가 발생했어요.' };
     }
   });
@@ -811,8 +819,13 @@ function createDesktopLocalBackup({
       return { ok: false, error: '요청한 창을 확인할 수 없어요.' };
     }
     try {
-      return { ok: true, value: await manualBackupSave(payload) };
+      const value = await manualBackupSave(payload);
+      if (!value?.canceled) {
+        postFeed(value?.ok === false ? 'error' : 'success', value?.ok === false ? '수동 백업에 실패했어요' : '수동 백업을 저장했어요', value?.ok === false ? value?.error : value?.fileName);
+      }
+      return { ok: true, value };
     } catch (err) {
+      postFeed('error', '수동 백업에 실패했어요', err?.message);
       return { ok: false, error: err?.message || '수동 백업 저장 중 오류가 발생했어요.' };
     }
   });

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView, Notification } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
@@ -6,8 +6,9 @@ const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const { createDesktopStreamDeck } = require('./streamDeck.cjs');
 const { createDesktopNotionWebView } = require('./notionWebView.cjs');
-const { createDesktopAlarmWidget } = require('./alarmWidget.cjs');
 const { createDesktopWidget } = require('./widgetWindow.cjs');
+const { createFeedStore } = require('./feedStore.cjs');
+const { createDesktopFeedWindow } = require('./feedWindow.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -25,8 +26,9 @@ let server;
 let quitting = false;
 let desktopUpdater;
 let desktopGoogleAuth;
-let desktopAlarmWidget;
 let desktopWidget;
+let desktopFeed;
+let feedStore;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -72,6 +74,7 @@ function makeMenu() {
       { role: 'zoomOut', label: '축소' }, { role: 'toggleDevTools', label: '문제 확인 도구' },
       { type: 'separator' },
       { label: '바탕화면 위젯 표시', type: 'checkbox', checked: desktopWidget?.isVisible() ?? true, click: (item) => desktopWidget?.setVisible(item.checked) },
+      { label: '바탕화면 알림창 표시', type: 'checkbox', checked: desktopFeed?.isVisible() ?? true, click: (item) => desktopFeed?.setVisible(item.checked) },
     ] },
     { label: '업데이트', submenu: [
       { label: '새 버전 확인', click: () => void desktopUpdater.check(true) },
@@ -163,16 +166,11 @@ async function start() {
     storageDir: path.join(app.getPath('userData'), 'chatgpt'),
     quotaStatePath: path.join(app.getPath('userData'), 'gpt-quota-state.json'),
   };
-  // 중앙통제실 알림(server/controlCenter/notificationService.ts)이 진짜 윈도우 알림으로 뜨게 연결한다.
-  globalThis.__cyberRabbitWindowsNotify = ({ title, body, silent }) => {
-    if (!Notification.isSupported()) throw new Error('이 PC에서는 윈도우 알림을 쓸 수 없어요.');
-    new Notification({
-      title: String(title || '').slice(0, 100),
-      body: String(body || '').slice(0, 240),
-      silent: !!silent,
-      icon: path.join(__dirname, 'icon.png'),
-    }).show();
-  };
+  // OS 안에서 생기는 알림(백업, 중앙통제실, 오류 등)은 바탕화면 알림창(feedWindow.cjs)에 쌓는다.
+  // 서버 코드는 globalThis.__cyberRabbitFeedPost 로 알림을 올린다. 윈도우 토스트는 쓰지 않는다.
+  feedStore = createFeedStore({ file: path.join(app.getPath('userData'), 'notification-feed.json') });
+  globalThis.__cyberRabbitFeedPost = (item) => { try { feedStore.add(item); } catch {} };
+  globalThis.__cyberRabbitWindowsNotify = () => {};
   globalThis.__cyberRabbitGeminiBridge = {
     quotaStatePath: path.join(app.getPath('userData'), 'gemini-quota-state.json'),
   };
@@ -207,7 +205,6 @@ async function start() {
   });
   installWindowRules(mainWindow);
   // 위젯 창도 BrowserWindow라서, 메인 창이 닫히면 같이 닫아야 앱이 종료된다.
-  mainWindow.on('closed', () => desktopAlarmWidget?.dispose?.());
   desktopUpdater = createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow: () => mainWindow});
   const isAuthorizedMainFrame = (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
@@ -231,13 +228,6 @@ async function start() {
   });
   createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
   createDesktopNotionWebView({ipcMain, shell, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
-  desktopAlarmWidget = createDesktopAlarmWidget({
-    app, BrowserWindow, ipcMain, screen,
-    getMainWindow: () => mainWindow,
-    isAuthorized: isAuthorizedMainFrame,
-    disabled: !!smokeDir,
-  });
-  desktopAlarmWidget.start();
   desktopGoogleAuth = createDesktopGoogleAuth({
     app,
     shell,
@@ -255,6 +245,12 @@ async function start() {
     origin: ORIGIN,
     token,
     getMainWindow: () => mainWindow,
+  });
+  desktopFeed = createDesktopFeedWindow({
+    app, BrowserWindow, ipcMain, screen,
+    store: feedStore,
+    isAuthorized: isAuthorizedMainFrame,
+    disabled: !!smokeDir,
   });
   const isTrustedGitHubUrl = (raw) => {
     try {
@@ -355,8 +351,8 @@ async function start() {
     }
   });
   makeMenu();
-  mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.setBounds(screen.getPrimaryDisplay().workArea); mainWindow.maximize(); mainWindow.show(); desktopWidget.create(); } });
-  mainWindow.on('closed', () => { desktopWidget?.dispose(); });
+  mainWindow.once('ready-to-show', () => { if (!smokeDir) { mainWindow.setBounds(screen.getPrimaryDisplay().workArea); mainWindow.maximize(); mainWindow.show(); desktopWidget.create(); desktopFeed.create(); } });
+  mainWindow.on('closed', () => { desktopWidget?.dispose(); desktopFeed?.dispose(); });
   mainWindow.webContents.on('render-process-gone', () => {
     if (!quitting) void dialog.showMessageBox({ type: 'error', message: '화면을 불러오는 중 문제가 생겼어요. 앱을 다시 실행해 주세요.' });
   });
@@ -372,7 +368,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; desktopAlarmWidget?.dispose?.(); desktopWidget?.dispose(); desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; desktopWidget?.dispose(); desktopFeed?.dispose(); desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });

@@ -7,6 +7,7 @@ import type {
   NotificationEventType,
   NotificationSettings,
 } from '../../src/modules/controlCenter/types/controlCenter.ts';
+import { maskSensitiveText, postToDesktopFeed } from './security/errorSanitizer.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -152,6 +153,16 @@ export function maskNotificationSettings(settings: NotificationSettings): Notifi
   };
 }
 
+const FEED_LEVEL: Record<NotificationEventType, 'info' | 'success' | 'warn' | 'error'> = {
+  PLAN_APPROVAL_REQUEST: 'warn',
+  ADHOC_APPROVAL_REQUEST: 'warn',
+  TASK_HANDOFF: 'info',
+  TASK_ALL_COMPLETED: 'success',
+  ANOMALY_OR_ERROR: 'error',
+  TASK_PAUSED: 'warn',
+  SYSTEM_SHUTDOWN: 'info',
+};
+
 async function sendWindowsNotification(
   title: string,
   body: string,
@@ -287,6 +298,20 @@ export async function dispatchNotification(
   const settings = await readNotificationSettings();
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
+
+  // 데스크톱 앱이면 바탕화면 알림창에는 이벤트 설정과 상관없이 모두 쌓는다. (아래 설정은 외부 채널용)
+  // 같은 알림이 중복 방지 시간 안에 또 오면 한 번만 올린다.
+  const feedKey = `feed::${params.dedupeKey || `${params.eventType}::${params.title}`}`;
+  const lastFeed = recentDedupeMap.get(feedKey);
+  if (params.forceChannels || !lastFeed || now - lastFeed >= settings.dedupeWindowMs) {
+    recentDedupeMap.set(feedKey, now);
+    postToDesktopFeed({
+      level: FEED_LEVEL[params.eventType] ?? 'info',
+      source: '중앙통제실',
+      title: params.title,
+      body: maskSensitiveText(params.body),
+    });
+  }
 
   if (!params.forceChannels && settings.events[params.eventType] === false) {
     return { deduped: false, results: [] };

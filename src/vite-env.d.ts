@@ -257,11 +257,8 @@ interface CyberRabbitDesktopBridge {
   localBackup?: CyberRabbitDesktopLocalBackupBridge;
   googleAuth?: CyberRabbitDesktopGoogleAuthBridge;
   convenienceFiles?: CyberRabbitDesktopConvenienceFilesBridge;
-  alarms?: {
-    get: () => Promise<{ exists: boolean; alarms: unknown[] }>;
-    sync: (alarms: unknown[]) => Promise<boolean>;
-    onChanged: (listener: (alarms: unknown[]) => void) => () => void;
-    onOpenWindow: (listener: () => void) => () => void;
+  feed?: {
+    post: (item: { level?: 'info' | 'success' | 'warn' | 'error'; source?: string; title: string; body?: string }) => Promise<boolean>;
   };
   notionWebView?: {
     open: (payload: {
