@@ -51,7 +51,6 @@ import {
 } from '../engine/autoClockOutPolicy.ts';
 import { ConnectorDiagnosticsPanel } from './ConnectorDiagnosticsPanel.tsx';
 import { AiKeyManagementCard } from './AiKeyManagementCard.tsx';
-import { McpServersPanel } from './McpServersPanel.tsx';
 import { PipelineControlTab } from './PipelineControlTab.tsx';
 import {
   AGENT_ICONS,
@@ -65,7 +64,6 @@ import { formatDateTimeCompact } from './WorkDetailModals.tsx';
 
 export type ControlCenterSettingsTab =
   | 'connections'
-  | 'mcp'
   | 'pipeline'
   | 'notifications'
   | 'quota'
@@ -183,7 +181,6 @@ const SETTINGS_TABS: ReadonlyArray<{
   icon: typeof Activity;
 }> = [
   { id: 'connections', label: 'AI 연동 관리', icon: Activity },
-  { id: 'mcp', label: 'MCP 서버', icon: Wrench },
   { id: 'pipeline', label: '파이프라인 제어', icon: ArrowRightLeft },
   { id: 'notifications', label: '알림 관리 (모바일/PC)', icon: Bell },
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
@@ -531,9 +528,7 @@ export const ControlCenterSettingsModal = memo(
 
     const [notifLoading, setNotifLoading] = useState(false);
     const [notifSaving, setNotifSaving] = useState(false);
-    const [notifTesting, setNotifTesting] = useState<'windows' | 'telegram' | 'gotify' | null>(null);
-    const [winEnabled, setWinEnabled] = useState(true);
-    const [winSound, setWinSound] = useState(true);
+    const [notifTesting, setNotifTesting] = useState<'telegram' | 'gotify' | null>(null);
     const [tgEnabled, setTgEnabled] = useState(false);
     const [tgToken, setTgToken] = useState('');
     const [tgChatId, setTgChatId] = useState('');
@@ -550,8 +545,6 @@ export const ControlCenterSettingsModal = memo(
           .then((data) => {
             if (data?.settings) {
               const s = data.settings;
-              setWinEnabled(Boolean(s.windows?.enabled));
-              setWinSound(Boolean(s.windows?.soundEnabled));
               setTgEnabled(Boolean(s.telegram?.enabled));
               setTgToken(s.telegram?.botToken || '');
               setTgChatId(s.telegram?.chatId || '');
@@ -621,14 +614,13 @@ export const ControlCenterSettingsModal = memo(
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            windows: { enabled: winEnabled, soundEnabled: winSound },
             telegram: { enabled: tgEnabled, botToken: tgToken, chatId: tgChatId },
             gotify: { enabled: gotifyEnabled, serverUrl: gotifyUrl, appToken: gotifyToken },
           }),
         });
         const json = await res.json();
         if (json.ok) {
-          setFeedback('알림 환경설정(Windows, Telegram, Gotify)이 안전하게 저장되었습니다.');
+          setFeedback('알림 환경설정(Telegram, Gotify)이 안전하게 저장되었습니다.');
         } else {
           setFeedback(json.error || '알림 설정 저장 실패');
         }
@@ -639,7 +631,7 @@ export const ControlCenterSettingsModal = memo(
       }
     };
 
-    const handleTestNotification = async (channel: 'windows' | 'telegram' | 'gotify') => {
+    const handleTestNotification = async (channel: 'telegram' | 'gotify') => {
       setNotifTesting(channel);
       try {
         const res = await fetch('/api/control-center/notifications/test', {
@@ -799,9 +791,6 @@ export const ControlCenterSettingsModal = memo(
                 </div>
               )}
 
-              {/* 4-1-1. MCP 서버 관리 */}
-              {activeTab === 'mcp' && <McpServersPanel />}
-
               {/* 4-1-2. 알림 관리 (모바일/PC) */}
               {activeTab === 'notifications' && (
                 <section className="space-y-4">
@@ -849,41 +838,6 @@ export const ControlCenterSettingsModal = memo(
                           >
                             3단계 중요 (OS 업데이트)
                           </button>
-                        </div>
-                      </div>
-
-                      {/* Windows Notification Card */}
-                      <div className="rounded-xl border border-purple-400/25 bg-[#120d24] p-3.5 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="font-semibold text-xs text-purple-100">Windows PC 알림</div>
-                          <button
-                            type="button"
-                            onClick={() => handleTestNotification('windows')}
-                            disabled={notifTesting === 'windows' || !winEnabled}
-                            className="rounded border border-purple-400/40 bg-purple-500/20 px-2.5 py-1 text-[10.5px] font-medium text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
-                          >
-                            {notifTesting === 'windows' ? '발송 중...' : 'PC 테스트 알림'}
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap gap-4 text-xs">
-                          <label className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={winEnabled}
-                              onChange={(e) => setWinEnabled(e.target.checked)}
-                              className="accent-purple-500"
-                            />
-                            <span>Windows 알림 활성화</span>
-                          </label>
-                          <label className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={winSound}
-                              onChange={(e) => setWinSound(e.target.checked)}
-                              className="accent-purple-500"
-                            />
-                            <span>알림 소리 재생</span>
-                          </label>
                         </div>
                       </div>
 

@@ -194,3 +194,13 @@ test('forceRelease는 토순이 검수 없이 바로 커밋·워크를 실행한
   assert.equal(forced.release.version, '1.1.46');
   assert.equal(forced.release.verdict, '판정: 강제 커밋·워크 명령');
 });
+
+test('forceRelease는 로컬 변경사항이 없어도(이미 푸시됨) 빌드 없는 프로젝트는 오류 없이 완료한다', async () => {
+  const gate = fakeGate({
+    changes: async () => '',
+  });
+  const forced = await forceRelease(gate, 'lovey');
+  assert.equal(forced.result, '이미 저장소에 반영되어 있습니다 (추가 커밋 없음)');
+  assert.equal(forced.release.project, 'lovey');
+  assert.equal(forced.release.verdict, '판정: 강제 커밋·워크 명령');
+});

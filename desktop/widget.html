@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>사이버토끼 OS 위젯</title>
+  <link rel="stylesheet" href="widget.css" />
+</head>
+<body>
+  <div id="widget-root" class="widget-shell">
+    <header class="widget-header">
+      <div class="header-left">
+        <span id="conn-dot" class="conn-dot conn-ok" title="중앙제어실 연결 상태"></span>
+        <span class="header-title">사이버토끼 OS</span>
+        <button id="approval-badge" class="approval-badge hidden" type="button" title="승인 대기 작업 확인 (메인 창 열기)">
+          승인 대기 <span id="approval-count">0</span>
+        </button>
+      </div>
+      <div class="header-actions">
+        <button id="sound-toggle" class="icon-btn" type="button" title="알림음 켜기/끄기" aria-label="알림음 전환">
+          🔊
+        </button>
+        <button id="hide-btn" class="icon-btn" type="button" title="위젯 숨기기" aria-label="위젯 숨기기">
+          ✕
+        </button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="status-banner hidden"></div>
+
+    <main id="task-list" class="task-list">
+      <div class="empty-state">진행 중인 작업이 없습니다</div>
+    </main>
+  </div>
+
+  <script src="widget.js"></script>
+</body>
+</html>

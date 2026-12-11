@@ -1,8 +1,6 @@
 import {creativeReviewInstruction} from './src/utils/creativeAiReview';
 import {getGeminiKey, installGeminiTools, callGeminiWithRetry} from './server/geminiTools';
 import {installControlCenterRoutes} from './server/controlCenter/router';
-import {defaultMcpClientManager} from './server/mcp/mcpClientManager';
-import {defaultMcpMetricsService} from './server/mcp/mcpMetricsService';
 import {installNotionRoutes} from './server/notion/router';
 import {createCompanionApp} from './server/controlCenter/security/companionAuth';
 import {enableMailboxPersistence} from './server/controlCenter/mailboxService';
@@ -179,7 +177,6 @@ export async function startServer(options: {
     enableWorkOrderPersistence(process.env.CYBERRABBIT_PRIVATE_DIR || null);
   }
   installControlCenterRoutes(app);
-  void defaultMcpMetricsService.captureBaseline();
   const notionService = installNotionRoutes(app);
   notionService.startScheduler(30_000);
 
@@ -502,7 +499,6 @@ export async function startServer(options: {
       client.terminate();
     }
     notionService.stopScheduler();
-    void defaultMcpClientManager.shutdownAll();
     wss.close();
     companionServer?.close();
   });

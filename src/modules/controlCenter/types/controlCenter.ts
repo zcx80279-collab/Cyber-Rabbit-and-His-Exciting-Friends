@@ -600,8 +600,31 @@ export interface TaskRecord {
   independentReviews?: TaskIndependentReviewRecord[];
   /** 접수 시점의 모듈형 파이프라인 스냅샷 */
   pipelineExecution?: TaskPipelineExecution;
+  /** 기본 파이프라인 4단계 실시간 상태 (AI 명령 수신·실행 → 토순이 검수 → 커밋·빌드 명령 → 빌드 확인) */
+  pipelineTracker?: TaskPipelineTracker;
   /** AI끼리 서로 도운 기록. 업무 담당자(assignedAgentIds)는 바뀌지 않습니다. */
   collaborations?: AiCollaborationRecord[];
+}
+
+export type PipelineTrackerStepState =
+  | 'pending'
+  | 'running'
+  | 'done'
+  | 'hold'
+  | 'failed'
+  | 'skipped';
+
+export interface PipelineTrackerStep {
+  state: PipelineTrackerStepState;
+  label: string;
+  updatedAt: string;
+}
+
+export interface TaskPipelineTracker {
+  aiWork: PipelineTrackerStep;
+  tosuniReview: PipelineTrackerStep;
+  buildCommand: PipelineTrackerStep;
+  buildVerify: PipelineTrackerStep;
 }
 
 /** 협업(도움 요청) 진행 상태 */
@@ -766,8 +789,6 @@ export interface ExecuteConnectorRequest {
   }>;
   /** 실제 AI 인식을 위한 첨부 자료 목록 */
   attachments?: ChatAttachment[];
-  /** true이면 자동 검수 등 MCP 도구 개입이 금지된 호출에서 MCP 도구 주입을 비활성화합니다. */
-  disableMcpTools?: boolean;
 }
 
 export interface ExecuteConnectorResponse {

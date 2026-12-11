@@ -222,8 +222,9 @@ test('협업 흐름: 부탁 → 도와주는 AI 실행 → 결과 반환 → 같
     ['antigravity', 'tosuni', 'antigravity']
   );
   assert.match(calls[1].prompt, /로그인 코드를 검수해 주세요/);
-  assert.match(calls[2].prompt, /검수 결과: 문제 없음/);
-  assert.match(calls[2].prompt, /1차 작업 완료/);
+  const resumeCtx = JSON.stringify(calls[2].contextMessages);
+  assert.match(resumeCtx, /검수 결과: 문제 없음/);
+  assert.match(resumeCtx, /1차 작업 완료/);
 
   assert.deepEqual(task.assignedAgentIds, ['antigravity']);
   assert.equal(task.collaborations?.length, 1);
@@ -261,7 +262,7 @@ test('협업 실패: 도와주는 AI가 실패해도 업무는 유실 없이 이
     calls.map((c) => c.serviceId),
     ['antigravity', 'gemini', 'antigravity']
   );
-  assert.match(calls[2].prompt, /지원 실패/);
+  assert.match(JSON.stringify(calls[2].contextMessages), /지원 실패 사유/);
   const record = task.collaborations![0];
   assert.equal(record.status, 'FAILED');
   assert.equal(record.resultReturned, false);
@@ -369,7 +370,8 @@ test('검수: 조사 결과는 토순이가 검수하고, 검수 의견이 재�
     ['antigravity', 'gemini', 'tosuni', 'antigravity']
   );
   assert.match(calls[2].prompt, /도움 결과 검수/);
-  assert.match(calls[3].prompt, /토순이의 검수 의견/);
+  assert.match(JSON.stringify(calls[2].contextMessages), /조사 결과: A 방식 추천/);
+  assert.match(JSON.stringify(calls[3].contextMessages), /토순이의 검수 의견/);
   const record = task.collaborations![0];
   assert.equal(record.reviewerId, 'tosuni');
   assert.equal(record.reviewVerdict, 'pass');
@@ -422,4 +424,32 @@ test('검수: 검수 요청(code_review) 자체는 다시 검수하지 않고, �
   const task = await runWorkOrder(failing.engine, 'antigravity');
   assert.equal(task.collaborations![0].reviewVerdict, 'failed');
   assert.equal(task.collaborations![0].resumedOriginalTask, true);
+});
+
+test('검수·재개: 결과 속의 "코드를 작성…" 같은 말이 코딩 금지 직무 제한을 잘못 건드리지 않는다 (실검증에서 발견된 오류)', async () => {
+  const { detectRequestedCapabilities } = await import('../src/modules/controlCenter/engine/aiRolePermissions.ts');
+  const { buildSupportReviewPrompt, buildSupportPrompt, buildResumeAfterSupportPrompt } = await import(
+    '../src/modules/controlCenter/engine/collaborationRelay.ts'
+  );
+  const quoted = '코드를 작성하거나 수정하지 않았습니다. 소스 코드 수정은 하지 않았습니다.';
+  // 인용문은 프롬프트에 들어가지 않으므로 어떤 제한도 감지되지 않는다.
+  assert.equal(detectRequestedCapabilities(buildSupportReviewPrompt({ requesterName: '클로드', responderName: '안티그라비티' })).size, 0);
+  assert.equal(detectRequestedCapabilities(buildSupportPrompt({ requesterName: '클로드', taskTitle: '업무', instruction: '개념을 설명해 주세요' })).size, 0);
+  assert.equal(
+    detectRequestedCapabilities(buildResumeAfterSupportPrompt({ originalPrompt: '조사 업무', responderName: '제미나이', succeeded: true })).size,
+    0
+  );
+  // 같은 인용문이 프롬프트에 직접 들어가면 감지된다(= 예전 방식이 오류였던 이유).
+  assert.ok(detectRequestedCapabilities(`검수하세요\n${quoted}`).has('direct_coding'));
+});
+
+test('검수: 코딩이 제한된 토순이도 코드 이야기가 들어간 결과를 검수할 수 있다', async () => {
+  const { evaluateAgentTaskPermission } = await import('../src/modules/controlCenter/engine/aiRolePermissions.ts');
+  const { buildSupportReviewPrompt } = await import('../src/modules/controlCenter/engine/collaborationRelay.ts');
+  const check = evaluateAgentTaskPermission({
+    serviceId: 'tosuni',
+    prompt: buildSupportReviewPrompt({ requesterName: '클로드', responderName: '안티그라비티' }),
+    contextMessages: [{ from: '안티그라비티의 결과', content: '코드를 작성하거나 수정하지 않았습니다.' }],
+  });
+  assert.equal(check.allowed, true);
 });

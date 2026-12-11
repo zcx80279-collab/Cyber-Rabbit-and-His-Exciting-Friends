@@ -182,6 +182,13 @@ export async function commitAndPush(repo: ChangedRepo, message: string): Promise
   return output('git', ['rev-parse', 'HEAD'], dir);
 }
 
+/** 버전은 워크플로가 auto로 정하고, 소스는 방금 push한 커밋(없으면 main)을 빌드한다. */
+async function triggerBuildWorkflow(project: ReleaseProject, sourceRef = 'main'): Promise<void> {
+  if (!project.build) return;
+  await output('gh', ['workflow', 'run', project.build.workflowFile, '-R', PUBLIC_REPO,
+    '-f', `source_ref=${sourceRef}`, '-f', 'version=auto', '-f', 'publish=true']);
+}
+
 async function publish(project: ReleaseProject, version: string | null, reviewed: string): Promise<string> {
   const repos = await findChangedRepos(project, await workspaceBases());
   if (repos.length !== 1 || fingerprint(repos[0].text.slice(0, MAX_DIFF)) !== reviewed) {
@@ -189,8 +196,7 @@ async function publish(project: ReleaseProject, version: string | null, reviewed
   }
   const sha = await commitAndPush(repos[0], `chore: 토순이 검수 통과${version ? ` ${version}` : ''}`);
   if (!project.build) return `저장 완료 (${sha.slice(0, 7)})`;
-  await output('gh', ['workflow', 'run', project.build.workflowFile, '-R', PUBLIC_REPO,
-    '-f', `source_ref=${sha}`, '-f', 'version=auto', '-f', 'publish=true']);
+  await triggerBuildWorkflow(project, sha);
   return `저장 완료 (${sha.slice(0, 7)}), ${version} 배포 시작`;
 }
 
@@ -228,7 +234,6 @@ async function reviewByTosuni(input: { instruction: string; report: string; chan
     {
       serviceId: 'tosuni',
       userApprovedExecution: true,
-      disableMcpTools: true,
       systemInstruction: [
         '당신은 중앙통제실의 검수 담당 토순이입니다. 코드를 고치거나 명령을 실행하지 않습니다.',
         '업무 지시, 작업자 보고서, 실제 변경 내용, 스킬·지침을 비교해 검수하세요.',
@@ -351,15 +356,20 @@ export async function forceRelease(
 ): Promise<{ release: ReleaseOrder; result: string }> {
   const project = PROJECTS[projectId];
   const changes = await gate.changes(project);
-  if (!changes) {
-    throw new Error(`${project.name} 저장소의 변경 내용을 확인하지 못했습니다.`);
-  }
   const version = project.build ? await gate.nextVersion(project) : null;
   if (project.build && !version) {
     throw new Error('마지막 릴리스를 조회하지 못해 버전을 정할 수 없습니다.');
   }
   const headBefore = await gate.head(project);
-  const result = await gate.publish(project, version, fingerprint(changes));
+  let result: string;
+  if (changes) {
+    result = await gate.publish(project, version, fingerprint(changes));
+  } else if (project.build) {
+    await triggerBuildWorkflow(project);
+    result = `${version} 배포 시작 (이미 저장소에 반영됨)`;
+  } else {
+    result = '이미 저장소에 반영되어 있습니다 (추가 커밋 없음)';
+  }
   const release: ReleaseOrder = {
     project: project.id,
     version,

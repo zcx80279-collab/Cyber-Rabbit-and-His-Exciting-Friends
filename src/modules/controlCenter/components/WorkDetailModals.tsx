@@ -467,7 +467,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
         role="dialog"
         aria-modal="true"
         aria-label={`업무 상세: ${taskTitle}`}
-        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -561,6 +561,36 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                   style={{ width: barMeta.widthPercent }}
                 />
               </div>
+              {task.pipelineTracker && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1.5">
+                  {(
+                    [
+                      { key: 'aiWork', title: '1. AI 명령 수신·실행' },
+                      { key: 'tosuniReview', title: '2. 토순이 검수' },
+                      { key: 'buildCommand', title: '3. 커밋·빌드 명령' },
+                      { key: 'buildVerify', title: '4. 빌드 결과 확인' },
+                    ] as const
+                  ).map(({ key, title }) => {
+                    const step = task.pipelineTracker![key];
+                    const badgeCls =
+                      step.state === 'done'
+                        ? 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200'
+                        : step.state === 'running'
+                          ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100'
+                          : step.state === 'hold'
+                            ? 'border-amber-400/45 bg-amber-500/12 text-amber-200'
+                            : step.state === 'failed'
+                              ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                              : 'border-slate-600/40 bg-[#120d24] text-slate-400';
+                    return (
+                      <div key={key} className={`rounded-md border px-2 py-1 text-[10px] ${badgeCls}`}>
+                        <div className="font-semibold truncate">{title}</div>
+                        <div className="truncate opacity-90">{step.label}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })()}
@@ -626,7 +656,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 <div className="text-[11px] font-semibold text-purple-200">
                   초기 지시 내용
                 </div>
-                <p className="whitespace-pre-wrap leading-relaxed text-slate-100">
+                <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100">
                   {task.commandText}
                 </p>
               </div>
@@ -646,7 +676,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                           <span>추가 요청 #{idx + 1}</span>
                           <span>{formatDateTimeCompact(note.createdAt)}</span>
                         </div>
-                        <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-slate-200">
+                        <p className="mt-1 select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
                           {note.content}
                         </p>
                       </div>
@@ -662,7 +692,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                       최근 AI 응답 (검토 대상 · 자동 완료되지 않음)
                     </span>
                   </div>
-                  <p className="max-h-56 overflow-y-auto whitespace-pre-wrap leading-relaxed text-[11.5px] text-slate-200">
+                  <p className="max-h-[45vh] select-text overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
                     {task.latestOutput}
                   </p>
                 </div>

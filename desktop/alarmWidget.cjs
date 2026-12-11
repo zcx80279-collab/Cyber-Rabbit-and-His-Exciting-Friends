@@ -91,7 +91,8 @@ function createDesktopAlarmWidget({ app, BrowserWindow, ipcMain, screen, getMain
 
   function readBounds() {
     const area = screen.getPrimaryDisplay().workArea;
-    const fallback = { x: area.x + area.width - WIDGET_WIDTH - 16, y: area.y + 16 };
+    // 오른쪽 위에는 기존 바탕화면 위젯(widgetWindow.cjs, 높이 140)이 있어서 그 바로 아래에 둔다.
+    const fallback = { x: area.x + area.width - WIDGET_WIDTH - 16, y: area.y + 24 + 140 + 12 };
     try {
       const saved = JSON.parse(fs.readFileSync(boundsFile, 'utf8'));
       if (!Number.isFinite(saved.x) || !Number.isFinite(saved.y)) return fallback;
