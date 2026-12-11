@@ -30,6 +30,22 @@ export const AGENT_ICONS: Record<AIServiceId, string> = {
   claude: '/assets/aistudio/antigravity_235cd2ed.png',
 };
 
+export function getAgentIcon(
+  agentId: AIServiceId,
+  workStatus?: WorkStatus,
+  connectionStatus?: ConnectionStatus,
+): string {
+  if (agentId === 'gemini') {
+    if (connectionStatus === '오류' || workStatus === '오류') {
+      return '/assets/aistudio/gemini_error.png';
+    }
+    if (workStatus === '업무 진행 중') {
+      return '/assets/aistudio/gemini_working.png';
+    }
+  }
+  return AGENT_ICONS[agentId];
+}
+
 export type ControlCenterSelection =
   | { scope: 'all' }
   | { scope: 'department'; department: DepartmentId }
