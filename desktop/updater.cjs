@@ -28,6 +28,11 @@ function createCredentialStore(safeStorage, directory) {
   };
 }
 
+/** 바탕화면 알림창에 업데이트 소식을 올린다. (알림창이 없으면 아무 일도 하지 않는다) */
+function postFeed(level, title, body) {
+  try { globalThis.__cyberRabbitFeedPost?.({ level, source: '업데이트', title, body: body || '' }); } catch {}
+}
+
 function createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow}) {
   const credentials = createCredentialStore(safeStorage, app.getPath('userData'));
   let settingsWindow = null;
@@ -120,17 +125,24 @@ function createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeS
       try { result = await updater.checkForUpdates(); }
       finally { updater.removeListener('update-available', onAvailable); }
       if (!available) {
-        if (manual) await message({type: 'info', message: `현재 최신 버전이에요. (${app.getVersion()})`});
+        if (manual) {
+          postFeed('info', '현재 최신 버전이에요', `버전 ${app.getVersion()}`);
+          await message({type: 'info', message: `현재 최신 버전이에요. (${app.getVersion()})`});
+        }
         return;
       }
+      postFeed('info', `새 버전 ${result.updateInfo.version}이 있어요`, '업데이트 파일을 내려받을 수 있어요.');
       const answer = await message({type: 'info', title: '사이버토끼OS 업데이트', message: `새 버전 ${result.updateInfo.version}이 있어요.`,
         detail: '업데이트 파일을 내려받을까요? 작업 자료는 앱 전용 저장 공간에 유지됩니다.',
         buttons: ['업데이트 받기', '나중에'], defaultId: 1, cancelId: 1});
       if (answer.response !== 0) return;
       await updater.downloadUpdate();
       downloaded = true;
+      postFeed('success', '업데이트를 내려받았어요', '설치할 준비가 됐어요. 작업을 저장한 뒤 설치해 주세요.');
       await installPrompt();
     } catch {
+      // 오류 내용에는 주소나 인증 정보가 섞일 수 있어 알림창에는 일반 안내만 올린다.
+      postFeed('error', '업데이트를 확인하거나 내려받지 못했어요', '인터넷 연결과 업데이트 연결 설정을 확인해 주세요.');
       if (manual) await message({type: 'warning', title: '업데이트 확인', message: '업데이트를 확인하거나 내려받지 못했어요.',
         detail: '인터넷 연결과 업데이트 연결 설정을 확인해 주세요. 아직 첫 자동 빌드가 끝나지 않았다면 잠시 후 다시 시도해 주세요.',
         buttons: ['확인', '배포 페이지 열기'], defaultId: 0, cancelId: 0}).then(answer => {

@@ -4,8 +4,22 @@ const path = require('node:path');
 
 const LEVELS = ['info', 'success', 'warn', 'error'];
 
+// 토큰·키·개인 경로가 알림창에 그대로 남지 않도록 가린다. (server/controlCenter/security/errorSanitizer.ts 와 같은 규칙)
+const SENSITIVE = [
+  [/sk-[A-Za-z0-9_-]{12,}/g, '[REDACTED_OPENAI_KEY]'],
+  [/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GOOGLE_KEY]'],
+  [/(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]{20,}/g, '[REDACTED_GITHUB_TOKEN]'],
+  [/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED_TOKEN]'],
+  [/(api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*["']?[^\s"',;}{]+["']?/gi, '$1=[REDACTED]'],
+  [/[A-Za-z]:\\(?:Users|Program Files|Windows)[^\s"']*/gi, '[REDACTED_PATH]'],
+];
+
+function mask(text) {
+  return SENSITIVE.reduce((out, [regex, replacement]) => out.replace(regex, replacement), text);
+}
+
 function clip(value, max) {
-  return String(value ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
+  return mask(String(value ?? '').replace(/\r\n/g, '\n').trim()).slice(0, max);
 }
 
 function sanitizeItem(raw) {
