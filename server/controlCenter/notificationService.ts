@@ -174,10 +174,27 @@ async function sendWindowsNotification(
     return { ok: true };
   }
 
-  const safeTitle = title.replace(/['"\r\n]/g, ' ').slice(0, 100);
-  const safeBody = body.replace(/['"\r\n]/g, ' ').slice(0, 240);
+  // 앱 밖(개발 서버 등)에서는 윈도우 토스트 알림을 PowerShell로 직접 띄운다.
+  // 예전 풍선 알림은 바로 지워져서 윈도우 10/11에서 거의 안 보였다.
+  const clean = (text: string, max: number) =>
+    text
+      .replace(/[\r\n]+/g, ' ')
+      .slice(0, max)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/['"`$]/g, ' ');
+  const safeTitle = clean(title, 100);
+  const safeBody = clean(body, 240);
   const soundCmd = soundEnabled ? '[System.Media.SystemSounds]::Asterisk.Play();' : '';
-  const psScript = `${soundCmd} Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle = '${safeTitle}'; $n.BalloonTipText = '${safeBody}'; $n.Visible = $true; $n.ShowBalloonTip(5000); Start-Sleep -Milliseconds 1500; $n.Dispose()`;
+  const psScript =
+    `${soundCmd} ` +
+    `[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; ` +
+    `[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; ` +
+    `$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; ` +
+    `$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>${safeTitle}</text><text>${safeBody}</text></binding></visual></toast>'); ` +
+    `$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); ` +
+    `[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($toast)`;
 
   try {
     await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {

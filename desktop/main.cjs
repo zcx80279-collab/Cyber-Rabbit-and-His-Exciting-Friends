@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView, Notification } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
@@ -158,6 +158,16 @@ async function start() {
     shell,
     storageDir: path.join(app.getPath('userData'), 'chatgpt'),
     quotaStatePath: path.join(app.getPath('userData'), 'gpt-quota-state.json'),
+  };
+  // 중앙통제실 알림(server/controlCenter/notificationService.ts)이 진짜 윈도우 알림으로 뜨게 연결한다.
+  globalThis.__cyberRabbitWindowsNotify = ({ title, body, silent }) => {
+    if (!Notification.isSupported()) throw new Error('이 PC에서는 윈도우 알림을 쓸 수 없어요.');
+    new Notification({
+      title: String(title || '').slice(0, 100),
+      body: String(body || '').slice(0, 240),
+      silent: !!silent,
+      icon: path.join(__dirname, 'icon.png'),
+    }).show();
   };
   globalThis.__cyberRabbitGeminiBridge = {
     quotaStatePath: path.join(app.getPath('userData'), 'gemini-quota-state.json'),

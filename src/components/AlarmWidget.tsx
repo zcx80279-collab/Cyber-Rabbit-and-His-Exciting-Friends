@@ -15,7 +15,6 @@ import {
   saveAlarms,
   snoozeAlarm,
 } from '../utils/alarmStorage';
-import { playNotificationSound } from '../utils/cyberSoundManager';
 
 const POS_KEY = 'omnis_alarm_widget_pos_v1';
 const MAX_RING_MS = 2 * 60_000;
@@ -33,14 +32,6 @@ const WIDGET_STYLES = `
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
   user-select: none;
   touch-action: none;
-}
-.alarm-widget.is-ringing {
-  border-color: #ff5fa2;
-  animation: alarm-widget-blink 0.8s steps(2, end) infinite;
-}
-@keyframes alarm-widget-blink {
-  0% { background: rgba(18, 8, 43, 0.92); box-shadow: 0 0 0 0 rgba(255, 95, 162, 0.0); }
-  100% { background: rgba(120, 20, 80, 0.95); box-shadow: 0 0 16px 3px rgba(255, 95, 162, 0.7); }
 }
 .alarm-widget-head { display: flex; align-items: center; justify-content: space-between; cursor: grab; }
 .alarm-widget-clock { font-size: 20px; font-weight: 700; letter-spacing: 1px; color: #00f3ff; }
@@ -127,22 +118,14 @@ const WebAlarmWidget: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [update]);
 
-  // 울리는 동안 소리 반복 (최대 2분)
+  // 소리는 내지 않는다. 울린 알람은 위젯에 남아 있다가 2분 뒤 자동으로 내려간다.
   useEffect(() => {
     if (ringingIds.length === 0) {
       ringStartRef.current = null;
       return;
     }
-    const ring = () => {
-      if (ringStartRef.current !== null && Date.now() - ringStartRef.current > MAX_RING_MS) {
-        setRingingIds([]);
-        return;
-      }
-      playNotificationSound(3);
-    };
-    ring();
-    const timer = window.setInterval(ring, 2000);
-    return () => window.clearInterval(timer);
+    const timer = window.setTimeout(() => setRingingIds([]), MAX_RING_MS);
+    return () => window.clearTimeout(timer);
   }, [ringingIds.length]);
 
   const stop = (id: string) => setRingingIds((prev) => prev.filter((x) => x !== id));
@@ -180,7 +163,7 @@ const WebAlarmWidget: React.FC = () => {
 
   return (
     <aside
-      className={`alarm-widget ${ringing.length > 0 ? 'is-ringing' : ''}`}
+      className="alarm-widget"
       style={{ left: pos.x, top: pos.y, zIndex: 45 }}
       aria-label="알람 위젯"
       aria-live="polite"

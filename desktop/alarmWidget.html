@@ -12,11 +12,6 @@
     background: rgba(18, 8, 43, 0.94); color: #f8e9ff; font-size: 12px;
     user-select: none;
   }
-  #card.ringing { border-color: #ff5fa2; animation: blink .8s steps(2, end) infinite; }
-  @keyframes blink {
-    0% { background: rgba(18, 8, 43, 0.94); }
-    100% { background: rgba(120, 20, 80, 0.96); box-shadow: 0 0 14px 2px rgba(255, 95, 162, .7); }
-  }
   #head { display: flex; align-items: center; justify-content: space-between; -webkit-app-region: drag; cursor: grab; }
   #clock { font-size: 22px; font-weight: 700; letter-spacing: 1px; color: #00f3ff; }
   button {
@@ -44,33 +39,6 @@
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
-  let audioCtx = null;
-  let beepTimer = null;
-
-  function beep() {
-    try {
-      audioCtx = audioCtx || new AudioContext();
-      const t0 = audioCtx.currentTime;
-      [0, 0.18, 0.36].forEach((offset) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'square';
-        osc.frequency.value = 880;
-        gain.gain.setValueAtTime(0.0001, t0 + offset);
-        gain.gain.exponentialRampToValueAtTime(0.15, t0 + offset + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + 0.14);
-        osc.connect(gain).connect(audioCtx.destination);
-        osc.start(t0 + offset);
-        osc.stop(t0 + offset + 0.16);
-      });
-    } catch {}
-  }
-
-  function setRinging(on) {
-    if (on && !beepTimer) { beep(); beepTimer = setInterval(beep, 1800); }
-    if (!on && beepTimer) { clearInterval(beepTimer); beepTimer = null; }
-  }
-
   function el(tag, props, ...children) {
     const node = document.createElement(tag);
     Object.assign(node, props || {});
@@ -81,8 +49,6 @@
   function render(state) {
     if (!state) return;
     $('clock').textContent = state.clock;
-    $('card').classList.toggle('ringing', state.ringing.length > 0);
-    setRinging(state.ringing.length > 0);
 
     const ring = $('ring');
     ring.replaceChildren();
