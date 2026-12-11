@@ -87,13 +87,15 @@ test('최대 개수를 넘으면 오래된 것부터 버린다', () => {
 
 test('토큰·키·개인 경로는 알림에 그대로 남지 않는다', () => {
   const store = createFeedStore({ file: tempFile() });
+  // 배포 전 비밀값 검사에 걸리지 않도록 가짜 토큰은 조각을 이어 붙여 만든다.
+  const fakePat = ['github', 'pat', 'ABCDEFGHIJKLMNOPQRSTUV'].join('_');
   const item = store.add({
     title: '오류 token=abc123secretvalue',
-    body: '실패: Bearer abcdefghijklmnop12345 / github_pat_ABCDEFGHIJKLMNOPQRSTUV / C:\\Users\\me\\private\\data.json',
+    body: `실패: Bearer abcdefghijklmnop12345 / ${fakePat} / C:\\Users\\me\\private\\data.json`,
   });
   assert.ok(!item.title.includes('abc123secretvalue'));
   assert.ok(!item.body.includes('abcdefghijklmnop12345'));
-  assert.ok(!item.body.includes('github_pat_ABCDEFGHIJKLMNOPQRSTUV'));
+  assert.ok(!item.body.includes(fakePat));
   assert.ok(!item.body.includes('C:\\Users'));
   assert.ok(item.body.includes('[REDACTED'));
 });
