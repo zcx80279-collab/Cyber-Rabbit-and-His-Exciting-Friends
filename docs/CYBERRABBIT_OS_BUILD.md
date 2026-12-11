@@ -43,7 +43,7 @@ certificate fingerprints differ from the previously released application.
 5. Confirm Android installation upgrade, Windows NSIS update, Google login, Drive access, and signature continuity.
 6. Only then disable automatic triggers in the private repository. Do not delete its workflow files.
 
-Scheduled detection runs from trusted `main` every six hours. It only
+Scheduled detection runs from trusted `main` every three hours. It only
 dispatches a platform build when that platform has no public release whose
 body records the current private-source commit. Manual dispatch uses the same
 deduplication check.

@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Generate Source Reader installation token
         id: source_reader
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.CYBERRABBIT_SOURCE_READER_APP_ID }}
           private-key: ${{ secrets.CYBERRABBIT_SOURCE_READER_APP_PRIVATE_KEY }}
@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           source_sha=$(GH_TOKEN="$SOURCE_TOKEN" gh api repos/zcx80279-collab/Magic-Rabbit/commits/main --jq .sha)
-          releases=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100")
+          releases=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq 'add')
           android_seen=$(jq --arg sha "$source_sha" '[.[] | select((.tag_name | startswith("cyberrabbit-os/android/")) and (.body // "" | contains($sha)))] | length' <<<"$releases")
           windows_seen=$(jq --arg sha "$source_sha" '[.[] | select((.tag_name | startswith("cyberrabbit-os/windows/")) and (.body // "" | contains($sha)))] | length' <<<"$releases")
           if [ "$android_seen" -eq 0 ]; then

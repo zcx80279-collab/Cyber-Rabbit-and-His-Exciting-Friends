@@ -3,7 +3,8 @@ import fs from 'node:fs';
 const [path, inputFile, message] = process.argv.slice(2);
 const { GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token } = process.env;
 if (!path || !inputFile || !repository || !token) throw new Error('Feed arguments or GitHub context missing');
-const branch = 'update-feeds';
+const config = JSON.parse(fs.readFileSync(new URL('../config/cyberrabbit-os.json', import.meta.url)));
+const branch = config.feedBranch || 'update-feeds';
 const headers = {
   Accept: 'application/vnd.github+json',
   Authorization: `Bearer ${token}`,

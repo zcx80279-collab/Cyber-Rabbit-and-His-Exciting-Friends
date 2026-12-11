@@ -22,7 +22,7 @@ jobs:
         with: {persist-credentials: false}
       - name: Generate Source Reader installation token
         id: source_reader
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.CYBERRABBIT_SOURCE_READER_APP_ID }}
           private-key: ${{ secrets.CYBERRABBIT_SOURCE_READER_APP_PRIVATE_KEY }}
@@ -156,7 +156,7 @@ jobs:
           set -euo pipefail
           apk="CyberRabbitOS-Android-${VERSION}.apk"
           gh release view "$TAG" >/dev/null 2>&1 && { echo '::error::Release tag already exists.'; exit 1; } || true
-          gh release create "$TAG" "release/$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Android v${VERSION}" --notes "Cyber Rabbit OS Android
+          gh release create "$TAG" "release/$apk" "release/$apk.sha256" "release/$apk.asc" "release/$apk.sha256.asc" "release/cyberrabbit-release-gpg-public.asc" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Android v${VERSION}" --notes "Cyber Rabbit OS Android
 
           Source commit: ${SOURCE_SHA}
           Version code: ${VERSION_CODE}

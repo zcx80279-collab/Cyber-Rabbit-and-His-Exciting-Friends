@@ -28,19 +28,24 @@ function compare(a, b) {
 async function publishedVersions() {
   const repository = process.env.GITHUB_REPOSITORY;
   if (!repository || !process.env.GITHUB_TOKEN) return [];
-  const response = await fetch(`https://api.github.com/repos/${repository}/releases?per_page=100`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-      'X-GitHub-Api-Version': '2022-11-28'
-    }
-  });
-  if (!response.ok) throw new Error(`Unable to inspect releases (HTTP ${response.status})`);
-  const releases = await response.json();
-  return releases
-    .filter((release) => !release.draft && String(release.tag_name).startsWith(prefix))
-    .map((release) => String(release.tag_name).slice(prefix.length))
-    .filter((version) => semver.test(version));
+  const versions = [];
+  for (let page = 1; ; page += 1) {
+    const response = await fetch(`https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+    if (!response.ok) throw new Error(`Unable to inspect releases (HTTP ${response.status})`);
+    const releases = await response.json();
+    versions.push(...releases
+      .filter((release) => !release.draft && String(release.tag_name).startsWith(prefix))
+      .map((release) => String(release.tag_name).slice(prefix.length))
+      .filter((version) => semver.test(version)));
+    if (releases.length < 100) break;
+  }
+  return versions;
 }
 
 const published = await publishedVersions();

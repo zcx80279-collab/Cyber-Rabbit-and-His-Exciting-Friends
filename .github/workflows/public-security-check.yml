@@ -21,9 +21,14 @@ jobs:
       - name: Validate configuration and scripts
         run: |
           jq -e '.sourceRepository == "zcx80279-collab/Magic-Rabbit"' config/cyberrabbit-os.json >/dev/null
+          jq -e '.sourceRepository == "zcx80279-collab/Magic-Rabbit--K2"' config/diary-system.json >/dev/null
           node --check scripts/resolve-version.mjs
+          node --check scripts/diary-resolve-version.mjs
           node --check scripts/set-source-version.mjs
           node --check scripts/publish-feed.mjs
+          bash -n scripts/security-scan.sh
+          bash -n scripts/verify-apk.sh
           grep -q 'CYBERRABBIT_SOURCE_READER_APP_ID' .github/workflows/cyberrabbit-android.yml
-          grep -q 'CYBERRABBIT_VAULT_PASSPHRASE' .github/workflows/cyberrabbit-windows.yml
+          grep -q 'CYBERRABBIT_VAULT_PASSPHRASE' .github/workflows/cyberrabbit-android.yml
+          grep -q 'CYBERRABBIT_SOURCE_READER_APP_ID' .github/workflows/cyberrabbit-windows.yml
 

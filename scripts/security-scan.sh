@@ -6,7 +6,8 @@ test -d "$target"
 
 forbidden_names='(^|/)(\.env($|\.)|.*\.(jks|keystore|p12|pfx|pem|key|mobileprovision|sqlite|db|bak|backup|log)$|google-services\.json$|service-account.*|credentials.*|.*vault\.enc$)'
 file_list=$(mktemp)
-find "$target" \( -path '*/.git' -o -path '*/node_modules' \) -prune -o -type f -printf '%P\n' | grep -Ev '(^|/)\.env\.example$' >"$file_list"
+trap 'rm -f "$file_list"' EXIT
+find "$target" \( -path '*/.git' -o -path '*/node_modules' \) -prune -o -type f -printf '%P\n' | { grep -Ev '(^|/)\.env\.example$' || true; } >"$file_list"
 if grep -Eiq "$forbidden_names" "$file_list"; then
   echo '::error::A forbidden credential, database, log, or signing filename is present.'
   grep -Ei "$forbidden_names" "$file_list" | sed -n '1,30p'
