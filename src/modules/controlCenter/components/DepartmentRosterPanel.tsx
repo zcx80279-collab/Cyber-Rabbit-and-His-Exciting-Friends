@@ -23,9 +23,9 @@ import type {
   EmployeeUsageLimitsMap,
 } from '../types/usageLimits.ts';
 import {
-  AGENT_ICONS,
   DEPARTMENT_DISPLAY_NAMES,
   DEPARTMENT_ICONS,
+  getAgentIcon,
   getConnectionTone,
   getWorkStatusTone,
   type ControlCenterSelection,
@@ -150,7 +150,7 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
           <div className="flex items-center gap-2 min-w-0">
             <div className="relative shrink-0">
               <img
-                src={AGENT_ICONS[agent.id]}
+                src={getAgentIcon(agent.id, agent.workStatus, agent.connectionStatus)}
                 alt={`${agent.name} ${displayRank} 아이콘`}
                 className="h-9 w-9 object-contain select-none"
                 draggable={false}
@@ -482,7 +482,7 @@ export const DepartmentRosterPanel = memo(function DepartmentRosterPanel({
                   {/* Preserved Existing Rabbit Character Icon (size/design/color unchanged) */}
                   <div className="relative">
                     <img
-                      src={AGENT_ICONS[agent.id]}
+                      src={getAgentIcon(agent.id, agent.workStatus, agent.connectionStatus)}
                       alt={`${agent.name} ${displayRank} 아이콘`}
                       className="h-14 w-14 object-contain select-none transition-transform duration-150 group-hover:scale-105"
                       draggable={false}
