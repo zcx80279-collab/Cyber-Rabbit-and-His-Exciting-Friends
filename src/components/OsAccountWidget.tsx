@@ -66,42 +66,7 @@ export function useGoogleAuthState(): GoogleAuthState {
         void manager.initialize({ verifyDrive: false });
       }
     });
-    const handleCalendarRefresh = async () => {
-    if (calendarLockRef.current || calendarPending) return;
-    calendarLockRef.current = true;
-    setCalendarPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
-          : '달력 일정을 최신 상태로 갱신했어요.';
-      emitOsBackupToast(msg, 'success');
-    } catch (err: any) {
-      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      calendarLockRef.current = false;
-      setCalendarPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
-  };
-
-  return () => {
+    return () => {
       active = false;
       unsubscribe?.();
     };
@@ -158,42 +123,7 @@ function AccountAvatar({
   }, [photoUrl]);
 
   if (photoUrl && !imgFailed) {
-    const handleCalendarRefresh = async () => {
-    if (calendarLockRef.current || calendarPending) return;
-    calendarLockRef.current = true;
-    setCalendarPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
-          : '달력 일정을 최신 상태로 갱신했어요.';
-      emitOsBackupToast(msg, 'success');
-    } catch (err: any) {
-      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      calendarLockRef.current = false;
-      setCalendarPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
-  };
-
-  return (
+    return (
       <img
         src={photoUrl}
         alt={displayName ? `${displayName} 프로필` : '계정 프로필'}
@@ -203,41 +133,6 @@ function AccountAvatar({
       />
     );
   }
-
-  const handleCalendarRefresh = async () => {
-    if (calendarLockRef.current || calendarPending) return;
-    calendarLockRef.current = true;
-    setCalendarPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
-          : '달력 일정을 최신 상태로 갱신했어요.';
-      emitOsBackupToast(msg, 'success');
-    } catch (err: any) {
-      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      calendarLockRef.current = false;
-      setCalendarPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
-  };
 
   return (
     <span
@@ -262,41 +157,6 @@ export const OsStartAccountCard = memo(function OsStartAccountCard({
   const account = authState.account;
   const displayName = account?.displayName || '게스트 · 계정 미연결';
   const subtitle = account?.email || '클릭하여 Google 계정 연결하기';
-
-  const handleCalendarRefresh = async () => {
-    if (calendarLockRef.current || calendarPending) return;
-    calendarLockRef.current = true;
-    setCalendarPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
-          : '달력 일정을 최신 상태로 갱신했어요.';
-      emitOsBackupToast(msg, 'success');
-    } catch (err: any) {
-      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      calendarLockRef.current = false;
-      setCalendarPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
-  };
 
   return (
     <button
@@ -342,41 +202,6 @@ export const OsTrayAccountTrigger = memo(function OsTrayAccountTrigger({
   const titleText = account
     ? `${account.displayName} (${account.email || '이메일 없음'}) · ${badge.label}`
     : `Google 계정 ${badge.label}`;
-
-  const handleCalendarRefresh = async () => {
-    if (calendarLockRef.current || calendarPending) return;
-    calendarLockRef.current = true;
-    setCalendarPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
-          : '달력 일정을 최신 상태로 갱신했어요.';
-      emitOsBackupToast(msg, 'success');
-    } catch (err: any) {
-      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      calendarLockRef.current = false;
-      setCalendarPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
-  };
 
   return (
     <button
@@ -456,42 +281,7 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
         void localManager.initialize();
       }
     });
-    const handleCalendarRefresh = async () => {
-    if (calendarLockRef.current || calendarPending) return;
-    calendarLockRef.current = true;
-    setCalendarPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
-          : '달력 일정을 최신 상태로 갱신했어요.';
-      emitOsBackupToast(msg, 'success');
-    } catch (err: any) {
-      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      calendarLockRef.current = false;
-      setCalendarPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
-  };
-
-  return () => {
+    return () => {
       active = false;
       unsubDrive?.();
       unsubLocal?.();
