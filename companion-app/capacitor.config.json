@@ -1,0 +1,8 @@
+{
+  "appId": "com.cyberrabbit.companion",
+  "appName": "사이버토끼 모니터",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

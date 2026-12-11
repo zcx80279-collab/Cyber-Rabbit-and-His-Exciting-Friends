@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>앱 업데이트 연결</title><link rel="stylesheet" href="updater-settings.css"></head>
+<body><main><h1>앱 업데이트 연결</h1>
+<p>비공개 Magic-Rabbit 저장소에서 새 버전을 받아옵니다. 한 번 연결하면 이후에는 앱이 새 버전을 확인해 알려줘요.</p>
+<ol><li><button type="button" id="guide" class="link">GitHub 접근 토큰 만들기</button>를 열어 주세요.</li>
+<li>Repository access에서 <strong>Only select repositories → Magic-Rabbit</strong>을 선택하세요.</li>
+<li>Repository permissions의 <strong>Contents → Read-only</strong>만 추가하세요.</li>
+<li>원하는 만료일을 정해 발급한 토큰을 아래에 붙여넣으세요.</li></ol>
+<form id="connection"><label for="token">GitHub 접근 토큰</label><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" maxlength="512" required>
+<small>연결 정보는 이 Windows 사용자만 읽을 수 있게 암호화해 저장합니다. 채팅이나 프로젝트 파일에 토큰을 넣지 마세요.</small>
+<p id="status" role="status" aria-live="polite"></p><div class="buttons"><button type="button" id="disconnect">연결 해제</button><button type="submit" id="save">연결하고 업데이트 확인</button></div></form>
+<p class="footnote">토큰이 만료되면 새 토큰으로 연결하면 됩니다. 앱의 자료 저장과 AI 설정은 이 연결과 별개예요.</p>
+</main><script src="updater-settings.js"></script></body></html>

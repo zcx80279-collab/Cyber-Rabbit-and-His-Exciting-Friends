@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>알림창</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; font-family: 'Malgun Gothic', sans-serif; }
+  #card {
+    box-sizing: border-box; width: 100%; padding: 8px 10px 10px;
+    border: 1px solid #cb7efa; border-radius: 10px;
+    background: rgba(18, 8, 43, 0.94); color: #f8e9ff; font-size: 12px; user-select: none;
+  }
+  #head { display: flex; align-items: center; justify-content: space-between; -webkit-app-region: drag; cursor: grab; }
+  #title { font-weight: 700; color: #00f3ff; font-size: 14px; }
+  #count { opacity: .7; margin-left: 6px; font-weight: 400; color: #f8e9ff; }
+  button {
+    -webkit-app-region: no-drag;
+    border: 1px solid rgba(203,126,250,.6); background: rgba(203,126,250,.15); color: inherit;
+    border-radius: 6px; padding: 2px 8px; cursor: pointer; font: inherit;
+  }
+  button:hover { background: rgba(203,126,250,.32); }
+  #empty { margin-top: 8px; opacity: .7; }
+  #list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 360px; overflow-y: auto; -webkit-app-region: no-drag; }
+  #list li { display: flex; gap: 6px; padding: 6px 0; border-top: 1px solid rgba(203,126,250,.22); }
+  #list li:first-child { border-top: 0; padding-top: 0; }
+  .main { flex: 1; min-width: 0; }
+  .meta { display: flex; gap: 6px; align-items: center; opacity: .75; font-size: 11px; }
+  .tag { border: 1px solid rgba(203,126,250,.5); border-radius: 4px; padding: 0 4px; }
+  .ttl { margin-top: 2px; font-weight: 700; word-break: break-word; }
+  .body { margin-top: 2px; opacity: .85; word-break: break-word; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .x { align-self: flex-start; padding: 0 6px; line-height: 18px; }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-thumb { background: rgba(203,126,250,.4); border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="head"><span id="title">알림<span id="count"></span></span><button id="clear" hidden>전체 삭제</button></div>
+  <div id="empty">새 알림이 없습니다</div>
+  <ul id="list" hidden></ul>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const TAGS = { info: '알림', success: '완료', warn: '확인 필요', error: '오류' };
+  let confirmTimer = null;
+
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    Object.assign(node, props || {});
+    children.forEach((c) => node.append(c));
+    return node;
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  function when(ms) {
+    const d = new Date(ms), now = new Date();
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return d.toDateString() === now.toDateString() ? time : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
+  }
+
+  function render(items) {
+    items = Array.isArray(items) ? items : [];
+    $('count').textContent = items.length ? ` ${items.length}` : '';
+    $('empty').hidden = items.length > 0;
+    $('clear').hidden = items.length === 0;
+    $('list').hidden = items.length === 0;
+    const list = $('list');
+    list.replaceChildren();
+    items.forEach((it) => {
+      const del = el('button', { className: 'x', textContent: '×', title: '이 알림 삭제' });
+      del.onclick = () => window.osFeed.remove(it.id);
+      list.append(el('li', {},
+        el('div', { className: 'main' },
+          el('div', { className: 'meta' }, el('span', { className: 'tag', textContent: TAGS[it.level] || '알림' }),
+            el('span', { textContent: `${it.source} · ${when(it.at)}` })),
+          el('div', { className: 'ttl', textContent: it.title }),
+          it.body ? el('div', { className: 'body', textContent: it.body }) : ''),
+        del));
+    });
+    window.osFeed.setHeight($('card').getBoundingClientRect().height + 2);
+  }
+
+  // 실수로 전부 지우지 않도록 한 번 더 눌러야 지워진다.
+  $('clear').onclick = () => {
+    if ($('clear').dataset.armed === '1') {
+      clearTimeout(confirmTimer);
+      $('clear').dataset.armed = '';
+      $('clear').textContent = '전체 삭제';
+      window.osFeed.clear();
+      return;
+    }
+    $('clear').dataset.armed = '1';
+    $('clear').textContent = '정말 삭제?';
+    confirmTimer = setTimeout(() => { $('clear').dataset.armed = ''; $('clear').textContent = '전체 삭제'; }, 3000);
+  };
+
+  window.osFeed.onState(render);
+  window.osFeed.ready().then(render);
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <!-- Neon Rabbit Pointer: Vertical Resize NS (Hotspot 16,16) -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 3.5V13M11.2 8.2L16 3.5L20.8 8.2M16 28.5V19M11.2 23.8L16 28.5L20.8 23.8" stroke="#060913" stroke-width="4.2"/>
+    <path d="M16 3.5V13M11.2 8.2L16 3.5L20.8 8.2M16 28.5V19M11.2 23.8L16 28.5L20.8 23.8" stroke="#00e5ff" stroke-opacity="0.32" stroke-width="3.3"/>
+    <path d="M16 3.5V13M11.2 8.2L16 3.5L20.8 8.2M16 28.5V19M11.2 23.8L16 28.5L20.8 23.8" stroke="#2ef2ff" stroke-width="2.05"/>
+    <path d="M16 4.1V12.7M11.7 8.2L16 4L20.3 8.2M16 27.9V19.3M11.7 23.8L16 28L20.3 23.8" stroke="#ecffff" stroke-width="0.7"/>
+  </g>
+</svg>
