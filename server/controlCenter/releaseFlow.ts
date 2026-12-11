@@ -88,7 +88,7 @@ export function buildReleaseCommand(project: ReleaseProject, version: string | n
   ];
   if (project.build) {
     steps.push(
-      `공개 저장소 ${PUBLIC_REPO} 에는 소스를 복사하지 않는다. 아래 명령으로 "${project.build.workflowName}" 워크플로를 실행한다.\n   gh workflow run ${project.build.workflowFile} -R ${PUBLIC_REPO} -f source_ref=main -f version=${version} -f publish=true`,
+      `공개 저장소 ${PUBLIC_REPO} 에는 소스를 복사하지 않는다. 아래 명령으로 "${project.build.workflowName}" 워크플로를 실행한다.\n   gh workflow run ${project.build.workflowFile} -R ${PUBLIC_REPO} -f source_ref=main -f version=auto -f publish=true`,
       '워크플로 실행 ID를 확인해 보고한다.'
     );
   }
@@ -190,7 +190,7 @@ async function publish(project: ReleaseProject, version: string | null, reviewed
   const sha = await commitAndPush(repos[0], `chore: 토순이 검수 통과${version ? ` ${version}` : ''}`);
   if (!project.build) return `저장 완료 (${sha.slice(0, 7)})`;
   await output('gh', ['workflow', 'run', project.build.workflowFile, '-R', PUBLIC_REPO,
-    '-f', 'source_ref=main', '-f', `version=${version}`, '-f', 'publish=true']);
+    '-f', `source_ref=${sha}`, '-f', 'version=auto', '-f', 'publish=true']);
   return `저장 완료 (${sha.slice(0, 7)}), ${version} 배포 시작`;
 }
 
@@ -264,10 +264,14 @@ async function checkBuild(project: ReleaseProject, version: string, since: strin
         return { status: 'failed' as const, detail: `워크플로 실패 (실행 ID ${latest.databaseId}, ${latest.conclusion})` };
       } else {
         const sha = await output('gh', ['api', `repos/${project.repo}/commits/main`, '--jq', '.sha']);
-        const body = await output('gh', ['release', 'view', tag, '-R', PUBLIC_REPO, '--json', 'body', '--jq', '.body']);
-        return body.includes(sha)
-          ? { status: 'published' as const, detail: `${version} 릴리스 확인 (실행 ID ${latest.databaseId}, 커밋 ${sha.slice(0, 7)})` }
-          : { status: 'unconfirmed' as const, detail: `${version} 릴리스는 있으나 최신 커밋 ${sha.slice(0, 7)}의 빌드가 아닙니다.` };
+        // 버전은 워크플로가 auto로 정하므로 태그 대신 릴리스 본문의 소스 커밋으로 찾습니다.
+        const releases = JSON.parse(
+          await output('gh', ['api', `repos/${PUBLIC_REPO}/releases?per_page=30`, '--jq', '[.[] | {tag: .tag_name, body: (.body // "")}]'])
+        ) as Array<{ tag: string; body: string }>;
+        const found = releases.find((r) => r.tag.startsWith(build.tagPrefix) && r.body.includes(sha));
+        return found
+          ? { status: 'published' as const, detail: `${found.tag.slice(build.tagPrefix.length)} 릴리스 확인 (실행 ID ${latest.databaseId}, 커밋 ${sha.slice(0, 7)})` }
+          : { status: 'unconfirmed' as const, detail: `최신 커밋 ${sha.slice(0, 7)}의 ${tag} 이후 릴리스를 찾지 못했습니다.` };
       }
     } catch {
       detail = 'GitHub 조회에 실패해 확인하지 못했습니다.';

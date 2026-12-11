@@ -58,7 +58,7 @@ async function dispatch(
 test('검수 통과 → 커밋·워크 명령 → 빌드 확인 → 승인 대기', async () => {
   const { order, prompts } = await dispatch(fakeGate(), ['수정 완료', '실행 ID 1']);
   assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /version=1\.1\.46/);
+  assert.match(prompts[1], /version=auto/);
   assert.equal(order.status, 'pending_approval');
   assert.match(order.latestOutput ?? '', /\[토순이 보고\] 빌드 완료/);
 });
