@@ -204,3 +204,56 @@ test('forceRelease는 로컬 변경사항이 없어도(이미 푸시됨) 빌드 
   assert.equal(forced.release.project, 'lovey');
   assert.equal(forced.release.verdict, '판정: 강제 커밋·워크 명령');
 });
+
+test('작업 폴더가 최신 main보다 뒤처져 있어도 합쳐서 올리고, 충돌이면 알기 쉽게 멈춘다', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-behind-'));
+  const git = (dir: string, ...args: string[]) => execFileSync('git', args, { cwd: dir }).toString().trim();
+  const setup = (dir: string) => {
+    git(dir, 'config', 'user.email', 't@example.com');
+    git(dir, 'config', 'user.name', 't');
+  };
+  try {
+    const bare = path.join(root, 'Magic-Rabbit.git');
+    git(root, 'init', '-q', '--bare', '-b', 'main', bare);
+    const work = path.join(root, 'ws', 'Magic-Rabbit');
+    git(root, 'clone', '-q', bare, work);
+    setup(work);
+    fs.mkdirSync(path.join(work, '.private'));
+    fs.writeFileSync(path.join(work, '.private', 's.json'), '1');
+    fs.writeFileSync(path.join(work, 'a.txt'), '1');
+    fs.writeFileSync(path.join(work, 'b.txt'), '1');
+    git(work, 'add', '-A');
+    git(work, 'commit', '-qm', 'init');
+    git(work, 'push', '-q', 'origin', 'HEAD:main');
+
+    // 다른 사람이 b.txt를 고쳐 main에 먼저 올린다 → 작업 폴더는 뒤처진다.
+    const other = path.join(root, 'other');
+    git(root, 'clone', '-q', bare, other);
+    setup(other);
+    fs.writeFileSync(path.join(other, 'b.txt'), 'other');
+    git(other, 'commit', '-qam', 'other');
+    git(other, 'push', '-q', 'origin', 'HEAD:main');
+
+    // 작업자는 a.txt만 고쳤고, 추적 중인 비밀 설정 파일도 로컬에서 바뀌어 있다.
+    fs.writeFileSync(path.join(work, 'a.txt'), 'worker');
+    fs.writeFileSync(path.join(work, '.private', 's.json'), '2');
+    const [repo] = await findChangedRepos(PROJECTS.os, [path.join(root, 'ws')]);
+    await commitAndPush(repo, 'release');
+    assert.equal(git(bare, 'show', 'main:a.txt'), 'worker');
+    assert.equal(git(bare, 'show', 'main:b.txt'), 'other');
+    assert.equal(git(bare, 'show', 'main:.private/s.json'), '1');
+    assert.equal(fs.readFileSync(path.join(work, '.private', 's.json'), 'utf8'), '2');
+
+    // 같은 파일을 서로 고치면 자동으로 합칠 수 없으므로 이유를 알려 주고 작업 폴더를 망가뜨리지 않는다.
+    git(other, 'pull', '-q', '--rebase', 'origin', 'main');
+    fs.writeFileSync(path.join(other, 'a.txt'), 'conflict');
+    git(other, 'commit', '-qam', 'conflict');
+    git(other, 'push', '-q', 'origin', 'HEAD:main');
+    fs.writeFileSync(path.join(work, 'a.txt'), 'worker2');
+    const [repo2] = await findChangedRepos(PROJECTS.os, [path.join(root, 'ws')]);
+    await assert.rejects(() => commitAndPush(repo2, 'release2'), /충돌|합치지 못/);
+    assert.equal(git(work, 'status', '--porcelain', '--untracked-files=no').includes('UU'), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -163,6 +163,20 @@ async function localChanges(project: ReleaseProject): Promise<string> {
   return repos.length === 1 ? repos[0].text.slice(0, MAX_DIFF) : '';
 }
 
+/**
+ * 작업 폴더가 최신 main보다 뒤처져 있으면 push가 거절되므로, 올리기 전에 최신 main 위로 합칩니다.
+ * 저장하지 않은 로컬 파일(.private 설정 등)은 잠시 보관했다가 되돌립니다. 충돌하면 원래대로 돌려놓고 멈춥니다.
+ */
+async function rebaseOntoMain(dir: string): Promise<void> {
+  await output('git', ['fetch', '-q', 'origin', 'main'], dir);
+  try {
+    await output('git', ['rebase', '--autostash', 'origin/main'], dir);
+  } catch {
+    await output('git', ['rebase', '--abort'], dir).catch(() => undefined);
+    throw new Error('main에 다른 변경이 먼저 올라가 있고 같은 파일이 겹쳐 자동으로 합치지 못했습니다(충돌). 작업 폴더를 최신 main으로 맞춘 뒤 다시 시도해 주세요.');
+  }
+}
+
 /** 검수한 변경만 커밋해 main에 올립니다. 강제 push는 하지 않습니다. */
 export async function commitAndPush(repo: ChangedRepo, message: string): Promise<string> {
   const { dir, base } = repo;
@@ -178,6 +192,7 @@ export async function commitAndPush(repo: ChangedRepo, message: string): Promise
     await output('git', ['add', '-A', '--', ...files], dir);
     await output('git', ['commit', '-q', '-m', message], dir);
   }
+  await rebaseOntoMain(dir);
   await output('git', ['push', '-q', 'origin', 'HEAD:main'], dir);
   return output('git', ['rev-parse', 'HEAD'], dir);
 }
