@@ -72,6 +72,23 @@ import {
   shouldRegisterTaskForMode,
 } from './chatModePolicy.ts';
 import { evaluateAgentTaskPermission } from './aiRolePermissions.ts';
+import {
+  APPROVAL_RULE_TOPIC_PATTERN,
+  MAX_SUPPORT_ROUNDS,
+  buildCollaborationProtocolInstruction,
+  buildResumeAfterSupportPrompt,
+  buildSupportPrompt,
+  buildSupportReviewPrompt,
+  getAiDisplayName,
+  parseSupportRequest,
+  listSupportReviewers,
+  parseSupportReviewVerdict,
+  requiresApprovalForSupportRequest,
+  shouldReviewSupportResult,
+  stripSupportTags,
+  summarizeText,
+} from './collaborationRelay.ts';
+import type { AiCollaborationRecord } from '../types/controlCenter.ts';
 import { takeNextByPriority } from './taskPriority.ts';
 import {
   buildSelectiveReferencePromptBlock,
@@ -119,6 +136,30 @@ export function withEasySummary(outputs: ReadonlyArray<string>): string {
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+interface ExecuteSingleAgentParams {
+  taskId: string;
+  agent: AIAgentConfig;
+  prompt: string;
+  systemInstruction: string;
+  generalChatPrompt?: boolean;
+  userApprovedExecution: boolean;
+  modelOverride?: string;
+  contextMessages?: Array<{ from: string; content: string }>;
+  attachments?: ChatAttachment[];
+  signal: AbortSignal;
+  /** false이면 다른 AI에게 도움을 부탁하는 기능을 쓰지 않습니다. (도와주는 AI 자신 등) */
+  allowCollaboration?: boolean;
+}
+
+interface ExecuteSingleAgentResult {
+  ok: boolean;
+  text: string;
+  channelUsed: string | null;
+  modelUsed?: string | null;
+  blockedReason?: string;
+  errorCode?: string;
 }
 
 interface ParsedDelegationPlan {
@@ -240,9 +281,6 @@ export type ReadDiskReferenceDocumentFn = (
  */
 const NEGATED_REQUEST_PATTERN =
   /(?:필요하지\s*않|필요\s*없|요청하지\s*않|변경하지\s*않|삭제하지\s*않|첨부하지\s*않|문제\s*없|이상\s*없|영향\s*없|오류\s*없|없습니다|없음|제외|안\s*함|하지\s*않)/i;
-
-const APPROVAL_RULE_TOPIC_PATTERN =
-  /(?:삭제|공개\s*배포|외부\s*배포|릴리즈\s*배포|비용\s*(?:발생|결제|청구)|유료\s*(?:API|결제|전환)|권한\s*(?:변경|부여|상승|확대)|업무\s*범위\s*외|범위\s*외\s*작업)/i;
 
 const EXPLICIT_APPROVAL_REQUEST_PATTERN =
   /(?:(?:사용자\s*)?(?:승인|허락|허가)(?:을|를|이)?\s*(?:요청|필요|부탁|바랍니다|해\s*주세요|받아야|대기)|진행해도\s*(?:될까|되겠|괜찮)|승인해\s*주세요|허락해\s*주세요)/i;
@@ -2282,25 +2320,294 @@ export class CentralControlEngine {
    *    - 외부 AI 어댑터(`ExecuteConnectorRequest`)에 도구 실행 권한을 전달할 때
    *      `this.store.agentSettingsById?.[agent.id]` 값을 참조하여 허용된 도구만 활성화하세요.
    */
-  private async executeSingleAgent(params: {
-    taskId: string;
-    agent: AIAgentConfig;
-    prompt: string;
-    systemInstruction: string;
-    generalChatPrompt?: boolean;
-    userApprovedExecution: boolean;
-    modelOverride?: string;
-    contextMessages?: Array<{ from: string; content: string }>;
-    attachments?: ChatAttachment[];
-    signal: AbortSignal;
-  }): Promise<{
-    ok: boolean;
-    text: string;
-    channelUsed: string | null;
-    modelUsed?: string | null;
-    blockedReason?: string;
-    errorCode?: string;
-  }> {
+  /**
+   * 모든 AI 실행의 입구입니다. 업무(대화 제외) 중 담당 AI가 다른 AI의 도움을 부탁하면
+   * 실제로 그 AI를 실행하고, 결과를 넣어 같은 담당 AI를 이어서 실행합니다.
+   */
+  private async executeSingleAgent(
+    params: ExecuteSingleAgentParams
+  ): Promise<ExecuteSingleAgentResult> {
+    const task = this.store.tasks.find((t) => t.id === params.taskId);
+    const collaborationOn =
+      params.allowCollaboration !== false && !params.generalChatPrompt && Boolean(task);
+    if (!collaborationOn) {
+      return this.executeSingleAgentRaw(params);
+    }
+
+    const colleagues = this.store.agents
+      .filter(
+        (a) =>
+          a.id !== params.agent.id && a.connectionStatus === '연결됨' && a.workStatus !== '퇴근'
+      )
+      .map((a) => ({ id: a.id, name: a.name, role: a.responsibilities?.[0] }));
+    const roundsUsed = task?.collaborations?.length ?? 0;
+    const protocol = buildCollaborationProtocolInstruction(
+      params.agent.id,
+      colleagues,
+      MAX_SUPPORT_ROUNDS - roundsUsed
+    );
+    const first = await this.executeSingleAgentRaw({
+      ...params,
+      systemInstruction: [params.systemInstruction, protocol].filter(Boolean).join('\n\n'),
+    });
+    if (!first.ok) return first;
+    return this.runCollaborationLoop(params, first);
+  }
+
+  private async updateCollaboration(
+    taskId: string,
+    recordId: string,
+    patch: Partial<AiCollaborationRecord>
+  ): Promise<void> {
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              collaborations: (t.collaborations ?? []).map((c) =>
+                c.id === recordId ? { ...c, ...patch } : c
+              ),
+            }
+          : t
+      ),
+    }));
+  }
+
+  /** 부탁 문구가 있으면 도와주는 AI를 실행하고 결과로 원래 담당 AI를 재개합니다. */
+  private async runCollaborationLoop(
+    params: ExecuteSingleAgentParams,
+    first: ExecuteSingleAgentResult
+  ): Promise<ExecuteSingleAgentResult> {
+    const { agent, taskId, signal } = params;
+    let current = first;
+
+    for (;;) {
+      const parsed = parseSupportRequest(current.text, { requesterId: agent.id });
+      if (parsed.kind === 'none') return current;
+      if (parsed.kind === 'invalid') {
+        return { ...current, text: `${parsed.cleanedText}\n\n[협업 요청 무시됨: ${parsed.reason}]`.trim() };
+      }
+
+      const used = this.store.tasks.find((t) => t.id === taskId)?.collaborations?.length ?? 0;
+      if (used >= MAX_SUPPORT_ROUNDS) {
+        return {
+          ...current,
+          text: `${parsed.cleanedText}\n\n[협업 요청 무시됨: 한 업무당 부탁 횟수(${MAX_SUPPORT_ROUNDS}회)를 모두 썼습니다.]`.trim(),
+        };
+      }
+
+      const responder = this.store.agents.find((a) => a.id === parsed.responderId);
+      const task = this.store.tasks.find((t) => t.id === taskId);
+      const checkpoint = parsed.cleanedText;
+      const now = new Date().toISOString();
+      const record: AiCollaborationRecord = {
+        id: uid('collab'),
+        taskId,
+        round: used + 1,
+        requesterId: agent.id,
+        responderId: parsed.responderId,
+        requestType: parsed.requestType,
+        requestSummary: parsed.summary,
+        instruction: parsed.instruction,
+        status: 'REQUESTED',
+        resultReturned: false,
+        resumedOriginalTask: false,
+        checkpointSummary: summarizeText(checkpoint, 400),
+        createdAt: now,
+      };
+      const handoffMsg: CommonAIMessage = {
+        id: uid('msg'),
+        taskId,
+        fromId: agent.id,
+        toId: parsed.responderId,
+        department: agent.department,
+        messageType: 'INTER_AI_HANDOFF',
+        content: `[도움 요청] ${parsed.summary}`,
+        timestamp: now,
+        hopCount: used + 1,
+        conversationOwnerId: agent.id,
+      };
+
+      if (requiresApprovalForSupportRequest(parsed)) {
+        record.status = 'NEEDS_APPROVAL';
+        record.errorMessage = '삭제·공개 배포·비용·권한 변경·범위 외 작업이 포함되어 사용자 승인이 필요합니다.';
+        await this.commit((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId ? { ...t, collaborations: [...(t.collaborations ?? []), record] } : t
+          ),
+        }));
+        return {
+          ...current,
+          text: `${checkpoint}\n\n사용자 승인을 요청합니다: ${getAiDisplayName(parsed.responderId)}에게 보낼 부탁에 삭제·공개 배포·비용·권한 변경·범위 외 작업이 포함되어 있어 자동으로 진행하지 않았습니다.`.trim(),
+        };
+      }
+
+      await this.commit((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId ? { ...t, collaborations: [...(t.collaborations ?? []), record] } : t
+        ),
+        messages: [...prev.messages, handoffMsg],
+      }));
+
+      if (!responder) {
+        await this.updateCollaboration(taskId, record.id, {
+          status: 'FAILED',
+          errorMessage: `${getAiDisplayName(parsed.responderId)}을(를) 찾을 수 없습니다.`,
+        });
+      } else {
+        await this.updateCollaboration(taskId, record.id, { status: 'IN_PROGRESS' });
+      }
+
+      const support = responder
+        ? await this.executeSingleAgentRaw({
+            taskId,
+            agent: responder,
+            prompt: buildSupportPrompt({
+              requesterName: agent.name,
+              taskTitle: task?.title ?? task?.commandText ?? taskId,
+              originalPrompt: params.prompt,
+              instruction: parsed.instruction,
+            }),
+            systemInstruction: params.systemInstruction,
+            userApprovedExecution: params.userApprovedExecution,
+            signal,
+            allowCollaboration: false,
+          })
+        : ({ ok: false, text: '', channelUsed: null, blockedReason: '대상 AI 없음' } as ExecuteSingleAgentResult);
+
+      const supportFailed = !support.ok || !support.text.trim();
+      const supportError = support.blockedReason ?? (supportFailed ? '응답이 비어 있습니다.' : undefined);
+      await this.updateCollaboration(taskId, record.id, {
+        status: supportFailed ? 'FAILED' : 'RESULT_RETURNED',
+        resultReturned: !supportFailed,
+        resultSummary: supportFailed ? undefined : summarizeText(stripSupportTags(support.text), 200),
+        errorMessage: supportFailed ? supportError : undefined,
+        completedAt: new Date().toISOString(),
+      });
+
+      if (signal.aborted) {
+        return { ...current, text: checkpoint };
+      }
+
+      if (!supportFailed) {
+        await this.commit((prev) => ({
+          ...prev,
+          messages: [
+            ...prev.messages,
+            {
+              id: uid('msg'),
+              taskId,
+              fromId: parsed.responderId,
+              toId: agent.id,
+              department: responder?.department ?? agent.department,
+              messageType: 'INTER_AI_HANDOFF' as const,
+              content: `[도움 결과] ${summarizeText(stripSupportTags(support.text), 300)}`,
+              timestamp: new Date().toISOString(),
+              hopCount: used + 1,
+              conversationOwnerId: agent.id,
+            },
+          ],
+        }));
+      }
+
+      // 도와준 결과물은 토순이(안 되면 GPT)가 한 번 더 검수합니다. 검수가 실패해도 업무는 계속합니다.
+      let reviewerName: string | undefined;
+      let reviewText: string | undefined;
+      const reviewerIds =
+        !supportFailed && shouldReviewSupportResult(parsed.requestType)
+          ? listSupportReviewers(agent.id, parsed.responderId, (id) => {
+              const a = this.store.agents.find((x) => x.id === id);
+              return Boolean(a && a.connectionStatus === '연결됨' && a.workStatus !== '퇴근');
+            })
+          : [];
+      let reviewDone = false;
+      let lastReviewError = '';
+      for (const reviewerId of reviewerIds) {
+        const reviewer = this.store.agents.find((a) => a.id === reviewerId);
+        if (reviewDone || !reviewer || signal.aborted) break;
+        await this.updateCollaboration(taskId, record.id, { status: 'REVIEWING', reviewerId });
+        const reviewRes = await this.executeSingleAgentRaw({
+          taskId,
+          agent: reviewer,
+          prompt: buildSupportReviewPrompt({
+            requesterName: agent.name,
+            responderName: getAiDisplayName(parsed.responderId),
+            instruction: parsed.instruction,
+            resultText: stripSupportTags(support.text),
+          }),
+          systemInstruction: params.systemInstruction,
+          userApprovedExecution: params.userApprovedExecution,
+          signal,
+          allowCollaboration: false,
+        });
+        if (!reviewRes.ok || !reviewRes.text.trim()) {
+          lastReviewError = reviewRes.blockedReason ?? '검수하지 못했습니다.';
+          continue; // 토순이가 안 되면 GPT가 이어서 검수합니다.
+        }
+        const verdict = parseSupportReviewVerdict(reviewRes.text);
+        reviewerName = getAiDisplayName(reviewerId);
+        reviewText = reviewRes.text;
+        reviewDone = true;
+        await this.updateCollaboration(taskId, record.id, {
+          status: 'RESULT_RETURNED',
+          reviewerId,
+          reviewVerdict: verdict === 'pass' ? 'pass' : verdict === 'revise' ? 'revise' : 'failed',
+          reviewSummary: summarizeText(reviewRes.text, 200),
+        });
+      }
+      if (reviewerIds.length > 0 && !reviewDone) {
+        await this.updateCollaboration(taskId, record.id, {
+          status: 'RESULT_RETURNED',
+          reviewVerdict: 'failed',
+          reviewSummary: lastReviewError,
+        });
+      }
+
+      await this.updateCollaboration(taskId, record.id, { status: 'RESUMING', resumedAt: new Date().toISOString() });
+      const resumed = await this.executeSingleAgentRaw({
+        ...params,
+        prompt: buildResumeAfterSupportPrompt({
+          originalPrompt: params.prompt,
+          checkpoint,
+          responderName: getAiDisplayName(parsed.responderId),
+          succeeded: !supportFailed,
+          resultText: supportFailed ? undefined : stripSupportTags(support.text),
+          errorMessage: supportError,
+          reviewerName,
+          reviewText,
+        }),
+        systemInstruction: params.systemInstruction,
+      });
+
+      if (!resumed.ok) {
+        // 재개가 실패해도 도움 결과와 중단 전 내용은 잃지 않습니다.
+        await this.updateCollaboration(taskId, record.id, {
+          status: supportFailed ? 'FAILED' : 'RESULT_RETURNED',
+          errorMessage: resumed.blockedReason ?? record.errorMessage,
+        });
+        return {
+          ...resumed,
+          text: [checkpoint, supportFailed ? '' : `[${getAiDisplayName(parsed.responderId)}의 결과]\n${stripSupportTags(support.text)}`]
+            .filter(Boolean)
+            .join('\n\n'),
+          ok: false,
+        };
+      }
+
+      await this.updateCollaboration(taskId, record.id, {
+        status: supportFailed ? 'FAILED' : 'RESUMED',
+        resumedOriginalTask: true,
+      });
+      current = resumed;
+    }
+  }
+
+  private async executeSingleAgentRaw(
+    params: ExecuteSingleAgentParams
+  ): Promise<ExecuteSingleAgentResult> {
     const { agent, taskId, signal } = params;
 
     if (signal.aborted) {
