@@ -220,6 +220,30 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       return result.value;
     },
   }),
+  alarms: Object.freeze({
+    get: async () => {
+      const result = await ipcRenderer.invoke('magicrabbit-alarms-get');
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    sync: async (alarms) => {
+      const result = await ipcRenderer.invoke('magicrabbit-alarms-sync', alarms);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    onChanged: (listener) => {
+      if (typeof listener !== 'function') return () => {};
+      const handler = (_event, alarms) => listener(alarms);
+      ipcRenderer.on('magicrabbit-alarms-changed', handler);
+      return () => ipcRenderer.removeListener('magicrabbit-alarms-changed', handler);
+    },
+    onOpenWindow: (listener) => {
+      if (typeof listener !== 'function') return () => {};
+      const handler = () => listener();
+      ipcRenderer.on('magicrabbit-alarms-open-window', handler);
+      return () => ipcRenderer.removeListener('magicrabbit-alarms-open-window', handler);
+    },
+  }),
   notionWebView: Object.freeze({
     open: async (payload) => {
       const result = await ipcRenderer.invoke('magicrabbit-notion-webview-open', payload);

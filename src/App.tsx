@@ -55,6 +55,8 @@ import { useResizableWindow } from './hooks/useResizableWindow';
 import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { NotionPlannerWindow } from './components/NotionPlannerWindow';
+import { AlarmWindow } from './components/AlarmWindow';
+import { AlarmWidget } from './components/AlarmWidget';
 import ControlCenterWindow from './components/ControlCenterWindow';
 import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
 import { StoredImage } from './components/StoredImage';
@@ -919,6 +921,7 @@ export default function App() {
     {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
     {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
     {id:'notion_planner', label:'다이어리', description:'노션 연동 · 예약 업로드 · 달력 일정', icon:'diary', onOpen:()=>openWindow('notion_planner')},
+    {id:'alarm', label:'알람', description:'시간 · 반복 · 스누즈 알람 설정', icon:'diary', onOpen:()=>openWindow('alarm')},
     {id:'convenience', label:'작업실', description:'파일 탐색기 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
@@ -2697,6 +2700,8 @@ export default function App() {
             <NotionPlannerWindow />
           </React.Suspense>
         )}
+        <AlarmWidget />
+        {windows.alarm?.isOpen && <AlarmWindow />}
         {windows.convenience?.isOpen && (
           <React.Suspense fallback={null}>
           <ConvenienceWindow
@@ -2723,7 +2728,7 @@ export default function App() {
         {openWindows
           .filter(
             (winId) =>
-              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'notion_planner' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'stream_deck'
+              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'notion_planner' && winId !== 'alarm' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'stream_deck'
           )
           .map((winId) => {
             const matchedFolder =

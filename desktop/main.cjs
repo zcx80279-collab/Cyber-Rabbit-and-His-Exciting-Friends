@@ -6,6 +6,7 @@ const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const { createDesktopStreamDeck } = require('./streamDeck.cjs');
 const { createDesktopNotionWebView } = require('./notionWebView.cjs');
+const { createDesktopAlarmWidget } = require('./alarmWidget.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -23,6 +24,7 @@ let server;
 let quitting = false;
 let desktopUpdater;
 let desktopGoogleAuth;
+let desktopAlarmWidget;
 let smokeDownloads = 0;
 
 function isLocal(url) {
@@ -190,6 +192,8 @@ async function start() {
       ...(smokeDir ? { offscreen: true, backgroundThrottling: false } : {}) },
   });
   installWindowRules(mainWindow);
+  // 위젯 창도 BrowserWindow라서, 메인 창이 닫히면 같이 닫아야 앱이 종료된다.
+  mainWindow.on('closed', () => desktopAlarmWidget?.dispose?.());
   desktopUpdater = createDesktopUpdater({app, BrowserWindow, dialog, shell, ipcMain, safeStorage, net, session, NsisUpdater, getWindow: () => mainWindow});
   const isAuthorizedMainFrame = (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
@@ -213,6 +217,13 @@ async function start() {
   });
   createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
   createDesktopNotionWebView({ipcMain, shell, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
+  desktopAlarmWidget = createDesktopAlarmWidget({
+    app, BrowserWindow, ipcMain, screen,
+    getMainWindow: () => mainWindow,
+    isAuthorized: isAuthorizedMainFrame,
+    disabled: !!smokeDir,
+  });
+  desktopAlarmWidget.start();
   desktopGoogleAuth = createDesktopGoogleAuth({
     app,
     shell,
@@ -337,7 +348,7 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
+  app.on('before-quit', () => { quitting = true; desktopAlarmWidget?.dispose?.(); desktopGoogleAuth?.dispose?.(); server?.close(); server?.closeAllConnections(); });
   app.whenReady().then(start).catch(error => {
     if (smokeDir) {
       fs.mkdirSync(smokeDir, { recursive: true });

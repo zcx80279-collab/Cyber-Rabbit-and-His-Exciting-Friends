@@ -10,6 +10,7 @@ export type WindowId =
   | 'settings'
   | 'convenience'
   | 'notion_planner'
+  | 'alarm'
   | 'creative_ai'
   | 'control_center'
   | 'stream_deck'
@@ -117,6 +118,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
   notion_planner: {
     ...createDefaultFolderWindowState('notion_planner', '다이어리'),
     size: { width: 1220, height: 760 },
+    position: { x: 0, y: 0 },
+  },
+  alarm: {
+    ...createDefaultFolderWindowState('alarm', '알람'),
+    size: { width: 440, height: 380 },
     position: { x: 0, y: 0 },
   },
   convenience: {

@@ -19,7 +19,10 @@ await mkdir(path.join(stage, 'desktop'), { recursive: true });
 await build({ entryPoints: [path.join(root, 'server.ts')], outfile: path.join(stage, 'desktop-build/server.mjs'),
   bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external' });
 await cp(path.join(root, 'dist'), path.join(stage, 'dist'), { recursive: true });
-for (const file of ['main.cjs', 'preload.cjs', 'streamDeck.cjs', 'streamDeckInput.ps1', 'notionWebView.cjs', 'localBackup.cjs', 'convenienceFiles.cjs', 'googleAuth.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
+// 알람 판단 로직은 앱 안(TypeScript)과 바탕화면 위젯이 같은 코드를 쓰도록 번들해서 넣는다.
+await build({ entryPoints: [path.join(root, 'src/utils/alarmStorage.ts')], outfile: path.join(stage, 'desktop/alarmCore.cjs'),
+  bundle: true, platform: 'node', format: 'cjs', target: 'node22' });
+for (const file of ['main.cjs', 'alarmWidget.cjs', 'alarmWidgetPreload.cjs', 'alarmWidget.html', 'preload.cjs', 'streamDeck.cjs', 'streamDeckInput.ps1', 'notionWebView.cjs', 'localBackup.cjs', 'convenienceFiles.cjs', 'googleAuth.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
 let existingDesktopClientId = '';
