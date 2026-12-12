@@ -65,10 +65,14 @@ button.db-pill:hover { border-color: #f19bff; }
 .db-chip { max-width: 160px; height: 22px; padding: 0 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px;
   color: #ead9ff; background: rgba(10, 5, 24, 0.6); border: 1px solid rgba(203, 126, 250, 0.3); border-radius: 999px; cursor: pointer; }
 .db-chip:hover { border-color: #6ef0ff; }
-.db-home { height: 100%; padding: 28px 24px; overflow-y: auto; }
-.db-home h2 { margin: 0 0 14px; font-size: 15px; color: #fae8ff; }
-.db-home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
-.db-tile { position: relative; padding: 14px 10px; text-align: center; color: #f4eaf9; cursor: pointer;
+.db-home { height: 100%; padding: 22px 28px; overflow-y: auto; }
+.db-home h2 { margin: 0 0 4px; font-size: 16px; color: #fae8ff; }
+.db-sub { margin: 0 0 16px; font-size: 12px; color: #b9a6d6; }
+.db-home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; }
+.db-open { display: flex; gap: 6px; margin-top: 20px; }
+.db-open input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; color: #fff; font-size: 12px; background: rgba(10, 5, 24, 0.8); border: 1px solid rgba(203, 126, 250, 0.35); border-radius: 6px; outline: none; }
+.db-link { margin-top: 18px; padding: 0; font-size: 11px; color: #b9a6d6; background: none; border: none; text-decoration: underline; cursor: pointer; }
+.db-tile { position: relative; padding: 18px 10px 14px; text-align: center; color: #f4eaf9; cursor: pointer;
   background: rgba(10, 5, 24, 0.6); border: 1px solid rgba(203, 126, 250, 0.35); border-radius: 10px; }
 .db-tile:hover { border-color: #6ef0ff; }
 .db-tile strong { display: block; margin-bottom: 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -112,6 +116,8 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [mcp, setMcp] = useState<CyberRabbitBrowserMcpInfo | null>(null);
   const [notice, setNotice] = useState('');
   const [home, setHome] = useState(true);
+  // 기본은 로그인된 실제 크롬으로 연다. 내장 브라우저는 에이전트(MCP)용으로만 켠다.
+  const [embedded, setEmbedded] = useState(false);
   const homeDecided = useRef(false);
   const pendingUrl = useRef<string | null>(null);
   const [bookmarks, setBookmarks] = useState<DiaryBookmark[]>(() => {
@@ -122,7 +128,7 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [siteInput, setSiteInput] = useState('');
 
   const activeTab = browser.tabs.find((tab) => tab.active);
-  const shouldShow = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !drawerOpen && !home;
+  const shouldShow = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !drawerOpen && !home && embedded;
 
   const stageBounds = useCallback(() => {
     const el = stageRef.current;
@@ -188,6 +194,7 @@ export const DiaryBrowserWindow: React.FC = () => {
   };
   const submitAddress = (event: React.FormEvent) => {
     event.preventDefault();
+    if (!embedded) { const text = address.trim(); if (text) openSite(/^[a-z]+:\/\//i.test(text) ? text : `https://${text}`); return; }
     if (!bridge || !address.trim()) return;
     run(bridge.goto(address.trim()));
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -197,6 +204,10 @@ export const DiaryBrowserWindow: React.FC = () => {
     try { window.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)); } catch { /* 저장 실패는 무시 */ }
   };
   const openSite = (url: string) => {
+    if (!embedded) {
+      if (bridge) run(bridge.openInChrome(url)); else window.open(url, '_blank', 'noopener');
+      return;
+    }
     if (!bridge) return;
     setHome(false);
     if (browser.tabs.length) run(bridge.goto(url)); else pendingUrl.current = url;
@@ -255,7 +266,7 @@ export const DiaryBrowserWindow: React.FC = () => {
         <div className="db-title-left">
           <OSIcon kind="diary" />
           <span className="db-title-text">다이어리</span>
-          {bridge && (
+          {bridge && embedded && (
             <button type="button" className="db-pill" onClick={toggleMcp} onPointerDown={(e) => e.stopPropagation()}
               title={mcp?.running ? `눌러서 끄기 (${mcp.idleMinutes || 0}분 안 쓰면 자동으로 꺼져요)` : '눌러서 에이전트 연결 켜기'}>
               <span className={`db-dot ${mcp?.running ? 'is-on' : ''}`} />
@@ -268,7 +279,7 @@ export const DiaryBrowserWindow: React.FC = () => {
         </div>
       </header>
 
-      {bridge && (
+      {bridge && embedded && (
         <>
           <div className="db-tabs" role="tablist" aria-label="브라우저 탭">
             {browser.tabs.map((tab) => (
@@ -312,9 +323,10 @@ export const DiaryBrowserWindow: React.FC = () => {
 
       <div className="db-body">
         <div className="db-stage" ref={stageRef}>
-          {bridge && home && (
+          {(!embedded || (bridge && home)) && (
             <div className="db-home">
-              <h2>시작 페이지</h2>
+              <h2>{embedded ? '시작 페이지' : '바로가기'}</h2>
+              {!embedded && <p className="db-sub">누르면 로그인된 내 크롬에서 열려요.</p>}
               <div className="db-home-grid">
                 {bookmarks.map((item) => (
                   <div key={item.id} className="db-tile" role="button" tabIndex={0} title={item.url}
@@ -324,14 +336,25 @@ export const DiaryBrowserWindow: React.FC = () => {
                   </div>
                 ))}
               </div>
+              {!embedded && (
+                <form className="db-open" onSubmit={submitAddress}>
+                  <input value={address} placeholder="주소를 입력하면 크롬에서 열어요" aria-label="크롬에서 열 주소" onChange={(e) => setAddress(e.target.value)} />
+                  <button type="submit" className="db-btn"><ExternalLink size={12} /> 크롬에서 열기</button>
+                </form>
+              )}
               <form className="db-add" onSubmit={submitNewBookmark}>
                 <input value={newTitle} placeholder="이름" aria-label="이름" onChange={(e) => setNewTitle(e.target.value)} />
                 <input value={newUrl} placeholder="주소 (예: github.com)" aria-label="주소" style={{ minWidth: 220 }} onChange={(e) => setNewUrl(e.target.value)} />
                 <button type="submit" className="db-btn"><Plus size={12} /> 고정 추가</button>
               </form>
+              {bridge && (
+                <button type="button" className="db-link" onClick={() => { setEmbedded(!embedded); setHome(true); }}>
+                  {embedded ? '← 크롬 바로가기로 돌아가기' : '에이전트용 내장 브라우저 사용'}
+                </button>
+              )}
             </div>
           )}
-          {!bridge && (
+          {!bridge && embedded && (
             <div className="db-placeholder">
               <strong>내장 브라우저</strong>
               <p>Windows 설치 앱(Electron)에서 실행하면 이 영역에 브라우저가 표시됩니다.</p>

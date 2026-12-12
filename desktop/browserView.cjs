@@ -11,6 +11,34 @@ const DEFAULT_BOUNDS = { x: 0, y: 0, width: 1280, height: 800 };
 const MAX_TABS = 12;
 const AUTH_POPUP_HOSTS = ['accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'login.live.com'];
 
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+// 로그인 기록이 있는 사용자의 실제 크롬을 찾는다. 없으면 null.
+function findChromeExe() {
+  const roots = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean);
+  for (const root of roots) {
+    const candidate = path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');
+    try { if (fs.existsSync(candidate)) return candidate; } catch { /* 다음 후보 */ }
+  }
+  return null;
+}
+
+function openInChrome(rawUrl, shell) {
+  const url = normalizeBrowserUrl(rawUrl);
+  if (!url) throw new Error('열 수 없는 주소예요.');
+  const exe = findChromeExe();
+  if (!exe) {
+    void shell.openExternal(url);
+    return { browser: 'default' };
+  }
+  const child = spawn(exe, [url], { detached: true, stdio: 'ignore' });
+  child.on('error', () => { void shell.openExternal(url); });
+  child.unref();
+  return { browser: 'chrome' };
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function sanitizeBounds(raw) {
@@ -531,6 +559,7 @@ function createDesktopBrowser({ ipcMain, shell, WebContentsView, nativeImage, ge
   handle('magicrabbit-browser-select-tab', (id) => controller.selectTab(id));
   handle('magicrabbit-browser-close-tab', (id) => controller.closeTab(id));
   handle('magicrabbit-browser-state', () => controller.getState());
+  handle('magicrabbit-browser-open-chrome', (url) => openInChrome(url, shell));
 
   return { controller, handle, destroy: () => controller.destroyAll() };
 }

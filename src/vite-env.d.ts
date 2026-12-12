@@ -270,6 +270,7 @@ interface CyberRabbitDesktopBridge {
     selectTab: (id: number) => Promise<CyberRabbitBrowserState>;
     closeTab: (id: number) => Promise<CyberRabbitBrowserState>;
     getState: () => Promise<CyberRabbitBrowserState>;
+    openInChrome: (url: string) => Promise<{ browser: 'chrome' | 'default' }>;
     mcpInfo: () => Promise<CyberRabbitBrowserMcpInfo>;
     setMcpEnabled: (enabled: boolean) => Promise<CyberRabbitBrowserMcpInfo>;
     rotateMcpToken: () => Promise<CyberRabbitBrowserMcpInfo>;

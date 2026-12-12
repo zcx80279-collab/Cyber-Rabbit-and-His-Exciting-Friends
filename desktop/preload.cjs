@@ -244,6 +244,7 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       selectTab: (id) => call('magicrabbit-browser-select-tab', id),
       closeTab: (id) => call('magicrabbit-browser-close-tab', id),
       getState: () => call('magicrabbit-browser-state'),
+      openInChrome: (url) => call('magicrabbit-browser-open-chrome', url),
       mcpInfo: () => call('magicrabbit-browser-mcp-info'),
       setMcpEnabled: (enabled) => call('magicrabbit-browser-mcp-set', enabled),
       rotateMcpToken: () => call('magicrabbit-browser-mcp-rotate'),
