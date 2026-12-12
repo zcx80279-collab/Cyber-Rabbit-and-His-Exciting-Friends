@@ -49,14 +49,13 @@ import {
   type ScheduleKind,
   type ScheduleRepeat,
 } from '../utils/diaryScheduler';
+import { clipBoundsForDomOverlays } from '../utils/nativeViewOverlay';
 import { CyberFrameOrnaments, CyberWindowControls } from './CyberWindowFrame';
 import { DiaryAiSummonPanel, type DiaryChatMessage } from './DiaryAiSummonPanel';
 import { OSIcon } from './OSIconV4';
 
 const WINDOW_ID = 'notion_planner';
 const START_URL = 'https://www.notion.so/';
-const GLOBAL_OVERLAY_SELECTOR =
-  '[data-os-popover-open="true"], [data-os-modal-open="true"], [role="dialog"][aria-modal="true"], .cyber-start-menu';
 const MCP_CHANGED_EVENT = 'cyber-browser-mcp-changed';
 
 type LayoutMode = 'single' | 'split73' | 'quad';
@@ -255,7 +254,7 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [mcpSnippetAgent, setMcpSnippetAgent] = useState<AIServiceId>('gpt');
   const [siteInput, setSiteInput] = useState('');
   const [notice, setNotice] = useState('');
-  const [globalOverlayOpen, setGlobalOverlayOpen] = useState(false);
+  const [overlayRevision, setOverlayRevision] = useState(0);
 
   // 북마크 상태
   const [bookmarks, setBookmarks] = useState<DiaryBookmark[]>(() => {
@@ -328,15 +327,22 @@ export const DiaryBrowserWindow: React.FC = () => {
     });
   }, [browser.tabs]);
 
-  // 전역 트레이 팝업(계정/설정/시작 메뉴/모달)이 열리면 네이티브 WebContentsView를 잠시 숨겨 팝업이 항상 위에 뜨도록 한다
+  // 전역 트레이 팝업(계정/설정/시작 메뉴/모달)이 열리면 겹치는 영역만 피해 네이티브 WebContentsView를 유지한다
   useEffect(() => {
-    const checkOverlay = () => {
-      setGlobalOverlayOpen(Boolean(document.querySelector(GLOBAL_OVERLAY_SELECTOR)));
+    let rafId = 0;
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setOverlayRevision((n) => n + 1);
+      });
     };
-    checkOverlay();
-    const observer = new MutationObserver(checkOverlay);
+    const observer = new MutationObserver(scheduleSync);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-os-popover-open', 'data-os-modal-open', 'aria-modal'] });
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
   // 메인 프로세스 탭 상태 구독 및 트레이 에이전트 토글 동기화
@@ -378,7 +384,7 @@ export const DiaryBrowserWindow: React.FC = () => {
     };
   };
 
-  const canDisplayNative = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !globalOverlayOpen;
+  const canDisplayNative = Boolean(bridge) && state.isOpen && !state.isMinimized && focused;
 
   // 네이티브 WebContentsView 보이기/숨기기 및 단일·7:3·4분할 좌표 동기화
   const syncNativeViews = useCallback(() => {
@@ -395,8 +401,9 @@ export const DiaryBrowserWindow: React.FC = () => {
         if (tabId == null) continue;
         const tab = browser.tabs.find((t) => t.id === tabId);
         if (!tab || tab.suspended) continue;
-        const b = measureRect(quadStageRefs.current[i]);
-        if (b) slots.push({ tabId, bounds: b });
+        const rawBounds = measureRect(quadStageRefs.current[i]);
+        const clipped = rawBounds ? clipBoundsForDomOverlays(rawBounds) : null;
+        if (clipped) slots.push({ tabId, bounds: clipped });
       }
       if (slots.length === 0) {
         void bridge.setVisible(false).catch(() => {});
@@ -414,8 +421,13 @@ export const DiaryBrowserWindow: React.FC = () => {
       void bridge.setVisible(false).catch(() => {});
       return;
     }
-    const b = measureRect(stageRef.current);
-    if (!b) return;
+    const rawBounds = measureRect(stageRef.current);
+    if (!rawBounds) return;
+    const b = clipBoundsForDomOverlays(rawBounds);
+    if (!b) {
+      void bridge.setVisible(false).catch(() => {});
+      return;
+    }
     if (browser.tabs.length === 0) {
       void bridge.open({ url: START_URL, bounds: b }).catch((error) => setNotice(String(error?.message || error)));
     } else {
@@ -424,7 +436,7 @@ export const DiaryBrowserWindow: React.FC = () => {
         .then(() => bridge.setVisible(true))
         .catch(() => {});
     }
-  }, [bridge, canDisplayNative, layoutMode, quadTabIds, browser.tabs, activeTab?.suspended]);
+  }, [bridge, canDisplayNative, layoutMode, quadTabIds, browser.tabs, activeTab?.suspended, overlayRevision]);
 
   useEffect(() => {
     syncNativeViews();

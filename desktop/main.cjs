@@ -184,9 +184,19 @@ async function start() {
     callback({ requestHeaders: details.requestHeaders });
   });
   const allowedPermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'fileSystem', 'media', 'display-capture']);
-  ses.setPermissionCheckHandler((contents, permission, origin) => !!contents && isLocal(origin) && allowedPermissions.has(permission));
+  const isHttpOrigin = (raw) => /^https?:\/\//i.test(String(raw || ''));
+  ses.setPermissionCheckHandler((contents, permission, origin) => {
+    if (!contents) return false;
+    if (permission === 'fullscreen' && isHttpOrigin(origin)) return true;
+    return isLocal(origin) && allowedPermissions.has(permission);
+  });
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(isLocal(details.requestingUrl || contents.getURL()) && allowedPermissions.has(permission));
+    const targetUrl = details?.requestingUrl || contents?.getURL?.() || '';
+    if (permission === 'fullscreen' && isHttpOrigin(targetUrl)) {
+      callback(true);
+      return;
+    }
+    callback(isLocal(targetUrl) && allowedPermissions.has(permission));
   });
   const companion = readCompanionConfig(path.join(app.getPath('userData'), 'companion.env'));
   const { startServer } = await import(pathToFileURL(path.join(__dirname, '../desktop-build/server.mjs')).href);

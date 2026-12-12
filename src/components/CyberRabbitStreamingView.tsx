@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWindowManager } from '../context/WindowManagerContext';
+import { clipBoundsForDomOverlays } from '../utils/nativeViewOverlay';
 import { CyberWindowControls } from './CyberWindowFrame';
 import frameStreamingPng from '../assets/images/streaming_ui/frame_streaming.png';
 import frameStreamingSplitPng from '../assets/images/streaming_split_ui/frame_streaming_split.png';
@@ -38,9 +39,6 @@ interface CyberRabbitStreamingViewProps {
   isMinimized?: boolean;
   onBack: () => void;
 }
-
-const GLOBAL_OVERLAY_SELECTOR =
-  '[data-os-popover-open="true"], [data-os-modal-open="true"], [role="dialog"][aria-modal="true"], .cyber-start-menu';
 
 interface StreamBookmark {
   id: string;
@@ -114,25 +112,32 @@ export function CyberRabbitStreamingView({
 
   const [bookmarks, setBookmarks] = useState<StreamBookmark[]>(() => loadSavedBookmarks());
   const [isBookmarkListOpen, setIsBookmarkListOpen] = useState(false);
-  const [globalOverlayOpen, setGlobalOverlayOpen] = useState(false);
+  const [overlayRevision, setOverlayRevision] = useState(0);
 
-  // 전역 트레이 팝업(계정/설정/시작 메뉴/모달)이 열리면 네이티브 WebContentsView를 잠시 숨겨 팝업이 항상 위에 뜨도록 한다
+  // 전역 트레이 팝업(계정/설정/시작 메뉴/모달)이 열리면 겹치는 영역만 피해 네이티브 WebContentsView를 유지한다
   useEffect(() => {
-    const checkOverlay = () => {
-      setGlobalOverlayOpen(Boolean(document.querySelector(GLOBAL_OVERLAY_SELECTOR)));
+    let rafId = 0;
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setOverlayRevision((n) => n + 1);
+      });
     };
-    checkOverlay();
-    const observer = new MutationObserver(checkOverlay);
+    const observer = new MutationObserver(scheduleSync);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ['data-os-popover-open', 'data-os-modal-open', 'aria-modal'],
     });
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
-  const canDisplayNative = !isMinimized && isFocused && !globalOverlayOpen && !isBookmarkListOpen;
+  const canDisplayNative = !isMinimized && isFocused && !isBookmarkListOpen;
 
   useEffect(() => {
     try {
@@ -224,10 +229,15 @@ export function CyberRabbitStreamingView({
     if (!webView || !el) return;
 
     const syncBounds = () => {
-      const bounds = getVideoAreaBounds();
-      if (bounds) {
-        void webView.setBounds(bounds).catch(() => {});
+      const rawBounds = getVideoAreaBounds();
+      if (!rawBounds) return;
+      const clipped = clipBoundsForDomOverlays(rawBounds);
+      if (!clipped) {
+        void webView.setVisible?.(false).catch(() => {});
+        return;
       }
+      void webView.setVisible?.(true).catch(() => {});
+      void webView.setBounds(clipped).catch(() => {});
     };
 
     syncBounds();
@@ -240,7 +250,7 @@ export function CyberRabbitStreamingView({
       observer.disconnect();
       window.removeEventListener('resize', syncBounds);
     };
-  }, [getVideoAreaBounds, isWebActive, isSplitMode, canDisplayNative]);
+  }, [getVideoAreaBounds, isWebActive, isSplitMode, canDisplayNative, overlayRevision]);
 
   const handleBackToMacro = useCallback(() => {
     closeWebView();
@@ -360,9 +370,11 @@ export function CyberRabbitStreamingView({
     if (!webView || !el) return;
 
     const syncBounds = () => {
-      const bounds = getLeftAreaBounds();
-      if (bounds) {
-        void webView.setBounds(bounds, 'left').catch(() => {});
+      const rawBounds = getLeftAreaBounds();
+      if (!rawBounds) return;
+      const clipped = clipBoundsForDomOverlays(rawBounds);
+      if (clipped) {
+        void webView.setBounds(clipped, 'left').catch(() => {});
       }
     };
 
@@ -374,7 +386,7 @@ export function CyberRabbitStreamingView({
       observer.disconnect();
       window.removeEventListener('resize', syncBounds);
     };
-  }, [getLeftAreaBounds, isLeftWebActive, isSplitMode, canDisplayNative]);
+  }, [getLeftAreaBounds, isLeftWebActive, isSplitMode, canDisplayNative, overlayRevision]);
 
   const handleLeftNavigate = useCallback(
     (rawUrl: string) => {
