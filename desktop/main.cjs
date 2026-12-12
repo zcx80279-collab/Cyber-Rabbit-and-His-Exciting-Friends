@@ -229,13 +229,15 @@ async function start() {
     isAuthorized: isAuthorizedMainFrame,
   });
   createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
+  let browserMcp = null;
   desktopBrowser = createDesktopBrowser({
     ipcMain, shell, WebContentsView, nativeImage,
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
     allowedUploadRoots: ['userData', 'pictures', 'documents', 'downloads', 'desktop'].map((name) => { try { return app.getPath(name); } catch { return null; } }).filter(Boolean),
+    getPolicy: () => browserMcp?.getPolicy(),
   });
-  const browserMcp = createBrowserMcp({
+  browserMcp = createBrowserMcp({
     configFile: path.join(app.getPath('userData'), 'browser-mcp.json'),
     api: desktopBrowser.controller.api,
     smoke: !!smokeDir,
@@ -244,6 +246,7 @@ async function start() {
   desktopBrowser.handle('magicrabbit-browser-mcp-info', () => browserMcp.info());
   desktopBrowser.handle('magicrabbit-browser-mcp-set', (enabled) => browserMcp.setEnabled(enabled));
   desktopBrowser.handle('magicrabbit-browser-mcp-rotate', () => browserMcp.rotateToken());
+  desktopBrowser.handle('magicrabbit-browser-mcp-policy', (patch) => browserMcp.setPolicy(patch));
   if (browserMcp.info().enabled) browserMcp.start().catch((error) => console.error(error));
   app.on('before-quit', () => { browserMcp.stop().catch(() => {}); desktopBrowser?.destroy(); });
   desktopGoogleAuth = createDesktopGoogleAuth({

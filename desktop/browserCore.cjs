@@ -142,11 +142,134 @@ function formatSnapshot(snapshot) {
   return lines.join('\n');
 }
 
+// ---- 에이전트 보안 설정 ----
+// allow* 가 false면 에이전트가 그 행동을 하지 못한다. restrictSites가 true면 allowedSites 밖으로 이동하지 못한다.
+const DEFAULT_POLICY = Object.freeze({
+  allowDelete: false,
+  allowEdit: true,
+  allowSend: true,
+  allowAccount: false,
+  allowUpload: true,
+  allowPassword: false,
+  restrictSites: false,
+  allowedSites: [],
+});
+const ALLOW_ALL_POLICY = Object.freeze({
+  allowDelete: true,
+  allowEdit: true,
+  allowSend: true,
+  allowAccount: true,
+  allowUpload: true,
+  allowPassword: true,
+  restrictSites: false,
+  allowedSites: [],
+});
+const MAX_ALLOWED_SITES = 100;
+const BLOCKED_MESSAGES = {
+  delete: '보안 설정: 사용자가 글·파일 삭제를 차단해 두었습니다.',
+  edit: '보안 설정: 사용자가 글·내용 수정 및 입력을 차단해 두었습니다.',
+  send: '보안 설정: 사용자가 보내기·제출을 차단해 두었습니다.',
+  account: '보안 설정: 사용자가 로그아웃·계정 변경을 차단해 두었습니다.',
+  upload: '보안 설정: 사용자가 파일 올리기를 차단해 두었습니다.',
+  password: '보안 설정: 사용자가 비밀번호 칸 입력을 차단해 두었습니다.',
+};
+
+// 주소나 도메인 입력을 소문자 호스트 이름으로 바꾼다. 못 쓰는 값은 오류.
+function normalizeSiteEntry(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text || /\s/.test(text)) throw new Error('사이트 주소를 확인해 주세요.');
+  let host;
+  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`).hostname.toLowerCase(); }
+  catch { throw new Error('사이트 주소를 확인해 주세요.'); }
+  if (!host || (!host.includes('.') && host !== 'localhost')) throw new Error('사이트 주소를 확인해 주세요.');
+  return host;
+}
+
+function normalizePolicy(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const out = { ...DEFAULT_POLICY, allowedSites: [] };
+  for (const key of ['allowDelete', 'allowEdit', 'allowSend', 'allowAccount', 'allowUpload', 'allowPassword', 'restrictSites']) {
+    if (typeof src[key] === 'boolean') out[key] = src[key];
+  }
+  const seen = new Set();
+  for (const entry of Array.isArray(src.allowedSites) ? src.allowedSites : []) {
+    try {
+      const host = normalizeSiteEntry(entry);
+      if (!seen.has(host) && seen.size < MAX_ALLOWED_SITES) { seen.add(host); out.allowedSites.push(host); }
+    } catch { /* 잘못된 항목은 버린다 */ }
+  }
+  return out;
+}
+
+function applyPolicyPatch(current, patch) {
+  const base = normalizePolicy(current);
+  const next = normalizePolicy({ ...base, ...(patch || {}), allowedSites: base.allowedSites });
+  if (patch && patch.addSite != null) {
+    const host = normalizeSiteEntry(patch.addSite);
+    if (next.allowedSites.includes(host)) throw new Error('이미 목록에 있는 사이트예요.');
+    if (next.allowedSites.length >= MAX_ALLOWED_SITES) throw new Error(`사이트는 ${MAX_ALLOWED_SITES}개까지 넣을 수 있어요.`);
+    next.allowedSites.push(host);
+  }
+  if (patch && patch.removeSite != null) {
+    const host = String(patch.removeSite).trim().toLowerCase();
+    next.allowedSites = next.allowedSites.filter((site) => site !== host);
+  }
+  return next;
+}
+
+function isUrlAllowed(url, policy) {
+  if (!policy || !policy.restrictSites) return true;
+  if (url === 'about:blank') return true;
+  let host;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return (policy.allowedSites || []).some((site) => host === site || host.endsWith(`.${site}`));
+}
+
+const ACCOUNT_PATTERN = /로그\s?아웃|탈퇴|계정\s?(삭제|해지)|비밀번호\s?(변경|바꾸기)|log\s?out|sign\s?out|delete\s+(my\s+)?account|change\s+password/i;
+const DELETE_PATTERN = /삭제|지우기|지우|제거|휴지통|비우기|delete|remove|trash|discard|erase/i;
+const EDIT_PATTERN = /수정|편집|고치기|이름\s?변경|edit|modify|rename/i;
+const SEND_PATTERN = /보내기|전송|제출|게시|발행|결제|구매|주문|send|submit|publish|checkout|purchase|order/i;
+
+function classifyAction(label) {
+  const text = String(label || '').trim();
+  if (!text) return null;
+  if (ACCOUNT_PATTERN.test(text)) return 'account';
+  if (DELETE_PATTERN.test(text)) return 'delete';
+  if (EDIT_PATTERN.test(text)) return 'edit';
+  if (SEND_PATTERN.test(text)) return 'send';
+  return null;
+}
+
+function assertActionAllowed(kind, policy) {
+  if (!kind || !policy) return;
+  const flagMap = {
+    delete: 'allowDelete',
+    edit: 'allowEdit',
+    send: 'allowSend',
+    account: 'allowAccount',
+    upload: 'allowUpload',
+    password: 'allowPassword',
+  };
+  const flag = flagMap[kind];
+  if (flag && policy[flag] === false) {
+    throw new Error(BLOCKED_MESSAGES[kind] || '보안 설정에 의해 차단된 작업입니다.');
+  }
+}
+
 module.exports = {
   MAX_UPLOAD_BYTES,
   SNAPSHOT_SCRIPT,
+  DEFAULT_POLICY,
+  ALLOW_ALL_POLICY,
+  BLOCKED_MESSAGES,
   normalizeBrowserUrl,
   parseKeyCombo,
   resolveUploadFiles,
   formatSnapshot,
+  normalizeSiteEntry,
+  normalizePolicy,
+  applyPolicyPatch,
+  isUrlAllowed,
+  classifyAction,
+  assertActionAllowed,
 };

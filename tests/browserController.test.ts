@@ -43,7 +43,14 @@ class FakeWebContents {
     if (script.includes('data-mr-ref') && script.includes('SEL')) {
       return Promise.resolve({ url: this.url, title: this.title, text: '본문', items: [{ ref: 1, tag: 'button', role: '', type: '', name: '저장' }] });
     }
-    if (script.includes('getBoundingClientRect') && script.includes('scrollIntoView')) return Promise.resolve({ x: 40, y: 50 });
+    if (script.includes('getBoundingClientRect') && script.includes('scrollIntoView')) {
+      if (this.scriptResults.length) return Promise.resolve(this.scriptResults.shift());
+      return Promise.resolve({ x: 40, y: 50, label: '저장', tag: 'button', type: '' });
+    }
+    if (script.includes('const tag = el.tagName') && !script.includes('scrollIntoView')) {
+      if (this.scriptResults.length) return Promise.resolve(this.scriptResults.shift());
+      return Promise.resolve({ tag: 'input', type: 'text' });
+    }
     return Promise.resolve(this.scriptResults.length ? this.scriptResults.shift() : true);
   }
   sendInputEvent(event: any) { this.inputs.push(event); }
@@ -58,12 +65,12 @@ class FakeView {
   setBackgroundColor() {}
   setBounds(b: any) { this.bounds = b; }
 }
-function makeController(roots: string[] = []) {
+function makeController(roots: string[] = [], getPolicy?: () => any) {
   const children: any[] = [];
   const win = { isDestroyed: () => false, contentView: { children, addChildView: (v: any) => { if (!children.includes(v)) children.push(v); }, removeChildView: (v: any) => { const i = children.indexOf(v); if (i >= 0) children.splice(i, 1); } } };
   const states: any[] = [];
   let activity = 0;
-  const controller = createBrowserController({ WebContentsView: FakeView, getWindow: () => win, allowedUploadRoots: roots, onState: (s: any) => states.push(s), onAgentActivity: () => { activity += 1; } });
+  const controller = createBrowserController({ WebContentsView: FakeView, getWindow: () => win, allowedUploadRoots: roots, getPolicy, onState: (s: any) => states.push(s), onAgentActivity: () => { activity += 1; } });
   return { controller, children, states, activity: () => activity };
 }
 
@@ -192,4 +199,111 @@ test('MCP server requires the token and exposes the browser tools over HTTP', as
   } finally {
     await mcp.stop();
   }
+});
+
+test('security policy classifies delete/edit/send/account and blocks disallowed actions', async () => {
+  assert.equal(core.classifyAction('글 삭제'), 'delete');
+  assert.equal(core.classifyAction('내용 수정'), 'edit');
+  assert.equal(core.classifyAction('메시지 보내기'), 'send');
+  assert.equal(core.classifyAction('로그아웃'), 'account');
+  assert.equal(core.classifyAction('다음 페이지'), null);
+
+  let policy = core.normalizePolicy({
+    allowDelete: false,
+    allowEdit: false,
+    allowSend: false,
+    allowAccount: false,
+    allowUpload: false,
+    allowPassword: false,
+    restrictSites: true,
+    allowedSites: ['notion.so'],
+  });
+  assert.equal(core.isUrlAllowed('https://www.notion.so/page', policy), true);
+  assert.equal(core.isUrlAllowed('https://evil.example.com/', policy), false);
+
+  policy = core.applyPolicyPatch(policy, { addSite: 'github.com' });
+  assert.ok(policy.allowedSites.includes('github.com'));
+  policy = core.applyPolicyPatch(policy, { removeSite: 'github.com' });
+  assert.ok(!policy.allowedSites.includes('github.com'));
+
+  const { controller, children } = makeController([], () => policy);
+  await assert.rejects(() => controller.api.openTab('https://evil.example.com/'), /허용되지 않은 사이트/);
+  await controller.api.openTab('https://www.notion.so/');
+  const wc = children[0].webContents as FakeWebContents;
+
+  wc.scriptResults.push({ x: 10, y: 10, label: '항목 삭제', tag: 'button', type: '' });
+  await assert.rejects(() => controller.api.click({ ref: 1 }), /삭제/);
+
+  wc.scriptResults.push({ x: 10, y: 10, label: '제목 수정', tag: 'button', type: '' });
+  await assert.rejects(() => controller.api.click({ ref: 1 }), /수정/);
+
+  wc.scriptResults.push({ tag: 'input', type: 'password' });
+  await assert.rejects(() => controller.api.type({ ref: 1, text: 'pw' }), /비밀번호/);
+
+  wc.scriptResults.push({ tag: 'input', type: 'text' });
+  await assert.rejects(() => controller.api.type({ ref: 1, text: 'hello' }), /수정/);
+
+  await assert.rejects(() => controller.api.uploadFile({ paths: ['C:\\fake.png'] }), /파일 올리기/);
+});
+
+test('suspendTab and suspendInactiveTabs stop unused views without deleting tabs and resume cleanly', async () => {
+  const { controller, children } = makeController();
+  controller.show({ x: 0, y: 0, width: 800, height: 600 });
+  await controller.api.openTab('https://www.notion.so/');
+  await controller.api.openTab('https://github.com/');
+  await controller.api.openTab('https://google.com/');
+  assert.equal(controller.getState().tabs.length, 3);
+  assert.equal(controller.getState().activeId, 3);
+
+  const res = controller.suspendInactiveTabs();
+  assert.equal(res.suspendedCount, 2);
+  assert.equal(res.state.tabs.length, 3, 'tabs are kept, not deleted');
+  assert.equal(res.state.tabs.find((t: any) => t.id === 1).suspended, true);
+  assert.equal(res.state.tabs.find((t: any) => t.id === 2).suspended, true);
+  assert.equal(res.state.tabs.find((t: any) => t.id === 3).suspended, false);
+
+  // Resume suspended tab 1
+  const resumed = controller.resumeTab(1);
+  assert.equal(resumed.tabs.find((t: any) => t.id === 1).suspended, false);
+  assert.equal(resumed.tabs.find((t: any) => t.id === 1).url, 'https://www.notion.so/');
+
+  // Manual suspend of active tab
+  controller.suspendTab(3);
+  assert.equal(controller.getState().tabs.find((t: any) => t.id === 3).suspended, true);
+  assert.equal(children.length, 0);
+});
+
+test('setLayout attaches up to 3 tabs simultaneously for quad split mode', async () => {
+  const { controller, children } = makeController();
+  controller.show({ x: 0, y: 0, width: 1000, height: 800 });
+  await controller.api.openTab('https://www.notion.so/');
+  await controller.api.openTab('https://github.com/');
+  await controller.api.openTab('https://google.com/');
+  controller.setLayout([
+    { tabId: 1, bounds: { x: 0, y: 0, width: 500, height: 400 } },
+    { tabId: 2, bounds: { x: 500, y: 0, width: 500, height: 400 } },
+    { tabId: 3, bounds: { x: 0, y: 400, width: 500, height: 400 } },
+  ]);
+  assert.equal(children.length, 3);
+  const byUrl = new Map(children.map((v: any) => [v.webContents.url, v.bounds]));
+  assert.deepEqual(byUrl.get('https://www.notion.so/'), { x: 0, y: 0, width: 500, height: 400 });
+  assert.deepEqual(byUrl.get('https://github.com/'), { x: 500, y: 0, width: 500, height: 400 });
+  assert.deepEqual(byUrl.get('https://google.com/'), { x: 0, y: 400, width: 500, height: 400 });
+});
+
+test('MCP setPolicy persists security policy to config file', async () => {
+  const { controller } = makeController();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-mcp-pol-'));
+  const configFile = path.join(dir, 'browser-mcp.json');
+  const mcp = createBrowserMcp({ configFile, api: controller.api, smoke: true });
+  assert.equal(mcp.getPolicy().allowDelete, false);
+  assert.equal(mcp.getPolicy().allowEdit, true);
+  const updated = await mcp.setPolicy({ allowDelete: true, allowEdit: false, addSite: 'notion.so' });
+  assert.equal(updated.policy.allowDelete, true);
+  assert.equal(updated.policy.allowEdit, false);
+  assert.deepEqual(updated.policy.allowedSites, ['notion.so']);
+  const reloaded = createBrowserMcp({ configFile, api: controller.api, smoke: true });
+  assert.equal(reloaded.getPolicy().allowDelete, true);
+  assert.equal(reloaded.getPolicy().allowEdit, false);
+  assert.deepEqual(reloaded.getPolicy().allowedSites, ['notion.so']);
 });

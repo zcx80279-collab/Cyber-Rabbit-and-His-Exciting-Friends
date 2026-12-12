@@ -263,16 +263,22 @@ interface CyberRabbitDesktopBridge {
   browser?: {
     open: (payload: { url?: string; bounds: { x: number; y: number; width: number; height: number } }) => Promise<CyberRabbitBrowserState>;
     setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+    setLayout: (slots: Array<{ tabId: number; bounds: { x: number; y: number; width: number; height: number } }> | null) => Promise<boolean>;
     setVisible: (visible: boolean) => Promise<CyberRabbitBrowserState>;
-    navigate: (action: 'back' | 'forward' | 'reload') => Promise<CyberRabbitBrowserState>;
-    goto: (url: string) => Promise<CyberRabbitBrowserState>;
+    navigate: (action: 'back' | 'forward' | 'reload', tabId?: number) => Promise<CyberRabbitBrowserState>;
+    goto: (url: string, tabId?: number) => Promise<CyberRabbitBrowserState>;
     newTab: (url?: string) => Promise<CyberRabbitBrowserState>;
     selectTab: (id: number) => Promise<CyberRabbitBrowserState>;
     closeTab: (id: number) => Promise<CyberRabbitBrowserState>;
+    suspendTab: (id: number) => Promise<CyberRabbitBrowserState>;
+    resumeTab: (id: number) => Promise<CyberRabbitBrowserState>;
+    suspendInactive: () => Promise<{ suspendedCount: number; state: CyberRabbitBrowserState }>;
     getState: () => Promise<CyberRabbitBrowserState>;
+    agentExec: (action: string, args?: Record<string, unknown>) => Promise<unknown>;
     mcpInfo: () => Promise<CyberRabbitBrowserMcpInfo>;
     setMcpEnabled: (enabled: boolean) => Promise<CyberRabbitBrowserMcpInfo>;
     rotateMcpToken: () => Promise<CyberRabbitBrowserMcpInfo>;
+    setMcpPolicy: (patch: CyberRabbitBrowserPolicyPatch) => Promise<CyberRabbitBrowserMcpInfo>;
     onState: (listener: (state: CyberRabbitBrowserState) => void) => () => void;
     onAgentActivity: (listener: () => void) => () => void;
   };
@@ -288,6 +294,7 @@ interface CyberRabbitBrowserTab {
   url: string;
   loading: boolean;
   active: boolean;
+  suspended?: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
 }
@@ -298,10 +305,34 @@ interface CyberRabbitBrowserState {
   tabs: CyberRabbitBrowserTab[];
 }
 
+interface CyberRabbitBrowserPolicy {
+  allowDelete: boolean;
+  allowEdit: boolean;
+  allowSend: boolean;
+  allowAccount: boolean;
+  allowUpload: boolean;
+  allowPassword: boolean;
+  restrictSites: boolean;
+  allowedSites: string[];
+}
+
+interface CyberRabbitBrowserPolicyPatch {
+  allowDelete?: boolean;
+  allowEdit?: boolean;
+  allowSend?: boolean;
+  allowAccount?: boolean;
+  allowUpload?: boolean;
+  allowPassword?: boolean;
+  restrictSites?: boolean;
+  addSite?: string;
+  removeSite?: string;
+}
+
 interface CyberRabbitBrowserMcpInfo {
   enabled: boolean;
   running: boolean;
   url: string;
   token: string;
   error: string;
+  policy?: CyberRabbitBrowserPolicy;
 }

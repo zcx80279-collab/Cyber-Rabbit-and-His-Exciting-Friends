@@ -237,16 +237,22 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
     return {
       open: (payload) => call('magicrabbit-browser-open', payload),
       setBounds: (bounds) => call('magicrabbit-browser-bounds', bounds),
+      setLayout: (slots) => call('magicrabbit-browser-layout', slots),
       setVisible: (visible) => call('magicrabbit-browser-visible', visible),
-      navigate: (action) => call('magicrabbit-browser-nav', action),
-      goto: (url) => call('magicrabbit-browser-goto', url),
+      navigate: (action, tabId) => call('magicrabbit-browser-nav', tabId == null ? action : { action, tabId }),
+      goto: (url, tabId) => call('magicrabbit-browser-goto', tabId == null ? url : { url, tabId }),
       newTab: (url) => call('magicrabbit-browser-new-tab', url),
       selectTab: (id) => call('magicrabbit-browser-select-tab', id),
       closeTab: (id) => call('magicrabbit-browser-close-tab', id),
+      suspendTab: (id) => call('magicrabbit-browser-suspend-tab', id),
+      resumeTab: (id) => call('magicrabbit-browser-resume-tab', id),
+      suspendInactive: () => call('magicrabbit-browser-suspend-inactive'),
       getState: () => call('magicrabbit-browser-state'),
+      agentExec: (action, args) => call('magicrabbit-browser-agent-exec', { action, args }),
       mcpInfo: () => call('magicrabbit-browser-mcp-info'),
       setMcpEnabled: (enabled) => call('magicrabbit-browser-mcp-set', enabled),
       rotateMcpToken: () => call('magicrabbit-browser-mcp-rotate'),
+      setMcpPolicy: (patch) => call('magicrabbit-browser-mcp-policy', patch),
       onState: (listener) => {
         const handler = (_event, state) => listener(state);
         ipcRenderer.on('magicrabbit-browser-state', handler);

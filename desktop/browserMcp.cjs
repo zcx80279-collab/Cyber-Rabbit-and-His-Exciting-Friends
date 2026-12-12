@@ -3,6 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
+const { normalizePolicy, applyPolicyPatch } = require('./browserCore.cjs');
 
 const DEFAULT_PORT = 47833;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -14,9 +15,10 @@ function loadConfig(file) {
       enabled: raw.enabled === true,
       port: Number.isInteger(raw.port) ? raw.port : DEFAULT_PORT,
       token: typeof raw.token === 'string' && raw.token.length >= 32 ? raw.token : randomBytes(24).toString('hex'),
+      policy: normalizePolicy(raw.policy),
     };
   } catch {
-    return { enabled: false, port: DEFAULT_PORT, token: randomBytes(24).toString('hex') };
+    return { enabled: false, port: DEFAULT_PORT, token: randomBytes(24).toString('hex'), policy: normalizePolicy(null) };
   }
 }
 
@@ -110,7 +112,16 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
     url: `http://127.0.0.1:${config.port}/mcp`,
     token: config.token,
     error: lastError,
+    policy: config.policy,
   });
+
+  const getPolicy = () => config.policy;
+
+  async function setPolicy(patch) {
+    config = { ...config, policy: applyPolicyPatch(config.policy, patch) };
+    saveConfig(configFile, config);
+    return info();
+  }
 
   async function handleRequest(req, res) {
     const send = (status, body) => {
@@ -177,7 +188,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
     return info();
   }
 
-  return { info, start, stop, setEnabled, rotateToken, buildMcpServer: () => buildMcpServer(api) };
+  return { info, getPolicy, setPolicy, start, stop, setEnabled, rotateToken, buildMcpServer: () => buildMcpServer(api) };
 }
 
 module.exports = { createBrowserMcp, tokenMatches, isLocalHostHeader, DEFAULT_PORT };
