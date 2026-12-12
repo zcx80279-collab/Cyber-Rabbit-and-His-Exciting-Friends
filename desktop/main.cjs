@@ -184,9 +184,19 @@ async function start() {
     callback({ requestHeaders: details.requestHeaders });
   });
   const allowedPermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'fileSystem', 'media', 'display-capture']);
-  ses.setPermissionCheckHandler((contents, permission, origin) => !!contents && isLocal(origin) && allowedPermissions.has(permission));
+  const isHttpOrigin = (raw) => /^https?:\/\//i.test(String(raw || ''));
+  ses.setPermissionCheckHandler((contents, permission, origin) => {
+    if (!contents) return false;
+    if (permission === 'fullscreen' && isHttpOrigin(origin)) return true;
+    return isLocal(origin) && allowedPermissions.has(permission);
+  });
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(isLocal(details.requestingUrl || contents.getURL()) && allowedPermissions.has(permission));
+    const targetUrl = details?.requestingUrl || contents?.getURL?.() || '';
+    if (permission === 'fullscreen' && isHttpOrigin(targetUrl)) {
+      callback(true);
+      return;
+    }
+    callback(isLocal(targetUrl) && allowedPermissions.has(permission));
   });
   const companion = readCompanionConfig(path.join(app.getPath('userData'), 'companion.env'));
   const { startServer } = await import(pathToFileURL(path.join(__dirname, '../desktop-build/server.mjs')).href);
@@ -229,13 +239,15 @@ async function start() {
     isAuthorized: isAuthorizedMainFrame,
   });
   createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
+  let browserMcp = null;
   desktopBrowser = createDesktopBrowser({
     ipcMain, shell, WebContentsView, nativeImage,
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
     allowedUploadRoots: ['userData', 'pictures', 'documents', 'downloads', 'desktop'].map((name) => { try { return app.getPath(name); } catch { return null; } }).filter(Boolean),
+    getPolicy: () => browserMcp?.getPolicy(),
   });
-  const browserMcp = createBrowserMcp({
+  browserMcp = createBrowserMcp({
     configFile: path.join(app.getPath('userData'), 'browser-mcp.json'),
     api: desktopBrowser.controller.api,
     smoke: !!smokeDir,
@@ -244,6 +256,7 @@ async function start() {
   desktopBrowser.handle('magicrabbit-browser-mcp-info', () => browserMcp.info());
   desktopBrowser.handle('magicrabbit-browser-mcp-set', (enabled) => browserMcp.setEnabled(enabled));
   desktopBrowser.handle('magicrabbit-browser-mcp-rotate', () => browserMcp.rotateToken());
+  desktopBrowser.handle('magicrabbit-browser-mcp-policy', (patch) => browserMcp.setPolicy(patch));
   if (browserMcp.info().enabled) browserMcp.start().catch((error) => console.error(error));
   app.on('before-quit', () => { browserMcp.stop().catch(() => {}); desktopBrowser?.destroy(); });
   desktopGoogleAuth = createDesktopGoogleAuth({

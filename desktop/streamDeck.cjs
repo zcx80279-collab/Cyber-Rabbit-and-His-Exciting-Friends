@@ -11,48 +11,100 @@ const inputScriptPath = (directory = __dirname) =>
   path.join(directory, 'streamDeckInput.ps1').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
 
 function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow, isAuthorized, platform = process.platform}) {
+  const HIDDEN_BOUNDS = { x: -20000, y: 0, width: 1280, height: 800 };
   const streamWebViews = { main: null, left: null };
+  const storedBounds = { main: null, left: null };
   const getSlot = (slot) => (slot === 'left' ? 'left' : 'main');
   // 영상(HTML) 전체화면 중에는 렌더러가 보낸 위치를 보관만 하고, 끝나면 되돌린다.
   let htmlFullScreen = false;
+  let fullScreenSlot = 'main';
+  let fullScreenTimer = null;
   let windowWasFullScreen = false;
-  let viewBounds = null;
+  let viewVisible = true;
 
   const applyViewBounds = (win, bounds, slot = 'main') => {
     const s = getSlot(slot);
+    storedBounds[s] = bounds;
+    if (htmlFullScreen) {
+      if (s === fullScreenSlot) windowWasFullScreen = Boolean(win?.isFullScreen?.());
+      return;
+    }
     if (s === 'main') {
-      viewBounds = bounds;
-      if (htmlFullScreen) return;
       windowWasFullScreen = Boolean(win?.isFullScreen?.());
     }
     const view = streamWebViews[s];
-    if (view) view.setBounds(bounds);
+    if (view) view.setBounds(viewVisible ? bounds : HIDDEN_BOUNDS);
   };
 
   const fillWindow = () => {
     const win = typeof getWindow === 'function' ? getWindow() : null;
-    if (!htmlFullScreen || !streamWebViews.main || !win || win.isDestroyed()) return;
+    const view = streamWebViews[fullScreenSlot];
+    if (!htmlFullScreen || !view || !win || win.isDestroyed()) return;
     const {width, height} = win.getContentBounds();
-    streamWebViews.main.setBounds({x:0, y:0, width, height});
+    if (width > 0 && height > 0) {
+      view.setBounds({x:0, y:0, width, height});
+    }
   };
 
-  const enterHtmlFullScreen = () => {
+  const handleWindowLeaveFullScreen = () => {
+    if (!htmlFullScreen) return;
+    const view = streamWebViews[fullScreenSlot];
+    if (view?.webContents && !view.webContents.isDestroyed()) {
+      void view.webContents.executeJavaScript('if (document.fullscreenElement) document.exitFullscreen().catch(() => {});').catch(() => {});
+    }
+    leaveHtmlFullScreen();
+  };
+
+  const enterHtmlFullScreen = (slot = 'main') => {
     const win = typeof getWindow === 'function' ? getWindow() : null;
     if (htmlFullScreen || !win || win.isDestroyed()) return;
+    const s = getSlot(slot);
+    const activeView = streamWebViews[s];
+    if (!activeView) return;
     htmlFullScreen = true;
+    fullScreenSlot = s;
+    windowWasFullScreen = Boolean(win.isFullScreen?.());
+    const otherSlot = s === 'main' ? 'left' : 'main';
+    if (streamWebViews[otherSlot]) {
+      try { streamWebViews[otherSlot].setBounds(HIDDEN_BOUNDS); } catch {}
+    }
+    try {
+      if (typeof activeView.setBorderRadius === 'function') activeView.setBorderRadius(0);
+      win.contentView.addChildView(activeView);
+    } catch {}
     win.on('resize', fillWindow);
-    win.setFullScreen(true);
+    win.on('enter-full-screen', fillWindow);
+    win.on('leave-full-screen', handleWindowLeaveFullScreen);
+    if (!win.isFullScreen()) win.setFullScreen(true);
     fillWindow();
+    if (fullScreenTimer) clearTimeout(fullScreenTimer);
+    fullScreenTimer = setTimeout(fillWindow, 60);
   };
 
   const leaveHtmlFullScreen = () => {
     if (!htmlFullScreen) return;
     htmlFullScreen = false;
+    if (fullScreenTimer) {
+      clearTimeout(fullScreenTimer);
+      fullScreenTimer = null;
+    }
     const win = typeof getWindow === 'function' ? getWindow() : null;
-    if (!win || win.isDestroyed()) return;
-    win.removeListener('resize', fillWindow);
-    if (!windowWasFullScreen) win.setFullScreen(false);
-    if (streamWebViews.main && viewBounds) streamWebViews.main.setBounds(viewBounds);
+    if (win && !win.isDestroyed()) {
+      win.removeListener('resize', fillWindow);
+      win.removeListener('enter-full-screen', fillWindow);
+      win.removeListener('leave-full-screen', handleWindowLeaveFullScreen);
+      if (!windowWasFullScreen && win.isFullScreen()) win.setFullScreen(false);
+    }
+    for (const s of ['main', 'left']) {
+      const view = streamWebViews[s];
+      if (!view) continue;
+      try {
+        if (typeof view.setBorderRadius === 'function') view.setBorderRadius(14);
+        if (storedBounds[s]) {
+          view.setBounds(viewVisible ? storedBounds[s] : HIDDEN_BOUNDS);
+        }
+      } catch {}
+    }
   };
 
   const sanitizeBounds = (raw) => {
@@ -80,7 +132,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
       const view = streamWebViews[s];
       if (!view) continue;
       try {
-        if (s === 'main') leaveHtmlFullScreen();
+        if (htmlFullScreen && s === fullScreenSlot) leaveHtmlFullScreen();
         const win = typeof getWindow === 'function' ? getWindow() : null;
         if (win && !win.isDestroyed() && win.contentView) {
           win.contentView.removeChildView(view);
@@ -92,6 +144,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
         // ignore cleanup errors
       } finally {
         streamWebViews[s] = null;
+        storedBounds[s] = null;
       }
     }
   };
@@ -129,10 +182,8 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
           } catch {}
           return { action: 'deny' };
         });
-        if (slot === 'main') {
-          view.webContents.on('enter-html-full-screen', enterHtmlFullScreen);
-          view.webContents.on('leave-html-full-screen', leaveHtmlFullScreen);
-        }
+        view.webContents.on('enter-html-full-screen', () => enterHtmlFullScreen(slot));
+        view.webContents.on('leave-html-full-screen', leaveHtmlFullScreen);
         streamWebViews[slot] = view;
         win.contentView.addChildView(view);
         win.once('closed', () => destroyStreamWebView(slot));
@@ -179,6 +230,25 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
   ipcMain.handle('magicrabbit-stream-webview-close', async (event, slot) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     destroyStreamWebView(slot);
+    return {ok:true,value:true};
+  });
+
+  ipcMain.handle('magicrabbit-stream-webview-visible', async (event, visible) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    viewVisible = Boolean(visible);
+    if (htmlFullScreen && viewVisible) {
+      fillWindow();
+      return {ok:true,value:true};
+    }
+    for (const s of ['main', 'left']) {
+      const view = streamWebViews[s];
+      if (!view) continue;
+      try {
+        view.setBounds(viewVisible ? (storedBounds[s] || HIDDEN_BOUNDS) : HIDDEN_BOUNDS);
+      } catch {
+        // ignore bounds errors
+      }
+    }
     return {ok:true,value:true};
   });
   ipcMain.handle('magicrabbit-deck-list-windows', async (event) => {
