@@ -304,4 +304,5 @@ interface CyberRabbitBrowserMcpInfo {
   url: string;
   token: string;
   error: string;
+  idleMinutes: number;
 }

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Copy, ExternalLink, Plug, Plus, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Copy, ExternalLink, Home, Plug, Plus, RefreshCw, Star, X } from 'lucide-react';
 import { createDefaultFolderWindowState, useWindowManager } from '../context/WindowManagerContext';
 import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
 import { CyberFrameOrnaments, CyberWindowControls } from './CyberWindowFrame';
 import { OSIcon } from './OSIconV4';
+import { BOOKMARKS_KEY, addBookmark, parseBookmarks, removeBookmark, type DiaryBookmark } from '../utils/diaryBookmarks';
 
 const WINDOW_ID = 'notion_planner';
 const START_URL = 'https://www.notion.so/';
@@ -57,6 +58,26 @@ const STYLES = `
 .db-drawer code, .db-drawer pre { display: block; margin: 4px 0 8px; padding: 6px 8px; overflow-x: auto; white-space: pre-wrap;
   word-break: break-all; font-size: 11px; color: #d6f9ff; background: rgba(0, 0, 0, 0.45); border-radius: 6px; }
 .db-error { color: #fca5a5; }
+button.db-pill { cursor: pointer; font-family: inherit; }
+button.db-pill:hover { border-color: #f19bff; }
+.db-bookmarks { display: flex; align-items: center; gap: 4px; padding: 4px 8px; flex-shrink: 0; overflow-x: auto;
+  border-bottom: 1px solid rgba(203, 126, 250, 0.18); background: rgba(18, 8, 43, 0.55); }
+.db-chip { max-width: 160px; height: 22px; padding: 0 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px;
+  color: #ead9ff; background: rgba(10, 5, 24, 0.6); border: 1px solid rgba(203, 126, 250, 0.3); border-radius: 999px; cursor: pointer; }
+.db-chip:hover { border-color: #6ef0ff; }
+.db-home { height: 100%; padding: 28px 24px; overflow-y: auto; }
+.db-home h2 { margin: 0 0 14px; font-size: 15px; color: #fae8ff; }
+.db-home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.db-tile { position: relative; padding: 14px 10px; text-align: center; color: #f4eaf9; cursor: pointer;
+  background: rgba(10, 5, 24, 0.6); border: 1px solid rgba(203, 126, 250, 0.35); border-radius: 10px; }
+.db-tile:hover { border-color: #6ef0ff; }
+.db-tile strong { display: block; margin-bottom: 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-tile small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b9a6d6; font-size: 10px; }
+.db-tile-x { position: absolute; top: 4px; right: 4px; padding: 2px; color: #b9a6d6; background: none; border: none; cursor: pointer; }
+.db-tile-x:hover { color: #fca5a5; }
+.db-add { display: flex; gap: 6px; margin-top: 16px; flex-wrap: wrap; }
+.db-add input { height: 26px; padding: 0 8px; color: #fff; font-size: 12px; background: rgba(10, 5, 24, 0.8);
+  border: 1px solid rgba(203, 126, 250, 0.35); border-radius: 6px; outline: none; }
 `;
 
 type Bridge = NonNullable<Window['cyberRabbitDesktop']>['browser'];
@@ -77,9 +98,17 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mcp, setMcp] = useState<CyberRabbitBrowserMcpInfo | null>(null);
   const [notice, setNotice] = useState('');
+  const [home, setHome] = useState(true);
+  const homeDecided = useRef(false);
+  const pendingUrl = useRef<string | null>(null);
+  const [bookmarks, setBookmarks] = useState<DiaryBookmark[]>(() => {
+    try { return parseBookmarks(window.localStorage.getItem(BOOKMARKS_KEY)); } catch { return parseBookmarks(null); }
+  });
+  const [newTitle, setNewTitle] = useState('');
+  const [newUrl, setNewUrl] = useState('');
 
   const activeTab = browser.tabs.find((tab) => tab.active);
-  const shouldShow = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !drawerOpen;
+  const shouldShow = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !drawerOpen && !home;
 
   const stageBounds = useCallback(() => {
     const el = stageRef.current;
@@ -94,9 +123,16 @@ export const DiaryBrowserWindow: React.FC = () => {
     if (!bridge) return;
     let cancelled = false;
     const off = bridge.onState((next) => { if (!cancelled) setBrowser(next); });
-    void bridge.getState().then((next) => { if (!cancelled) setBrowser(next); }).catch(() => {});
+    void bridge.getState().then((next) => {
+      if (cancelled) return;
+      setBrowser(next);
+      // 이미 열린 탭이 있으면(에이전트가 쓰던 중 등) 시작 페이지 대신 그 탭을 보여 준다.
+      if (!homeDecided.current) { homeDecided.current = true; if (next.tabs.length) setHome(false); }
+    }).catch(() => {});
     void bridge.mcpInfo().then((info) => { if (!cancelled) setMcp(info); }).catch(() => {});
-    return () => { cancelled = true; off(); };
+    // 자동 꺼짐 등 바깥에서 바뀐 연결 상태를 반영한다.
+    const poll = window.setInterval(() => { void bridge.mcpInfo().then((info) => { if (!cancelled) setMcp(info); }).catch(() => {}); }, 5000);
+    return () => { cancelled = true; off(); window.clearInterval(poll); };
   }, [bridge]);
 
   useEffect(() => {
@@ -109,7 +145,9 @@ export const DiaryBrowserWindow: React.FC = () => {
     if (!shouldShow) { void bridge.setVisible(false).catch(() => {}); return; }
     const bounds = stageBounds();
     if (!bounds) return;
-    void bridge.open({ url: browser.tabs.length ? undefined : START_URL, bounds }).catch((error) => setNotice(String(error?.message || error)));
+    const firstUrl = pendingUrl.current || START_URL;
+    pendingUrl.current = null;
+    void bridge.open({ url: browser.tabs.length ? undefined : firstUrl, bounds }).catch((error) => setNotice(String(error?.message || error)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, shouldShow]);
 
@@ -139,6 +177,29 @@ export const DiaryBrowserWindow: React.FC = () => {
     if (!bridge || !address.trim()) return;
     run(bridge.goto(address.trim()));
     (document.activeElement as HTMLElement | null)?.blur?.();
+  };
+  const persist = (next: DiaryBookmark[]) => {
+    setBookmarks(next);
+    try { window.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)); } catch { /* 저장 실패는 무시 */ }
+  };
+  const openSite = (url: string) => {
+    if (!bridge) return;
+    setHome(false);
+    if (browser.tabs.length) run(bridge.goto(url)); else pendingUrl.current = url;
+  };
+  const pinCurrent = () => {
+    if (!activeTab?.url) return;
+    const next = addBookmark(bookmarks, activeTab.title, activeTab.url);
+    if (next === bookmarks) { setNotice('이미 고정했거나 추가할 수 없는 주소예요.'); return; }
+    persist(next);
+    setNotice('고정했어요.');
+  };
+  const submitNewBookmark = (event: React.FormEvent) => {
+    event.preventDefault();
+    const next = addBookmark(bookmarks, newTitle, newUrl);
+    if (next === bookmarks) { setNotice('주소를 확인해 주세요(http/https만 가능, 이미 있으면 추가되지 않아요).'); return; }
+    persist(next);
+    setNewTitle(''); setNewUrl(''); setNotice('');
   };
   const toggleMcp = () => bridge && run(bridge.setMcpEnabled(!mcp?.enabled).then(setMcp));
   const copy = (value: string) => { void navigator.clipboard?.writeText(value).then(() => setNotice('복사했어요.')).catch(() => {}); };
@@ -175,10 +236,11 @@ export const DiaryBrowserWindow: React.FC = () => {
           <OSIcon kind="diary" />
           <span className="db-title-text">다이어리</span>
           {bridge && (
-            <span className="db-pill" title="에이전트(MCP) 연결 상태">
+            <button type="button" className="db-pill" onClick={toggleMcp} onPointerDown={(e) => e.stopPropagation()}
+              title={mcp?.running ? `눌러서 끄기 (${mcp.idleMinutes || 0}분 안 쓰면 자동으로 꺼져요)` : '눌러서 에이전트 연결 켜기'}>
               <span className={`db-dot ${mcp?.running ? 'is-on' : ''}`} />
               <span>{mcp?.running ? '에이전트 연결 켜짐' : '에이전트 연결 꺼짐'}</span>
-            </span>
+            </button>
           )}
         </div>
         <div onPointerDown={(e) => e.stopPropagation()}>
@@ -202,9 +264,10 @@ export const DiaryBrowserWindow: React.FC = () => {
                 </span>
               </div>
             ))}
-            <button type="button" className="db-btn" title="새 탭" onClick={() => run(bridge.newTab(START_URL))}><Plus size={13} /></button>
+            <button type="button" className="db-btn" title="새 탭" onClick={() => { setHome(false); run(bridge.newTab(START_URL)); }}><Plus size={13} /></button>
           </div>
           <form className="db-toolbar" onSubmit={submitAddress}>
+            <button type="button" className={`db-btn ${home ? 'is-on' : ''}`} title="시작 페이지" onClick={() => setHome(true)}><Home size={13} /></button>
             <button type="button" className="db-btn" title="뒤로" disabled={!activeTab?.canGoBack} onClick={() => run(bridge.navigate('back'))}><ArrowLeft size={13} /></button>
             <button type="button" className="db-btn" title="앞으로" disabled={!activeTab?.canGoForward} onClick={() => run(bridge.navigate('forward'))}><ArrowRight size={13} /></button>
             <button type="button" className="db-btn" title="새로고침" onClick={() => run(bridge.navigate('reload'))}><RefreshCw size={13} /></button>
@@ -213,14 +276,41 @@ export const DiaryBrowserWindow: React.FC = () => {
               onFocus={(e) => { setAddressFocused(true); e.currentTarget.select(); }}
               onBlur={() => setAddressFocused(false)}
               onChange={(e) => setAddress(e.target.value)} />
+            <button type="button" className="db-btn" title="이 페이지를 시작 페이지에 고정" disabled={!activeTab?.url || home} onClick={pinCurrent}><Star size={13} /></button>
             <button type="button" className={`db-btn ${mcp?.running ? 'is-on' : ''}`} title="에이전트(MCP) 연결 설정"
               onClick={() => setDrawerOpen((open) => !open)}><Plug size={13} /> 에이전트</button>
           </form>
+          {bookmarks.length > 0 && (
+            <div className="db-bookmarks" aria-label="고정한 사이트">
+              {bookmarks.map((item) => (
+                <button key={item.id} type="button" className="db-chip" title={item.url} onClick={() => openSite(item.url)}>{item.title}</button>
+              ))}
+            </div>
+          )}
         </>
       )}
 
       <div className="db-body">
         <div className="db-stage" ref={stageRef}>
+          {bridge && home && (
+            <div className="db-home">
+              <h2>시작 페이지</h2>
+              <div className="db-home-grid">
+                {bookmarks.map((item) => (
+                  <div key={item.id} className="db-tile" role="button" tabIndex={0} title={item.url}
+                    onClick={() => openSite(item.url)} onKeyDown={(e) => { if (e.key === 'Enter') openSite(item.url); }}>
+                    <strong>{item.title}</strong><small>{item.url.replace(/^https?:\/\//, '')}</small>
+                    <button type="button" className="db-tile-x" title="고정 해제" onClick={(e) => { e.stopPropagation(); persist(removeBookmark(bookmarks, item.id)); }}><X size={12} /></button>
+                  </div>
+                ))}
+              </div>
+              <form className="db-add" onSubmit={submitNewBookmark}>
+                <input value={newTitle} placeholder="이름" aria-label="이름" onChange={(e) => setNewTitle(e.target.value)} />
+                <input value={newUrl} placeholder="주소 (예: github.com)" aria-label="주소" style={{ minWidth: 220 }} onChange={(e) => setNewUrl(e.target.value)} />
+                <button type="submit" className="db-btn"><Plus size={12} /> 고정 추가</button>
+              </form>
+            </div>
+          )}
           {!bridge && (
             <div className="db-placeholder">
               <strong>내장 브라우저</strong>

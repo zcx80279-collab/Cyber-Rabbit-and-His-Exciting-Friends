@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 
 const DEFAULT_PORT = 47833;
+const DEFAULT_IDLE_MS = 30 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
 
 function loadConfig(file) {
@@ -99,10 +100,24 @@ async function buildMcpServer(api) {
   return server;
 }
 
-function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
+function createBrowserMcp({ configFile, api, smoke = false, log = () => {}, idleMs = DEFAULT_IDLE_MS }) {
   let config = loadConfig(configFile);
   let httpServer = null;
   let lastError = '';
+  let idleTimer = null;
+
+  // 에이전트가 오래 안 쓰면 스스로 꺼서, 끄는 걸 잊어도 안전하게 한다.
+  function resetIdle() {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = null;
+    if (!httpServer || !(idleMs > 0)) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      log('browser mcp: 사용이 없어 자동으로 껐습니다.');
+      setEnabled(false).catch(() => {});
+    }, idleMs);
+    idleTimer.unref?.();
+  }
 
   const info = () => ({
     enabled: config.enabled,
@@ -110,6 +125,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
     url: `http://127.0.0.1:${config.port}/mcp`,
     token: config.token,
     error: lastError,
+    idleMinutes: idleMs > 0 ? Math.round(idleMs / 60000) : 0,
   });
 
   async function handleRequest(req, res) {
@@ -119,6 +135,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
     };
     if (!isLocalHostHeader(req.headers.host, config.port) || req.headers.origin) return send(403, { error: 'forbidden' });
     if (!tokenMatches(req.headers.authorization, config.token)) return send(401, { error: 'unauthorized' });
+    resetIdle();
     if (new URL(req.url, 'http://localhost').pathname !== '/mcp') return send(404, { error: 'not found' });
     if (req.method !== 'POST') return send(405, { error: 'method not allowed' });
     const chunks = [];
@@ -152,7 +169,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
         lastError = error?.code === 'EADDRINUSE' ? `포트 ${config.port}이(가) 이미 사용 중입니다.` : String(error?.message || error);
         resolve();
       });
-      candidate.listen(config.port, '127.0.0.1', () => { httpServer = candidate; resolve(); });
+      candidate.listen(config.port, '127.0.0.1', () => { httpServer = candidate; resetIdle(); resolve(); });
     });
     return info();
   }
@@ -160,6 +177,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
   async function stop() {
     const current = httpServer;
     httpServer = null;
+    resetIdle();
     if (current) await new Promise((resolve) => { current.close(() => resolve()); current.closeAllConnections?.(); });
     return info();
   }

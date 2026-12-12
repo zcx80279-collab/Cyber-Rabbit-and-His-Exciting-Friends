@@ -193,3 +193,28 @@ test('MCP server requires the token and exposes the browser tools over HTTP', as
     await mcp.stop();
   }
 });
+
+test('MCP server turns itself off after the idle time and keeps working while used', async () => {
+  const { controller } = makeController();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-mcp-idle-'));
+  const port = 47800 + Math.floor(Math.random() * 90);
+  const configFile = path.join(dir, 'browser-mcp.json');
+  fs.writeFileSync(configFile, JSON.stringify({ enabled: false, port, token: 'b'.repeat(48) }));
+  const mcp = createBrowserMcp({ configFile, api: controller.api, idleMs: 300 });
+  const info = await mcp.setEnabled(true);
+  try {
+    assert.equal(info.running, true, info.error);
+    for (let i = 0; i < 3; i += 1) {
+      await new Promise((r) => setTimeout(r, 150));
+      const res = await fetch(info.url, { method: 'POST', headers: { authorization: `Bearer ${info.token}`, 'content-type': 'application/json' }, body: 'x' });
+      assert.equal(res.status, 400); // 인증은 통과해서 사용 중으로 친다
+    }
+    assert.equal(mcp.info().running, true);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(mcp.info().running, false);
+    assert.equal(mcp.info().enabled, false);
+    assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).enabled, false);
+  } finally {
+    await mcp.stop();
+  }
+});
