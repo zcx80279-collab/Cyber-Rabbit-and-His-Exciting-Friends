@@ -48,6 +48,11 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
         if (!result.ok) throw new Error(result.error);
         return result.value;
       },
+      setVisible: async (visible) => {
+        const result = await ipcRenderer.invoke('magicrabbit-stream-webview-visible', Boolean(visible));
+        if (!result.ok) throw new Error(result.error);
+        return result.value;
+      },
     }),
   }),
   checkRelease: async () => {

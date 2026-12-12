@@ -11,22 +11,26 @@ const inputScriptPath = (directory = __dirname) =>
   path.join(directory, 'streamDeckInput.ps1').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
 
 function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow, isAuthorized, platform = process.platform}) {
+  const HIDDEN_BOUNDS = { x: -20000, y: 0, width: 1280, height: 800 };
   const streamWebViews = { main: null, left: null };
+  const storedBounds = { main: null, left: null };
   const getSlot = (slot) => (slot === 'left' ? 'left' : 'main');
   // 영상(HTML) 전체화면 중에는 렌더러가 보낸 위치를 보관만 하고, 끝나면 되돌린다.
   let htmlFullScreen = false;
   let windowWasFullScreen = false;
   let viewBounds = null;
+  let viewVisible = true;
 
   const applyViewBounds = (win, bounds, slot = 'main') => {
     const s = getSlot(slot);
+    storedBounds[s] = bounds;
     if (s === 'main') {
       viewBounds = bounds;
       if (htmlFullScreen) return;
       windowWasFullScreen = Boolean(win?.isFullScreen?.());
     }
     const view = streamWebViews[s];
-    if (view) view.setBounds(bounds);
+    if (view) view.setBounds(viewVisible ? bounds : HIDDEN_BOUNDS);
   };
 
   const fillWindow = () => {
@@ -52,7 +56,9 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
     if (!win || win.isDestroyed()) return;
     win.removeListener('resize', fillWindow);
     if (!windowWasFullScreen) win.setFullScreen(false);
-    if (streamWebViews.main && viewBounds) streamWebViews.main.setBounds(viewBounds);
+    if (streamWebViews.main && viewBounds) {
+      streamWebViews.main.setBounds(viewVisible ? viewBounds : HIDDEN_BOUNDS);
+    }
   };
 
   const sanitizeBounds = (raw) => {
@@ -92,6 +98,7 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
         // ignore cleanup errors
       } finally {
         streamWebViews[s] = null;
+        storedBounds[s] = null;
       }
     }
   };
@@ -179,6 +186,25 @@ function createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebCo
   ipcMain.handle('magicrabbit-stream-webview-close', async (event, slot) => {
     if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
     destroyStreamWebView(slot);
+    return {ok:true,value:true};
+  });
+
+  ipcMain.handle('magicrabbit-stream-webview-visible', async (event, visible) => {
+    if (!isAuthorized(event)) return {ok:false,error:'요청한 창을 확인할 수 없어요.'};
+    viewVisible = Boolean(visible);
+    if (htmlFullScreen && viewVisible) {
+      fillWindow();
+      return {ok:true,value:true};
+    }
+    for (const s of ['main', 'left']) {
+      const view = streamWebViews[s];
+      if (!view) continue;
+      try {
+        view.setBounds(viewVisible ? (storedBounds[s] || HIDDEN_BOUNDS) : HIDDEN_BOUNDS);
+      } catch {
+        // ignore bounds errors
+      }
+    }
     return {ok:true,value:true};
   });
   ipcMain.handle('magicrabbit-deck-list-windows', async (event) => {

@@ -238,10 +238,12 @@ interface CyberRabbitDesktopBridge {
       open: (payload: {
         url: string;
         bounds: { x: number; y: number; width: number; height: number };
+        slot?: 'main' | 'left';
       }) => Promise<{ url: string }>;
-      setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
-      navigate: (action: 'back' | 'reload') => Promise<boolean>;
-      close: () => Promise<boolean>;
+      setBounds: (bounds: { x: number; y: number; width: number; height: number }, slot?: 'main' | 'left') => Promise<boolean>;
+      navigate: (action: 'back' | 'reload', slot?: 'main' | 'left') => Promise<boolean>;
+      close: (slot?: 'main' | 'left') => Promise<boolean>;
+      setVisible?: (visible: boolean) => Promise<boolean>;
     };
   };
   isDesktop: boolean;
