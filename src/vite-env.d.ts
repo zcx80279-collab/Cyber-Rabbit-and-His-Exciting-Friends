@@ -260,67 +260,18 @@ interface CyberRabbitDesktopBridge {
   feed?: {
     post: (item: { level?: 'info' | 'success' | 'warn' | 'error'; source?: string; title: string; body?: string }) => Promise<boolean>;
   };
-  browser?: {
-    open: (payload: { url?: string; bounds: { x: number; y: number; width: number; height: number } }) => Promise<CyberRabbitBrowserState>;
+  notionWebView?: {
+    open: (payload: {
+      url: string;
+      bounds: { x: number; y: number; width: number; height: number };
+    }) => Promise<{ url: string }>;
     setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
-    setVisible: (visible: boolean) => Promise<CyberRabbitBrowserState>;
-    navigate: (action: 'back' | 'forward' | 'reload') => Promise<CyberRabbitBrowserState>;
-    goto: (url: string) => Promise<CyberRabbitBrowserState>;
-    newTab: (url?: string) => Promise<CyberRabbitBrowserState>;
-    selectTab: (id: number) => Promise<CyberRabbitBrowserState>;
-    closeTab: (id: number) => Promise<CyberRabbitBrowserState>;
-    getState: () => Promise<CyberRabbitBrowserState>;
-    openInChrome: (url: string) => Promise<{ browser: 'chrome' | 'default' }>;
-    mcpInfo: () => Promise<CyberRabbitBrowserMcpInfo>;
-    setMcpEnabled: (enabled: boolean) => Promise<CyberRabbitBrowserMcpInfo>;
-    rotateMcpToken: () => Promise<CyberRabbitBrowserMcpInfo>;
-    setMcpPolicy: (patch: CyberRabbitBrowserPolicyPatch) => Promise<CyberRabbitBrowserMcpInfo>;
-    onState: (listener: (state: CyberRabbitBrowserState) => void) => () => void;
-    onAgentActivity: (listener: () => void) => () => void;
+    setVisible: (visible: boolean) => Promise<boolean>;
+    navigate: (action: 'back' | 'forward' | 'reload') => Promise<boolean>;
+    close: () => Promise<boolean>;
   };
 }
 
 interface Window {
   cyberRabbitDesktop?: CyberRabbitDesktopBridge;
 }
-
-interface CyberRabbitBrowserTab {
-  id: number;
-  title: string;
-  url: string;
-  loading: boolean;
-  active: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-}
-
-interface CyberRabbitBrowserState {
-  activeId: number | null;
-  visible: boolean;
-  tabs: CyberRabbitBrowserTab[];
-}
-
-interface CyberRabbitBrowserMcpInfo {
-  enabled: boolean;
-  running: boolean;
-  url: string;
-  token: string;
-  error: string;
-  idleMinutes: number;
-  policy: CyberRabbitBrowserPolicy;
-}
-
-interface CyberRabbitBrowserPolicy {
-  allowDelete: boolean;
-  allowSend: boolean;
-  allowAccount: boolean;
-  allowUpload: boolean;
-  allowPassword: boolean;
-  restrictSites: boolean;
-  allowedSites: string[];
-}
-
-type CyberRabbitBrowserPolicyPatch = Partial<Omit<CyberRabbitBrowserPolicy, 'allowedSites'>> & {
-  addSite?: string;
-  removeSite?: string;
-};

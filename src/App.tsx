@@ -54,7 +54,7 @@ import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
 import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
-import { DiaryBrowserWindow } from './components/DiaryBrowserWindow';
+import { NotionPlannerWindow } from './components/NotionPlannerWindow';
 import ControlCenterWindow from './components/ControlCenterWindow';
 import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
 import { StoredImage } from './components/StoredImage';
@@ -299,19 +299,6 @@ export default function App() {
     bringToFront,
     isWindowFocused,
   } = useWindowManager();
-
-  // 에이전트(MCP)가 내장 브라우저를 쓰기 시작하면 다이어리 창을 열어 사용자가 볼 수 있게 한다.
-  useEffect(() => {
-    const browser = window.cyberRabbitDesktop?.browser;
-    if (!browser) return;
-    let lastOpen = 0;
-    return browser.onAgentActivity(() => {
-      const now = Date.now();
-      if (now - lastOpen < 1500) return;
-      lastOpen = now;
-      openWindow('notion_planner');
-    });
-  }, [openWindow]);
 
   const isMainOsPanelPaused = useMemo(() => {
     const mainWin = windows.main_os;
@@ -2711,7 +2698,7 @@ export default function App() {
         )}
         {windows.notion_planner?.isOpen && (
           <React.Suspense fallback={null}>
-            <DiaryBrowserWindow />
+            <NotionPlannerWindow />
           </React.Suspense>
         )}
         {windows.convenience?.isOpen && (

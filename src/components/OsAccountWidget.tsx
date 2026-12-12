@@ -1,9 +1,9 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import {
+  Calendar,
   CloudUpload,
   FolderSync,
   Loader2,
-  Plug,
   RefreshCw,
   UserCheck,
   UserRound,
@@ -16,6 +16,7 @@ import {
   runTrayGoogleDriveBackup,
   runTrayLocalFolderBackup,
 } from '../utils/trayQuickBackup';
+import { refreshDiaryFromStorage } from '../utils/diaryStorage';
 
 export const CYBER_OPEN_SETTINGS_SECTION_EVENT = 'cyber-open-settings-section';
 
@@ -249,13 +250,12 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   });
   const [drivePending, setDrivePending] = useState(false);
   const [localPending, setLocalPending] = useState(false);
-  const [agentInfo, setAgentInfo] = useState<CyberRabbitBrowserMcpInfo | null>(null);
-  const [agentPending, setAgentPending] = useState(false);
+  const [calendarPending, setCalendarPending] = useState(false);
   const [updatePending, setUpdatePending] = useState(false);
 
   const driveLockRef = useRef(false);
   const localLockRef = useRef(false);
-  const agentLockRef = useRef(false);
+  const calendarLockRef = useRef(false);
   const updateLockRef = useRef(false);
 
   useEffect(() => {
@@ -323,38 +323,23 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
     }
   };
 
-  const agentBridge = typeof window !== 'undefined' ? window.cyberRabbitDesktop?.browser : undefined;
-
-  // 에이전트 연결 상태를 가져온다(자동 꺼짐 등 바깥에서 바뀐 것도 반영).
-  useEffect(() => {
-    if (!agentBridge) return;
-    let active = true;
-    const load = () => { void agentBridge.mcpInfo().then((info) => { if (active) setAgentInfo(info); }).catch(() => {}); };
-    load();
-    const timer = window.setInterval(load, 5000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [agentBridge]);
-
-  const handleAgentToggle = async () => {
-    if (!agentBridge || agentLockRef.current || agentPending) return;
-    agentLockRef.current = true;
-    setAgentPending(true);
+  const handleCalendarRefresh = async () => {
+    if (calendarLockRef.current || calendarPending) return;
+    calendarLockRef.current = true;
+    setCalendarPending(true);
     onPlaySound?.(640, 0.05);
     try {
-      const next = await agentBridge.setMcpEnabled(!agentInfo?.running);
-      setAgentInfo(next);
-      if (next.running) {
-        emitOsBackupToast(`에이전트 연결을 켰어요.${next.idleMinutes ? ` ${next.idleMinutes}분 동안 안 쓰면 자동으로 꺼져요.` : ''}`, 'success');
-      } else if (next.error) {
-        emitOsBackupToast(`에이전트 연결을 켜지 못했어요: ${next.error}`, 'error');
-      } else {
-        emitOsBackupToast('에이전트 연결을 껐어요.', 'success');
-      }
+      const entries = await refreshDiaryFromStorage();
+      const msg =
+        entries.length > 0
+          ? `달력 일정 ${entries.length}건을 최신 상태로 갱신했어요.`
+          : '달력 일정을 최신 상태로 갱신했어요.';
+      emitOsBackupToast(msg, 'success');
     } catch (err: any) {
-      emitOsBackupToast(`에이전트 연결 중 오류가 발생했어요: ${err?.message || err}`, 'error');
+      emitOsBackupToast(`달력 갱신 중 오류가 발생했어요: ${err?.message || err}`, 'error');
     } finally {
-      agentLockRef.current = false;
-      setAgentPending(false);
+      calendarLockRef.current = false;
+      setCalendarPending(false);
     }
   };
 
@@ -446,21 +431,18 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
           <button
             type="button"
             className="tray-account-btn tray-account-backup-btn tray-account-backup-btn-drive"
-            disabled={agentPending || !agentBridge}
-            aria-busy={agentPending}
-            aria-pressed={Boolean(agentInfo?.running)}
-            title={agentBridge ? '에이전트가 다이어리 브라우저를 조작할 수 있게 켜고 끕니다' : 'Windows 설치 앱에서만 쓸 수 있어요'}
-            style={agentInfo?.running ? { borderColor: '#4ade80', color: '#bbf7d0' } : undefined}
+            disabled={calendarPending}
+            aria-busy={calendarPending}
             onClick={() => {
-              void handleAgentToggle();
+              void handleCalendarRefresh();
             }}
           >
-            {agentPending ? (
+            {calendarPending ? (
               <Loader2 size={13} className="animate-spin shrink-0" />
             ) : (
-              <Plug size={13} className="shrink-0" />
+              <Calendar size={13} className="shrink-0" />
             )}
-            <span>{agentPending ? '연결 변경 중…' : agentInfo?.running ? '에이전트 끄기' : '에이전트 켜기'}</span>
+            <span>{calendarPending ? '달력 갱신 중…' : '달력 갱신'}</span>
           </button>
 
           <button
