@@ -19,7 +19,7 @@ await mkdir(path.join(stage, 'desktop'), { recursive: true });
 await build({ entryPoints: [path.join(root, 'server.ts')], outfile: path.join(stage, 'desktop-build/server.mjs'),
   bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external' });
 await cp(path.join(root, 'dist'), path.join(stage, 'dist'), { recursive: true });
-for (const file of ['main.cjs', 'preload.cjs', 'widgetWindow.cjs', 'widget-preload.cjs', 'widget.html', 'widget.css', 'widget.js', 'feedStore.cjs', 'feedWindow.cjs', 'feedWindowPreload.cjs', 'feedWindow.html', 'streamDeck.cjs', 'streamDeckInput.ps1', 'notionWebView.cjs', 'localBackup.cjs', 'convenienceFiles.cjs', 'googleAuth.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
+for (const file of ['main.cjs', 'preload.cjs', 'widgetWindow.cjs', 'widget-preload.cjs', 'widget.html', 'widget.css', 'widget.js', 'feedStore.cjs', 'feedWindow.cjs', 'feedWindowPreload.cjs', 'feedWindow.html', 'streamDeck.cjs', 'streamDeckInput.ps1', 'browserView.cjs', 'browserCore.cjs', 'browserMcp.cjs', 'localBackup.cjs', 'convenienceFiles.cjs', 'googleAuth.cjs', 'updater.cjs', 'updater-preload.cjs', 'updater-settings.html', 'updater-settings.css', 'updater-settings.js']) {
   await cp(path.join(root, 'desktop', file), path.join(stage, 'desktop', file));
 }
 let existingDesktopClientId = '';
@@ -62,6 +62,6 @@ const source = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'
 await writeFile(path.join(stage, 'package.json'), JSON.stringify({
   name: source.name, version: source.version, description: source.description, author: source.author,
   type: 'module', main: 'desktop/main.cjs',
-  dependencies: Object.fromEntries(['@google/genai', '@modelcontextprotocol/sdk', 'dotenv', 'express', 'ws', 'electron-updater', 'jose', 'openai', 'proper-lockfile'].map(name => [name, source.dependencies[name]])),
+  dependencies: Object.fromEntries(['@google/genai', '@modelcontextprotocol/sdk', 'dotenv', 'express', 'ws', 'electron-updater', 'jose', 'openai', 'proper-lockfile', 'zod'].map(name => [name, source.dependencies[name]])),
 }, null, 2) + '\n');
 console.log('Desktop app staged in desktop-app/');
