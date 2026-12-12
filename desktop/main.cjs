@@ -233,6 +233,7 @@ async function start() {
     ipcMain, shell, WebContentsView, nativeImage,
     getWindow: () => mainWindow,
     isAuthorized: isAuthorizedMainFrame,
+    getPolicy: () => browserMcp.getPolicy(),
     allowedUploadRoots: ['userData', 'pictures', 'documents', 'downloads', 'desktop'].map((name) => { try { return app.getPath(name); } catch { return null; } }).filter(Boolean),
   });
   const browserMcp = createBrowserMcp({
@@ -244,6 +245,7 @@ async function start() {
   desktopBrowser.handle('magicrabbit-browser-mcp-info', () => browserMcp.info());
   desktopBrowser.handle('magicrabbit-browser-mcp-set', (enabled) => browserMcp.setEnabled(enabled));
   desktopBrowser.handle('magicrabbit-browser-mcp-rotate', () => browserMcp.rotateToken());
+  desktopBrowser.handle('magicrabbit-browser-mcp-policy', (patch) => browserMcp.setPolicy(patch));
   if (browserMcp.info().enabled) browserMcp.start().catch((error) => console.error(error));
   app.on('before-quit', () => { browserMcp.stop().catch(() => {}); desktopBrowser?.destroy(); });
   desktopGoogleAuth = createDesktopGoogleAuth({

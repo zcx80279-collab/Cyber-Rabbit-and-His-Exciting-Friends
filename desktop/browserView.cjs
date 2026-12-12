@@ -1,5 +1,8 @@
 // 다이어리 창 안의 내장 브라우저(Chromium 탭들). 사용자 화면과 에이전트(MCP) 조작이 같은 탭을 쓴다.
-const { SNAPSHOT_SCRIPT, normalizeBrowserUrl, parseKeyCombo, resolveUploadFiles, formatSnapshot } = require('./browserCore.cjs');
+const {
+  SNAPSHOT_SCRIPT, ALLOW_ALL_POLICY, normalizeBrowserUrl, parseKeyCombo, resolveUploadFiles, formatSnapshot,
+  isUrlAllowed, classifyAction, blockedReason,
+} = require('./browserCore.cjs');
 
 const PARTITION = 'persist:notion-workspace';
 const START_URL = 'https://www.notion.so/';
@@ -45,6 +48,7 @@ function createBrowserController({
   shell,
   getWindow,
   allowedUploadRoots = [],
+  getPolicy = () => ALLOW_ALL_POLICY,
   onState = () => {},
   onAgentActivity = () => {},
 }) {
@@ -259,11 +263,47 @@ function createBrowserController({
     return result;
   }
 
+  // ---- 보안 설정 검사 (에이전트 행동에만 적용, 사용자가 직접 쓰는 화면에는 적용하지 않는다) ----
+  const requireAllowedUrl = (url) => {
+    if (!isUrlAllowed(url, getPolicy())) throw new Error('허용한 사이트 목록에 없는 주소라 이동할 수 없습니다. 사용자가 에이전트 설정의 허용 사이트에 추가해야 합니다.');
+  };
+  const requireNotBlocked = (kind) => {
+    const message = blockedReason(getPolicy(), kind);
+    if (message) throw new Error(message);
+  };
+
+  // 요소의 이름(버튼 글자 등)으로 위험한 행동인지 확인하고, 막힌 행동이면 오류를 낸다.
+  async function guardElement(tab, ref, { typing = false } = {}) {
+    const policy = getPolicy();
+    const watchesLabel = policy.allowDelete === false || policy.allowSend === false || policy.allowAccount === false || policy.restrictSites;
+    const watchesPassword = typing && policy.allowPassword === false;
+    if (!watchesLabel && !watchesPassword) return;
+    const sel = refSelector(ref);
+    const info = await evaluate(tab, `(() => {
+      const el = document.querySelector(${JSON.stringify(sel)});
+      if (!el) return null;
+      const tag = el.tagName.toLowerCase();
+      const type = tag === 'input' ? String(el.type || 'text').toLowerCase() : '';
+      const isButtonLike = tag === 'button' || type === 'button' || type === 'submit' || el.getAttribute('role') === 'button' || tag === 'a';
+      const icon = el.querySelector('svg title, [aria-label]');
+      const parts = [el.getAttribute('aria-label'), el.title, isButtonLike ? String(el.innerText || '').slice(0, 80) : '', (type === 'button' || type === 'submit') ? el.value : '', icon ? (icon.getAttribute('aria-label') || icon.textContent) : ''];
+      return { label: parts.filter(Boolean).join(' '), type, href: tag === 'a' ? el.href : '' };
+    })()`);
+    if (!info || typeof info !== 'object') return;
+    if (watchesPassword && info.type === 'password') requireNotBlocked('password');
+    if (typing) return;
+    const kind = classifyAction(info.label);
+    if (kind) requireNotBlocked(kind);
+    if (info.href && /^https?:/i.test(info.href)) requireAllowedUrl(info.href);
+  }
+
   const api = {
     listTabs() { return snapshotState(); },
 
     async openTab(url) {
-      const tab = createTab(normalizeBrowserUrl(url || START_URL));
+      const target = normalizeBrowserUrl(url || START_URL);
+      requireAllowedUrl(target);
+      const tab = createTab(target);
       activeId = tab.id;
       touch();
       await api.waitForLoad(tab.id);
@@ -278,7 +318,9 @@ function createBrowserController({
       touch();
       const wc = tab.view.webContents;
       if (url) {
-        await wc.loadURL(normalizeBrowserUrl(url)).catch(() => {});
+        const target = normalizeBrowserUrl(url);
+        requireAllowedUrl(target);
+        await wc.loadURL(target).catch(() => {});
       } else if (action === 'back') { if (wc.canGoBack()) wc.goBack(); }
       else if (action === 'forward') { if (wc.canGoForward()) wc.goForward(); }
       else if (action === 'reload') { wc.reload(); }
@@ -305,6 +347,7 @@ function createBrowserController({
     async click({ ref, tabId }) {
       const tab = getTab(tabId);
       touch();
+      await guardElement(tab, ref);
       const { x, y } = await elementCenter(tab, ref);
       const wc = tab.view.webContents;
       wc.sendInputEvent({ type: 'mouseMove', x, y });
@@ -317,6 +360,7 @@ function createBrowserController({
     async type({ ref, text, clear = false, submit = false, tabId }) {
       const tab = getTab(tabId);
       touch();
+      await guardElement(tab, ref, { typing: true });
       const sel = refSelector(ref);
       const focused = await evaluate(tab, `(() => {
         const el = document.querySelector(${JSON.stringify(sel)});
@@ -348,6 +392,7 @@ function createBrowserController({
       const tab = getTab(tabId);
       touch();
       const { keyCode, modifiers, isChar } = parseKeyCombo(key);
+      if (keyCode === 'Delete') requireNotBlocked('delete');
       const wc = tab.view.webContents;
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       if (isChar && !modifiers.some((m) => m === 'control' || m === 'meta' || m === 'alt')) {
@@ -399,6 +444,7 @@ function createBrowserController({
     async uploadFile({ ref, paths, tabId }) {
       const tab = getTab(tabId);
       touch();
+      requireNotBlocked('upload');
       const files = resolveUploadFiles(paths, allowedUploadRoots);
       const selector = ref == null ? 'input[type="file"]' : refSelector(ref);
       const wc = tab.view.webContents;
@@ -448,7 +494,7 @@ function createBrowserController({
 }
 
 // 렌더러(OS 화면) <-> 메인 프로세스 IPC 연결
-function createDesktopBrowser({ ipcMain, shell, WebContentsView, nativeImage, getWindow, isAuthorized, allowedUploadRoots }) {
+function createDesktopBrowser({ ipcMain, shell, WebContentsView, nativeImage, getWindow, isAuthorized, allowedUploadRoots, getPolicy }) {
   const send = (channel, payload) => {
     const w = typeof getWindow === 'function' ? getWindow() : null;
     if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send(channel, payload);
@@ -459,6 +505,7 @@ function createDesktopBrowser({ ipcMain, shell, WebContentsView, nativeImage, ge
     shell,
     getWindow,
     allowedUploadRoots,
+    getPolicy,
     onState: (state) => send('magicrabbit-browser-state', state),
     onAgentActivity: () => send('magicrabbit-browser-agent-activity', true),
   });

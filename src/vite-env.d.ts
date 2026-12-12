@@ -273,6 +273,7 @@ interface CyberRabbitDesktopBridge {
     mcpInfo: () => Promise<CyberRabbitBrowserMcpInfo>;
     setMcpEnabled: (enabled: boolean) => Promise<CyberRabbitBrowserMcpInfo>;
     rotateMcpToken: () => Promise<CyberRabbitBrowserMcpInfo>;
+    setMcpPolicy: (patch: CyberRabbitBrowserPolicyPatch) => Promise<CyberRabbitBrowserMcpInfo>;
     onState: (listener: (state: CyberRabbitBrowserState) => void) => () => void;
     onAgentActivity: (listener: () => void) => () => void;
   };
@@ -305,4 +306,20 @@ interface CyberRabbitBrowserMcpInfo {
   token: string;
   error: string;
   idleMinutes: number;
+  policy: CyberRabbitBrowserPolicy;
 }
+
+interface CyberRabbitBrowserPolicy {
+  allowDelete: boolean;
+  allowSend: boolean;
+  allowAccount: boolean;
+  allowUpload: boolean;
+  allowPassword: boolean;
+  restrictSites: boolean;
+  allowedSites: string[];
+}
+
+type CyberRabbitBrowserPolicyPatch = Partial<Omit<CyberRabbitBrowserPolicy, 'allowedSites'>> & {
+  addSite?: string;
+  removeSite?: string;
+};

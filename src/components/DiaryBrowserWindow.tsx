@@ -76,6 +76,19 @@ button.db-pill:hover { border-color: #f19bff; }
 .db-tile-x { position: absolute; top: 4px; right: 4px; padding: 2px; color: #b9a6d6; background: none; border: none; cursor: pointer; }
 .db-tile-x:hover { color: #fca5a5; }
 .db-add { display: flex; gap: 6px; margin-top: 16px; flex-wrap: wrap; }
+.db-security { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(203, 126, 250, 0.3); }
+.db-switch { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
+.db-switch span { flex: 1; }
+.db-switch b { min-width: 58px; text-align: right; font-weight: 600; color: #fca5a5; }
+.db-switch input:checked + b { color: #bbf7d0; }
+.db-site-add { display: flex; gap: 6px; margin: 8px 0; }
+.db-site-add input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; color: #fff; font-size: 12px; background: rgba(10, 5, 24, 0.8);
+  border: 1px solid rgba(203, 126, 250, 0.35); border-radius: 6px; outline: none; }
+.db-site-list { margin: 0; padding: 0; list-style: none; }
+.db-site-list li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 8px; margin-bottom: 4px;
+  background: rgba(10, 5, 24, 0.6); border: 1px solid rgba(203, 126, 250, 0.25); border-radius: 6px; word-break: break-all; }
+.db-site-list .db-tile-x { position: static; flex-shrink: 0; }
+.db-site-empty { color: #b9a6d6; }
 .db-add input { height: 26px; padding: 0 8px; color: #fff; font-size: 12px; background: rgba(10, 5, 24, 0.8);
   border: 1px solid rgba(203, 126, 250, 0.35); border-radius: 6px; outline: none; }
 `;
@@ -106,6 +119,7 @@ export const DiaryBrowserWindow: React.FC = () => {
   });
   const [newTitle, setNewTitle] = useState('');
   const [newUrl, setNewUrl] = useState('');
+  const [siteInput, setSiteInput] = useState('');
 
   const activeTab = browser.tabs.find((tab) => tab.active);
   const shouldShow = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !drawerOpen && !home;
@@ -202,6 +216,12 @@ export const DiaryBrowserWindow: React.FC = () => {
     setNewTitle(''); setNewUrl(''); setNotice('');
   };
   const toggleMcp = () => bridge && run(bridge.setMcpEnabled(!mcp?.enabled).then(setMcp));
+  const updatePolicy = (patch: CyberRabbitBrowserPolicyPatch) => bridge && run(bridge.setMcpPolicy(patch).then(setMcp));
+  const submitSite = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!bridge || !siteInput.trim()) return;
+    run(bridge.setMcpPolicy({ addSite: siteInput.trim() }).then((info) => { setMcp(info); setSiteInput(''); }));
+  };
   const copy = (value: string) => { void navigator.clipboard?.writeText(value).then(() => setNotice('복사했어요.')).catch(() => {}); };
   const configSnippet = mcp
     ? JSON.stringify({ mcpServers: { 'cyber-rabbit-browser': { serverUrl: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } }, null, 2)
@@ -335,6 +355,45 @@ export const DiaryBrowserWindow: React.FC = () => {
                 <pre>{configSnippet}</pre>
                 <button type="button" className="db-btn" onClick={() => copy(configSnippet)}><Copy size={12} /> 설정 복사</button>{' '}
                 <button type="button" className="db-btn" onClick={() => bridge && run(bridge.rotateMcpToken().then(setMcp))}>토큰 새로 만들기</button>
+                <p style={{ marginTop: 10 }}>GPT 등 다른 AI도 같은 주소와 토큰으로 연결할 수 있어요(내 PC의 MCP 연결을 지원하는 앱만 가능).</p>
+                {mcp.policy && (
+                  <div className="db-security">
+                    <h3>보안 설정</h3>
+                    <p>끄면 에이전트가 그 행동을 할 수 없어요. 버튼 이름으로 판단하므로 완벽하지는 않아요.</p>
+                    {([
+                      ['allowDelete', '글·파일 삭제'],
+                      ['allowSend', '보내기·제출'],
+                      ['allowAccount', '로그아웃·계정 변경'],
+                      ['allowUpload', '파일 올리기'],
+                      ['allowPassword', '비밀번호 칸 입력'],
+                    ] as const).map(([key, label]) => (
+                      <label key={key} className="db-switch">
+                        <span>{label}</span>
+                        <input type="checkbox" checked={mcp.policy[key]} onChange={(e) => updatePolicy({ [key]: e.target.checked })} />
+                        <b>{mcp.policy[key] ? '허용' : '차단'}</b>
+                      </label>
+                    ))}
+                    <label className="db-switch">
+                      <span>허용한 사이트만 이동</span>
+                      <input type="checkbox" checked={mcp.policy.restrictSites} onChange={(e) => updatePolicy({ restrictSites: e.target.checked })} />
+                      <b>{mcp.policy.restrictSites ? '제한 켜짐' : '제한 꺼짐'}</b>
+                    </label>
+                    <p>{mcp.policy.restrictSites ? '아래 목록에 있는 사이트(하위 주소 포함)만 열 수 있어요. 검색을 쓰려면 검색 사이트도 넣어 주세요.' : '꺼져 있으면 검색을 포함해 어디든 이동할 수 있어요.'}</p>
+                    <form className="db-site-add" onSubmit={submitSite}>
+                      <input value={siteInput} placeholder="예: notion.so" aria-label="허용할 사이트" onChange={(e) => setSiteInput(e.target.value)} />
+                      <button type="submit" className="db-btn"><Plus size={12} /> 추가</button>
+                    </form>
+                    <ul className="db-site-list" aria-label="허용한 사이트 목록">
+                      {mcp.policy.allowedSites.length === 0 && <li className="db-site-empty">아직 없어요.</li>}
+                      {mcp.policy.allowedSites.map((site) => (
+                        <li key={site}>
+                          <span>{site}</span>
+                          <button type="button" className="db-tile-x" title="목록에서 빼기" aria-label={`${site} 빼기`} onClick={() => updatePolicy({ removeSite: site })}><X size={12} /></button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </>
             )}
           </aside>

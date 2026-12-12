@@ -58,12 +58,12 @@ class FakeView {
   setBackgroundColor() {}
   setBounds(b: any) { this.bounds = b; }
 }
-function makeController(roots: string[] = []) {
+function makeController(roots: string[] = [], policy?: any) {
   const children: any[] = [];
   const win = { isDestroyed: () => false, contentView: { children, addChildView: (v: any) => { if (!children.includes(v)) children.push(v); }, removeChildView: (v: any) => { const i = children.indexOf(v); if (i >= 0) children.splice(i, 1); } } };
   const states: any[] = [];
   let activity = 0;
-  const controller = createBrowserController({ WebContentsView: FakeView, getWindow: () => win, allowedUploadRoots: roots, onState: (s: any) => states.push(s), onAgentActivity: () => { activity += 1; } });
+  const controller = createBrowserController({ WebContentsView: FakeView, getWindow: () => win, allowedUploadRoots: roots, ...(policy ? { getPolicy: () => policy } : {}), onState: (s: any) => states.push(s), onAgentActivity: () => { activity += 1; } });
   return { controller, children, states, activity: () => activity };
 }
 
@@ -217,4 +217,80 @@ test('MCP server turns itself off after the idle time and keeps working while us
   } finally {
     await mcp.stop();
   }
+});
+
+test('classifyAction spots delete, send and account buttons', () => {
+  assert.equal(core.classifyAction('휴지통으로 이동'), 'delete');
+  assert.equal(core.classifyAction('Delete page'), 'delete');
+  assert.equal(core.classifyAction('보내기'), 'send');
+  assert.equal(core.classifyAction('Submit'), 'send');
+  assert.equal(core.classifyAction('로그아웃'), 'account');
+  assert.equal(core.classifyAction('계정 삭제'), 'account');
+  assert.equal(core.classifyAction('저장'), null);
+  assert.equal(core.classifyAction(''), null);
+});
+
+test('policy defaults, site list add/remove and domain matching', () => {
+  const base = core.normalizePolicy(null);
+  assert.equal(base.allowDelete, false);
+  assert.equal(base.restrictSites, false);
+  assert.equal(core.isUrlAllowed('https://anything.test/', base), true);
+  let policy = core.applyPolicyPatch(base, { addSite: 'https://www.Notion.so/page' });
+  assert.deepEqual(policy.allowedSites, ['www.notion.so']);
+  policy = core.applyPolicyPatch(policy, { addSite: 'github.com', restrictSites: true });
+  assert.throws(() => core.applyPolicyPatch(policy, { addSite: 'GitHub.com' }), /이미/);
+  assert.throws(() => core.applyPolicyPatch(policy, { addSite: 'not a site' }), /확인/);
+  assert.equal(core.isUrlAllowed('https://github.com/a', policy), true);
+  assert.equal(core.isUrlAllowed('https://gist.github.com/a', policy), true);
+  assert.equal(core.isUrlAllowed('https://evilgithub.com/', policy), false);
+  assert.equal(core.isUrlAllowed('https://www.google.com/search?q=x', policy), false);
+  policy = core.applyPolicyPatch(policy, { removeSite: 'github.com' });
+  assert.equal(core.isUrlAllowed('https://github.com/', policy), false);
+  assert.deepEqual(core.normalizePolicy({ allowedSites: ['a.com', 'a.com', 'bad one'] }).allowedSites, ['a.com']);
+});
+
+test('controller refuses blocked actions but lets the rest through', async () => {
+  const policy = core.normalizePolicy({ allowSend: false, restrictSites: true, allowedSites: ['example.com'] });
+  const { controller, children } = makeController([], policy);
+  await controller.api.openTab('https://example.com/');
+  const wc = children[0].webContents as FakeWebContents;
+  await assert.rejects(() => controller.api.openTab('https://www.google.com/'), /허용한 사이트/);
+  await assert.rejects(() => controller.api.navigate({ url: 'https://evil.test/' }), /허용한 사이트/);
+  wc.scriptResults = [{ label: '휴지통으로 이동', type: '', href: '' }];
+  await assert.rejects(() => controller.api.click({ ref: 1 }), /삭제를 막아/);
+  wc.scriptResults = [{ label: '보내기', type: '', href: '' }];
+  await assert.rejects(() => controller.api.click({ ref: 1 }), /보내기·제출을 막아/);
+  wc.scriptResults = [{ label: '다른 사이트', type: '', href: 'https://evil.test/x' }];
+  await assert.rejects(() => controller.api.click({ ref: 1 }), /허용한 사이트/);
+  wc.inputs.length = 0;
+  wc.scriptResults = [{ label: '저장', type: '', href: '' }];
+  await controller.api.click({ ref: 1 });
+  assert.equal(wc.inputs.length, 3);
+  await assert.rejects(() => controller.api.pressKey({ key: 'Delete' }), /삭제를 막아/);
+  await assert.rejects(() => controller.api.uploadFile({ paths: ['/x'] }), /찾을 수 없|허용되지/);
+});
+
+test('password fields and uploads follow the policy', async () => {
+  const policy = core.normalizePolicy({ allowUpload: false, allowPassword: false, allowDelete: true, allowSend: true, allowAccount: true });
+  const { controller, children } = makeController([], policy);
+  await controller.api.openTab('https://example.com/');
+  const wc = children[0].webContents as FakeWebContents;
+  wc.scriptResults = [{ label: '', type: 'password', href: '' }];
+  await assert.rejects(() => controller.api.type({ ref: 1, text: 'secret' }), /비밀번호/);
+  assert.deepEqual(wc.inserted, []);
+  await assert.rejects(() => controller.api.uploadFile({ paths: ['/x'] }), /파일 올리기를 막아/);
+});
+
+test('MCP server saves the policy and reports it', async () => {
+  const { controller } = makeController();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-mcp-pol-'));
+  const configFile = path.join(dir, 'browser-mcp.json');
+  const mcp = createBrowserMcp({ configFile, api: controller.api, smoke: true });
+  assert.equal(mcp.info().policy.allowDelete, false);
+  const info = mcp.setPolicy({ allowDelete: true, addSite: 'notion.so' });
+  assert.equal(info.policy.allowDelete, true);
+  assert.deepEqual(info.policy.allowedSites, ['notion.so']);
+  const again = createBrowserMcp({ configFile, api: controller.api, smoke: true });
+  assert.deepEqual(again.getPolicy().allowedSites, ['notion.so']);
+  assert.throws(() => mcp.setPolicy({ addSite: '' }), /확인/);
 });

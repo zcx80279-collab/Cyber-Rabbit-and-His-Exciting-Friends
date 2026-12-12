@@ -247,6 +247,7 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       mcpInfo: () => call('magicrabbit-browser-mcp-info'),
       setMcpEnabled: (enabled) => call('magicrabbit-browser-mcp-set', enabled),
       rotateMcpToken: () => call('magicrabbit-browser-mcp-rotate'),
+      setMcpPolicy: (patch) => call('magicrabbit-browser-mcp-policy', patch),
       onState: (listener) => {
         const handler = (_event, state) => listener(state);
         ipcRenderer.on('magicrabbit-browser-state', handler);

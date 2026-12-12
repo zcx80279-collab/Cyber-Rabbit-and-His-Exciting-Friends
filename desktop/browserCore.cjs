@@ -142,7 +142,110 @@ function formatSnapshot(snapshot) {
   return lines.join('\n');
 }
 
+// ---- 에이전트 보안 설정 ----
+// allow* 가 false면 에이전트가 그 행동을 하지 못한다. restrictSites가 true면 allowedSites 밖으로 이동하지 못한다.
+const DEFAULT_POLICY = Object.freeze({
+  allowDelete: false,
+  allowSend: true,
+  allowAccount: false,
+  allowUpload: true,
+  allowPassword: false,
+  restrictSites: false,
+  allowedSites: [],
+});
+const ALLOW_ALL_POLICY = Object.freeze({
+  allowDelete: true, allowSend: true, allowAccount: true, allowUpload: true, allowPassword: true, restrictSites: false, allowedSites: [],
+});
+const MAX_ALLOWED_SITES = 100;
+const BLOCKED_MESSAGES = {
+  delete: '사용자가 글·파일 삭제를 막아 두었습니다.',
+  send: '사용자가 보내기·제출을 막아 두었습니다.',
+  account: '사용자가 로그아웃·계정 변경을 막아 두었습니다.',
+  upload: '사용자가 파일 올리기를 막아 두었습니다.',
+  password: '사용자가 비밀번호 칸 입력을 막아 두었습니다.',
+};
+
+// 주소나 도메인 입력을 소문자 호스트 이름으로 바꾼다. 못 쓰는 값은 오류.
+function normalizeSiteEntry(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text || /\s/.test(text)) throw new Error('사이트 주소를 확인해 주세요.');
+  let host;
+  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`).hostname.toLowerCase(); }
+  catch { throw new Error('사이트 주소를 확인해 주세요.'); }
+  if (!host || (!host.includes('.') && host !== 'localhost')) throw new Error('사이트 주소를 확인해 주세요.');
+  return host;
+}
+
+function normalizePolicy(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const out = { ...DEFAULT_POLICY, allowedSites: [] };
+  for (const key of ['allowDelete', 'allowSend', 'allowAccount', 'allowUpload', 'allowPassword', 'restrictSites']) {
+    if (typeof src[key] === 'boolean') out[key] = src[key];
+  }
+  const seen = new Set();
+  for (const entry of Array.isArray(src.allowedSites) ? src.allowedSites : []) {
+    try {
+      const host = normalizeSiteEntry(entry);
+      if (!seen.has(host) && seen.size < MAX_ALLOWED_SITES) { seen.add(host); out.allowedSites.push(host); }
+    } catch { /* 잘못된 항목은 버린다 */ }
+  }
+  return out;
+}
+
+// 설정 변경 요청(스위치 값, addSite, removeSite)을 현재 설정에 적용한 새 설정을 돌려준다.
+function applyPolicyPatch(current, patch) {
+  const next = normalizePolicy({ ...normalizePolicy(current), ...(patch || {}), allowedSites: normalizePolicy(current).allowedSites });
+  if (patch && patch.addSite != null) {
+    const host = normalizeSiteEntry(patch.addSite);
+    if (next.allowedSites.includes(host)) throw new Error('이미 목록에 있는 사이트예요.');
+    if (next.allowedSites.length >= MAX_ALLOWED_SITES) throw new Error(`사이트는 ${MAX_ALLOWED_SITES}개까지 넣을 수 있어요.`);
+    next.allowedSites.push(host);
+  }
+  if (patch && patch.removeSite != null) {
+    const host = String(patch.removeSite).trim().toLowerCase();
+    next.allowedSites = next.allowedSites.filter((site) => site !== host);
+  }
+  return next;
+}
+
+function isUrlAllowed(url, policy) {
+  if (!policy || !policy.restrictSites) return true;
+  if (url === 'about:blank') return true;
+  let host;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return (policy.allowedSites || []).some((site) => host === site || host.endsWith(`.${site}`));
+}
+
+const ACCOUNT_PATTERN = /로그\s?아웃|탈퇴|계정\s?(삭제|해지)|비밀번호\s?(변경|바꾸기)|log\s?out|sign\s?out|delete\s+(my\s+)?account|change\s+password/i;
+const DELETE_PATTERN = /삭제|지우기|지우|제거|휴지통|비우기|delete|remove|trash|discard|erase/i;
+const SEND_PATTERN = /전송|보내기|발송|게시|제출|발행|send|submit|publish|post\s*(it|now)?$/i;
+
+// 버튼 이름 같은 글자로 위험한 행동인지 짐작한다. 'account' | 'delete' | 'send' | null
+function classifyAction(label) {
+  const text = String(label ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  if (ACCOUNT_PATTERN.test(text)) return 'account';
+  if (DELETE_PATTERN.test(text)) return 'delete';
+  if (SEND_PATTERN.test(text)) return 'send';
+  return null;
+}
+
+// 정책이 이 행동을 막으면 안내 문장을, 아니면 null을 돌려준다. kind: delete|send|account|upload|password
+function blockedReason(policy, kind) {
+  const allowed = { delete: 'allowDelete', send: 'allowSend', account: 'allowAccount', upload: 'allowUpload', password: 'allowPassword' }[kind];
+  if (!allowed || !policy || policy[allowed] !== false) return null;
+  return BLOCKED_MESSAGES[kind];
+}
+
 module.exports = {
+  DEFAULT_POLICY,
+  ALLOW_ALL_POLICY,
+  normalizeSiteEntry,
+  normalizePolicy,
+  applyPolicyPatch,
+  isUrlAllowed,
+  classifyAction,
+  blockedReason,
   MAX_UPLOAD_BYTES,
   SNAPSHOT_SCRIPT,
   normalizeBrowserUrl,
