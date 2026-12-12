@@ -228,31 +228,35 @@ contextBridge.exposeInMainWorld('cyberRabbitDesktop', Object.freeze({
       return result.value;
     },
   }),
-  notionWebView: Object.freeze({
-    open: async (payload) => {
-      const result = await ipcRenderer.invoke('magicrabbit-notion-webview-open', payload);
+  browser: Object.freeze((() => {
+    const call = async (channel, payload) => {
+      const result = await ipcRenderer.invoke(channel, payload);
       if (!result.ok) throw new Error(result.error);
       return result.value;
-    },
-    setBounds: async (bounds) => {
-      const result = await ipcRenderer.invoke('magicrabbit-notion-webview-bounds', bounds);
-      if (!result.ok) throw new Error(result.error);
-      return result.value;
-    },
-    setVisible: async (visible) => {
-      const result = await ipcRenderer.invoke('magicrabbit-notion-webview-visible', visible);
-      if (!result.ok) throw new Error(result.error);
-      return result.value;
-    },
-    navigate: async (action) => {
-      const result = await ipcRenderer.invoke('magicrabbit-notion-webview-nav', action);
-      if (!result.ok) throw new Error(result.error);
-      return result.value;
-    },
-    close: async () => {
-      const result = await ipcRenderer.invoke('magicrabbit-notion-webview-close');
-      if (!result.ok) throw new Error(result.error);
-      return result.value;
-    },
-  }),
+    };
+    return {
+      open: (payload) => call('magicrabbit-browser-open', payload),
+      setBounds: (bounds) => call('magicrabbit-browser-bounds', bounds),
+      setVisible: (visible) => call('magicrabbit-browser-visible', visible),
+      navigate: (action) => call('magicrabbit-browser-nav', action),
+      goto: (url) => call('magicrabbit-browser-goto', url),
+      newTab: (url) => call('magicrabbit-browser-new-tab', url),
+      selectTab: (id) => call('magicrabbit-browser-select-tab', id),
+      closeTab: (id) => call('magicrabbit-browser-close-tab', id),
+      getState: () => call('magicrabbit-browser-state'),
+      mcpInfo: () => call('magicrabbit-browser-mcp-info'),
+      setMcpEnabled: (enabled) => call('magicrabbit-browser-mcp-set', enabled),
+      rotateMcpToken: () => call('magicrabbit-browser-mcp-rotate'),
+      onState: (listener) => {
+        const handler = (_event, state) => listener(state);
+        ipcRenderer.on('magicrabbit-browser-state', handler);
+        return () => ipcRenderer.removeListener('magicrabbit-browser-state', handler);
+      },
+      onAgentActivity: (listener) => {
+        const handler = () => listener();
+        ipcRenderer.on('magicrabbit-browser-agent-activity', handler);
+        return () => ipcRenderer.removeListener('magicrabbit-browser-agent-activity', handler);
+      },
+    };
+  })()),
 }));

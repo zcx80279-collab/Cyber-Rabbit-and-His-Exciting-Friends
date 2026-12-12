@@ -1,11 +1,12 @@
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain, safeStorage, net, screen, desktopCapturer, WebContentsView, nativeImage } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createDesktopUpdater } = require('./updater.cjs');
 const { createDesktopLocalBackup } = require('./localBackup.cjs');
 const { createDesktopConvenienceFiles } = require('./convenienceFiles.cjs');
 const { createDesktopGoogleAuth } = require('./googleAuth.cjs');
 const { createDesktopStreamDeck } = require('./streamDeck.cjs');
-const { createDesktopNotionWebView } = require('./notionWebView.cjs');
+const { createDesktopBrowser } = require('./browserView.cjs');
+const { createBrowserMcp } = require('./browserMcp.cjs');
 const { createDesktopWidget } = require('./widgetWindow.cjs');
 const { createFeedStore } = require('./feedStore.cjs');
 const { createDesktopFeedWindow } = require('./feedWindow.cjs');
@@ -28,6 +29,7 @@ let desktopUpdater;
 let desktopGoogleAuth;
 let desktopWidget;
 let desktopFeed;
+let desktopBrowser;
 let feedStore;
 let smokeDownloads = 0;
 
@@ -227,7 +229,23 @@ async function start() {
     isAuthorized: isAuthorizedMainFrame,
   });
   createDesktopStreamDeck({ipcMain, shell, dialog, desktopCapturer, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
-  createDesktopNotionWebView({ipcMain, shell, WebContentsView, getWindow: () => mainWindow, isAuthorized: isAuthorizedMainFrame});
+  desktopBrowser = createDesktopBrowser({
+    ipcMain, shell, WebContentsView, nativeImage,
+    getWindow: () => mainWindow,
+    isAuthorized: isAuthorizedMainFrame,
+    allowedUploadRoots: ['userData', 'pictures', 'documents', 'downloads', 'desktop'].map((name) => { try { return app.getPath(name); } catch { return null; } }).filter(Boolean),
+  });
+  const browserMcp = createBrowserMcp({
+    configFile: path.join(app.getPath('userData'), 'browser-mcp.json'),
+    api: desktopBrowser.controller.api,
+    smoke: !!smokeDir,
+    log: (message) => console.error(message),
+  });
+  desktopBrowser.handle('magicrabbit-browser-mcp-info', () => browserMcp.info());
+  desktopBrowser.handle('magicrabbit-browser-mcp-set', (enabled) => browserMcp.setEnabled(enabled));
+  desktopBrowser.handle('magicrabbit-browser-mcp-rotate', () => browserMcp.rotateToken());
+  if (browserMcp.info().enabled) browserMcp.start().catch((error) => console.error(error));
+  app.on('before-quit', () => { browserMcp.stop().catch(() => {}); desktopBrowser?.destroy(); });
   desktopGoogleAuth = createDesktopGoogleAuth({
     app,
     shell,
