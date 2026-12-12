@@ -55,6 +55,9 @@ import { OSIcon } from './OSIconV4';
 
 const WINDOW_ID = 'notion_planner';
 const START_URL = 'https://www.notion.so/';
+const GLOBAL_OVERLAY_SELECTOR =
+  '[data-os-popover-open="true"], [data-os-modal-open="true"], [role="dialog"][aria-modal="true"], .cyber-start-menu';
+const MCP_CHANGED_EVENT = 'cyber-browser-mcp-changed';
 
 type LayoutMode = 'single' | 'split73' | 'quad';
 type DrawerTab = 'security' | 'agents';
@@ -252,6 +255,7 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [mcpSnippetAgent, setMcpSnippetAgent] = useState<AIServiceId>('gpt');
   const [siteInput, setSiteInput] = useState('');
   const [notice, setNotice] = useState('');
+  const [globalOverlayOpen, setGlobalOverlayOpen] = useState(false);
 
   // 북마크 상태
   const [bookmarks, setBookmarks] = useState<DiaryBookmark[]>(() => {
@@ -324,14 +328,38 @@ export const DiaryBrowserWindow: React.FC = () => {
     });
   }, [browser.tabs]);
 
-  // 메인 프로세스 탭 상태 구독
+  // 전역 트레이 팝업(계정/설정/시작 메뉴/모달)이 열리면 네이티브 WebContentsView를 잠시 숨겨 팝업이 항상 위에 뜨도록 한다
+  useEffect(() => {
+    const checkOverlay = () => {
+      setGlobalOverlayOpen(Boolean(document.querySelector(GLOBAL_OVERLAY_SELECTOR)));
+    };
+    checkOverlay();
+    const observer = new MutationObserver(checkOverlay);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-os-popover-open', 'data-os-modal-open', 'aria-modal'] });
+    return () => observer.disconnect();
+  }, []);
+
+  // 메인 프로세스 탭 상태 구독 및 트레이 에이전트 토글 동기화
   useEffect(() => {
     if (!bridge) return;
     let cancelled = false;
     const off = bridge.onState((next) => { if (!cancelled) setBrowser(next); });
+    const refreshMcp = () => {
+      void bridge.mcpInfo().then((info) => { if (!cancelled) setMcp(info); }).catch(() => {});
+    };
     void bridge.getState().then((next) => { if (!cancelled) setBrowser(next); }).catch(() => {});
-    void bridge.mcpInfo().then((info) => { if (!cancelled) setMcp(info); }).catch(() => {});
-    return () => { cancelled = true; off(); };
+    refreshMcp();
+    const onMcpChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<CyberRabbitBrowserMcpInfo | undefined>).detail;
+      if (detail && !cancelled) setMcp(detail);
+      else refreshMcp();
+    };
+    window.addEventListener(MCP_CHANGED_EVENT, onMcpChanged);
+    return () => {
+      cancelled = true;
+      off();
+      window.removeEventListener(MCP_CHANGED_EVENT, onMcpChanged);
+    };
   }, [bridge]);
 
   useEffect(() => {
@@ -350,7 +378,7 @@ export const DiaryBrowserWindow: React.FC = () => {
     };
   };
 
-  const canDisplayNative = Boolean(bridge) && state.isOpen && !state.isMinimized && focused;
+  const canDisplayNative = Boolean(bridge) && state.isOpen && !state.isMinimized && focused && !globalOverlayOpen;
 
   // 네이티브 WebContentsView 보이기/숨기기 및 단일·7:3·4분할 좌표 동기화
   const syncNativeViews = useCallback(() => {
@@ -646,7 +674,14 @@ export const DiaryBrowserWindow: React.FC = () => {
     }
   };
 
-  const toggleMcp = () => bridge && run(bridge.setMcpEnabled(!mcp?.enabled).then(setMcp));
+  const toggleMcp = () =>
+    bridge &&
+    run(
+      bridge.setMcpEnabled(!mcp?.enabled).then((next) => {
+        setMcp(next);
+        window.dispatchEvent(new CustomEvent(MCP_CHANGED_EVENT, { detail: next }));
+      })
+    );
   const updatePolicy = (patch: CyberRabbitBrowserPolicyPatch) => bridge && run(bridge.setMcpPolicy(patch).then(setMcp));
   const submitAllowedSite = (event: React.FormEvent) => {
     event.preventDefault();
