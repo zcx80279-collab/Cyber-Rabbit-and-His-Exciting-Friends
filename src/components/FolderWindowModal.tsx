@@ -278,7 +278,7 @@ export const FolderWindowModal: React.FC<FolderWindowModalProps> = ({
               )}
             </div>
 
-            {!(folder.type === 'archive' || folder.name === '아카이브') && (
+            {frameKind !== 'subboard' && !(folder.type === 'archive' || folder.name === '아카이브') && (
               <div className="cyber-window-toolbar relative z-30 flex items-center justify-between gap-2 shrink-0">
                 <span className="cyber-window-module"><span aria-hidden="true">◇</span> {frame.english}</span>
                 <div className="flex items-center gap-1 min-w-0">
