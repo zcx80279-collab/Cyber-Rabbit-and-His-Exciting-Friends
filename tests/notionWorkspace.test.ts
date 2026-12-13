@@ -6,6 +6,7 @@ import test from 'node:test';
 import { executeGeminiWorkTool } from '../server/controlCenter/adapters/geminiWorkTools.ts';
 import { executeControlCenterNotionTool } from '../server/controlCenter/adapters/osNotionTools.ts';
 import { sanitizeSecretText } from '../server/controlCenter/security/secretSanitizer.ts';
+import { NotionApiClient } from '../server/notion/notionApiClient.ts';
 import { NotionDpapiTokenStore } from '../server/notion/dpapiSecretStore.ts';
 import {
   NotionWorkspaceService,
@@ -382,4 +383,16 @@ test('Control Center AI end-to-end flow: permission check, approval gate, file u
     resetSharedNotionServiceForTest(null);
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('항목 조회는 데이터 소스 주소로 요청한다', async () => {
+  const urls: string[] = [];
+  const client = new NotionApiClient({
+    fetchImpl: (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify(url.endsWith('/query') ? { results: [] } : { data_sources: [{ id: '42b51981-716b-8089-bb50-000b536e333b' }] }));
+    }) as unknown as typeof fetch,
+  });
+  await client.queryDatabaseItems('ntn_test', '42b51981-716b-8034-9d8b-d3d4b987c7fc', { pageSize: 3 });
+  assert.match(urls[1], /\/data_sources\/42b51981-716b-8089-bb50-000b536e333b\/query$/);
 });

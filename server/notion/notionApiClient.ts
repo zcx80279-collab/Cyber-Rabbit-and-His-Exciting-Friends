@@ -496,9 +496,14 @@ export class NotionApiClient {
     if (options?.filter) body.filter = options.filter;
     if (options?.sorts) body.sorts = options.sorts;
 
-    const endpoint = options?.dataSourceId
-      ? `/data_sources/${normalizeNotionId(options.dataSourceId)}/query`
-      : `/databases/${databaseId}/query`;
+    // 현재 API 버전은 데이터베이스 직접 조회(/databases/{id}/query)가 없어 데이터 소스로 조회한다.
+    let dataSourceId = options?.dataSourceId;
+    if (!dataSourceId) {
+      const db = await this.requestJson<{ data_sources?: Array<{ id: string }> }>(token, 'GET', `/databases/${databaseId}`);
+      dataSourceId = db.data_sources?.[0]?.id;
+      if (!dataSourceId) throw new Error('조회할 데이터 소스를 찾을 수 없습니다.');
+    }
+    const endpoint = `/data_sources/${normalizeNotionId(dataSourceId)}/query`;
 
     const res = await this.requestJson<{
       results?: Array<Record<string, unknown>>;
