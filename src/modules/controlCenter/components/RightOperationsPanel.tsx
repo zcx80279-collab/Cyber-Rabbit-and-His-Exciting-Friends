@@ -236,6 +236,7 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<
     string | null
   >(null);
+  const [showErrorsModal, setShowErrorsModal] = useState(false);
   const [pendingDeleteTarget, setPendingDeleteTarget] = useState<
     | { kind: 'task'; id: string; title: string }
     | { kind: 'deliverable'; id: string; title: string }
@@ -947,26 +948,58 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
             )}
 
             {errors.length > 0 && (
-              <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-2 text-[10px] text-rose-200">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setShowErrorsModal(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setShowErrorsModal(true);
+                  }
+                }}
+                title="클릭하여 오류 상세 내용 보기"
+                className="rounded-lg border border-rose-500/35 bg-rose-950/25 p-2 text-[10px] text-rose-200 transition-colors hover:border-rose-400/65 hover:bg-rose-950/40 cursor-pointer"
+              >
                 <div className="flex items-center justify-between gap-1.5 font-semibold">
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 min-w-0">
                     <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
                     <span>최근 오류 ({errors.length}건)</span>
                   </div>
-                  {onClearErrors && (
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={onClearErrors}
-                      title="최근 오류 기록 삭제"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowErrorsModal(true);
+                      }}
+                      title="오류 상세 내용 보기"
                       className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-100 hover:border-rose-300/75 hover:bg-rose-500/25 cursor-pointer"
                     >
-                      <Trash2 className="h-2.5 w-2.5" />
-                      <span>삭제</span>
+                      <span>내용 보기</span>
                     </button>
-                  )}
+                    {onClearErrors && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowErrorsModal(false);
+                          onClearErrors();
+                        }}
+                        title="최근 오류 기록 삭제"
+                        className="inline-flex items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-100 hover:border-rose-300/75 hover:bg-rose-500/25 cursor-pointer"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                        <span>삭제</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-0.5 truncate text-rose-200/85">
+                <div className="mt-1 line-clamp-2 break-words text-rose-200/90">
                   [{errors[0].code}] {errors[0].message}
+                </div>
+                <div className="mt-1 text-[9.5px] text-rose-300/75">
+                  클릭하여 전체 내용 확인
                 </div>
               </div>
             )}
@@ -1183,6 +1216,114 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
           })
         }
       />
+
+      {/* Recent Errors Detail Modal */}
+      {showErrorsModal && errors.length > 0 && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#06040e]/80 p-4 backdrop-blur-sm"
+          role="presentation"
+          onClick={() => setShowErrorsModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="최근 오류 상세 내용"
+            className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-rose-400/50 bg-[#161026] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.7)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-rose-400/25 bg-[#22132b] px-4 py-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <h3 className="truncate text-sm font-bold text-rose-100">
+                  최근 오류 상세 ({errors.length}건)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowErrorsModal(false)}
+                aria-label="닫기"
+                className="rounded-md p-1 text-slate-300 hover:bg-rose-500/20 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="cc-scroll flex-1 min-h-0 space-y-2.5 overflow-y-auto p-4 text-xs">
+              {errors.map((err) => {
+                const agentName = err.serviceId
+                  ? agents.find((a) => a.id === err.serviceId)?.name ?? err.serviceId
+                  : null;
+                const linkedTask = err.taskId
+                  ? tasks.find((t) => t.id === err.taskId) ?? null
+                  : null;
+                return (
+                  <div
+                    key={err.id}
+                    className="rounded-lg border border-rose-400/30 bg-[#1e1227]/90 p-3 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded border border-rose-400/45 bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-100">
+                          {err.code}
+                        </span>
+                        {agentName && (
+                          <span className="rounded border border-purple-400/35 bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-200">
+                            {agentName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-[10px] tabular-nums text-rose-200/70">
+                        {formatDateTimeCompact(err.timestamp)}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words select-text text-[11.5px] leading-relaxed text-rose-50">
+                      {err.message}
+                    </p>
+                    {linkedTask && (
+                      <div className="flex items-center justify-between gap-2 border-t border-rose-400/15 pt-1.5 text-[10.5px]">
+                        <span className="min-w-0 truncate text-slate-300">
+                          관련 업무: {linkedTask.title ?? deriveTaskTitle(linkedTask.commandText)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowErrorsModal(false);
+                            setSelectedTaskId(linkedTask.id);
+                          }}
+                          className="shrink-0 rounded border border-cyan-400/45 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                        >
+                          해당 업무 보기
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-purple-400/15 bg-[#120d20] px-4 py-2.5 shrink-0">
+              {onClearErrors && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearErrors();
+                    setShowErrorsModal(false);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-600/25 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/35 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>오류 기록 삭제</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowErrorsModal(false)}
+                className="rounded-lg border border-purple-400/30 bg-[#1b1533] px-3.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-[#241c44] cursor-pointer"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {pendingDeleteTarget && (
