@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { AIAgentConfig, AIServiceId } from '../types/controlCenter.ts';
 import { getWorkStatusTone } from './controlCenterAssets.ts';
-import { buildSkillCommand, type BoardSkill, type EmployeeProfile, type ProfileSkill } from './employeeProfiles.ts';
+import { buildSkillCommand, type EmployeeProfile } from './employeeProfiles.ts';
 
 type Page = 'profile' | 'skills' | 'soon';
 
@@ -33,18 +33,11 @@ const SPOTS = {
   snap: area(1592, 396, 1668, 466),
   status: area(1096, 297, 1283, 343),
   command: area(1300, 300, 1420, 342),
-  page: area(894, 352, 1392, 694),
+  page: area(894, 348, 1396, 702),
 };
 
 const font = (px: number): CSSProperties => ({ fontSize: `${(px / BOOK_W) * 100}cqw` });
 const SERIF = '"Nanum Myeongjo", "Noto Serif KR", "Batang", serif';
-
-async function loadSkills(): Promise<BoardSkill[]> {
-  const res = await fetch('/api/control-center/skills', { credentials: 'same-origin', cache: 'no-store' });
-  const data = await res.json();
-  if (!res.ok || !Array.isArray(data?.skills)) throw new Error('skills');
-  return data.skills;
-}
 
 export function EmployeeProfileBook({
   profile,
@@ -56,10 +49,6 @@ export function EmployeeProfileBook({
   onUseSkill,
 }: EmployeeProfileBookProps) {
   const [page, setPage] = useState<Page>('profile');
-  const [skills, setSkills] = useState<BoardSkill[] | null>(null);
-  const [showAll, setShowAll] = useState(false);
-  const [notice, setNotice] = useState('');
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -67,34 +56,6 @@ export function EmployeeProfileBook({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-
-  useEffect(() => {
-    if (page !== 'skills') return;
-    let alive = true;
-    setNotice('');
-    loadSkills()
-      .then((next) => alive && setSkills(next))
-      .catch(() => alive && setNotice('스킬 게시판을 읽지 못했습니다.'));
-    return () => {
-      alive = false;
-    };
-  }, [page]);
-
-  // 누르는 순간 게시판을 다시 읽어 최신 내용으로 지시합니다.
-  const runSkill = async (entry: ProfileSkill, executor: AIAgentConfig) => {
-    setNotice('');
-    try {
-      const latest = (await loadSkills()).find((s) => s.name === entry.name);
-      if (!latest) {
-        setNotice(`'${entry.name}' 설명을 게시판에서 찾지 못했습니다.`);
-        return;
-      }
-      onUseSkill(executor.id, buildSkillCommand(latest));
-      onClose();
-    } catch {
-      setNotice('스킬 게시판을 읽지 못해 실행하지 않았습니다.');
-    }
-  };
 
   const connected = agent.connectionStatus === '연결됨';
   const statusLabel = connected ? agent.workStatus : agent.connectionStatus;
@@ -112,27 +73,15 @@ export function EmployeeProfileBook({
     />
   );
 
-  const others = (skills ?? []).filter((s) => !profile.skills.some((p) => p.name === s.name));
-
   // 창 안에 두면 창 조작 버튼이 책 위로 겹치므로 화면 맨 위에 띄웁니다.
   return createPortal(
     <div
-      className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/75 p-2"
-      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${profile.name} 프로필 (${profile.subtitle}, ${profile.role})`}
+      className="fixed inset-0 z-[100000] select-none"
+      style={{ containerType: 'inline-size', fontFamily: SERIF }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${profile.name} 프로필 (${profile.subtitle}, ${profile.role})`}
-        onClick={(e) => e.stopPropagation()}
-        className="relative select-none"
-        style={{
-          width: `min(96vw, calc(94vh * ${BOOK_W} / ${BOOK_H}))`,
-          aspectRatio: `${BOOK_W} / ${BOOK_H}`,
-          containerType: 'inline-size',
-          fontFamily: SERIF,
-        }}
-      >
         <img
           src={page === 'profile' ? profile.image : profile.blankImage}
           alt={page === 'profile' ? `${profile.name}: ${profile.role}. ${profile.duties.join(', ')}` : ''}
@@ -170,59 +119,35 @@ export function EmployeeProfileBook({
 
         {page === 'skills' && (
           <div style={SPOTS.page} className="absolute flex flex-col text-[#4a2f1b]">
-            <div className="flex shrink-0 items-center justify-between border-b border-dashed border-[#b08d57] pb-[0.3cqw]">
-              <span style={font(22)} className="rounded-sm bg-[#7a4f2e] px-[0.9em] py-[0.15em] font-bold text-[#fdf3dc]">
-                {showAll ? '전체 스킬' : '담당 스킬'}
+            <div className="flex shrink-0 border-b border-dashed border-[#b08d57] pb-[0.3cqw]">
+              <span style={font(19)} className="rounded-sm bg-[#7a4f2e] px-[0.9em] py-[0.1em] font-bold text-[#fdf3dc]">
+                담당 스킬
               </span>
-              <button
-                type="button"
-                onClick={() => setShowAll((v) => !v)}
-                style={font(17)}
-                className="cursor-pointer underline decoration-dotted underline-offset-4 hover:text-[#8a3b1c]"
-              >
-                {showAll ? '담당만 보기' : '전체 보기'}
-              </button>
             </div>
-
-            {notice && (
-              <p role="alert" style={font(17)} className="shrink-0 font-bold text-[#a3321f]">
-                {notice}
-              </p>
-            )}
 
             <ul className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
               {profile.skills.map((entry) => {
-                const info = skills?.find((s) => s.name === entry.name);
                 const executor = agents.find((a) => a.id === entry.executor);
-                const reason = !info
-                  ? skills
-                    ? '게시판에 설명이 없음'
-                    : '불러오는 중'
-                  : !executor || executor.connectionStatus !== '연결됨'
-                    ? `${executor?.name ?? '담당 직원'} 미연결`
-                    : isRunning
-                      ? '다른 업무 실행 중'
-                      : '';
+                const reason = !executor || executor.connectionStatus !== '연결됨'
+                  ? `${executor?.name ?? '담당 직원'} 미연결`
+                  : isRunning
+                    ? '다른 업무 실행 중'
+                    : '';
                 return (
-                  <li key={entry.name} className="flex items-center gap-[0.6cqw] border-b border-dashed border-[#c9a873] py-[0.5cqw]">
-                    <div className="min-w-0 flex-1" title={info ? `${info.summary}\n\n지금 상태: ${info.status}` : entry.name}>
-                      <p style={font(24)} className="truncate font-bold">
-                        ✦ {entry.name}
-                        {entry.executor !== agent.id && (
-                          <span style={font(15)} className="ml-[0.5em] font-normal text-[#8a6a43]">
-                            {executor?.name ?? entry.executor}가 실행
-                          </span>
-                        )}
-                      </p>
-                      <p style={font(19)} className="truncate">{info?.summary}</p>
-                      <p style={font(16)} className="line-clamp-2 leading-snug text-[#8a6a43]">
-                        {reason || entry.note || (info?.status ? `지금 상태: ${info.status}` : '')}
-                      </p>
+                  <li key={entry.skill} className="flex items-center gap-[0.6cqw] border-b border-dashed border-[#c9a873] py-[0.2cqw]">
+                    <div className="min-w-0 flex-1" title={`${entry.summary}\n\n${entry.usage}`}>
+                      <p style={font(21)} className="truncate font-bold leading-tight">✦ {entry.name}</p>
+                      <p style={font(15)} className="line-clamp-2 leading-tight">{entry.summary}</p>
+                      <p style={font(13)} className="truncate leading-tight text-[#8a6a43]">{reason || entry.usage}</p>
                     </div>
                     <button
                       type="button"
                       disabled={Boolean(reason)}
-                      onClick={() => executor && void runSkill(entry, executor)}
+                      onClick={() => {
+                        if (!executor) return;
+                        onUseSkill(executor.id, buildSkillCommand(entry));
+                        onClose();
+                      }}
                       aria-label={`${entry.name} 스킬 사용`}
                       style={font(18)}
                       className="h-[3.6em] w-[3.6em] shrink-0 cursor-pointer rounded-full border-[0.18em] border-double border-[#f3d9a4] bg-[#9a3f2a] font-bold text-[#fdf0d2] shadow-md transition hover:rotate-[-8deg] hover:bg-[#b24a31] disabled:cursor-default disabled:bg-[#b9a68a] disabled:hover:rotate-0"
@@ -232,25 +157,14 @@ export function EmployeeProfileBook({
                   </li>
                 );
               })}
-              {showAll &&
-                others.map((skill) => (
-                  <li key={skill.name} title={skill.summary} className="border-b border-dashed border-[#c9a873] py-[0.4cqw]">
-                    <p style={font(19)} className="truncate font-bold">
-                      {skill.name}
-                      <span style={font(14)} className="ml-[0.5em] font-normal text-[#8a6a43]">담당 아님</span>
-                    </p>
-                    <p style={font(15)} className="truncate">{skill.summary}</p>
-                  </li>
-                ))}
             </ul>
           </div>
         )}
 
-        {hotspot('기본 프로필', SPOTS.blue, () => setPage('profile'), page === 'profile')}
-        {hotspot('스킬 모음', SPOTS.green, () => setPage('skills'), page === 'skills')}
-        {hotspot('준비 중', SPOTS.red, () => setPage('soon'), page === 'soon')}
+        {hotspot('프로필 나가기', SPOTS.blue, onClose)}
+        {hotspot('스킬 모음', SPOTS.green, () => setPage((v) => (v === 'skills' ? 'profile' : 'skills')), page === 'skills')}
+        {hotspot('준비 중', SPOTS.red, () => setPage((v) => (v === 'soon' ? 'profile' : 'soon')), page === 'soon')}
         {hotspot('프로필 닫기', SPOTS.snap, onClose)}
-      </div>
     </div>,
     document.body,
   );

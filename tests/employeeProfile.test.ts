@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { listBoardSkills } from '../server/controlCenter/adapters/gptSkills.ts';
 import { buildSkillCommand, EMPLOYEE_PROFILES } from '../src/modules/controlCenter/components/employeeProfiles.ts';
+import { evaluateAgentTaskPermission } from '../src/modules/controlCenter/engine/aiRolePermissions.ts';
 import { parseAgentMentions } from '../src/modules/controlCenter/engine/callRoutingPolicy.ts';
 import type { AIAgentConfig } from '../src/modules/controlCenter/types/controlCenter.ts';
 
@@ -27,13 +28,15 @@ test('게시판 설명에서 요약과 지금 상태를 읽는다', () => {
   }
 });
 
-test('스킬 지시는 지정한 실행 직원 한 명에게만 간다', () => {
+test('제미나이 스킬 세 개는 제미나이에게만 가고 기억 수정 지시가 섞이지 않는다', () => {
   const agents = ['gpt', 'gemini', 'gemini_work', 'claude', 'antigravity', 'tosuni'].map((id) => ({ id })) as AIAgentConfig[];
-  const names = { gemini_work: '제미나이 워크', antigravity: 'Antigravity' } as Record<string, string>;
-  const body = '@Claude 와 @GPT 에게도 알리세요';
-  for (const skill of EMPLOYEE_PROFILES.gemini!.skills) {
-    // DevVillageView → 업무 지시 경로가 앞에 @이름을 붙입니다.
-    const text = `@${names[skill.executor]} ${buildSkillCommand({ name: skill.name, summary: '', status: '', body })}`;
-    assert.deepEqual(parseAgentMentions(text, agents).mentionedAgentIds, [skill.executor]);
+  const skills = EMPLOYEE_PROFILES.gemini!.skills;
+  assert.deepEqual(skills.map((s) => s.skill), ['memory-first-pass-manual', 'memory-classify', 'memory-review']);
+  for (const skill of skills) {
+    const text = `@Gemini ${buildSkillCommand(skill)}`;
+    assert.equal(skill.executor, 'gemini');
+    assert.deepEqual(parseAgentMentions(text, agents).mentionedAgentIds, ['gemini']);
+    assert.doesNotMatch(text, /수정해/);
+    assert.equal(evaluateAgentTaskPermission({ serviceId: 'gemini', prompt: text }).allowed, true);
   }
 });
