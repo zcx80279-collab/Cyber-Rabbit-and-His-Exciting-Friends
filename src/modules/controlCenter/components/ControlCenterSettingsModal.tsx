@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { X, SlidersHorizontal, Shield, Save, Lock, Unlock, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity, Wrench } from 'lucide-react';
+import { X, SlidersHorizontal, Shield, Save, Lock, Unlock, Gauge, FolderOpen, BookMarked, Bell, ArrowRightLeft, Activity, Wrench, UserCog } from 'lucide-react';
 import { emitSystemStateNotification } from '../../../utils/trayQuickBackup';
 import {
   AI_ASSIGNABLE_RANKS,
@@ -186,6 +186,7 @@ const SETTINGS_TABS: ReadonlyArray<{
   { id: 'quota', label: '직원 한도 관리', icon: Gauge },
   { id: 'guidelines', label: '프롬프트 관리', icon: BookMarked },
   { id: 'library', label: '통합 자료실', icon: FolderOpen },
+  { id: 'agent_settings', label: '직원 설정 · 개인 지침', icon: UserCog },
 ];
 
 const TEAM_PROMPT_EDITORS: ReadonlyArray<{
