@@ -40,7 +40,7 @@ export const CyberFrameOrnaments = memo(function CyberFrameOrnaments({ kind }: {
   return (
     <div className="cyber-frame-ornaments" data-kind={kind} aria-hidden="true">
       {kind === 'subboard' && (
-        <img className="subboard-window-frame-img" src="/assets/aistudio/subboard_window_frame.png" alt="" aria-hidden="true" />
+        <span className="subboard-window-frame" />
       )}
       {['tl', 'tr', 'bl', 'br'].map(corner => (
         <svg key={corner} className={`cyber-frame-corner cyber-frame-corner-${corner}`} viewBox="0 0 40 40" fill="none">
