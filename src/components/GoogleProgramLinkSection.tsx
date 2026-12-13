@@ -191,6 +191,10 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
   };
 
   useEffect(() => {
+    void linkManager.ensureHydrated().then(() => {
+      refreshLinkState(authManager.getState().account?.email || null);
+      setCalendarSyncStatus(calendarSyncManager.getStatus());
+    });
     const unsubAuth = authManager.subscribe((next) => {
       setAuthState(next);
       refreshLinkState(next.account?.email || null);

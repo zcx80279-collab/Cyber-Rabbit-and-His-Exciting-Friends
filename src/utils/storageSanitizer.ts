@@ -18,7 +18,6 @@ export const LEGACY_STORAGE_PREFIXES = [
   'omnis_file_sync',
   'cyberrabbit_shared_folders_v1:',
   'cyberrabbit_shared_sync_v1:',
-  'cyberrabbit_program_link_v2',
 ];
 
 export const LEGACY_STORAGE_KEYS = new Set([
