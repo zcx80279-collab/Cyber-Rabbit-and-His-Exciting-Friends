@@ -966,7 +966,12 @@ button:active {
 /* Sub board: media (left column full height) | clock & music (right column). */
 .subboard-interior { display: flex; flex-direction: column; padding: 7px; gap: 6px; overflow-y: auto; }
 .cyber-frame-ornaments[data-kind='subboard'] { overflow: visible !important; }
-.subboard-window-frame-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; z-index: 40; }
+.subboard-window-frame { position: absolute; inset: 0; border: 44px solid transparent; border-image: url('/assets/aistudio/subboard_window_frame.png') 50 stretch; pointer-events: none; z-index: 40; }
+.cyber-window-shell[data-frame="subboard"] > div:first-child { padding: 25px 18px 19px; }
+@media (max-width: 580px) {
+  .subboard-window-frame { border-width: 28px; }
+  .cyber-window-shell[data-frame="subboard"] > div:first-child { padding: 16px 11px 12px; }
+}
 .subboard-layout { position: relative; display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); grid-template-rows: minmax(180px,1fr) minmax(235px,1fr); grid-template-areas: 'media clock' 'media music'; gap: 9px; flex: 1; min-height: 440px; }
 .subboard-panel-frame { position: absolute; pointer-events: none; z-index: 1; object-fit: fill; }
 @keyframes subboardFramePulse {
