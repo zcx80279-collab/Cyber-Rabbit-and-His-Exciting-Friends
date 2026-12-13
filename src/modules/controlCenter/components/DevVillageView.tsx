@@ -13,6 +13,8 @@ import {
   MailReportActions,
   type MailReportActionHandlers,
 } from './MailReportActions.tsx';
+import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
+import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 
 export interface DevVillageRuntimeState {
   serviceId: AIServiceId;
@@ -130,6 +132,7 @@ export const DevVillageView = memo(function DevVillageView({
 }: DevVillageViewProps) {
   const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
   const [commandInput, setCommandInput] = useState('');
+  const [profileAgentId, setProfileAgentId] = useState<AIServiceId | null>(null);
   const [runtimeStates, setRuntimeStates] = useState<Record<string, DevVillageRuntimeState>>({});
   const [mailbox, setMailbox] = useState<DevVillageMailItem[]>([]);
   const [workOrders, setWorkOrders] = useState<Array<{
@@ -384,6 +387,19 @@ export const DevVillageView = memo(function DevVillageView({
         .filter((m) => m.fromId === selectedAgent.id || m.toId === selectedAgent.id)
         .slice(-3)
     : [];
+
+  // 프로필이 있는 직원은 책을 먼저 열고, 나머지는 지금처럼 지시 창을 엽니다.
+  const openAgent = (id: AIServiceId, isSelected: boolean) => {
+    if (EMPLOYEE_PROFILES[id]) {
+      setSelectedAgentId(null);
+      setProfileAgentId(id);
+    } else {
+      setSelectedAgentId(isSelected ? null : id);
+    }
+  };
+  const closeProfile = useCallback(() => setProfileAgentId(null), []);
+  const profileAgent = agents.find((a) => a.id === profileAgentId);
+  const profile = profileAgentId ? EMPLOYEE_PROFILES[profileAgentId] : undefined;
 
   const handleSend = () => {
     if (!selectedAgent || !commandInput.trim()) return;
@@ -670,7 +686,7 @@ export const DevVillageView = memo(function DevVillageView({
                     />
                     <button
                       type="button"
-                      onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                      onClick={() => openAgent(agent.id, isSelected)}
                       style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
                       className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
                     >
@@ -689,7 +705,7 @@ export const DevVillageView = memo(function DevVillageView({
                 <button
                   key={agent.id}
                   type="button"
-                  onClick={() => setSelectedAgentId(isSelected ? null : agent.id)}
+                  onClick={() => openAgent(agent.id, isSelected)}
                   style={{ left: pos.left, top: pos.top, width: pos.widthPct }}
                   className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
                     isSelected ? 'z-30 scale-105' : 'z-10'
@@ -712,6 +728,21 @@ export const DevVillageView = memo(function DevVillageView({
             });
           })()}
         </div>
+
+        {profile && profileAgent && (
+          <EmployeeProfileBook
+            profile={profile}
+            agent={profileAgent}
+            agents={agents}
+            isRunning={isRunning}
+            onClose={closeProfile}
+            onOpenCommand={() => {
+              setProfileAgentId(null);
+              setSelectedAgentId(profileAgent.id);
+            }}
+            onUseSkill={onDispatchToAgent}
+          />
+        )}
 
         {/* Direct Task Command & Reply Popover */}
         {selectedAgent && (
