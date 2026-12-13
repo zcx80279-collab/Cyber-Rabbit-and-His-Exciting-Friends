@@ -1,3 +1,4 @@
+import { buildDiaryAgentSystemInstruction } from '../src/utils/diaryAgent.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -329,4 +330,10 @@ test('자료 폴더는 등록한 폴더 안의 목록과 글만 읽는다', () =
   assert.deepEqual(core.normalizePolicy({ fileFolders: [] }).fileFolders, []);
   assert.throws(() => core.applyPolicyPatch({}, { addFolder: path.parse(root).root }), /드라이브 전체/);
   assert.deepEqual(core.applyPolicyPatch({ fileFolders: [] }, { addFolder: root }).fileFolders, [path.resolve(root)]);
+});
+
+test('긴 화면 요약이 있어도 AI 지침은 서버 허용 길이를 넘지 않는다', () => {
+  const text = buildDiaryAgentSystemInstruction({ tabsSummary: 'a'.repeat(5000), snapshotText: '[1] a "x" -> https://example.com/y\n'.repeat(1000) });
+  assert.ok(text.length <= 10_000);
+  assert.ok(!text.includes('https://example.com'));
 });

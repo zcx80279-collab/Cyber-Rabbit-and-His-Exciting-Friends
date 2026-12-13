@@ -145,25 +145,63 @@ function readFolderText(filePath, allowedRoots) {
   return { path: real, text: content.slice(0, MAX_TEXT_CHARS), truncated: content.length > MAX_TEXT_CHARS };
 }
 
+// 번호를 매길 때와 다시 찾을 때 같은 기준을 쓰기 위한 페이지 안 공통 코드.
+const PAGE_ELEMENTS = `
+  const SEL = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[role=option],[role=switch],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
+  const short = (s, max) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, max);
+  const nameOf = (el) => short(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title || el.alt || '', 80);
+  const keyOf = (el) => [el.tagName, el.getAttribute('role') || '', el.type || '', nameOf(el)].join('|');
+  const candidates = () => [...document.querySelectorAll(SEL)].filter((el) => {
+    if (el.disabled) return false;
+    if (el.tagName === 'INPUT' && el.type === 'file') return true;
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  });
+`;
+
+// 화면이 다시 그려져 번호표가 사라진 요소를 되찾는다. 같은 요소라고 확신할 때만 다시 붙인다.
+function restoreRefScript(ref) {
+  return `(() => {
+    ${PAGE_ELEMENTS}
+    const n = ${Number(ref)};
+    if (document.querySelector('[data-mr-ref="' + n + '"]')) return true;
+    const saved = window.__mrRefs && window.__mrRefs[n];
+    if (!saved) return false;
+    let target = saved.el && saved.el.isConnected ? saved.el : null;
+    if (!target && saved.name) {
+      const same = candidates().filter((el) => keyOf(el) === saved.key);
+      if (same.length === saved.total) target = same[saved.order];
+    }
+    if (!target) return false;
+    target.setAttribute('data-mr-ref', String(n));
+    saved.el = target;
+    return true;
+  })()`;
+}
+
 // 페이지 안에서 실행되어 조작 가능한 요소에 번호표(data-mr-ref)를 붙이고 목록을 돌려준다.
 const SNAPSHOT_SCRIPT = `(() => {
-  const SEL = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[role=option],[role=switch],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
+  ${PAGE_ELEMENTS}
   document.querySelectorAll('[data-mr-ref]').forEach((el) => el.removeAttribute('data-mr-ref'));
   const items = [];
+  const refs = {};
+  const groups = {};
   let n = 0;
-  const short = (s, max) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, max);
-  for (const el of document.querySelectorAll(SEL)) {
+  for (const el of candidates()) {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.type || 'text') : '';
     const isFile = type === 'file';
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     const visible = rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-    if (!visible && !isFile) continue;
-    if (el.disabled) continue;
     n += 1;
     el.setAttribute('data-mr-ref', String(n));
-    const name = short(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title || el.alt || '', 80);
+    const name = nameOf(el);
+    const key = keyOf(el);
+    const group = groups[key] || (groups[key] = []);
+    refs[n] = { el, key, name, order: group.length };
+    group.push(n);
     const item = { ref: n, tag, role: el.getAttribute('role') || '', type, name };
     if ('value' in el && type !== 'file' && type !== 'password' && el.value) item.value = short(el.value, 80);
     if (el.checked) item.checked = true;
@@ -173,6 +211,11 @@ const SNAPSHOT_SCRIPT = `(() => {
     items.push(item);
     if (n >= ${MAX_SNAPSHOT_ITEMS}) break;
   }
+  // 같은 이름의 요소 수가 달라지면 엉뚱한 것을 누를 수 있으므로 전체 수를 함께 적어 둔다.
+  const totals = {};
+  for (const el of candidates()) { const k = keyOf(el); totals[k] = (totals[k] || 0) + 1; }
+  for (const saved of Object.values(refs)) saved.total = totals[saved.key];
+  window.__mrRefs = refs;
   return { url: location.href, title: document.title, items, text: short(document.body ? document.body.innerText : '', ${MAX_SNAPSHOT_TEXT}) };
 })()`;
 
@@ -347,6 +390,7 @@ function assertActionAllowed(kind, policy) {
 module.exports = {
   MAX_UPLOAD_BYTES,
   SNAPSHOT_SCRIPT,
+  restoreRefScript,
   DEFAULT_POLICY,
   ALLOW_ALL_POLICY,
   BLOCKED_MESSAGES,

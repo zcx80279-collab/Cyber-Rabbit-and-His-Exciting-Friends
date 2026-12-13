@@ -495,6 +495,8 @@ export const DiaryBrowserWindow: React.FC = () => {
           logs.push({ ok: true, text: `실행 완료: ${act.action}`, data });
         } catch (error) {
           logs.push({ ok: false, text: `${act.action} 차단/실패: ${String((error as Error)?.message || error)}` });
+          // 앞 동작이 실패하면 뒤 동작(Enter 등)이 엉뚱한 곳에 실행될 수 있어 멈춘다.
+          break;
         }
       }
       return logs;

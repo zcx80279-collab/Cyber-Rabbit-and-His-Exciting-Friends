@@ -1,6 +1,7 @@
 // 다이어리 창 안의 내장 브라우저(Chromium 탭들). 사용자 화면과 에이전트(MCP) 조작이 같은 탭을 쓴다.
 const {
   SNAPSHOT_SCRIPT,
+  restoreRefScript,
   ALLOW_ALL_POLICY,
   normalizeBrowserUrl,
   parseKeyCombo,
@@ -410,6 +411,7 @@ function createBrowserController({
 
   async function elementMeta(tab, ref) {
     const sel = refSelector(ref);
+    await evaluate(tab, restoreRefScript(ref));
     const result = await evaluate(tab, `(() => {
       const el = document.querySelector(${JSON.stringify(sel)});
       if (!el) return null;
@@ -501,6 +503,7 @@ function createBrowserController({
       touch();
       const policy = currentPolicy();
       const sel = refSelector(ref);
+      await evaluate(tab, restoreRefScript(ref));
       const inspected = await evaluate(tab, `(() => {
         const el = document.querySelector(${JSON.stringify(sel)});
         if (!el) return null;
@@ -618,6 +621,7 @@ function createBrowserController({
       const folders = policy.fileFolders || [];
       const files = resolveUploadFiles(paths, foldersOnly ? folders : [...allowedUploadRoots, ...folders]);
       const selector = ref == null ? 'input[type="file"]' : refSelector(ref);
+      if (ref != null) await evaluate(tab, restoreRefScript(ref));
       const wc = tab.view.webContents;
       const dbg = wc.debugger;
       const wasAttached = dbg.isAttached();
