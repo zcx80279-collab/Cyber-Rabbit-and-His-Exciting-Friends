@@ -5,6 +5,7 @@ import {
   storageGuideFor,
 } from './vaultService.ts';
 import type { Express } from 'express';
+import { listBoardSkills } from './adapters/gptSkills.ts';
 import type {
   AIServiceId,
   RuntimeInfo,
@@ -142,6 +143,10 @@ export function installControlCenterRoutes(app: Express): void {
       appVersion: '1.0.1',
     };
     res.json(info);
+  });
+
+  app.get('/api/control-center/skills', (_req, res) => {
+    res.json({ ok: true, skills: listBoardSkills() });
   });
 
   app.get('/api/control-center/companion/summary', async (_req, res) => {

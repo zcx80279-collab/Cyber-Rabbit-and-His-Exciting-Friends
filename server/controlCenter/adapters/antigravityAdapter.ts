@@ -312,7 +312,7 @@ export async function executeAntigravityConnector(
         ? sanitizeUserError('Antigravity CLI 사용 한도가 소진되었습니다.')
         : failure.killed
           ? 'Antigravity 작업이 제한시간(10분)을 넘겨 중단되었습니다.'
-          : sanitizeUserError('Antigravity CLI 실행 중 오류가 발생했습니다.'),
+          : sanitizeUserError(`Antigravity CLI 실행 중 오류가 발생했습니다. (원인 코드: ${(err as { code?: unknown }).code ?? '알 수 없음'})`),
       executedAt: new Date().toISOString(),
     };
   }

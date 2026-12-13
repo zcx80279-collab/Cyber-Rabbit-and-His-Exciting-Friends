@@ -203,7 +203,10 @@ export async function executeGeminiConnector(
       return fail('QUOTA_EXHAUSTED', 'Gemini 구독 한도(429)에 도달했습니다.');
     }
     // 실행 오류 메시지에는 지시문 전체가 들어갈 수 있어 사용자에게 그대로 보여 주지 않습니다.
-    return fail('EXECUTION_FAILED', sanitizeUserError('Gemini 실행에 실패했습니다.'));
+    const { killed, code } = err as { killed?: boolean; code?: unknown };
+    return fail('EXECUTION_FAILED', sanitizeUserError(
+      killed ? 'Gemini 작업이 제한시간을 넘겨 중단되었습니다.' : `Gemini 실행에 실패했습니다. (원인 코드: ${code ?? '알 수 없음'})`,
+    ));
   }
 }
 

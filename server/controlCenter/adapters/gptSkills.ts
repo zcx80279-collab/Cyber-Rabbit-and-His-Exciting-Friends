@@ -52,6 +52,20 @@ function boardNames(): string[] {
   return fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3));
 }
 
+/** 직원 프로필 화면에 보여 줄 게시판 설명. 요약과 지금 상태는 해당 제목 아래 글입니다. */
+export function listBoardSkills(): Array<{ name: string; summary: string; status: string; body: string }> {
+  return boardNames().map((name) => {
+    const body = fs.readFileSync(path.join(boardDir(), `${name}.md`), 'utf8');
+    const section = (title: string) =>
+      (body.split(/^## /m).find((part) => part.startsWith(title))?.slice(title.length) ?? '')
+        .replace(/^\s*- /gm, '')
+        .replace(/[`*]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return { name, summary: section('무슨 스킬인가요'), status: section('지금 상태'), body };
+  });
+}
+
 export function boardInstructions(): string {
   const names = boardNames();
   if (!names.length) return '';
