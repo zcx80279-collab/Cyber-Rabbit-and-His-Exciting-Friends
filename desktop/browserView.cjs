@@ -1,7 +1,7 @@
 // 다이어리 창 안의 내장 브라우저(Chromium 탭들). 사용자 화면과 에이전트(MCP) 조작이 같은 탭을 쓴다.
 const {
   SNAPSHOT_SCRIPT,
-  restoreRefScript,
+  refElementScript,
   ALLOW_ALL_POLICY,
   normalizeBrowserUrl,
   parseKeyCombo,
@@ -403,17 +403,16 @@ function createBrowserController({
     return tab.view.webContents.executeJavaScript(script, true);
   }
 
-  const refSelector = (ref) => {
+  const refElement = (ref) => {
     const n = Number(ref);
     if (!Number.isInteger(n) || n < 1) throw new Error('ref는 browser_snapshot이 알려 준 번호(1 이상의 정수)여야 합니다.');
-    return `[data-mr-ref="${n}"]`;
+    return refElementScript(n);
   };
 
   async function elementMeta(tab, ref) {
-    const sel = refSelector(ref);
-    await evaluate(tab, restoreRefScript(ref));
+    const find = refElement(ref);
     const result = await evaluate(tab, `(() => {
-      const el = document.querySelector(${JSON.stringify(sel)});
+      const el = ${find};
       if (!el) return null;
       el.scrollIntoView({ block: 'center', inline: 'center' });
       const r = el.getBoundingClientRect();
@@ -502,10 +501,9 @@ function createBrowserController({
       const tab = getTab(tabId, { autoResume: true });
       touch();
       const policy = currentPolicy();
-      const sel = refSelector(ref);
-      await evaluate(tab, restoreRefScript(ref));
+      const find = refElement(ref);
       const inspected = await evaluate(tab, `(() => {
-        const el = document.querySelector(${JSON.stringify(sel)});
+        const el = ${find};
         if (!el) return null;
         const tag = el.tagName ? el.tagName.toLowerCase() : '';
         const type = tag === 'input' ? (el.type || 'text').toLowerCase() : '';
@@ -517,7 +515,7 @@ function createBrowserController({
       if (submit) assertActionAllowed('send', policy);
 
       await evaluate(tab, `(() => {
-        const el = document.querySelector(${JSON.stringify(sel)});
+        const el = ${find};
         if (!el) return false;
         el.scrollIntoView({ block: 'center' });
         el.focus();
@@ -633,14 +631,13 @@ function createBrowserController({
       assertActionAllowed('upload', policy);
       const folders = policy.fileFolders || [];
       const files = resolveUploadFiles(paths, foldersOnly ? folders : [...allowedUploadRoots, ...folders]);
-      const selector = ref == null ? 'input[type="file"]' : refSelector(ref);
-      if (ref != null) await evaluate(tab, restoreRefScript(ref));
+      const expression = ref == null ? 'document.querySelector(\'input[type="file"]\')' : refElement(ref);
       const wc = tab.view.webContents;
       const dbg = wc.debugger;
       const wasAttached = dbg.isAttached();
       if (!wasAttached) dbg.attach('1.3');
       try {
-        const evaluated = await dbg.sendCommand('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+        const evaluated = await dbg.sendCommand('Runtime.evaluate', { expression });
         const objectId = evaluated?.result?.objectId;
         let isFileInput = false;
         if (objectId) {

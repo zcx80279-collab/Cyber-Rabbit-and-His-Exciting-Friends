@@ -41,7 +41,7 @@ class FakeWebContents {
   on(event: string, fn: Function) { (this.handlers[event] ||= []).push(fn); }
   async loadURL(url: string) { this.url = url; this.title = `title of ${url}`; }
   executeJavaScript(script: string) {
-    if (script.includes('data-mr-ref') && script.includes('SEL')) {
+    if (script.includes('SEL') && !script.includes('const n = ')) {
       return Promise.resolve({ url: this.url, title: this.title, text: '본문', items: [{ ref: 1, tag: 'button', role: '', type: '', name: '저장' }] });
     }
     if (script.includes('getBoundingClientRect') && script.includes('scrollIntoView')) {

@@ -160,23 +160,20 @@ const PAGE_ELEMENTS = `
   });
 `;
 
-// 화면이 다시 그려져 번호표가 사라진 요소를 되찾는다. 같은 요소라고 확신할 때만 다시 붙인다.
-function restoreRefScript(ref) {
+// 번호에 해당하는 요소를 돌려주는 페이지 안 식. 노션 입력칸은 붙여 둔 번호표를 지우므로
+// 화면을 읽을 때 기억한 요소를 먼저 쓰고, 다시 그려졌으면 같은 종류·이름의 같은 순번을 찾는다.
+function refElementScript(ref) {
   return `(() => {
     ${PAGE_ELEMENTS}
     const n = ${Number(ref)};
-    if (document.querySelector('[data-mr-ref="' + n + '"]')) return true;
     const saved = window.__mrRefs && window.__mrRefs[n];
-    if (!saved) return false;
-    let target = saved.el && saved.el.isConnected ? saved.el : null;
-    if (!target && saved.name) {
-      const same = candidates().filter((el) => keyOf(el) === saved.key);
-      if (same.length === saved.total) target = same[saved.order];
-    }
-    if (!target) return false;
-    target.setAttribute('data-mr-ref', String(n));
-    saved.el = target;
-    return true;
+    if (!saved) return document.querySelector('[data-mr-ref="' + n + '"]');
+    if (saved.el.isConnected) return saved.el;
+    const same = candidates().filter((el) => keyOf(el) === saved.key);
+    // 수가 달라졌으면 어느 것인지 알 수 없다.
+    if (same.length !== saved.total) return null;
+    saved.el = same[saved.order];
+    return saved.el;
   })()`;
 }
 
@@ -390,7 +387,7 @@ function assertActionAllowed(kind, policy) {
 module.exports = {
   MAX_UPLOAD_BYTES,
   SNAPSHOT_SCRIPT,
-  restoreRefScript,
+  refElementScript,
   DEFAULT_POLICY,
   ALLOW_ALL_POLICY,
   BLOCKED_MESSAGES,
