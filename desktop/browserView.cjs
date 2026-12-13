@@ -519,6 +519,14 @@ function createBrowserController({
         if (!el) return false;
         el.scrollIntoView({ block: 'center' });
         el.focus();
+        // 편집 영역 안의 칸은 focus만으로는 커서가 옮겨지지 않아 칸 끝에 직접 놓는다.
+        if (el.isContentEditable) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        }
         if (${clear ? 'true' : 'false'}) {
           if (typeof el.select === 'function') el.select();
           else document.execCommand('selectAll');
@@ -526,11 +534,26 @@ function createBrowserController({
         return true;
       })()`);
       const wc = tab.view.webContents;
+      // 첫 줄로 반영 여부를 확인한다. 편집기가 바꾸는 머리 기호(#, -, 1.)는 뺀다.
+      const probe = (String(text || '').split('\n').map((line) => line.replace(/^\s*(#{1,6}|[-*>]|\d+\.)\s+/, '').trim()).find(Boolean) || '').slice(0, 30);
+      const countScript = `(() => (document.body.innerText || '').split(${JSON.stringify(probe)}).length - 1)()`;
+      const before = probe ? await evaluate(tab, countScript) : 0;
+      wc.focus?.();
       if (clear) {
         wc.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
         wc.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
       }
       if (text) await wc.insertText(String(text));
+      if (probe) {
+        await sleep(150);
+        const inField = await evaluate(tab, `(() => {
+          const el = ${find};
+          return Boolean(el) && String(el.value ?? el.textContent ?? '').includes(${JSON.stringify(probe)});
+        })()`);
+        if (inField === false && !((await evaluate(tab, countScript)) > before)) {
+          throw new Error('입력이 화면에 반영되지 않았습니다. 화면을 다시 확인하고, 그 칸을 click한 뒤 입력하세요.');
+        }
+      }
       if (submit) {
         wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
         wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });

@@ -149,7 +149,7 @@ function readFolderText(filePath, allowedRoots) {
 const PAGE_ELEMENTS = `
   const SEL = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[role=option],[role=switch],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
   const short = (s, max) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, max);
-  const nameOf = (el) => short(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title || el.alt || '', 80);
+  const nameOf = (el) => short(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.getAttribute('placeholder') || el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || el.title || el.alt || '', 80);
   const keyOf = (el) => [el.tagName, el.getAttribute('role') || '', el.type || '', nameOf(el)].join('|');
   const candidates = () => [...document.querySelectorAll(SEL)].filter((el) => {
     if (el.disabled) return false;
