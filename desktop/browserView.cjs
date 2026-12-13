@@ -5,6 +5,8 @@ const {
   normalizeBrowserUrl,
   parseKeyCombo,
   resolveUploadFiles,
+  listFolderFiles,
+  readFolderText,
   formatSnapshot,
   isUrlAllowed,
   classifyAction,
@@ -597,11 +599,24 @@ function createBrowserController({
       return { base64: image.toPNG().toString('base64'), mimeType: 'image/png' };
     },
 
-    async uploadFile({ ref, paths, tabId }) {
+    listFiles({ folder } = {}) {
+      touch();
+      return listFolderFiles(folder, currentPolicy().fileFolders);
+    },
+
+    readFile({ path: filePath } = {}) {
+      touch();
+      return readFolderText(filePath, currentPolicy().fileFolders);
+    },
+
+    // foldersOnly: 다이어리 대화 AI는 자료 폴더의 파일만 올릴 수 있다.
+    async uploadFile({ ref, paths, tabId }, { foldersOnly = false } = {}) {
       const tab = getTab(tabId, { autoResume: true });
       touch();
-      assertActionAllowed('upload', currentPolicy());
-      const files = resolveUploadFiles(paths, allowedUploadRoots);
+      const policy = currentPolicy();
+      assertActionAllowed('upload', policy);
+      const folders = policy.fileFolders || [];
+      const files = resolveUploadFiles(paths, foldersOnly ? folders : [...allowedUploadRoots, ...folders]);
       const selector = ref == null ? 'input[type="file"]' : refSelector(ref);
       const wc = tab.view.webContents;
       const dbg = wc.debugger;
@@ -610,14 +625,22 @@ function createBrowserController({
       try {
         const evaluated = await dbg.sendCommand('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
         const objectId = evaluated?.result?.objectId;
-        if (!objectId) throw new Error(ref == null ? '페이지에 파일 입력창이 없습니다. 먼저 업로드 메뉴를 열어 주세요.' : `ref ${ref} 요소가 없습니다.`);
-        const described = await dbg.sendCommand('Runtime.callFunctionOn', {
-          objectId,
-          functionDeclaration: 'function(){ return this.tagName === "INPUT" && this.type === "file"; }',
-          returnByValue: true,
-        });
-        if (described?.result?.value !== true) throw new Error('선택한 요소는 파일 입력창이 아닙니다.');
-        await dbg.sendCommand('DOM.setFileInputFiles', { files, objectId });
+        let isFileInput = false;
+        if (objectId) {
+          const described = await dbg.sendCommand('Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: 'function(){ return this.tagName === "INPUT" && this.type === "file"; }',
+            returnByValue: true,
+          });
+          isFileInput = described?.result?.value === true;
+        }
+        if (isFileInput) {
+          await dbg.sendCommand('DOM.setFileInputFiles', { files, objectId });
+        } else {
+          if (ref == null) throw new Error('페이지에 파일 입력창이 없습니다. 업로드 버튼의 ref를 지정해 주세요.');
+          if (!objectId) throw new Error(`ref ${ref} 요소가 없습니다.`);
+          await chooseFilesByClick(tab, ref, files);
+        }
       } finally {
         if (!wasAttached) { try { dbg.detach(); } catch {} }
       }
@@ -625,6 +648,30 @@ function createBrowserController({
       return { uploaded: files.length };
     },
   };
+
+  // 노션처럼 버튼을 누를 때 파일 선택창을 여는 곳: 선택창을 가로채 파일을 넣는다.
+  async function chooseFilesByClick(tab, ref, files) {
+    const dbg = tab.view.webContents.debugger;
+    let onMessage;
+    let timer;
+    const chooser = new Promise((resolve, reject) => {
+      onMessage = (_event, method, params) => { if (method === 'Page.fileChooserOpened') resolve(params); };
+      dbg.on('message', onMessage);
+      timer = setTimeout(() => reject(new Error('파일 선택창이 열리지 않았습니다. 파일 올리기 버튼의 ref인지 확인해 주세요.')), 5000);
+    });
+    chooser.catch(() => {});
+    try {
+      await dbg.sendCommand('Page.enable');
+      await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true });
+      await api.click({ ref, tabId: tab.id });
+      const { backendNodeId } = await chooser;
+      await dbg.sendCommand('DOM.setFileInputFiles', { files, backendNodeId });
+    } finally {
+      clearTimeout(timer);
+      dbg.removeListener('message', onMessage);
+      await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+    }
+  }
 
   return {
     api,
@@ -718,6 +765,9 @@ function createDesktopBrowser({ ipcMain, shell, WebContentsView, nativeImage, ge
       case 'pressKey': return controller.api.pressKey(args);
       case 'scroll': return controller.api.scroll(args);
       case 'waitForText': return controller.api.waitForText(args);
+      case 'listFiles': return controller.api.listFiles(args);
+      case 'readFile': return controller.api.readFile(args);
+      case 'uploadFile': return controller.api.uploadFile(args, { foldersOnly: true });
       default: throw new Error(`지원하지 않는 브라우저 명령입니다: ${action}`);
     }
   });

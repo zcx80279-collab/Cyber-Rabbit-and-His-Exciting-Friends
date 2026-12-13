@@ -95,7 +95,7 @@ async function buildMcpServer(api) {
     return { content: [{ type: 'image', data: shot.base64, mimeType: shot.mimeType }] };
   }));
   server.registerTool('browser_upload_file', {
-    description: '파일 입력창(input type=file)에 로컬 파일을 넣는다. ref를 생략하면 페이지의 첫 파일 입력창. 절대 경로만, 허용된 폴더(앱 저장 폴더, 사진, 문서, 다운로드, 바탕화면) 안의 파일만 가능.',
+    description: '파일 입력창(input type=file)에 로컬 파일을 넣는다. ref를 생략하면 페이지의 첫 파일 입력창. 절대 경로만, 허용된 폴더(앱 저장 폴더, 사진, 문서, 다운로드, 바탕화면, 보안 설정의 자료 폴더) 안의 파일만 가능.',
     inputSchema: { paths: z.array(z.string()).min(1).max(20), ref: z.number().int().positive().optional(), tabId },
   }, guarded(async (args) => text(await api.uploadFile(args))));
   return server;

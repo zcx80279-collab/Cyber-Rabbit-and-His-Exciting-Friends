@@ -86,6 +86,65 @@ function resolveUploadFiles(inputPaths, allowedRoots) {
   });
 }
 
+// ---- 자료 폴더: 사용자가 보안 설정에 등록한 폴더만 에이전트가 목록을 보고 글을 읽는다 ----
+const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.json', '.log']);
+const MAX_TEXT_BYTES = 1024 * 1024;
+const MAX_TEXT_CHARS = 12000;
+const MAX_LIST_ENTRIES = 100;
+const MAX_LIST_DEPTH = 2;
+
+function realRoots(roots) {
+  return (roots || []).map((root) => {
+    try { return fs.realpathSync(root); } catch { return null; }
+  }).filter(Boolean);
+}
+
+function listFolderFiles(folder, allowedRoots) {
+  const roots = realRoots(allowedRoots);
+  if (!roots.length) throw new Error('읽을 수 있는 자료 폴더가 없습니다. 보안 설정의 "자료 폴더"를 확인해 주세요.');
+  let starts = roots;
+  if (folder) {
+    const value = String(folder);
+    if (!path.isAbsolute(value)) throw new Error(`절대 경로만 사용할 수 있습니다: ${value}`);
+    let real;
+    try { real = fs.realpathSync(value); } catch { throw new Error(`폴더를 찾을 수 없습니다: ${value}`); }
+    if (!roots.some((root) => isInside(root, real))) throw new Error(`허용되지 않은 폴더입니다: ${value}`);
+    starts = [real];
+  }
+  const entries = [];
+  const walk = (dir, depth) => {
+    let names;
+    try { names = fs.readdirSync(dir); } catch { return; }
+    // 날짜 이름 폴더가 많으므로 최신 이름부터 담는다.
+    for (const name of names.sort().reverse()) {
+      if (entries.length >= MAX_LIST_ENTRIES) return;
+      if (name.startsWith('.') || name.toLowerCase() === 'desktop.ini') continue;
+      const full = path.join(dir, name);
+      let stat;
+      try { stat = fs.lstatSync(full); } catch { continue; }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        entries.push({ path: full, folder: true });
+        if (depth < MAX_LIST_DEPTH) walk(full, depth + 1);
+      } else if (stat.isFile()) {
+        entries.push({ path: full, folder: false, size: stat.size });
+      }
+    }
+  };
+  for (const start of starts) walk(start, 1);
+  return { folders: starts, entries, truncated: entries.length >= MAX_LIST_ENTRIES };
+}
+
+function readFolderText(filePath, allowedRoots) {
+  const [real] = resolveUploadFiles([filePath], allowedRoots);
+  if (!TEXT_EXTENSIONS.has(path.extname(real).toLowerCase())) {
+    throw new Error(`글 파일(txt, md, csv, json, log)만 읽을 수 있습니다: ${filePath}`);
+  }
+  if (fs.statSync(real).size > MAX_TEXT_BYTES) throw new Error(`글 파일이 너무 큽니다(최대 1MB): ${filePath}`);
+  const content = fs.readFileSync(real, 'utf8').replace(/^\uFEFF/, '');
+  return { path: real, text: content.slice(0, MAX_TEXT_CHARS), truncated: content.length > MAX_TEXT_CHARS };
+}
+
 // 페이지 안에서 실행되어 조작 가능한 요소에 번호표(data-mr-ref)를 붙이고 목록을 돌려준다.
 const SNAPSHOT_SCRIPT = `(() => {
   const SEL = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[role=option],[role=switch],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
@@ -153,6 +212,7 @@ const DEFAULT_POLICY = Object.freeze({
   allowPassword: false,
   restrictSites: false,
   allowedSites: [],
+  fileFolders: Object.freeze(['G:\\내 드라이브\\추억의 한조각']),
 });
 const ALLOW_ALL_POLICY = Object.freeze({
   allowDelete: true,
@@ -163,8 +223,10 @@ const ALLOW_ALL_POLICY = Object.freeze({
   allowPassword: true,
   restrictSites: false,
   allowedSites: [],
+  fileFolders: Object.freeze([]),
 });
 const MAX_ALLOWED_SITES = 100;
+const MAX_FILE_FOLDERS = 10;
 const BLOCKED_MESSAGES = {
   delete: '보안 설정: 사용자가 글·파일 삭제를 차단해 두었습니다.',
   edit: '보안 설정: 사용자가 글·내용 수정 및 입력을 차단해 두었습니다.',
@@ -185,6 +247,15 @@ function normalizeSiteEntry(raw) {
   return host;
 }
 
+// 드라이브 전체(C:\, G:\)나 상대 경로는 자료 폴더로 받지 않는다.
+function normalizeFolderEntry(raw) {
+  const text = String(raw ?? '').trim().replace(/^"+|"+$/g, '');
+  if (!text || !path.isAbsolute(text)) throw new Error('폴더의 전체 경로를 입력해 주세요. 예: G:\\내 드라이브\\자료');
+  const full = path.resolve(text);
+  if (full === path.parse(full).root) throw new Error('드라이브 전체는 넣을 수 없어요. 폴더를 지정해 주세요.');
+  return full;
+}
+
 function normalizePolicy(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const out = { ...DEFAULT_POLICY, allowedSites: [] };
@@ -196,6 +267,14 @@ function normalizePolicy(raw) {
     try {
       const host = normalizeSiteEntry(entry);
       if (!seen.has(host) && seen.size < MAX_ALLOWED_SITES) { seen.add(host); out.allowedSites.push(host); }
+    } catch { /* 잘못된 항목은 버린다 */ }
+  }
+  const folders = Array.isArray(src.fileFolders) ? src.fileFolders : DEFAULT_POLICY.fileFolders;
+  out.fileFolders = [];
+  for (const entry of folders) {
+    try {
+      const folder = normalizeFolderEntry(entry);
+      if (!out.fileFolders.includes(folder) && out.fileFolders.length < MAX_FILE_FOLDERS) out.fileFolders.push(folder);
     } catch { /* 잘못된 항목은 버린다 */ }
   }
   return out;
@@ -213,6 +292,15 @@ function applyPolicyPatch(current, patch) {
   if (patch && patch.removeSite != null) {
     const host = String(patch.removeSite).trim().toLowerCase();
     next.allowedSites = next.allowedSites.filter((site) => site !== host);
+  }
+  if (patch && patch.addFolder != null) {
+    const folder = normalizeFolderEntry(patch.addFolder);
+    if (next.fileFolders.includes(folder)) throw new Error('이미 목록에 있는 폴더예요.');
+    if (next.fileFolders.length >= MAX_FILE_FOLDERS) throw new Error(`폴더는 ${MAX_FILE_FOLDERS}개까지 넣을 수 있어요.`);
+    next.fileFolders.push(folder);
+  }
+  if (patch && patch.removeFolder != null) {
+    next.fileFolders = next.fileFolders.filter((folder) => folder !== String(patch.removeFolder));
   }
   return next;
 }
@@ -265,6 +353,8 @@ module.exports = {
   normalizeBrowserUrl,
   parseKeyCombo,
   resolveUploadFiles,
+  listFolderFiles,
+  readFolderText,
   formatSnapshot,
   normalizeSiteEntry,
   normalizePolicy,

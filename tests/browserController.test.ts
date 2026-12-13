@@ -307,3 +307,26 @@ test('MCP setPolicy persists security policy to config file', async () => {
   assert.equal(reloaded.getPolicy().allowEdit, false);
   assert.deepEqual(reloaded.getPolicy().allowedSites, ['notion.so']);
 });
+
+test('자료 폴더는 등록한 폴더 안의 목록과 글만 읽는다', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-folder-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-outside-'));
+  fs.mkdirSync(path.join(root, 'day'));
+  const note = path.join(root, 'day', 'note.txt');
+  fs.writeFileSync(note, '\uFEFF오늘');
+  fs.writeFileSync(path.join(root, 'day', 'photo.png'), 'x');
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'no');
+
+  const listed = core.listFolderFiles(undefined, [root]);
+  assert.equal(listed.entries.filter((e: { folder: boolean }) => !e.folder).length, 2);
+  assert.equal(core.readFolderText(note, [root]).text, '오늘');
+  assert.throws(() => core.readFolderText(path.join(outside, 'secret.txt'), [root]), /허용되지 않은/);
+  assert.throws(() => core.readFolderText(path.join(root, 'day', 'photo.png'), [root]), /글 파일/);
+  assert.throws(() => core.listFolderFiles(outside, [root]), /허용되지 않은/);
+  assert.throws(() => core.listFolderFiles(undefined, []), /자료 폴더/);
+
+  assert.equal(core.normalizePolicy({}).fileFolders.length, process.platform === 'win32' ? 1 : 0);
+  assert.deepEqual(core.normalizePolicy({ fileFolders: [] }).fileFolders, []);
+  assert.throws(() => core.applyPolicyPatch({}, { addFolder: path.parse(root).root }), /드라이브 전체/);
+  assert.deepEqual(core.applyPolicyPatch({ fileFolders: [] }, { addFolder: root }).fileFolders, [path.resolve(root)]);
+});

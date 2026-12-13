@@ -20,6 +20,7 @@ interface DiaryAiSummonPanelProps {
   messages: DiaryChatMessage[];
   busy: boolean;
   onSendPrompt: (text: string) => void;
+  onStop: () => void;
   onQuickAction: (kind: 'summarize' | 'notion' | 'scroll_down' | 'suspend_inactive') => void;
   schedules: DiaryScheduleItem[];
   onAddSchedule: (input: {
@@ -45,6 +46,7 @@ export const DiaryAiSummonPanel: React.FC<DiaryAiSummonPanelProps> = ({
   messages,
   busy,
   onSendPrompt,
+  onStop,
   onQuickAction,
   schedules,
   onAddSchedule,
@@ -198,7 +200,14 @@ export const DiaryAiSummonPanel: React.FC<DiaryAiSummonPanelProps> = ({
                 )}
               </div>
             ))}
-            {busy && <div className="db-ai-msg is-system">AI가 생각하고 브라우저를 확인하는 중…</div>}
+            {busy && (
+              <div className="db-ai-msg is-system">
+                AI가 생각하고 브라우저를 확인하는 중…{' '}
+                <button type="button" className="db-btn-xs" onClick={onStop}>
+                  멈춤
+                </button>
+              </div>
+            )}
           </div>
 
           <form className="db-ai-input-bar" onSubmit={handleSubmit}>

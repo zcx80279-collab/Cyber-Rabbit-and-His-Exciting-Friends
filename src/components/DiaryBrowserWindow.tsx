@@ -25,6 +25,8 @@ import { defaultRuntimeBridge } from '../modules/controlCenter/runtime/runtimeBr
 import type { AIServiceId, ConnectorProbeResult } from '../modules/controlCenter/types/controlCenter';
 import {
   buildDiaryAgentSystemInstruction,
+  buildAgentFollowUpPrompt,
+  MAX_AGENT_STEPS,
   buildMcpConfigForAgent,
   DIARY_AGENT_LIST,
   parseBrowserActions,
@@ -273,6 +275,8 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [connectorMap, setConnectorMap] = useState<Partial<Record<AIServiceId, ConnectorProbeResult>>>({});
   const [messages, setMessages] = useState<DiaryChatMessage[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
+  const stopAiRef = useRef(false);
+  const [folderInput, setFolderInput] = useState('');
   const [schedules, setSchedules] = useState<DiaryScheduleItem[]>(() => {
     try {
       return parseSchedules(window.localStorage.getItem(SCHEDULES_KEY));
@@ -462,8 +466,8 @@ export const DiaryBrowserWindow: React.FC = () => {
 
   // 브라우저 액션 실행기 (보안 정책 자동 적용)
   const executeParsedActions = useCallback(
-    async (actions: ParsedBrowserAction[], agentId: AIServiceId): Promise<Array<{ ok: boolean; text: string }>> => {
-      const logs: Array<{ ok: boolean; text: string }> = [];
+    async (actions: ParsedBrowserAction[], agentId: AIServiceId): Promise<Array<{ ok: boolean; text: string; data?: string }>> => {
+      const logs: Array<{ ok: boolean; text: string; data?: string }> = [];
       for (const act of actions) {
         if (act.action === 'schedule') {
           const item = createSchedule({
@@ -486,8 +490,9 @@ export const DiaryBrowserWindow: React.FC = () => {
           continue;
         }
         try {
-          await bridge.agentExec(act.action, act.args);
-          logs.push({ ok: true, text: `실행 완료: ${act.action}` });
+          const value = await bridge.agentExec(act.action, act.args);
+          const data = act.action === 'listFiles' || act.action === 'readFile' ? JSON.stringify(value) : undefined;
+          logs.push({ ok: true, text: `실행 완료: ${act.action}`, data });
         } catch (error) {
           logs.push({ ok: false, text: `${act.action} 차단/실패: ${String((error as Error)?.message || error)}` });
         }
@@ -509,52 +514,76 @@ export const DiaryBrowserWindow: React.FC = () => {
       };
       setMessages((prev) => [...prev.slice(-40), userMsg]);
       setAiBusy(true);
+      stopAiRef.current = false;
       try {
-        let snapshotText = '';
-        if (bridge && activeTab && !activeTab.suspended) {
-          try {
-            const snap = (await bridge.agentExec('snapshot', {})) as { text?: string };
-            snapshotText = snap?.text || '';
-          } catch {
-            // 스냅샷 실패는 무시하고 대화만 진행
-          }
-        }
-        const tabsSummary = browser.tabs
-          .map((t) => `[#${t.id}] ${t.active ? '(현재)' : ''} ${t.suspended ? '[일시정지]' : ''} ${t.title || t.url} (${t.url})`)
-          .join('\n');
-        const systemInstruction = buildDiaryAgentSystemInstruction({ tabsSummary, snapshotText });
         const contextMessages = messages.slice(-6).map((m) => ({
           from: m.role === 'user' ? '사용자' : 'AI',
           content: m.text,
         }));
-        const res = await defaultRuntimeBridge.executeConnector({
-          serviceId: agentId,
-          prompt: promptText,
-          systemInstruction,
-          userApprovedExecution: true,
-          contextMessages,
-        });
-        if (!res.ok) {
-          const errMsg = res.errorMessage || `${agentId} 에이전트 연결을 확인해 주세요.`;
+        let prompt = promptText;
+        const done: string[] = [];
+        const fileData: string[] = [];
+        for (let step = 1; step <= MAX_AGENT_STEPS && !stopAiRef.current; step += 1) {
+          let snapshotText = '';
+          let tabs = browser.tabs;
+          let fileFolders: string[] = [];
+          if (bridge) {
+            try {
+              fileFolders = (await bridge.mcpInfo()).policy?.fileFolders ?? [];
+              tabs = (await bridge.getState()).tabs;
+              if (tabs.some((t) => t.active && !t.suspended)) {
+                const snap = (await bridge.agentExec('snapshot', {})) as { text?: string };
+                snapshotText = snap?.text || '';
+              }
+            } catch {
+              // 스냅샷 실패는 무시하고 대화만 진행
+            }
+          }
+          const tabsSummary = tabs
+            .map((t) => `[#${t.id}] ${t.active ? '(현재)' : ''} ${t.suspended ? '[일시정지]' : ''} ${t.title || t.url} (${t.url})`)
+            .join('\n');
+          const res = await defaultRuntimeBridge.executeConnector({
+            serviceId: agentId,
+            prompt,
+            systemInstruction: buildDiaryAgentSystemInstruction({ tabsSummary, snapshotText, fileFolders }),
+            userApprovedExecution: true,
+            contextMessages,
+          });
+          if (!res.ok) {
+            const errMsg = res.errorMessage || `${agentId} 에이전트 연결을 확인해 주세요.`;
+            setMessages((prev) => [
+              ...prev,
+              { id: `e-${Date.now().toString(36)}`, role: 'system', text: `응답 실패: ${errMsg}`, timestamp: nowTimeLabel() },
+            ]);
+            return;
+          }
+          const { displayText, actions } = parseBrowserActions(res.text || '');
+          // 멈춤을 누른 뒤 도착한 동작은 실행하지 않는다.
+          const actionLogs = actions.length > 0 && !stopAiRef.current ? await executeParsedActions(actions, agentId) : [];
           setMessages((prev) => [
             ...prev,
-            { id: `e-${Date.now().toString(36)}`, role: 'system', text: `응답 실패: ${errMsg}`, timestamp: nowTimeLabel() },
+            {
+              id: `a-${Date.now().toString(36)}-${step}`,
+              role: 'assistant',
+              agentId,
+              text: displayText || (actionLogs.length ? '요청하신 브라우저 작업을 처리하고 있어요.' : '(응답 없음)'),
+              actionLogs: actionLogs.map(({ ok, text }) => ({ ok, text })),
+              timestamp: nowTimeLabel(),
+            },
           ]);
-          return;
+          // 예약 추가만 했다면 이어서 물어볼 것이 없다.
+          if (!actionLogs.length || actions.every((a) => a.action === 'schedule')) return;
+          done.push(...actionLogs.map((log) => log.text));
+          fileData.push(...actionLogs.flatMap((log) => (log.data ? [`${log.text}\n${log.data}`] : [])));
+          prompt = buildAgentFollowUpPrompt(promptText, [...fileData.slice(-6), ...actionLogs.map((log) => log.text)]);
+          contextMessages.splice(0, contextMessages.length, { from: 'AI', content: `지금까지 실행: ${done.join(', ')}` });
+          if (step === MAX_AGENT_STEPS) {
+            setMessages((prev) => [
+              ...prev,
+              { id: `l-${Date.now().toString(36)}`, role: 'system', text: `${MAX_AGENT_STEPS}단계까지 작업하고 멈췄어요. 이어서 하려면 다시 지시해 주세요.`, timestamp: nowTimeLabel() },
+            ]);
+          }
         }
-        const { displayText, actions } = parseBrowserActions(res.text || '');
-        const actionLogs = actions.length > 0 ? await executeParsedActions(actions, agentId) : [];
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `a-${Date.now().toString(36)}`,
-            role: 'assistant',
-            agentId,
-            text: displayText || (actionLogs.length ? '요청하신 브라우저 작업을 처리했어요.' : '(응답 없음)'),
-            actionLogs,
-            timestamp: nowTimeLabel(),
-          },
-        ]);
       } catch (error) {
         setMessages((prev) => [
           ...prev,
@@ -713,6 +742,7 @@ export const DiaryBrowserWindow: React.FC = () => {
 
   const aiPanelNode = (compact: boolean) => (
     <DiaryAiSummonPanel
+      onStop={() => { stopAiRef.current = true; }}
       selectedAgent={selectedAgent}
       onSelectAgent={setSelectedAgent}
       connectorMap={connectorMap}
@@ -1181,6 +1211,49 @@ export const DiaryBrowserWindow: React.FC = () => {
                         </span>
                       </label>
                     ))}
+
+                    <h3>자료 폴더</h3>
+                    <p style={{ fontSize: 11, color: '#c4b5fd', margin: '0 0 6px' }}>
+                      AI 소환 대화가 파일을 읽고 올릴 수 있는 폴더예요. 읽은 내용은 선택한 AI에게 전달돼요.
+                    </p>
+                    <form
+                      className="db-site-add"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!bridge || !folderInput.trim()) return;
+                        run(
+                          bridge.setMcpPolicy({ addFolder: folderInput.trim() }).then((info) => {
+                            setMcp(info);
+                            setFolderInput('');
+                          })
+                        );
+                      }}
+                    >
+                      <input
+                        value={folderInput}
+                        placeholder="예: G:\내 드라이브\자료"
+                        aria-label="자료 폴더 경로"
+                        onChange={(e) => setFolderInput(e.target.value)}
+                      />
+                      <button type="submit" className="db-btn">
+                        <Plus size={12} /> 추가
+                      </button>
+                    </form>
+                    <ul className="db-site-list" aria-label="자료 폴더 목록">
+                      {(mcp.policy.fileFolders ?? []).map((folder) => (
+                        <li key={folder}>
+                          <span>{folder}</span>
+                          <button
+                            type="button"
+                            className="db-btn-xs"
+                            title="목록에서 빼기"
+                            onClick={() => updatePolicy({ removeFolder: folder })}
+                          >
+                            <X size={11} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
 
                     <h3>허용 사이트 제한</h3>
                     <label className="db-switch">

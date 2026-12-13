@@ -316,6 +316,7 @@ interface CyberRabbitBrowserPolicy {
   allowPassword: boolean;
   restrictSites: boolean;
   allowedSites: string[];
+  fileFolders: string[];
 }
 
 interface CyberRabbitBrowserPolicyPatch {
@@ -328,6 +329,8 @@ interface CyberRabbitBrowserPolicyPatch {
   restrictSites?: boolean;
   addSite?: string;
   removeSite?: string;
+  addFolder?: string;
+  removeFolder?: string;
 }
 
 interface CyberRabbitBrowserMcpInfo {
