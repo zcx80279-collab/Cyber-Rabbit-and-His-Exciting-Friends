@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, Disc3, Film, FolderOpen, Headphones, ListMusic, Pause, Play, Plus, Settings, SkipBack, SkipForward, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Disc3, Film, FolderOpen, Headphones, Image as ImageIcon, ListMusic, Pause, Play, Plus, Settings, SkipBack, SkipForward, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import type { MediaDashboardState, FolderType } from '../utils/idbStorage';
+import { SubboardCalendarView } from './SubboardCalendarView';
 
 interface FolderMediaDashboardViewProps {
   folderId: string;
@@ -95,6 +96,7 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
   const video = useRef<HTMLVideoElement>(null);
 
   const [source, setSource] = useState<'slides' | 'video'>('slides');
+  const [viewMode, setViewMode] = useState<'media' | 'calendar'>('media');
 
   const currentIndex = index % Math.max(1, slides.length);
   const slide = slides[currentIndex];
@@ -139,15 +141,72 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
   };
 
   return (
-    <section className="subboard-viewer interior-panel" aria-label="사진과 영상" onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); addFiles(e.dataTransfer.files); }}>
+    <section
+      className="subboard-viewer interior-panel"
+      aria-label={viewMode === 'calendar' ? '일정 달력' : '사진과 영상'}
+      onDragOver={e => {
+        if (viewMode !== 'media') return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDrop={e => {
+        if (viewMode !== 'media') return;
+        e.preventDefault();
+        e.stopPropagation();
+        addFiles(e.dataTransfer.files);
+      }}
+    >
       <header className="interior-panel-heading">
-        <span><Film size={14} />미디어</span>
+        <span>
+          {viewMode === 'calendar' ? (
+            <>
+              <CalendarDays size={14} />달력
+            </>
+          ) : (
+            <>
+              <Film size={14} />미디어
+            </>
+          )}
+        </span>
         <div>
-          <button type="button" title="사진 목록 관리" onClick={() => setShowPhotoList(v => !v)}><ListMusic size={16} /></button>
-          <button type="button" title="사진·영상 추가" onClick={() => input.current?.click()}><Plus size={16} /></button>
-          <button type="button" onClick={() => setShowPhotoList(v => !v)} title="사진 목록 관리 및 설정"><Settings size={14} /></button>
+          <button
+            type="button"
+            className="subboard-view-toggle-btn"
+            data-active-mode={viewMode}
+            data-testid="subboard-view-toggle-btn"
+            title={viewMode === 'calendar' ? '사진 보기로 전환' : '달력 보기로 전환'}
+            aria-label={viewMode === 'calendar' ? '사진 보기로 전환' : '달력 보기로 전환'}
+            onClick={() => {
+              setShowPhotoList(false);
+              setViewMode((prev) => (prev === 'media' ? 'calendar' : 'media'));
+            }}
+          >
+            {viewMode === 'calendar' ? (
+              <>
+                <ImageIcon size={13} />
+                <span>사진</span>
+              </>
+            ) : (
+              <>
+                <CalendarDays size={13} />
+                <span>달력</span>
+              </>
+            )}
+          </button>
+          {viewMode === 'media' && (
+            <>
+              <button type="button" title="사진 목록 관리" onClick={() => setShowPhotoList(v => !v)}><ListMusic size={16} /></button>
+              <button type="button" title="사진·영상 추가" onClick={() => input.current?.click()}><Plus size={16} /></button>
+              <button type="button" onClick={() => setShowPhotoList(v => !v)} title="사진 목록 관리 및 설정"><Settings size={14} /></button>
+            </>
+          )}
         </div>
       </header>
+
+      {viewMode === 'calendar' ? (
+        <SubboardCalendarView active={active} />
+      ) : (
+        <>
 
       {showPhotoList && (
         <div className="absolute inset-0 z-50 bg-[#070410]/95 p-3.5 flex flex-col animate-in fade-in duration-200">
@@ -297,6 +356,8 @@ const MediaViewer = memo(function MediaViewer({ slides, active, autoSlide, inter
 
       {notice && <p className="subboard-media-notice" role="status">{notice}</p>}
       <input ref={input} type="file" multiple accept="image/*,video/*" hidden onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        </>
+      )}
     </section>
   );
 });
