@@ -30,6 +30,8 @@ export type BrowserActionType =
   | 'listFiles'
   | 'readFile'
   | 'uploadFile'
+  | 'notionLook'
+  | 'notionCreate'
   | 'schedule';
 
 export interface ParsedBrowserAction {
@@ -52,6 +54,8 @@ const ALLOWED_ACTIONS = new Set<BrowserActionType>([
   'listFiles',
   'readFile',
   'uploadFile',
+  'notionLook',
+  'notionCreate',
   'schedule',
 ]);
 
@@ -75,6 +79,7 @@ export function buildDiaryAgentSystemInstruction(context: {
   tabsSummary: string;
   snapshotText?: string;
   fileFolders?: string[];
+  notionTargets?: string[];
 }): string {
   const base = [
     '당신은 사이버 토끼 OS 다이어리 내장 브라우저를 도와주는 AI 비서입니다.',
@@ -97,6 +102,9 @@ export function buildDiaryAgentSystemInstruction(context: {
     '- listFiles: {} 또는 {"folder":"전체 경로"} (자료 폴더의 파일 목록)',
     '- readFile: {"path":"전체 경로"} (자료 폴더의 글 파일 내용)',
     '- uploadFile: {"paths":["전체 경로"],"ref":번호} (ref는 파일 올리기 버튼이나 파일 입력창. 자료 폴더의 파일만)',
+    '- notionLook: {"database":"이름"} (속성과 최근 글을 읽어 기존 양식 확인)',
+    '- notionCreate: {"database":"이름","title":"제목","body":"본문 전체","date":"YYYY-MM-DD","images":["자료 폴더 사진 전체 경로"]} (화면 조작 없이 새 글을 한 번에 작성)',
+    `노션 대상: ${context.notionTargets?.join(', ') || '(없음)'}. 대상에 새 글을 쓸 때는 화면을 클릭하지 말고 notionLook 다음 notionCreate를 쓰고, 한 번만 만드세요.`,
     '- schedule: {"title":"예약 이름","kind":"open_url"|"ai_prompt","url":"https://...","prompt":"지시 내용","scheduleType":"daily"|"once"|"interval","time":"09:00","intervalMinutes":30}',
     '주의: 사용자의 보안 설정에서 차단된 동작(삭제, 수정, 전송, 계정 변경, 비밀번호 입력 등)은 자동으로 차단됩니다.',
     'ref 번호는 바로 아래 [현재 활성 탭 화면 요약]에 있는 것만 쓰세요. 화면이 바뀌는 동작(클릭, 이동, Enter)은 한 번에 하나만 내세요.',

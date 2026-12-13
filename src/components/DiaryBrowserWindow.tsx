@@ -33,6 +33,7 @@ import {
   parseBrowserActions,
   type ParsedBrowserAction,
 } from '../utils/diaryAgent';
+import { createNotionEntry, listNotionTargets, lookNotion } from '../utils/diaryNotion';
 import {
   addBookmark,
   BOOKMARKS_KEY,
@@ -277,6 +278,7 @@ export const DiaryBrowserWindow: React.FC = () => {
   const [messages, setMessages] = useState<DiaryChatMessage[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const stopAiRef = useRef(false);
+  const notionMadeRef = useRef(new Set<string>());
   const [folderInput, setFolderInput] = useState('');
   const [schedules, setSchedules] = useState<DiaryScheduleItem[]>(() => {
     try {
@@ -491,8 +493,21 @@ export const DiaryBrowserWindow: React.FC = () => {
           continue;
         }
         try {
-          const value = await bridge.agentExec(act.action, act.args);
-          const data = act.action === 'listFiles' || act.action === 'readFile' ? JSON.stringify(value) : undefined;
+          let data: string | undefined;
+          if (act.action === 'notionLook') {
+            data = await lookNotion(act.args);
+          } else if (act.action === 'notionCreate') {
+            const key = `${String(act.args.database)}|${String(act.args.title)}`;
+            if (notionMadeRef.current.has(key)) throw new Error('같은 제목의 글을 이미 만들었습니다.');
+            const images = Array.isArray(act.args.images) ? act.args.images : [];
+            const allowed = (await bridge.agentExec('authorizeNotionWrite', { paths: images })) as { paths: string[] };
+            const made = await createNotionEntry(act.args, allowed.paths);
+            notionMadeRef.current.add(key);
+            data = JSON.stringify(made);
+          } else {
+            const value = await bridge.agentExec(act.action, act.args);
+            if (act.action === 'listFiles' || act.action === 'readFile') data = JSON.stringify(value);
+          }
           logs.push({ ok: true, text: `실행 완료: ${act.action}`, data });
         } catch (error) {
           logs.push({ ok: false, text: `${act.action} 차단/실패: ${String((error as Error)?.message || error)}` });
@@ -518,12 +533,14 @@ export const DiaryBrowserWindow: React.FC = () => {
       setMessages((prev) => [...prev.slice(-40), userMsg]);
       setAiBusy(true);
       stopAiRef.current = false;
+      notionMadeRef.current.clear();
       try {
         const contextMessages = messages.slice(-6).map((m) => ({
           from: m.role === 'user' ? '사용자' : 'AI',
           content: m.text,
         }));
         let prompt = promptText;
+        const notionTargets = bridge ? await listNotionTargets().then((list) => list.map((t) => t.label)).catch(() => []) : [];
         const done: string[] = [];
         const fileData: string[] = [];
         let failedSteps = 0;
@@ -549,7 +566,7 @@ export const DiaryBrowserWindow: React.FC = () => {
           const res = await defaultRuntimeBridge.executeConnector({
             serviceId: agentId,
             prompt,
-            systemInstruction: buildDiaryAgentSystemInstruction({ tabsSummary, snapshotText, fileFolders }),
+            systemInstruction: buildDiaryAgentSystemInstruction({ tabsSummary, snapshotText, fileFolders, notionTargets }),
             userApprovedExecution: true,
             contextMessages,
           });

@@ -612,6 +612,19 @@ function createBrowserController({
       return readFolderText(filePath, currentPolicy().fileFolders);
     },
 
+    // 노션에 바로 작성하기 전 보안 설정을 확인하고, 사진은 자료 폴더의 것만 넘긴다.
+    authorizeNotionWrite({ paths } = {}) {
+      touch();
+      const policy = currentPolicy();
+      assertActionAllowed('send', policy);
+      if (!Array.isArray(paths) || !paths.length) return { paths: [] };
+      assertActionAllowed('upload', policy);
+      const files = resolveUploadFiles(paths, policy.fileFolders);
+      const other = files.find((file) => !/\.(png|jpe?g|gif|webp)$/i.test(file));
+      if (other) throw new Error(`사진 파일만 넣을 수 있습니다: ${other}`);
+      return { paths: files };
+    },
+
     // foldersOnly: 다이어리 대화 AI는 자료 폴더의 파일만 올릴 수 있다.
     async uploadFile({ ref, paths, tabId }, { foldersOnly = false } = {}) {
       const tab = getTab(tabId, { autoResume: true });
@@ -770,6 +783,7 @@ function createDesktopBrowser({ ipcMain, shell, WebContentsView, nativeImage, ge
       case 'scroll': return controller.api.scroll(args);
       case 'waitForText': return controller.api.waitForText(args);
       case 'listFiles': return controller.api.listFiles(args);
+      case 'authorizeNotionWrite': return controller.api.authorizeNotionWrite(args);
       case 'readFile': return controller.api.readFile(args);
       case 'uploadFile': return controller.api.uploadFile(args, { foldersOnly: true });
       default: throw new Error(`지원하지 않는 브라우저 명령입니다: ${action}`);
