@@ -6,6 +6,7 @@ import type {
   QuotaInfo,
 } from '../../../src/modules/controlCenter/types/controlCenter.ts';
 import { safeServerLog, sanitizeUserError } from '../security/errorSanitizer.ts';
+import { boardInstructions, parseSkillCall, runSkillCall } from './gptSkills.ts';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash';
 const TOSUNI_MODELS = [
@@ -83,6 +84,26 @@ export async function probeTosuniConnector(
   };
 }
 
+const MAX_BOARD_READS = 3;
+
+/** 토순이는 스킬 게시판 설명만 읽습니다. 파일 수정·명령 실행 동작은 받지 않습니다. */
+export async function answerWithBoard(
+  generate: (contents: string) => Promise<string>,
+  prompt: string
+): Promise<string> {
+  const guide = boardInstructions();
+  let contents = guide ? `${guide}\n\n${prompt}` : prompt;
+  for (let reads = 0; ; reads += 1) {
+    const text = await generate(contents);
+    const call = guide ? parseSkillCall(text) : null;
+    if (call?.action !== 'board' || reads > MAX_BOARD_READS) return text;
+    const result = reads < MAX_BOARD_READS
+      ? await runSkillCall(call, { prompt })
+      : '더 읽을 수 없습니다. 지금까지 읽은 내용으로 답하세요.';
+    contents += `\n\n[스킬 게시판 결과: ${String(call.name)}]\n${result}`;
+  }
+}
+
 /** 토순이 실제 명령 실행. 토순이 전용 키로만 @google/genai SDK를 호출한다. */
 export async function executeTosuniConnector(
   req: ExecuteConnectorRequest,
@@ -128,18 +149,18 @@ export async function executeTosuniConnector(
   try {
     const ai = new GoogleGenAI({ apiKey });
     const model = resolveTosuniModel(req.model);
-    const response = await ai.models.generateContent({
-      model,
-      contents: promptText,
-    });
-    sessionCallCount += 1;
-    lastUpdatedAt = new Date().toISOString();
+    const text = await answerWithBoard(async (contents) => {
+      const response = await ai.models.generateContent({ model, contents });
+      sessionCallCount += 1;
+      lastUpdatedAt = new Date().toISOString();
+      return response.text ?? '';
+    }, promptText);
     return {
       ok: true,
       serviceId: 'tosuni',
       channelUsed: '@google/genai SDK (토순이 유료 키)',
       modelUsed: model,
-      text: response.text ?? '',
+      text,
       quotaUpdate: buildQuota(),
       executedAt: new Date().toISOString(),
     };

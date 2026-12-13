@@ -42,6 +42,30 @@ export function listSkills(): Skill[] {
   });
 }
 
+const boardDir = () =>
+  path.join(process.env.CYBERRABBIT_CONTROL_DIR || 'D:\\OS 중앙통제실', '스킬게시판');
+
+/** 옵시디언 스킬 게시판에 있는 설명 파일 이름. 폴더가 없으면 빈 목록입니다. */
+function boardNames(): string[] {
+  const dir = boardDir();
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3));
+}
+
+export function boardInstructions(): string {
+  const names = boardNames();
+  if (!names.length) return '';
+  return [
+    '[스킬 게시판]',
+    `설명이 있는 스킬: ${names.join(', ')}`,
+    '업무에 맞는 설명이 있으면 답변 전체를 아래 블록 하나로만 써서 먼저 읽는다. 결과를 받은 뒤 이어서 답한다.',
+    '```skill',
+    '{"action":"board","name":"스킬 이름"}',
+    '```',
+    '"지금 상태"에 준비되지 않았거나 확인하지 못했다고 적힌 기능은 있다고 가정하지 않는다.',
+  ].join('\n');
+}
+
 export function skillInstructions(): string {
   const skills = listSkills();
   if (!skills.length) return '';
@@ -57,6 +81,7 @@ export function skillInstructions(): string {
     'memory_add(memories, upto), memory_note(id, text), memory_apply(id, text, type, project, status).',
     '스킬에 적힌 node memory-tool.mjs 명령은 직접 실행할 수 없으니 위 memory_* action으로 대신한다. 그 밖의 명령 실행, 커밋, 배포는 할 수 없으며 했다고 말하지 않는다.',
     '기억 쓰기는 관리자 권한 허락이 있는 업무에서만 된다.',
+    boardInstructions(),
   ].join('\n');
 }
 
@@ -129,6 +154,11 @@ export async function runSkillCall(call: Record<string, unknown>, ctx: SkillCont
     result = file.startsWith(root + path.sep) && file.endsWith('.md') && fs.existsSync(file)
       ? fs.readFileSync(file, 'utf8')
       : '읽을 수 없는 경로입니다.';
+  } else if (action === 'board') {
+    const name = String(call.name);
+    result = boardNames().includes(name)
+      ? fs.readFileSync(path.join(boardDir(), `${name}.md`), 'utf8')
+      : '없는 스킬 설명입니다.';
   } else if (action === 'memory_list') {
     result = await runMemoryTool(['list']);
   } else if (action === 'memory_records') {
