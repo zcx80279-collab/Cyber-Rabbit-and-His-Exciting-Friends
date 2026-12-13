@@ -40,6 +40,8 @@ test('sanitizeLegacyStorage removes legacy backup and auth keys while preserving
   mockStorage.setItem('cyber_rabbit_backup_dir', '/path');
   mockStorage.setItem('magic_rabbit_google_token', 'token');
   mockStorage.setItem('convenience_drive_link', '{}');
+  mockStorage.setItem('cyberrabbit_program_link_v2_state', '{"accounts":{}}');
+  mockStorage.setItem('cyberrabbit_program_link_v2_device', '{"deviceId":"dev-1"}');
 
   const removed = sanitizeLegacyStorage(mockStorage);
 
@@ -50,6 +52,8 @@ test('sanitizeLegacyStorage removes legacy backup and auth keys while preserving
   assert.equal(mockStorage.getItem('cyber_rabbit_backup_dir'), null);
   assert.equal(mockStorage.getItem('magic_rabbit_google_token'), null);
   assert.equal(mockStorage.getItem('convenience_drive_link'), null);
+  assert.equal(mockStorage.getItem('cyberrabbit_program_link_v2_state'), '{"accounts":{}}');
+  assert.equal(mockStorage.getItem('cyberrabbit_program_link_v2_device'), '{"deviceId":"dev-1"}');
   assert.ok(removed.includes('omnis_autosave'));
   assert.ok(removed.includes('cyber_rabbit_backup_dir'));
 });
