@@ -27,6 +27,7 @@ import {
   buildDiaryAgentSystemInstruction,
   buildAgentFollowUpPrompt,
   MAX_AGENT_STEPS,
+  MAX_FAILED_STEPS,
   buildMcpConfigForAgent,
   DIARY_AGENT_LIST,
   parseBrowserActions,
@@ -525,6 +526,7 @@ export const DiaryBrowserWindow: React.FC = () => {
         let prompt = promptText;
         const done: string[] = [];
         const fileData: string[] = [];
+        let failedSteps = 0;
         for (let step = 1; step <= MAX_AGENT_STEPS && !stopAiRef.current; step += 1) {
           let snapshotText = '';
           let tabs = browser.tabs;
@@ -576,6 +578,14 @@ export const DiaryBrowserWindow: React.FC = () => {
           // 예약 추가만 했다면 이어서 물어볼 것이 없다.
           if (!actionLogs.length || actions.every((a) => a.action === 'schedule')) return;
           done.push(...actionLogs.map((log) => log.text));
+          failedSteps = actionLogs.every((log) => !log.ok) ? failedSteps + 1 : 0;
+          if (failedSteps >= MAX_FAILED_STEPS) {
+            setMessages((prev) => [
+              ...prev,
+              { id: `f-${Date.now().toString(36)}`, role: 'system', text: '같은 작업이 계속 실패해서 멈췄어요. 화면을 확인하고 다시 지시해 주세요.', timestamp: nowTimeLabel() },
+            ]);
+            return;
+          }
           fileData.push(...actionLogs.flatMap((log) => (log.data ? [`${log.text}\n${log.data}`] : [])));
           prompt = buildAgentFollowUpPrompt(promptText, [...fileData.slice(-6), ...actionLogs.map((log) => log.text)]);
           contextMessages.splice(0, contextMessages.length, { from: 'AI', content: `지금까지 실행: ${done.join(', ')}` });
