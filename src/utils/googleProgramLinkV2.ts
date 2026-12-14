@@ -1619,28 +1619,11 @@ export class GoogleProgramLinkV2Manager {
       }
     }
 
-    let device = this.getDeviceIdentity();
+    const device = this.getDeviceIdentity();
     const bucket = this.ensureAccountBucket(email, account.uid);
-    let regKey = buildRegistrationKey(email, CURRENT_PROGRAM_ID, device.deviceId);
+    const regKey = buildRegistrationKey(email, CURRENT_PROGRAM_ID, device.deviceId);
 
-    let existing = bucket.programs.find((p) => p.registrationKey === regKey);
-    if (!existing) {
-      // 로컬 저장소 초기화 등으로 deviceId가 달라진 경우, 동일 프로그램·플랫폼의 기존 등록 기기를 우선 복원한다.
-      const matchedByPlatform = bucket.programs
-        .filter((p) => p.programId === CURRENT_PROGRAM_ID && p.osPlatform === device.osPlatform)
-        .sort((a, b) => (b.lastSeenAt || '').localeCompare(a.lastSeenAt || ''))[0];
-      if (matchedByPlatform) {
-        const restoredIdentity: LocalDeviceIdentityV2 = {
-          ...device,
-          deviceId: matchedByPlatform.deviceId,
-          deviceName: matchedByPlatform.deviceName || device.deviceName,
-        };
-        device = restoredIdentity;
-        this.persistIdentity(restoredIdentity, true);
-        regKey = matchedByPlatform.registrationKey;
-        existing = matchedByPlatform;
-      }
-    }
+    const existing = bucket.programs.find((p) => p.registrationKey === regKey);
     const prevRemoved = bucket.removedPrograms?.[regKey];
     const now = nextMonotonicIso(prevRemoved?.removedAt);
     const wasPreviouslyRemoved = Boolean(prevRemoved);

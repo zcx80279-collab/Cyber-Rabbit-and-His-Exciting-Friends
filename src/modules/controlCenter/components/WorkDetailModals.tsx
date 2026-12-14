@@ -692,7 +692,7 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                     <div className="space-y-1">
                       {task.followUpNotes!.map((note, idx) => (
                         <div key={idx} className="rounded border border-cyan-400/15 bg-[#0b1020] p-2 text-[11px] text-slate-200 whitespace-pre-wrap">
-                          {typeof note === 'string' ? note : note.note}
+                          {note.content}
                         </div>
                       ))}
                     </div>

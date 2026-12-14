@@ -3,7 +3,6 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
-const { normalizePolicy, applyPolicyPatch } = require('./browserCore.cjs');
 
 const DEFAULT_PORT = 47833;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -15,10 +14,9 @@ function loadConfig(file) {
       enabled: raw.enabled === true,
       port: Number.isInteger(raw.port) ? raw.port : DEFAULT_PORT,
       token: typeof raw.token === 'string' && raw.token.length >= 32 ? raw.token : randomBytes(24).toString('hex'),
-      policy: normalizePolicy(raw.policy),
     };
   } catch {
-    return { enabled: false, port: DEFAULT_PORT, token: randomBytes(24).toString('hex'), policy: normalizePolicy(null) };
+    return { enabled: false, port: DEFAULT_PORT, token: randomBytes(24).toString('hex') };
   }
 }
 
@@ -95,7 +93,7 @@ async function buildMcpServer(api) {
     return { content: [{ type: 'image', data: shot.base64, mimeType: shot.mimeType }] };
   }));
   server.registerTool('browser_upload_file', {
-    description: '파일 입력창(input type=file)에 로컬 파일을 넣는다. ref를 생략하면 페이지의 첫 파일 입력창. 절대 경로만, 허용된 폴더(앱 저장 폴더, 사진, 문서, 다운로드, 바탕화면, 보안 설정의 자료 폴더) 안의 파일만 가능.',
+    description: '파일 입력창(input type=file)에 로컬 파일을 넣는다. ref를 생략하면 페이지의 첫 파일 입력창. 절대 경로만, 허용된 폴더(앱 저장 폴더, 사진, 문서, 다운로드, 바탕화면) 안의 파일만 가능.',
     inputSchema: { paths: z.array(z.string()).min(1).max(20), ref: z.number().int().positive().optional(), tabId },
   }, guarded(async (args) => text(await api.uploadFile(args))));
   return server;
@@ -112,16 +110,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
     url: `http://127.0.0.1:${config.port}/mcp`,
     token: config.token,
     error: lastError,
-    policy: config.policy,
   });
-
-  const getPolicy = () => config.policy;
-
-  async function setPolicy(patch) {
-    config = { ...config, policy: applyPolicyPatch(config.policy, patch) };
-    saveConfig(configFile, config);
-    return info();
-  }
 
   async function handleRequest(req, res) {
     const send = (status, body) => {
@@ -188,7 +177,7 @@ function createBrowserMcp({ configFile, api, smoke = false, log = () => {} }) {
     return info();
   }
 
-  return { info, getPolicy, setPolicy, start, stop, setEnabled, rotateToken, buildMcpServer: () => buildMcpServer(api) };
+  return { info, start, stop, setEnabled, rotateToken, buildMcpServer: () => buildMcpServer(api) };
 }
 
 module.exports = { createBrowserMcp, tokenMatches, isLocalHostHeader, DEFAULT_PORT };

@@ -710,9 +710,8 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 const canLink = isOpenWorkOrderStatus(task.status);
                 const isReviewPending = displayGroup === 'review';
                 const isExpanded = expandedTaskId === task.id;
-                const needsPermission =
-                  Boolean(pendingApproval) &&
-                  (pendingApproval?.taskId === task.id || !pendingApproval?.taskId);
+                // 승인 대기 정보에는 업무 번호가 없어, 대기 중이면 모든 카드에 표시됩니다.
+                const needsPermission = Boolean(pendingApproval);
 
                 return (
                   <div

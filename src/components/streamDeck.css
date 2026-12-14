@@ -883,31 +883,6 @@
   cursor: grabbing;
 }
 
-.cyber-stream-title-badge {
-  position: absolute;
-  left: 42%;
-  top: 1.05%;
-  width: 16%;
-  height: 3.4%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  z-index: 5;
-  background: linear-gradient(180deg, #1b2449 0%, #262e5e 100%);
-  border-radius: 4px;
-}
-
-.cyber-stream-title-badge span {
-  font-size: clamp(12px, 1.05cqi, 17px);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: 0.06em;
-  color: #e6f6ff;
-  text-shadow: 0 0 8px rgba(103, 232, 249, 0.5);
-  white-space: nowrap;
-}
-
 /* Web Viewer Viewport (fills the full-width player frame of the lake backdrop) */
 .cyber-stream-video-area {
   position: absolute;

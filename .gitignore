@@ -1,28 +1,15 @@
+.audit/
+.source/
 node_modules/
-build/
-dist/
-coverage/
-.DS_Store
+release/
 *.log
 .env*
 !.env.example
-
-# Private API encryption key
-.local/
-desktop-app/
-release/
-desktop/icon.ico
-.desktop-smoke/
-
-# Android signing keystore & GPG backup credentials (never commit)
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 *.vault.enc
-cyberrabbit-keystore-gpg.asc
-gpg-private.asc
-gpg-passphrase.txt
-ANDROID_KEYSTORE_BASE64.txt
-KEYSTORE_CREDENTIALS.txt
-release-artifacts/
 
-/data/

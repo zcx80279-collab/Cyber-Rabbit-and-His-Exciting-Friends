@@ -266,16 +266,10 @@ export default function App() {
       void runUpdateCheck(false);
     };
 
-    const handleManualUpdateEvent = () => {
-      void runUpdateCheck(true);
-    };
-
     window.addEventListener('pageshow', handlePageShow);
-    window.addEventListener('cyber-check-app-update', handleManualUpdateEvent);
     document.addEventListener('visibilitychange', handleVisibilityCheck);
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
-      window.removeEventListener('cyber-check-app-update', handleManualUpdateEvent);
       document.removeEventListener('visibilitychange', handleVisibilityCheck);
     };
   }, [runUpdateCheck]);
@@ -935,6 +929,8 @@ export default function App() {
     {id:'main', label:'사이버토끼OS', description:'메인 대시보드 & 사운드 플레이어', icon:'main', onOpen:()=>openWindow('main_os')},
     {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
     {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
+    {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
+    {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
     {id:'notion_planner', label:'다이어리', description:'노션 연동 · 예약 업로드 · 달력 일정', icon:'diary', onOpen:()=>openWindow('notion_planner')},
     {id:'convenience', label:'작업실', description:'파일 탐색기 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},

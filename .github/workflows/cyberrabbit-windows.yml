@@ -1,0 +1,111 @@
+name: CyberRabbit OS Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref: {description: Private source main or a full commit SHA contained in main, required: true, default: main}
+      version: {description: X.Y.Z or auto, required: true, default: auto}
+      publish: {description: Publish release and update feed, required: true, type: boolean, default: false}
+
+concurrency: {group: cyberrabbit-os-windows-release, cancel-in-progress: false}
+permissions: {contents: write}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: cyberrabbit-os-release
+    steps:
+      - name: Check out public orchestration
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - name: Generate Source Reader installation token
+        id: source_reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.CYBERRABBIT_SOURCE_READER_APP_ID }}
+          private-key: ${{ secrets.CYBERRABBIT_SOURCE_READER_APP_PRIVATE_KEY }}
+          owner: zcx80279-collab
+          repositories: Magic-Rabbit
+          permission-contents: read
+          permission-metadata: read
+      - name: Resolve and trust private source revision
+        id: source
+        shell: bash
+        env: {GH_TOKEN: '${{ steps.source_reader.outputs.token }}', REQUESTED_REF: '${{ inputs.source_ref }}'}
+        run: |
+          set -euo pipefail
+          if [ "$REQUESTED_REF" = main ]; then
+            source_sha=$(gh api repos/zcx80279-collab/Magic-Rabbit/commits/main --jq .sha)
+          elif [[ "$REQUESTED_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            source_sha=$(gh api "repos/zcx80279-collab/Magic-Rabbit/commits/$REQUESTED_REF" --jq .sha)
+            status=$(gh api "repos/zcx80279-collab/Magic-Rabbit/compare/${source_sha}...main" --jq .status)
+            case "$status" in ahead|identical) ;; *) echo "::error::The source commit is not contained in private main."; exit 1;; esac
+          else
+            echo "::error::source_ref must be main or a full commit SHA."; exit 1
+          fi
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+      - name: Check out private CyberRabbit OS source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: zcx80279-collab/Magic-Rabbit
+          ref: ${{ steps.source.outputs.sha }}
+          token: ${{ steps.source_reader.outputs.token }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: .source/cyberrabbit-os
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with: {node-version: '24', cache: npm, cache-dependency-path: .source/cyberrabbit-os/package-lock.json}
+      - name: Resolve monotonic version
+        id: version
+        shell: bash
+        env: {GITHUB_TOKEN: '${{ github.token }}'}
+        run: node scripts/resolve-version.mjs windows '${{ inputs.version }}'
+      - name: Scan private source before secrets are restored
+        shell: bash
+        run: bash scripts/security-scan.sh .source/cyberrabbit-os
+      - name: Set exact build version
+        run: node scripts/set-source-version.mjs .source/cyberrabbit-os '${{ steps.version.outputs.version }}'
+      - name: Install, test, and build installer
+        working-directory: .source/cyberrabbit-os
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GOOGLE_DESKTOP_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_DESKTOP_OAUTH_CLIENT_ID }}
+        run: |
+          if (-not $env:GOOGLE_DESKTOP_OAUTH_CLIENT_ID) { throw 'GOOGLE_DESKTOP_OAUTH_CLIENT_ID is missing' }
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run lint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run desktop:prepare
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron-builder --config electron-builder.yml --win --publish never
+      - name: Verify Windows artifacts
+        shell: bash
+        env: {VERSION: '${{ steps.version.outputs.version }}'}
+        run: |
+          set -euo pipefail
+          root=.source/cyberrabbit-os/release; exe="$root/CyberRabbitOS-Setup-${VERSION}.exe"; blockmap="${exe}.blockmap"; yml="$root/latest.yml"
+          for file in "$exe" "$blockmap" "$yml"; do test -s "$file"; done
+          test "$(dd if="$exe" bs=2 count=1 2>/dev/null)" = MZ
+          if strings "$exe" | grep -Eq '(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)'; then echo '::error::High-confidence secret pattern embedded in EXE.'; exit 1; fi
+      - name: Publish immutable release and Windows feed
+        if: inputs.publish
+        shell: bash
+        env: {GH_TOKEN: '${{ github.token }}', GITHUB_TOKEN: '${{ github.token }}', VERSION: '${{ steps.version.outputs.version }}', TAG: '${{ steps.version.outputs.tag }}', SOURCE_SHA: '${{ steps.source.outputs.sha }}'}
+        run: |
+          set -euo pipefail
+          root=.source/cyberrabbit-os/release; exe="CyberRabbitOS-Setup-${VERSION}.exe"
+          gh release view "$TAG" >/dev/null 2>&1 && { echo '::error::Release tag already exists.'; exit 1; } || true
+          gh release create "$TAG" "$root/$exe" "$root/$exe.blockmap" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "CyberRabbit OS Windows v${VERSION}" --notes "Cyber Rabbit OS Windows
+
+          Source commit: ${SOURCE_SHA}"
+          encoded_tag=$(node -p 'encodeURIComponent(process.argv[1])' "$TAG"); base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${encoded_tag}"
+          sed -e "s#url: ${exe}#url: ${base}/${exe}#" -e "s#path: ${exe}#path: ${base}/${exe}#" "$root/latest.yml" >"$root/public-latest.yml"
+          node scripts/publish-feed.mjs cyberrabbit-os/windows/latest.yml "$root/public-latest.yml" "CyberRabbit OS Windows ${VERSION} feed"
+          jq -n --arg version "$VERSION" --arg tag "$TAG" --arg url "${base}/${exe}" --arg name "$exe" --arg source "$SOURCE_SHA" --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{version:$version,tag_name:$tag,name:("CyberRabbit OS Windows v"+$version),body:"CyberRabbit OS Windows",published_at:$published,source_sha:$source,assets:[{name:$name,browser_download_url:$url}]}' >"$root/windows-feed.json"
+          node scripts/publish-feed.mjs cyberrabbit-os/windows/release.json "$root/windows-feed.json" "CyberRabbit OS Windows ${VERSION} release feed"

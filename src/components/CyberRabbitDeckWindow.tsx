@@ -121,7 +121,7 @@ export function CyberRabbitDeckWindow() {
     height: 447,
   });
 
-  if (!winState?.isOpen || (isAndroid && winState.isMinimized)) {
+  if (!winState?.isOpen || winState.isMinimized) {
     return null;
   }
 
@@ -305,7 +305,6 @@ export function CyberRabbitDeckWindow() {
         maxWidth: 'none',
         maxHeight: 'none',
         zIndex: getZIndex('stream_deck'),
-        ...(winState.isMinimized ? { display: 'none' } : {}),
       }
     : {
         left: winState.position.x,
@@ -315,7 +314,6 @@ export function CyberRabbitDeckWindow() {
         maxWidth: 'calc(100vw - 8px)',
         maxHeight: 'calc(100dvh - 60px - env(safe-area-inset-bottom, 0px))',
         zIndex: getZIndex('stream_deck'),
-        ...(winState.isMinimized ? { display: 'none' } : {}),
       };
 
   const canvasStyle = {
@@ -342,7 +340,6 @@ export function CyberRabbitDeckWindow() {
         data-window-id="stream_deck"
         className="cyber-deck-window"
         style={windowStyle}
-        aria-hidden={winState.isMinimized}
         onPointerDownCapture={() => bringToFront('stream_deck')}
         aria-label="CYBER RABBIT OS STREAM DECK"
       >
@@ -351,7 +348,6 @@ export function CyberRabbitDeckWindow() {
             <CyberRabbitStreamingView
               titleBarProps={titleBarProps}
               isFocused={isWindowFocused('stream_deck')}
-              isMinimized={Boolean(winState.isMinimized)}
               onBack={() => setViewMode('macro')}
             />
           </Suspense>
@@ -680,7 +676,7 @@ export function CyberRabbitDeckWindow() {
         {!winState.isMaximized && resizeHandles}
       </div>
 
-      {isSettingsOpen && !winState.isMinimized && (
+      {isSettingsOpen && (
         <Suspense fallback={null}>
           <CyberRabbitDeckSettingsModal
             isOpen={isSettingsOpen}

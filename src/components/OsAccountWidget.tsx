@@ -3,8 +3,6 @@ import {
   CloudUpload,
   FolderSync,
   Loader2,
-  Plug,
-  RefreshCw,
   UserCheck,
   UserRound,
 } from 'lucide-react';
@@ -249,14 +247,9 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
   });
   const [drivePending, setDrivePending] = useState(false);
   const [localPending, setLocalPending] = useState(false);
-  const [agentInfo, setAgentInfo] = useState<CyberRabbitBrowserMcpInfo | null>(null);
-  const [agentPending, setAgentPending] = useState(false);
-  const [updatePending, setUpdatePending] = useState(false);
 
   const driveLockRef = useRef(false);
   const localLockRef = useRef(false);
-  const agentLockRef = useRef(false);
-  const updateLockRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -321,73 +314,6 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
       localLockRef.current = false;
       setLocalPending(false);
     }
-  };
-
-  const agentBridge = typeof window !== 'undefined' ? window.cyberRabbitDesktop?.browser : undefined;
-
-  useEffect(() => {
-    if (!agentBridge) return;
-    let active = true;
-    const load = () => {
-      void agentBridge
-        .mcpInfo()
-        .then((info) => {
-          if (active) setAgentInfo(info);
-        })
-        .catch(() => {});
-    };
-    load();
-    const onChanged = (ev: Event) => {
-      const detail = (ev as CustomEvent<CyberRabbitBrowserMcpInfo | undefined>).detail;
-      if (detail && active) setAgentInfo(detail);
-      else load();
-    };
-    window.addEventListener('cyber-browser-mcp-changed', onChanged);
-    const timer = window.setInterval(load, 5000);
-    return () => {
-      active = false;
-      window.removeEventListener('cyber-browser-mcp-changed', onChanged);
-      window.clearInterval(timer);
-    };
-  }, [agentBridge]);
-
-  const handleAgentToggle = async () => {
-    if (!agentBridge || agentLockRef.current || agentPending) return;
-    agentLockRef.current = true;
-    setAgentPending(true);
-    onPlaySound?.(640, 0.05);
-    try {
-      const next = await agentBridge.setMcpEnabled(!agentInfo?.running);
-      setAgentInfo(next);
-      window.dispatchEvent(new CustomEvent('cyber-browser-mcp-changed', { detail: next }));
-      if (next.running) {
-        emitOsBackupToast('에이전트 연결을 켰어요.', 'success');
-      } else if (next.error) {
-        emitOsBackupToast(`에이전트 연결을 켜지 못했어요: ${next.error}`, 'error');
-      } else {
-        emitOsBackupToast('에이전트 연결을 껐어요.', 'success');
-      }
-    } catch (err: any) {
-      emitOsBackupToast(`에이전트 연결 중 오류가 발생했어요: ${err?.message || err}`, 'error');
-    } finally {
-      agentLockRef.current = false;
-      setAgentPending(false);
-    }
-  };
-
-  const handleCheckUpdate = () => {
-    if (updateLockRef.current || updatePending) return;
-    updateLockRef.current = true;
-    setUpdatePending(true);
-    onPlaySound?.(680, 0.05);
-    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cyber-check-app-update'));
-    }
-    emitOsBackupToast('최신 버전을 확인하고 있어요…', 'info');
-    window.setTimeout(() => {
-      updateLockRef.current = false;
-      setUpdatePending(false);
-    }, 1200);
   };
 
   return (
@@ -456,43 +382,6 @@ export const OsTrayAccountPopover = memo(function OsTrayAccountPopover({
               <FolderSync size={13} className="shrink-0" />
             )}
             <span>{isLocalBusy ? '폴더 백업 중…' : '내장 폴더 백업'}</span>
-          </button>
-        </div>
-
-        <div className="tray-account-btn-row tray-account-backup-row">
-          <button
-            type="button"
-            className="tray-account-btn tray-account-backup-btn tray-account-backup-btn-drive"
-            disabled={agentPending || !agentBridge}
-            aria-busy={agentPending}
-            aria-pressed={Boolean(agentInfo?.running)}
-            title={agentBridge ? '에이전트가 다이어리 브라우저를 조작할 수 있게 켜고 끕니다' : 'Windows 설치 앱에서만 쓸 수 있어요'}
-            style={agentInfo?.running ? { borderColor: '#4ade80', color: '#bbf7d0' } : undefined}
-            onClick={() => {
-              void handleAgentToggle();
-            }}
-          >
-            {agentPending ? (
-              <Loader2 size={13} className="animate-spin shrink-0" />
-            ) : (
-              <Plug size={13} className="shrink-0" />
-            )}
-            <span>{agentPending ? '연결 변경 중…' : agentInfo?.running ? '에이전트 끄기' : '에이전트 켜기'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="tray-account-btn tray-account-backup-btn tray-account-backup-btn-local"
-            disabled={updatePending}
-            aria-busy={updatePending}
-            onClick={handleCheckUpdate}
-          >
-            {updatePending ? (
-              <Loader2 size={13} className="animate-spin shrink-0" />
-            ) : (
-              <RefreshCw size={13} className="shrink-0" />
-            )}
-            <span>{updatePending ? '버전 확인 중…' : '버전 업데이트'}</span>
           </button>
         </div>
       </div>
