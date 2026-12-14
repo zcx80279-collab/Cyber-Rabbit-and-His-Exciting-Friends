@@ -736,10 +736,7 @@ export const DevVillageView = memo(function DevVillageView({
             agents={agents}
             isRunning={isRunning}
             onClose={closeProfile}
-            onOpenCommand={() => {
-              setProfileAgentId(null);
-              setSelectedAgentId(profileAgent.id);
-            }}
+            onSendOrder={(text) => onDispatchToAgent(profileAgent.id, text)}
             onUseSkill={onDispatchToAgent}
           />
         )}

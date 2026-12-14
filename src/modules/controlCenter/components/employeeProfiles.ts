@@ -14,6 +14,10 @@ export interface ProfileSkill {
   order: string;
   /** 실제로 실행하는 직원 */
   executor: AIServiceId;
+  /** 파일을 직접 여는 직원에게 알려 주는 본문 위치 */
+  file?: string;
+  /** SKILL.md가 아니라 옵시디언 스킬 게시판 설명을 읽는 일 */
+  board?: boolean;
 }
 
 export interface EmployeeProfile {
@@ -26,6 +30,8 @@ export interface EmployeeProfile {
   role: string;
   duties: string[];
   skills: ProfileSkill[];
+  /** 스킬이 없을 때 보여 주는 까닭 */
+  noSkillReason?: string;
   /** 그림마다 책갈피·상태 자리가 다를 때만 [x0, y0, x1, y1] (1670×941 기준) */
   spots?: Partial<Record<'blue' | 'green' | 'red' | 'snap' | 'status', [number, number, number, number]>>;
 }
@@ -38,6 +44,19 @@ const RED_BOOK_SPOTS: EmployeeProfile['spots'] = {
   snap: [1550, 362, 1668, 462],
   status: [1098, 287, 1290, 337],
 };
+
+// 스킬은 옵시디언 스킬 게시판·분담표를 따릅니다. 직원이 OS 안에서 본문을 읽을 수 있는 것만 넣습니다.
+const CONTROL = 'D:\\OS 중앙통제실\\';
+
+const firstPass = (executor: AIServiceId, file?: string): ProfileSkill => ({
+  name: '수동 1차 분류',
+  skill: 'memory-first-pass-manual',
+  summary: '제미나이가 하지 못할 때, 아직 분류하지 않은 업무 기록을 살펴 공용 기억에 추가합니다.',
+  usage: '제미나이의 자동 분류를 대신해야 할 때 사용합니다. 기존 기억을 수정하거나 삭제하지 않습니다.',
+  order: '1차 분류해',
+  executor,
+  file,
+});
 
 export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = {
   gemini: {
@@ -82,7 +101,7 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
     subtitle: 'GPT',
     role: '업무 총괄 부장',
     duties: ['업무 지시서 기반 작업', '자료 조사·보조 정리', '핵심 분석·기획·종합 검토'],
-    skills: [],
+    skills: [firstPass('gpt')],
     spots: RED_BOOK_SPOTS,
   },
   gemini_work: {
@@ -93,6 +112,7 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
     role: '통합팀 업무 지원',
     duties: ['일반·개발 업무 지원', '자료 조사·교차 검증', '코드 보조·테스트 검증'],
     skills: [],
+    noSkillReason: '스킬 문서를 읽는 기능이 아직 없습니다',
     spots: RED_BOOK_SPOTS,
   },
   tosuni: {
@@ -102,7 +122,17 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
     subtitle: 'Tosuni',
     role: '검수 담당',
     duties: ['검수 의견 종합', '교차 검증', '보고서 정리·보고'],
-    skills: [],
+    skills: [
+      {
+        name: '수정 결과 검수 체크리스트',
+        skill: '수정 결과 검수 체크리스트',
+        summary: '수정한 것이 정말 되는지 점검표로 확인합니다.',
+        usage: '작업이 끝났다고 보고하기 전에 사용합니다. 확인하지 못한 항목은 "미검증"으로 적습니다.',
+        order: '검수 체크리스트로 점검해',
+        executor: 'tosuni',
+        board: true,
+      },
+    ],
     spots: RED_BOOK_SPOTS,
   },
   antigravity: {
@@ -112,7 +142,37 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
     subtitle: 'Antigravity',
     role: '코딩팀 개발 담당',
     duties: ['개발·분석·구현', '자료 조사·종합 검토', '옵시디언 기록·스킬 정리'],
-    skills: [],
+    skills: [
+      {
+        name: '개발 일지 정리',
+        skill: 'os-dev-journal',
+        summary: '최신 인수인계서를 작업별로 쉽게 요약해 옵시디언 개발일지에 기록합니다.',
+        usage: '"개발 일지 정리해 줘"라고 할 때 사용합니다. 이미 적은 내용은 다시 적지 않습니다.',
+        order: '개발 일지 정리해',
+        executor: 'antigravity',
+        file: CONTROL + '스킬\\개발일지\\SKILL.md',
+      },
+      {
+        name: '개발 결과 기록',
+        skill: 'obsidian-result-logger',
+        summary: '마친 개발 작업의 최종 결과를 옵시디언 결과판에 표준 형식으로 남깁니다.',
+        usage: '개발 작업을 마쳤을 때 사용합니다.',
+        order: '개발 결과를 기록해',
+        executor: 'antigravity',
+        file: CONTROL + '스킬\\옵시디언_결과기록\\SKILL.md',
+      },
+      {
+        name: '스킬 문서 정리·분류',
+        skill: '스킬 문서 정리·분류',
+        summary: 'AI가 따라야 할 지시 문서를 모아 분류합니다.',
+        usage: '새 규칙이 생기거나 오래된 내용을 고칠 때 사용합니다.',
+        order: '스킬 문서를 정리해',
+        executor: 'antigravity',
+        board: true,
+        file: CONTROL + '스킬게시판\\스킬 문서 정리·분류.md',
+      },
+      firstPass('antigravity', CONTROL + '스킬\\1차분류_수동\\SKILL.md'),
+    ],
     spots: RED_BOOK_SPOTS,
   },
   claude: {
@@ -123,6 +183,7 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
     role: '코딩팀 팀장',
     duties: ['개발·분석·구현', '자료 조사·보조 정리', '핵심 분석·기획·종합 검토'],
     skills: [],
+    noSkillReason: '스킬 폴더를 읽을 권한이 없어 등록하지 않았습니다',
     spots: RED_BOOK_SPOTS,
   },
 };
@@ -131,7 +192,10 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
 export function buildSkillCommand(skill: ProfileSkill): string {
   return [
     `[스킬 실행: ${skill.name}] ${skill.order}.`,
-    `먼저 ${skill.skill} 스킬 본문을 읽고(read) 그 순서대로 실행하세요.`,
+    skill.board
+      ? `먼저 스킬 게시판의 "${skill.skill}" 설명을 읽고(board) 그 순서대로 실행하세요.`
+      : `먼저 ${skill.skill} 스킬 본문을 읽고(read) 그 순서대로 실행하세요.`,
+    ...(skill.file ? [`본문 파일: ${skill.file}`] : []),
     '끝나면 한 일과 못 한 일(이유 포함)을 보고하세요.',
     '기억 쓰기가 권한 때문에 거부되면 [PERMISSION_REQUIRED]와 사유를 적어 보고하세요.',
   ].join('\n');
