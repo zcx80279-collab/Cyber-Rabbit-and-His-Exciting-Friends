@@ -16,6 +16,7 @@ import {
 import {
   createDefaultCodingWorkspacePolicy,
   createDefaultPipelineConfigs,
+  getPipelineNodeCode,
   hydrateCodingWorkspacePolicy,
   hydratePipelineConfigs,
 } from '../engine/pipelineEngine.ts';
@@ -78,6 +79,7 @@ export function createInitialAgents(): AIAgentConfig[] {
   return [
     {
       id: 'gpt',
+      moduleCode: getPipelineNodeCode('gpt'),
       name: 'GPT',
       department: 'general_chat',
       rank: '부장',
@@ -90,6 +92,7 @@ export function createInitialAgents(): AIAgentConfig[] {
     },
     {
       id: 'gemini',
+      moduleCode: getPipelineNodeCode('gemini'),
       name: 'Gemini',
       department: 'general_chat',
       rank: '팀장',
@@ -102,6 +105,7 @@ export function createInitialAgents(): AIAgentConfig[] {
     },
     {
       id: 'antigravity',
+      moduleCode: getPipelineNodeCode('antigravity'),
       name: 'Antigravity',
       department: 'development',
       jobTrack: 'development',
@@ -115,6 +119,7 @@ export function createInitialAgents(): AIAgentConfig[] {
     },
     {
       id: 'gemini_work',
+      moduleCode: getPipelineNodeCode('gemini_work'),
       name: '제미나이 워크',
       department: 'shared_support',
       jobTrack: 'multi',
@@ -129,6 +134,7 @@ export function createInitialAgents(): AIAgentConfig[] {
     },
     {
       id: 'tosuni',
+      moduleCode: getPipelineNodeCode('tosuni'),
       name: '토순이',
       department: 'shared_support',
       jobTrack: 'multi',
@@ -143,6 +149,7 @@ export function createInitialAgents(): AIAgentConfig[] {
     },
     {
       id: 'claude',
+      moduleCode: getPipelineNodeCode('claude'),
       name: 'Claude',
       department: 'development',
       jobTrack: 'development',
@@ -254,6 +261,7 @@ export function createSharedRepository(
           const normalizedRank = normalizeRank(agent.rank);
           return {
             ...agent,
+            moduleCode: getPipelineNodeCode(agent.id),
             name: RENAMED_AGENT_NAMES[agent.id] ?? agent.name,
             rank: normalizedRank,
             hasCommandAuthority: resolveCommandAuthority({

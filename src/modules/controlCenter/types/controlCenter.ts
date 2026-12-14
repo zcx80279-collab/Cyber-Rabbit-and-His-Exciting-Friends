@@ -1,5 +1,14 @@
 export type AIServiceId = 'gpt' | 'gemini' | 'antigravity' | 'gemini_work' | 'tosuni' | 'claude';
 
+/**
+ * 화면에 표시하지 않는 내부 데이터 전용 모듈 번호 체계:
+ * 00: 우체통(mailbox), 01: 토순이(tosuni), 02: 안티그라비티(antigravity),
+ * 03: 클로드(claude), 04: 제미나이 일반(gemini), 05: 제미나이 워크(gemini_work), 06: 지피티(gpt)
+ */
+export type PipelineNodeCode = '00' | '01' | '02' | '03' | '04' | '05' | '06';
+
+export type PipelineParticipantId = 'mailbox' | AIServiceId;
+
 export type DepartmentId = 'general_chat' | 'development' | 'shared_support';
 
 export type JobTrack = 'general' | 'development' | 'multi';
@@ -259,6 +268,8 @@ export interface CodingTeamLockState {
 
 export interface AIAgentConfig {
   id: AIServiceId;
+  /** 화면에 표시하지 않는 데이터 전용 AI 모듈 번호 ('01'~'06') */
+  moduleCode?: PipelineNodeCode;
   name: string;
   department: DepartmentId;
   /** Optional explicit job track (general / development / multi). */
@@ -680,6 +691,10 @@ export type PipelineStageMode = 'relay_step' | 'fallback_chain' | 'parallel_grou
 export interface PipelineAgentBlock {
   id: string;
   agentId: AIServiceId;
+  /** 화면에 표시하지 않는 데이터 전용 AI 모듈 번호 ('01'~'06') */
+  nodeCode?: PipelineNodeCode;
+  /** 파이프라인 내 움직이는 순서 번호 (1, 2, 3...) */
+  orderNumber?: number;
   rolePrompt?: string;
   model?: string;
 }
@@ -695,7 +710,10 @@ export interface TeamPipelineConfig {
   trackId: PipelineTrackId;
   name: string;
   enabled: boolean;
+  /** 파이프라인 시작 노드 코드 (항상 '00' 우체통) */
+  entryNodeCode?: '00';
   stages: PipelineStageConfig[];
+  /** 하위 호환용 파생 플래그 (stages 내 토순이 '01' 모듈 포함 여부와 자동 동기화) */
   tosuniGateEnabled: boolean;
   updatedAt: string;
 }
@@ -704,6 +722,7 @@ export type PipelineConfigMap = Record<PipelineTrackId, TeamPipelineConfig>;
 
 export interface TaskPipelineExecution {
   trackId: PipelineTrackId;
+  entryNodeCode?: '00';
   stages: PipelineStageConfig[];
   tosuniGateEnabled: boolean;
 }

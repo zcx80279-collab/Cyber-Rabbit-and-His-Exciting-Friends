@@ -3,6 +3,8 @@ import {
   buildPipelineHandoffPrompt,
   hydrateCodingWorkspacePolicy,
   hydratePipelineConfigs,
+  isTosuniBlock,
+  normalizeTaskPipelineExecution,
 } from './pipelineEngine.ts';
 import type {
   CodingWorkspacePolicy,
@@ -5160,8 +5162,9 @@ export class CentralControlEngine {
     task: TaskRecord,
     userApprovedExecution: boolean
   ): Promise<void> {
-    const pipeline = task.pipelineExecution;
-    if (!pipeline || pipeline.stages.length === 0) return;
+    const rawPipeline = task.pipelineExecution;
+    if (!rawPipeline || rawPipeline.stages.length === 0) return;
+    const pipeline = normalizeTaskPipelineExecution(rawPipeline);
 
     const taskId = task.id;
     this.activeManualTaskId = taskId;
@@ -5176,7 +5179,7 @@ export class CentralControlEngine {
           ? {
               ...t,
               status: 'IN_PROGRESS',
-              finalSummary: `${pipeline.trackId === 'coding' ? '코딩팀' : '일반팀'} 파이프라인 실행 중...`,
+              finalSummary: `${pipeline.trackId === 'coding' ? '개발팀' : '일반팀'} 파이프라인 실행 중...`,
               updatedAt: new Date().toISOString(),
             }
           : t
@@ -5197,6 +5200,75 @@ export class CentralControlEngine {
     } | null = null;
     let lastErrorCode: string | undefined;
     let lastErrorMessage: string | undefined;
+    let tosuniResult = '';
+
+    const runTosuniModuleBlock = async (params: {
+      block: NonNullable<TaskRecord['pipelineExecution']>['stages'][number]['blocks'][number];
+    }): Promise<boolean> => {
+      if (signal.aborted || quotaExhausted || confirmationDetected || failCount > 0) {
+        return false;
+      }
+      const orderTag = params.block.orderNumber ? `${params.block.orderNumber}번 · ` : '';
+
+      if (
+        pipeline.trackId === 'coding' &&
+        task.project &&
+        task.project !== 'etc' &&
+        lastSuccessfulAgentId
+      ) {
+        executedAgentIds.push('tosuni');
+        const stageOutcome = await this.runTosuniReviewStage({
+          taskId,
+          task,
+          project: task.project,
+          assigneeId: lastSuccessfulAgentId,
+          collectedOutputs,
+          userApprovedExecution,
+          signal,
+        });
+        tosuniResult = stageOutcome.tosuniResult;
+        if (stageOutcome.quotaExhausted) quotaExhausted = true;
+        if (stageOutcome.confirmationDetected) confirmationDetected = stageOutcome.confirmationDetected;
+        if (stageOutcome.failed) {
+          failCount += 1;
+          lastErrorCode = stageOutcome.errorCode;
+          lastErrorMessage = stageOutcome.errorMessage;
+          return false;
+        }
+        return true;
+      }
+
+      const tosuniAgent = this.store.agents.find((a) => a.id === 'tosuni');
+      if (!tosuniAgent || tosuniAgent.connectionStatus !== '연결됨') {
+        return true;
+      }
+
+      executedAgentIds.push('tosuni');
+      const roleNote = params.block.rolePrompt
+        ? `\n\n[추가 검수 지침]\n${params.block.rolePrompt}`
+        : '';
+      const summaryRes = await this.executeSingleAgent({
+        taskId,
+        agent: tosuniAgent,
+        prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n[앞 단계 AI 작업 결과 목록]\n${collectedOutputs.join('\n\n---\n\n')}${roleNote}\n\n위 결과들을 검수하고 중복 없이 핵심만 사용자에게 보고하기 좋게 종합 정리해 주세요.`,
+        systemInstruction:
+          '당신은 중앙통제실의 검수 및 보고 정리 담당 토순이입니다. 앞 단계 AI들의 응답을 검수·요약하여 사용자에게 깔끔한 최종 보고서를 작성하세요.',
+        userApprovedExecution,
+        modelOverride: params.block.model,
+        signal,
+      });
+
+      if (summaryRes.ok && summaryRes.text.trim()) {
+        tosuniResult = '토순이 종합 완료';
+        collectedOutputs.unshift(`[${orderTag}토순이 종합 보고]\n${summaryRes.text.trim()}`);
+        if (successCount === 0) {
+          successCount += 1;
+          lastSuccessfulAgentId = 'tosuni';
+        }
+        return true;
+      }
+      return true;
+    };
 
     const runBlock = async (params: {
       agent: AIAgentConfig;
@@ -5445,9 +5517,17 @@ export class CentralControlEngine {
           continue;
         }
 
-        // relay_step (기본 순차 릴레이: 1번 작업 후 git diff + 보고서를 2번으로 넘김)
+        // relay_step (순차 릴레이: 이전 단계 완료 후 git diff + 보고서를 다음 번호 모듈로 넘김)
         const block = stage.blocks[0];
         if (!block) continue;
+
+        // 토순이(01) 모듈은 파이프라인 어느 위치에 배치되든 항상 검수·종합 역할로 동작합니다.
+        if (isTosuniBlock(block)) {
+          const ok = await runTosuniModuleBlock({ block });
+          if (!ok) break;
+          continue;
+        }
+
         const agent = this.store.agents.find((a) => a.id === block.agentId);
         if (!agent) {
           failCount += 1;
@@ -5466,6 +5546,7 @@ export class CentralControlEngine {
           diffSnapshot: latestWorkspaceDiff,
         });
 
+        const orderLabel = block.orderNumber ? `${block.orderNumber}번` : `${sIdx + 1}단계`;
         if (res.ok) {
           const confirmCheck = this.detectWorkConfirmationRequest(res.text);
           if (confirmCheck.isConfirmation) {
@@ -5478,7 +5559,7 @@ export class CentralControlEngine {
             successCount += 1;
             lastSuccessfulAgentId = agent.id;
           }
-          collectedOutputs.push(`[${sIdx + 1}단계 · ${agent.name}]\n${res.text}`);
+          collectedOutputs.push(`[${orderLabel} · ${agent.name}]\n${res.text}`);
 
           // 다음 릴레이 단계가 남아있다면 코딩 저장소의 실제 git diff 스냅샷을 캡처해 넘긴다
           if (sIdx + 1 < stages.length && pipeline.trackId === 'coding') {
@@ -5497,58 +5578,11 @@ export class CentralControlEngine {
               requestedBy: agent.id,
             };
           }
-          collectedOutputs.push(`[${sIdx + 1}단계 · ${agent.name} 오류]\n${itemOutput}`);
+          collectedOutputs.push(`[${orderLabel} · ${agent.name} 오류]\n${itemOutput}`);
           if (pipeline.trackId === 'coding') {
             latestWorkspaceDiff = await this.workspaceDiffStage.captureDiff(task.project);
           }
           break;
-        }
-      }
-
-      // 토순이 마무리 단계
-      let tosuniResult = '';
-      if (
-        pipeline.tosuniGateEnabled &&
-        !signal.aborted &&
-        !quotaExhausted &&
-        !confirmationDetected &&
-        failCount === 0 &&
-        successCount > 0
-      ) {
-        if (pipeline.trackId === 'coding' && task.project && task.project !== 'etc' && lastSuccessfulAgentId) {
-          const stageOutcome = await this.runTosuniReviewStage({
-            taskId,
-            task,
-            project: task.project,
-            assigneeId: lastSuccessfulAgentId,
-            collectedOutputs,
-            userApprovedExecution,
-            signal,
-          });
-          tosuniResult = stageOutcome.tosuniResult;
-          if (stageOutcome.quotaExhausted) quotaExhausted = true;
-          if (stageOutcome.confirmationDetected) confirmationDetected = stageOutcome.confirmationDetected;
-          if (stageOutcome.failed) {
-            failCount += 1;
-            lastErrorCode = stageOutcome.errorCode;
-            lastErrorMessage = stageOutcome.errorMessage;
-          }
-        } else if (pipeline.trackId === 'general') {
-          const tosuniAgent = this.store.agents.find((a) => a.id === 'tosuni');
-          if (tosuniAgent && tosuniAgent.connectionStatus === '연결됨') {
-            const summaryRes = await this.executeSingleAgent({
-              taskId,
-              agent: tosuniAgent,
-              prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n[일반팀 AI 작업 결과 목록]\n${collectedOutputs.join('\n\n---\n\n')}\n\n위 결과들을 중복 없이 핵심만 사용자에게 보고하기 좋게 종합 정리해 주세요.`,
-              systemInstruction: '당신은 중앙통제실의 보고 정리 담당 토순이입니다. 일반팀 AI들의 응답을 검증·요약하여 사용자에게 깔끔한 최종 보고서를 작성하세요.',
-              userApprovedExecution,
-              signal,
-            });
-            if (summaryRes.ok && summaryRes.text.trim()) {
-              tosuniResult = '토순이 종합 완료';
-              collectedOutputs.unshift(`[토순이 종합 보고]\n${summaryRes.text.trim()}`);
-            }
-          }
         }
       }
 
