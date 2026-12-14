@@ -127,6 +127,14 @@ import {
 export const MANDATORY_REPORT_RULE =
   '[의무 보고] 성공·실패와 관계없이 답변 끝에 반드시 "[업무 보고]" 제목을 달고 결과(완료/실패/보류), 한 일, 발생한 오류와 원인, 해결 방법을 짧게 적으세요. 이 보고는 사용자가 읽으므로 영어·전문용어·파일 경로 없이 쉬운 우리말로 항목당 한 줄만 쓰세요. 해당이 없으면 "없음"으로 적고, 실제로 하지 않은 일을 완료로 쓰지 마세요.';
 
+/** 개발팀이 이미지 리소스가 필요할 때 토순이에게 요청하는 규칙 */
+export const DEV_TEAM_IMAGE_REQUEST_RULE = [
+  '[이미지 생성 요청 규칙 (개발팀 → 토순이)]',
+  '- 개발 업무 중 사진이나 이미지 리소스가 필요하면 직접 임의 생성하지 말고, 전용 API 키를 보유한 토순이에게 이미지 생성을 요청하세요.',
+  '- 요청 방법: 로컬 중앙통제실 API `POST http://127.0.0.1:3000/api/control-center/tosuni/generate-image`에 JSON `{ "prompt": "이미지 설명", "outputPath": "저장할 절대경로.png", "aspectRatio": "16:9", "requestedBy": "담당자ID" }`를 전송해 생성된 PNG 파일 경로를 받아 사용하세요.',
+  '- 토순이 전용 키가 없거나 이미지 생성이 실패하면 임의로 우회하지 말고 사용자에게 보고하세요.',
+].join('\n');
+
 /** 지침 + 계획서·자료실 블록의 전체 한도, 그리고 지침이 길어도 남겨 둘 계획서·자료실 최소 분량 */
 const MAX_INSTRUCTION_CHARS = 30_000;
 const MIN_EXTRA_BLOCK_CHARS = 2_000;
@@ -2702,7 +2710,8 @@ export class CentralControlEngine {
         .map(([label, content]) => `[${label}]\n${content.trim()}`);
       // 업무 실행(대화·회의 제외)은 반드시 보고를 남기게 합니다.
       const reportRule = params.generalChatPrompt ? '' : MANDATORY_REPORT_RULE;
-      const activeInstruction = [...promptBlocks, params.systemInstruction, reportRule]
+      const devImageRule = isDevAgent && !params.generalChatPrompt ? DEV_TEAM_IMAGE_REQUEST_RULE : '';
+      const activeInstruction = [...promptBlocks, params.systemInstruction, devImageRule, reportRule]
         .filter(Boolean)
         .join('\n\n');
       const enrichedSystemInstruction =

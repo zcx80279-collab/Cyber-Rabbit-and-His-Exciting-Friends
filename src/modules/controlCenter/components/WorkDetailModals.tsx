@@ -6,7 +6,6 @@ import {
   ClipboardList,
   FileCode2,
   FolderArchive,
-  Link2,
   Paperclip,
   Plus,
   RotateCcw,
@@ -23,7 +22,6 @@ import { IndependentReviewPanel } from './IndependentReviewPanel.tsx';
 import { isAwaitingPermissionApproval } from './MailReportActions.tsx';
 import {
   deriveTaskTitle,
-  isOpenWorkOrderStatus,
 } from '../engine/chatModePolicy.ts';
 import {
   resolveCommandAuthority,
@@ -373,7 +371,6 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
     agents,
     task.targetAiId ?? task.centralLeadAtCreation
   );
-  const canLinkFollowUp = isOpenWorkOrderStatus(task.status);
 
   const toggleLogAgent = (agentId: AIServiceId) => {
     setLogAgentIds((prev) =>
@@ -609,24 +606,6 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
               업무 내용
             </span>
           </div>
-
-          {canLinkFollowUp && (
-            <button
-              type="button"
-              onClick={() => {
-                onLinkTaskForFollowUp(task.id);
-                onClose();
-              }}
-              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                isLinked
-                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                  : 'border-purple-400/45 bg-purple-500/20 text-purple-100 hover:bg-purple-500/30'
-              }`}
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              <span>{isLinked ? '현재 채팅 연결됨' : '추가 지시 연결'}</span>
-            </button>
-          )}
         </div>
 
         {/* Feedback Banner */}

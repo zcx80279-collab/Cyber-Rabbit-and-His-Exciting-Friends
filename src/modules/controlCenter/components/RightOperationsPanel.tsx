@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
-  Link2,
   PanelRightClose,
   Paperclip,
   Play,
@@ -22,7 +21,6 @@ import {
 } from '../engine/pipelineEngine.ts';
 import {
   deriveTaskTitle,
-  isOpenWorkOrderStatus,
 } from '../engine/chatModePolicy.ts';
 import type {
   AIAgentConfig,
@@ -707,7 +705,6 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                 );
                 const followUpCount = task.followUpNotes?.length ?? 0;
                 const isLinked = linkedTaskId === task.id;
-                const canLink = isOpenWorkOrderStatus(task.status);
                 const isReviewPending = displayGroup === 'review';
                 const isExpanded = expandedTaskId === task.id;
                 // 승인 대기 정보에는 업무 번호가 없어, 대기 중이면 모든 카드에 표시됩니다.
@@ -812,24 +809,6 @@ export const RightOperationsPanel = memo(function RightOperationsPanel({
                             <span className="rounded border border-cyan-400/35 bg-cyan-500/12 px-1 py-0.2 font-mono text-[9px] text-cyan-200 whitespace-nowrap">
                               추가 {followUpCount}
                             </span>
-                          )}
-                          {canLink && (
-                            <button
-                              type="button"
-                              title="이 업무에 추가 설명/수정 요청 연결"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onLinkTaskForFollowUp(task.id);
-                              }}
-                              className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.2 text-[9px] font-medium whitespace-nowrap cursor-pointer ${
-                                isLinked
-                                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                                  : 'border-purple-400/30 bg-purple-500/10 text-purple-200 hover:border-purple-400/60'
-                              }`}
-                            >
-                              <Link2 className="h-2.5 w-2.5" />
-                              <span>{isLinked ? '연결됨' : '연결'}</span>
-                            </button>
                           )}
                           <button
                             type="button"

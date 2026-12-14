@@ -135,12 +135,13 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
       driveD: false,
     },
   },
-  // 토순이: 유료 키 보유 직원. 세부 역할·권한은 사용자가 따로 조정할 예정이라 임시로 같은 값을 둔다.
+  // 토순이: 유료 키 보유 직원. 검수·종합 및 개발팀 요청 시 이미지 생성을 담당한다.
   tosuni: {
     serviceId: 'tosuni',
     displayName: '토순이',
-    primaryRole: 'Google 서비스 및 검색·자료 조사 전담',
+    primaryRole: '검수 · 종합 / 개발팀 이미지 생성 지원 / Google 서비스 및 자료 조사',
     allowedWorkSummary: [
+      '개발팀 요청 시 사진 및 이미지 생성 (토순이 전용 유료 키)',
       '구글 드라이브, 문서, 스프레드시트, 슬라이드 관리 (최우선)',
       'Gmail, 구글 캘린더 등 구글 서비스 관련 업무 (최우선)',
       '인터넷 검색 및 자료 조사 전담',
@@ -152,7 +153,7 @@ export const AI_ROLE_POLICIES: Partial<Record<AIServiceId, AgentRolePolicy>> = {
     allowsAuxiliaryCodeEdit: false,
     defaultWorkPermissions: {
       webSearch: true,
-      imageGeneration: false,
+      imageGeneration: true,
       coding: false,
       programExecution: false,
       fileRead: true,
