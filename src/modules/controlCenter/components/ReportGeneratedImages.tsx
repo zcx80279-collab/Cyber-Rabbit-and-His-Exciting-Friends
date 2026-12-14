@@ -44,12 +44,19 @@ export function extractImagePathsFromReport(reportText: string): string[] {
   const seen = new Set<string>();
 
   const pushPath = (raw: string) => {
-    const cleaned = raw
+    let cleaned = raw
       .trim()
-      .replace(/^file:\/\/\/?/i, '')
       .replace(/^["'`(<[]+/, '')
       .replace(/["'`>)\],.;:]+$/, '')
       .trim();
+    if (/^file:\/\//i.test(cleaned)) {
+      cleaned = cleaned.replace(/^file:\/\/\/?/i, '');
+      try {
+        cleaned = decodeURIComponent(cleaned);
+      } catch {
+        // 그대로 유지
+      }
+    }
     if (!cleaned) return;
     if (!/\.(png|jpe?g|webp|gif)$/i.test(cleaned)) return;
     const key = cleaned.replace(/\\/g, '/').toLowerCase();
@@ -68,19 +75,25 @@ export function extractImagePathsFromReport(reportText: string): string[] {
     }
   }
 
-  // 2. 마크다운 이미지: ![설명](경로.png)
-  const mdImgRegex = /!\[[^\]]*\]\(([^)]+\.(?:png|jpe?g|webp|gif))\)/gi;
-  for (const match of reportText.matchAll(mdImgRegex)) {
+  // 2. file:/// URL 형태 (마크다운 링크 포함: [보기](file:///C:/.../apple.png))
+  const fileUrlRegex = /file:\/\/\/?([^\r\n"'`<>|*?()[\]]+?\.(?:png|jpe?g|webp|gif))\b/gi;
+  for (const match of reportText.matchAll(fileUrlRegex)) {
+    pushPath(`file:///${match[1]}`);
+  }
+
+  // 3. 마크다운 이미지/링크: ![설명](경로.png) 또는 [설명](경로.png)
+  const mdLinkRegex = /!?\[[^\]]*\]\(([^)]+\.(?:png|jpe?g|webp|gif))\)/gi;
+  for (const match of reportText.matchAll(mdLinkRegex)) {
     pushPath(match[1]);
   }
 
-  // 3. Windows 절대 경로 (공백 포함 폴더명 지원: 예 D:\OS 중앙통제실\생성이미지\foo.png)
-  const winPathRegex = /[A-Za-z]:[\\/][^\r\n"'`<>|*?()[\]]+?\.(?:png|jpe?g|webp|gif)\b/gi;
+  // 4. Windows 절대 경로 (file:/// 의 e: 오매칭 방지를 위해 드라이브 문자 앞 영문자 제외)
+  const winPathRegex = /(?<![A-Za-z])([A-Za-z]:[\\/][^\r\n"'`<>|*?()[\]]+?\.(?:png|jpe?g|webp|gif))\b/gi;
   for (const match of reportText.matchAll(winPathRegex)) {
-    pushPath(match[0]);
+    pushPath(match[1]);
   }
 
-  // 4. POSIX 절대 경로 (예: /tmp/cyber-rabbit-images/foo.png)
+  // 5. POSIX 절대 경로 (예: /tmp/cyber-rabbit-images/foo.png)
   const posixPathRegex = /(?:^|[\s"'`(])(\/(?:tmp|var|home|Users|mnt)[^\r\n"'`<>|*?()[\]]+?\.(?:png|jpe?g|webp|gif))\b/gi;
   for (const match of reportText.matchAll(posixPathRegex)) {
     pushPath(match[1]);
