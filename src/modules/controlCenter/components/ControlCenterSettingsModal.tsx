@@ -1370,9 +1370,11 @@ export const ControlCenterSettingsModal = memo(
                                 </span>
                                 <span
                                   className={`rounded border px-1 py-0.2 text-[9px] whitespace-nowrap ${
-                                    desc.actualSupport === 'policy_only'
-                                      ? 'border-cyan-400/35 bg-cyan-500/12 text-cyan-200'
-                                      : 'border-slate-500/40 bg-slate-600/20 text-slate-300'
+                                    desc.actualSupport === 'integrated'
+                                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                      : desc.actualSupport === 'policy_only'
+                                        ? 'border-cyan-400/35 bg-cyan-500/12 text-cyan-200'
+                                        : 'border-slate-500/40 bg-slate-600/20 text-slate-300'
                                   }`}
                                 >
                                   {desc.actualSupportLabel}
@@ -1420,7 +1422,13 @@ export const ControlCenterSettingsModal = memo(
                                 <span className="text-[11.5px] font-medium text-slate-100">
                                   {desc.label}
                                 </span>
-                                <span className="rounded border border-slate-500/40 bg-slate-600/20 px-1 py-0.2 text-[9px] text-slate-300 whitespace-nowrap">
+                                <span
+                                  className={`rounded border px-1 py-0.2 text-[9px] whitespace-nowrap ${
+                                    desc.actualSupport === 'integrated'
+                                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                      : 'border-slate-500/40 bg-slate-600/20 text-slate-300'
+                                  }`}
+                                >
                                   {desc.actualSupportLabel}
                                 </span>
                               </div>

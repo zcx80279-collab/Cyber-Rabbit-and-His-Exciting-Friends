@@ -210,7 +210,7 @@ export function createDefaultCodingTeamLock(): CodingTeamLockState {
   };
 }
 
-export type CapabilitySupportStatus = 'not_integrated' | 'policy_only';
+export type CapabilitySupportStatus = 'integrated' | 'not_integrated' | 'policy_only';
 
 export interface CapabilityDescriptor<K extends string> {
   key: K;
@@ -224,12 +224,8 @@ export interface CapabilityDescriptor<K extends string> {
  * Section 4-5: Separates actual runtime support from administrator permission toggles.
  * Enabling an admin toggle NEVER falsely marks an unintegrated capability as executable.
  *
- * [후속 담당자 연동 가이드 — 미구현 항목: 직원별 세부 작업 권한 런타임 강제]
- * - 현재 `noSmallTalk`(잡담 금지)만 `CentralControlEngine.dispatchCommand()`에서 런타임 차단됩니다.
- * - `webSearch`, `imageGeneration`, `coding`, `programExecution`, `fileRead`, `fileWrite`,
- *   `agentCollaboration` 권한을 실제 AI 도구 호출과 연동할 때는 `executeSingleAgent()`(`centralEngine.ts`)에서
- *   `this.store.agentSettingsById?.[agent.id]?.workPermissions`를 읽어 커넥터 실행 옵션에 반영한 뒤
- *   아래 각 항목의 `actualSupport` 상태를 갱신하세요.
+ * - 런타임에 실제 연동된 기능은 `actualSupport: 'integrated'` (`연결됨`)로 표시합니다.
+ * - `imageGeneration` 등 아직 런타임 도구가 없는 기능은 `not_integrated` (`미연동 (후속 연동)`)를 유지합니다.
  */
 export const WORK_PERMISSION_DESCRIPTORS: ReadonlyArray<
   CapabilityDescriptor<keyof AgentWorkPermissions>
@@ -238,8 +234,8 @@ export const WORK_PERMISSION_DESCRIPTORS: ReadonlyArray<
     key: 'webSearch',
     label: '인터넷 검색',
     description: '외부 웹 검색 도구 호출 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'imageGeneration',
@@ -252,51 +248,49 @@ export const WORK_PERMISSION_DESCRIPTORS: ReadonlyArray<
     key: 'coding',
     label: '코딩',
     description: '소스 코드 작성 및 수정 업무 수행 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'programExecution',
     label: '프로그램 실행',
     description: '로컬 터미널·스크립트·외부 프로그램 실행 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'fileRead',
     label: '파일 읽기',
     description: '로컬·저장소 파일 열람 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'fileWrite',
     label: '파일 생성 및 수정',
     description: '로컬·저장소 파일 생성·수정 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'agentCollaboration',
     label: '직원 간 협업',
     description: '의견 교환 및 교차 검증 참여 권한 (명령권과 별도)',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'noSmallTalk',
     label: '잡담 금지',
     description: '일반 대화 차단 및 실무 응답 집중 규칙',
-    actualSupport: 'policy_only',
-    actualSupportLabel: '정책 설정 저장됨',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
 ];
 
 /**
- * [후속 담당자 연동 가이드 — 미구현 항목: 외부 저장소·서비스 접근 권한 런타임 연동]
- * - `github`, `googleDrive`, `driveC`, `driveD` 토글은 현재 설정 저장 UI까지만 구현되어 있습니다.
- * - 후속 담당자가 실제 외부 연동(GitHub API, Google Drive OAuth, C/D 드라이브 로컬 접근)을 구현할 때
- *   `this.store.agentSettingsById?.[agent.id]?.externalAccess`가 `true`인 직원에게만 해당 도구 접근을 허용하세요.
+ * 외부 저장소·서비스 접근 권한 상태 정의.
+ * - GitHub, Google Drive, C드라이브, D드라이브는 런타임 도구 및 권한 검사에 연동되어 있습니다.
  */
 export const EXTERNAL_ACCESS_DESCRIPTORS: ReadonlyArray<
   CapabilityDescriptor<keyof AgentExternalAccessPermissions>
@@ -305,29 +299,29 @@ export const EXTERNAL_ACCESS_DESCRIPTORS: ReadonlyArray<
     key: 'github',
     label: 'GitHub',
     description: 'GitHub 저장소 조회 및 작업 접근 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'googleDrive',
     label: 'Google Drive',
     description: 'Google Drive 자료 접근 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'driveC',
     label: 'C드라이브',
     description: '로컬 C드라이브 경로 접근 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
   {
     key: 'driveD',
     label: 'D드라이브',
     description: '로컬 D드라이브 경로 접근 권한',
-    actualSupport: 'not_integrated',
-    actualSupportLabel: '미연동 (후속 연동)',
+    actualSupport: 'integrated',
+    actualSupportLabel: '연결됨',
   },
 ];
 
