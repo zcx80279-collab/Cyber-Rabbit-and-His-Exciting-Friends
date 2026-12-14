@@ -42,12 +42,27 @@ test('제미나이 스킬 세 개는 제미나이에게만 가고 기억 수정 
   }
 });
 
-test('프로필 직원을 @이름으로 부르면 그 직원에게만 간다', () => {
+test('프로필 직원을 @이름으로 부르면 그 직원에게만 가고 스킬도 본인이 실행한다', () => {
   const agents = createInitialAgents();
-  for (const id of ['gpt', 'gemini_work', 'tosuni', 'antigravity', 'claude'] as const) {
+  const expected = {
+    gpt: ['memory-first-pass-manual'],
+    gemini_work: [],
+    tosuni: ['수정 결과 검수 체크리스트'],
+    antigravity: ['os-dev-journal', 'obsidian-result-logger', '스킬 문서 정리·분류', 'memory-first-pass-manual'],
+    claude: [],
+  } as const;
+  for (const id of Object.keys(expected) as (keyof typeof expected)[]) {
     const agent = agents.find((a) => a.id === id)!;
-    assert.equal(EMPLOYEE_PROFILES[id]!.skills.length, 0);
+    const { skills } = EMPLOYEE_PROFILES[id]!;
+    assert.deepEqual(skills.map((s) => s.skill), [...expected[id]]);
     assert.deepEqual(parseAgentMentions(`@${agent.name} 상태 알려 줘`, agents).mentionedAgentIds, [id]);
+    for (const skill of skills) {
+      const text = `@${agent.name} ${buildSkillCommand(skill)}`;
+      assert.equal(skill.executor, id);
+      assert.deepEqual(parseAgentMentions(text, agents).mentionedAgentIds, [id], skill.name);
+      assert.doesNotMatch(text, /수정해/);
+      assert.equal(evaluateAgentTaskPermission({ serviceId: id, prompt: text }).allowed, true, skill.name);
+    }
   }
 });
 

@@ -4,7 +4,7 @@ import type { AIAgentConfig, AIServiceId } from '../types/controlCenter.ts';
 import { getWorkStatusTone } from './controlCenterAssets.ts';
 import { buildSkillCommand, type EmployeeProfile } from './employeeProfiles.ts';
 
-type Page = 'profile' | 'skills' | 'soon';
+type Page = 'profile' | 'skills' | 'order';
 
 interface EmployeeProfileBookProps {
   profile: EmployeeProfile;
@@ -12,7 +12,7 @@ interface EmployeeProfileBookProps {
   agents: AIAgentConfig[];
   isRunning: boolean;
   onClose: () => void;
-  onOpenCommand: () => void;
+  onSendOrder: (text: string) => void;
   onUseSkill: (executor: AIServiceId, text: string) => void;
 }
 
@@ -45,10 +45,11 @@ export function EmployeeProfileBook({
   agents,
   isRunning,
   onClose,
-  onOpenCommand,
+  onSendOrder,
   onUseSkill,
 }: EmployeeProfileBookProps) {
   const [page, setPage] = useState<Page>('profile');
+  const [order, setOrder] = useState('');
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -65,6 +66,13 @@ export function EmployeeProfileBook({
   const connected = agent.connectionStatus === '연결됨';
   const statusLabel = connected ? agent.workStatus : agent.connectionStatus;
   const statusDot = getWorkStatusTone(connected ? agent.workStatus : (agent.connectionStatus as '미연결' | '오류')).dot;
+
+  const orderBlock = !connected ? `${agent.name} 미연결` : isRunning ? '다른 업무 실행 중' : '';
+  const sendOrder = () => {
+    if (orderBlock || !order.trim()) return;
+    onSendOrder(order.trim());
+    onClose();
+  };
 
   const hotspot = (label: string, spot: CSSProperties, onClick: () => void, pressed?: boolean) => (
     <button
@@ -107,7 +115,7 @@ export function EmployeeProfileBook({
         {page === 'profile' && (
           <button
             type="button"
-            onClick={onOpenCommand}
+            onClick={() => setPage('order')}
             style={{ ...SPOTS.command, ...font(18) }}
             className="absolute cursor-pointer whitespace-nowrap rounded border border-[#a9814a] bg-[#f6e3bd] font-bold text-[#4a2f1b] shadow-sm hover:bg-[#ffedc6]"
           >
@@ -115,10 +123,39 @@ export function EmployeeProfileBook({
           </button>
         )}
 
-        {page === 'soon' && (
-          <div style={{ ...SPOTS.page, ...font(30) }} className="absolute flex flex-col items-center justify-center text-[#6b472a]">
-            <span aria-hidden="true">✦</span>
-            <span className="font-bold">준비 중</span>
+        {page === 'order' && (
+          <div style={SPOTS.page} className="absolute flex flex-col gap-[0.5cqw] text-[#4a2f1b]">
+            <div className="flex shrink-0 border-b border-dashed border-[#b08d57] pb-[0.3cqw]">
+              <span style={font(19)} className="rounded-sm bg-[#9a3f2a] px-[0.9em] py-[0.1em] font-bold text-[#fdf3dc]">
+                업무 지시
+              </span>
+            </div>
+            <textarea
+              value={order}
+              onChange={(e) => setOrder(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                sendOrder();
+              }}
+              autoFocus
+              aria-label={`${agent.name}에게 지시할 내용`}
+              placeholder={`${agent.name}에게 지시할 내용을 적어 주세요`}
+              style={font(19)}
+              className="h-[45%] w-full shrink-0 select-text resize-none rounded border border-[#b08d57] bg-[#fff9ea]/80 p-[0.6em] leading-snug outline-none focus:border-[#9a3f2a]"
+            />
+            <div className="flex w-[78%] items-center justify-between gap-[0.6cqw]">
+              <span style={font(14)} className="text-[#8a6a43]">{orderBlock || 'Enter 보내기 · Shift+Enter 줄바꿈'}</span>
+              <button
+                type="button"
+                disabled={Boolean(orderBlock) || !order.trim()}
+                onClick={sendOrder}
+                style={font(19)}
+                className="shrink-0 cursor-pointer rounded border-[0.15em] border-double border-[#f3d9a4] bg-[#9a3f2a] px-[1.2em] py-[0.2em] font-bold text-[#fdf0d2] shadow-md hover:bg-[#b24a31] disabled:cursor-default disabled:bg-[#b9a68a]"
+              >
+                보내기
+              </button>
+            </div>
           </div>
         )}
 
@@ -131,7 +168,7 @@ export function EmployeeProfileBook({
             </div>
 
             {profile.skills.length === 0 && (
-              <p style={font(21)} className="py-[1cqw] text-center text-[#8a6a43]">등록된 스킬이 없습니다</p>
+              <p style={font(21)} className="py-[1cqw] text-center text-[#8a6a43]">{profile.noSkillReason ?? '등록된 스킬이 없습니다'}</p>
             )}
 
             <ul className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
@@ -172,7 +209,7 @@ export function EmployeeProfileBook({
 
         {hotspot('프로필 나가기', spot('blue'), onClose)}
         {hotspot('스킬 모음', spot('green'), () => setPage((v) => (v === 'skills' ? 'profile' : 'skills')), page === 'skills')}
-        {hotspot('준비 중', spot('red'), () => setPage((v) => (v === 'soon' ? 'profile' : 'soon')), page === 'soon')}
+        {hotspot('업무 지시', spot('red'), () => setPage((v) => (v === 'order' ? 'profile' : 'order')), page === 'order')}
         {hotspot('프로필 닫기', spot('snap'), onClose)}
     </div>,
     document.body,
