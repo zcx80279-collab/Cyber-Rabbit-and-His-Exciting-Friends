@@ -3278,6 +3278,7 @@ export class CentralControlEngine {
             : this.resolveDirectTargets(params.targetMode, params.targetAiId);
         let successCount = 0;
         let blockedCount = 0;
+        let permissionDenial: { code: string; reason: string; agentId: AIServiceId } | undefined;
         let hasError = false;
         const collectedOutputs: Array<{
           agentId: AIServiceId;
@@ -3407,6 +3408,9 @@ export class CentralControlEngine {
             }));
           } else {
             blockedCount += 1;
+            if (res.errorCode === 'PERMISSION_DENIED' || res.errorCode === 'APPROVAL_REQUIRED') {
+              permissionDenial = { code: res.errorCode, reason: res.blockedReason ?? '권한이 필요합니다.', agentId: target.id };
+            }
             const status =
               res.errorCode === 'ABORTED'
                 ? 'STOPPED'
@@ -3473,6 +3477,15 @@ export class CentralControlEngine {
         const awaitsPlanApproval =
           postStatus === 'NEEDS_USER_CONFIRMATION' &&
           detectPlanApprovalRequest(latestOutputText);
+        // 권한이 막힌 업무는 '권한 수락'으로 이어갈 수 있게 남깁니다.
+        const reported = detectWorkConfirmationRequest(latestOutputText);
+        const permissionReason = signal.aborted
+          ? undefined
+          : reported.isConfirmation && reported.kind === 'permission'
+            ? reported.reason
+            : successCount === 0
+              ? permissionDenial?.reason
+              : undefined;
 
         await this.commit((prev) => ({
           ...prev,
@@ -3480,8 +3493,17 @@ export class CentralControlEngine {
             t.id === taskId
               ? {
                   ...t,
-                  status: awaitsPlanApproval ? 'WORK_CONFIRMATION_REQUESTED' : postStatus,
-                  confirmationRequest: awaitsPlanApproval
+                  status: awaitsPlanApproval || permissionReason ? 'WORK_CONFIRMATION_REQUESTED' : postStatus,
+                  lastErrorCode: permissionDenial?.code ?? t.lastErrorCode,
+                  lastErrorMessage: permissionDenial?.reason ?? t.lastErrorMessage,
+                  confirmationRequest: permissionReason
+                    ? {
+                        kind: 'permission' as const,
+                        reason: permissionReason,
+                        requestedBy: respondingAgentIds[0] ?? permissionDenial?.agentId,
+                        requestedAt: updatedAt,
+                      }
+                    : awaitsPlanApproval
                     ? {
                         kind: 'decision' as const,
                         reason: PLAN_APPROVAL_REASON,
@@ -3496,7 +3518,9 @@ export class CentralControlEngine {
                     ])
                   ),
                   totalAiCalls: (linkedExistingTask ? t.totalAiCalls : 0) + callCount,
-                  finalSummary: awaitsPlanApproval
+                  finalSummary: permissionReason
+                    ? `업무 확인 요청 — ${permissionReason}`
+                    : awaitsPlanApproval
                     ? `업무 확인 요청 — ${PLAN_APPROVAL_REASON}`
                     : postStatus === 'NEEDS_USER_CONFIRMATION'
                       ? `응답 수신 완료 (성공 ${successCount}건 / 미실행·차단 ${blockedCount}건) — 사용자 확인 후 완료 확정 필요`
