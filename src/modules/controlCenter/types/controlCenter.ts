@@ -802,6 +802,8 @@ export interface ExecuteConnectorRequest {
   userApprovedExecution: boolean;
   /** 관리자가 [허락]하거나 '추가 권한 허락 승인'을 체크한 업무에만 설정합니다. */
   permissionGranted?: boolean;
+  /** 다른 AI의 협업/지원 요청으로 실행될 때만 true (제미나이의 토순이 공유 키 이미지 생성 허용 조건) */
+  isCollaborationRequest?: boolean;
   contextMessages?: Array<{
     from: string;
     content: string;

@@ -225,7 +225,7 @@ export interface CapabilityDescriptor<K extends string> {
  * Enabling an admin toggle NEVER falsely marks an unintegrated capability as executable.
  *
  * - 런타임에 실제 연동된 기능은 `actualSupport: 'integrated'` (`연결됨`)로 표시합니다.
- * - `imageGeneration`은 토순이 전용 API 키(`/api/control-center/tosuni/generate-image`)를 통해 연동됩니다.
+ * - `imageGeneration`은 협업 요청 시 제미나이가 토순이 유료 API 키를 공유해 생성(`/api/control-center/gemini/generate-image`)하는 방식으로 연동됩니다.
  */
 export const WORK_PERMISSION_DESCRIPTORS: ReadonlyArray<
   CapabilityDescriptor<keyof AgentWorkPermissions>
@@ -240,7 +240,7 @@ export const WORK_PERMISSION_DESCRIPTORS: ReadonlyArray<
   {
     key: 'imageGeneration',
     label: '사진 및 이미지 생성',
-    description: '토순이 전용 API 키를 통한 이미지 생성 도구 호출 권한 (개발팀은 토순이에게 요청)',
+    description: '제미나이 이미지 생성 권한 (협업 요청 시 토순이 전용 유료 키 공유 사용)',
     actualSupport: 'integrated',
     actualSupportLabel: '연결됨',
   },
