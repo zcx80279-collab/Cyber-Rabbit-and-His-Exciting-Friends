@@ -57,6 +57,11 @@ export function EmployeeProfileBook({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const spot = (key: keyof typeof SPOTS & keyof NonNullable<EmployeeProfile['spots']>) => {
+    const own = profile.spots?.[key];
+    return own ? area(...own) : SPOTS[key];
+  };
+
   const connected = agent.connectionStatus === '연결됨';
   const statusLabel = connected ? agent.workStatus : agent.connectionStatus;
   const statusDot = getWorkStatusTone(connected ? agent.workStatus : (agent.connectionStatus as '미연결' | '오류')).dot;
@@ -92,7 +97,7 @@ export function EmployeeProfileBook({
         {/* 그림의 고정 상태 문구를 실제 상태로 덮습니다. */}
         <div
           role="status"
-          style={{ ...SPOTS.status, ...font(23) }}
+          style={{ ...spot('status'), ...font(23) }}
           className="absolute flex items-center justify-center gap-[0.5em] whitespace-nowrap rounded-full border border-[#cdb47c] bg-[#fdf3dc] font-bold text-[#4a2f1b]"
         >
           <span className={`h-[0.7em] w-[0.7em] rounded-full ${statusDot}`} />
@@ -124,6 +129,10 @@ export function EmployeeProfileBook({
                 담당 스킬
               </span>
             </div>
+
+            {profile.skills.length === 0 && (
+              <p style={font(21)} className="py-[1cqw] text-center text-[#8a6a43]">등록된 스킬이 없습니다</p>
+            )}
 
             <ul className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
               {profile.skills.map((entry) => {
@@ -161,10 +170,10 @@ export function EmployeeProfileBook({
           </div>
         )}
 
-        {hotspot('프로필 나가기', SPOTS.blue, onClose)}
-        {hotspot('스킬 모음', SPOTS.green, () => setPage((v) => (v === 'skills' ? 'profile' : 'skills')), page === 'skills')}
-        {hotspot('준비 중', SPOTS.red, () => setPage((v) => (v === 'soon' ? 'profile' : 'soon')), page === 'soon')}
-        {hotspot('프로필 닫기', SPOTS.snap, onClose)}
+        {hotspot('프로필 나가기', spot('blue'), onClose)}
+        {hotspot('스킬 모음', spot('green'), () => setPage((v) => (v === 'skills' ? 'profile' : 'skills')), page === 'skills')}
+        {hotspot('준비 중', spot('red'), () => setPage((v) => (v === 'soon' ? 'profile' : 'soon')), page === 'soon')}
+        {hotspot('프로필 닫기', spot('snap'), onClose)}
     </div>,
     document.body,
   );
