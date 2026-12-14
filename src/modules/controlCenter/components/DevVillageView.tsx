@@ -15,6 +15,7 @@ import {
 } from './MailReportActions.tsx';
 import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
+import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
 
 export interface DevVillageRuntimeState {
   serviceId: AIServiceId;
@@ -904,6 +905,10 @@ export const DevVillageView = memo(function DevVillageView({
               </div>
               <div className="flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words px-4 py-3 text-sm leading-relaxed text-slate-200">
                 {openedMail.body || '(내용 없음)'}
+                <ReportGeneratedImages
+                  reportText={openedMail.body || ''}
+                  taskId={openedMail.workOrderId}
+                />
               </div>
               {openedReportTask && reportHandlers && (
                 <MailReportActions

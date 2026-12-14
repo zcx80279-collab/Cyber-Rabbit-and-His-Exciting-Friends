@@ -20,6 +20,7 @@ import {
 import { readFileAsAttachment } from '../engine/attachmentHelper.ts';
 import { IndependentReviewPanel } from './IndependentReviewPanel.tsx';
 import { isAwaitingPermissionApproval } from './MailReportActions.tsx';
+import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
 import {
   deriveTaskTitle,
 } from '../engine/chatModePolicy.ts';
@@ -649,6 +650,10 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                   <div className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100 min-h-[380px]">
                     {task.finalReport || task.latestOutput || task.finalSummary || '아직 작성된 보고서가 없습니다.'}
                   </div>
+                  <ReportGeneratedImages
+                    reportText={task.finalReport || task.latestOutput || task.finalSummary || ''}
+                    taskId={task.id}
+                  />
                 </div>
               </div>
 

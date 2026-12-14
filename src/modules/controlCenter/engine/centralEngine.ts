@@ -131,7 +131,8 @@ export const MANDATORY_REPORT_RULE =
 export const DEV_TEAM_IMAGE_REQUEST_RULE = [
   '[이미지 생성 요청 규칙 (개발팀 → 토순이)]',
   '- 개발 업무 중 사진이나 이미지 리소스가 필요하면 직접 임의 생성하지 말고, 전용 API 키를 보유한 토순이에게 이미지 생성을 요청하세요.',
-  '- 요청 방법: 로컬 중앙통제실 API `POST http://127.0.0.1:3000/api/control-center/tosuni/generate-image`에 JSON `{ "prompt": "이미지 설명", "outputPath": "저장할 절대경로.png", "aspectRatio": "16:9", "requestedBy": "담당자ID" }`를 전송해 생성된 PNG 파일 경로를 받아 사용하세요.',
+  '- 요청 방법: 로컬 중앙통제실 API `POST http://127.0.0.1:3000/api/control-center/tosuni/generate-image`에 JSON `{ "prompt": "이미지 설명", "outputPath": "저장할 절대경로.png", "aspectRatio": "16:9", "requestedBy": "담당자ID", "taskId": "현재업무ID" }`를 전송해 생성된 PNG 파일 경로를 받아 사용하세요.',
+  '- 생성된 이미지를 사용자에게 전달할 때는 반환된 `filePath`(또는 `previewUrl`)를 보고서 본문에 반드시 함께 적어 주세요. 보고서 화면에서 자동으로 이미지 미리보기와 다운로드 버튼이 표시됩니다.',
   '- 토순이 전용 키가 없거나 이미지 생성이 실패하면 임의로 우회하지 말고 사용자에게 보고하세요.',
 ].join('\n');
 
