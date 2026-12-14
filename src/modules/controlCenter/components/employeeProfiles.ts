@@ -18,6 +18,8 @@ export interface ProfileSkill {
   file?: string;
   /** SKILL.md가 아니라 옵시디언 스킬 게시판 설명을 읽는 일 */
   board?: boolean;
+  /** 지시에 덧붙이는 주의 */
+  note?: string;
 }
 
 export interface EmployeeProfile {
@@ -182,8 +184,22 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
     subtitle: 'Claude',
     role: '코딩팀 팀장',
     duties: ['개발·분석·구현', '자료 조사·보조 정리', '핵심 분석·기획·종합 검토'],
-    skills: [],
-    noSkillReason: '스킬 폴더를 읽을 권한이 없어 등록하지 않았습니다',
+    skills: [
+      {
+        ...firstPass('claude', CONTROL + '스킬\\1차분류_수동\\SKILL.md'),
+        note: '명령은 본문에 적힌 모양 그대로 실행하세요. classifier.off 파일을 만들고 지우는 단계는 권한이 없으니 건너뛰고 보고에 적으세요.',
+      },
+      {
+        name: '개발 결과 기록',
+        skill: 'obsidian-result-logger',
+        summary: '마친 개발 작업의 최종 결과를 옵시디언 개발일지에 남깁니다. 현황판 갱신은 하지 않습니다.',
+        usage: '개발 작업을 마쳤을 때 사용합니다.',
+        order: '개발 결과를 기록해',
+        executor: 'claude',
+        file: CONTROL + '스킬\\옵시디언_결과기록\\SKILL.md',
+        note: '개발일지 파일만 쓰세요. 현황판·대시보드 갱신(4·5단계)은 권한이 없으니 하지 말고 못 한 일로 보고하세요.',
+      },
+    ],
     spots: RED_BOOK_SPOTS,
   },
 };
@@ -196,6 +212,7 @@ export function buildSkillCommand(skill: ProfileSkill): string {
       ? `먼저 스킬 게시판의 "${skill.skill}" 설명을 읽고(board) 그 순서대로 실행하세요.`
       : `먼저 ${skill.skill} 스킬 본문을 읽고(read) 그 순서대로 실행하세요.`,
     ...(skill.file ? [`본문 파일: ${skill.file}`] : []),
+    ...(skill.note ? [skill.note] : []),
     '끝나면 한 일과 못 한 일(이유 포함)을 보고하세요.',
     '기억 쓰기가 권한 때문에 거부되면 [PERMISSION_REQUIRED]와 사유를 적어 보고하세요.',
   ].join('\n');
