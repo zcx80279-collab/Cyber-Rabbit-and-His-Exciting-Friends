@@ -49,7 +49,7 @@ test('프로필 직원을 @이름으로 부르면 그 직원에게만 가고 스
     gemini_work: [],
     tosuni: ['수정 결과 검수 체크리스트'],
     antigravity: ['os-dev-journal', 'obsidian-result-logger', '스킬 문서 정리·분류', 'memory-first-pass-manual'],
-    claude: [],
+    claude: ['memory-first-pass-manual', 'obsidian-result-logger'],
   } as const;
   for (const id of Object.keys(expected) as (keyof typeof expected)[]) {
     const agent = agents.find((a) => a.id === id)!;

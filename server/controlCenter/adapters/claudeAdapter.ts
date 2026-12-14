@@ -2,7 +2,8 @@ import { resolveAgentVaultDirs } from '../vaultService.ts';
 import { readLocalStore } from '../storage/localFileStore.ts';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { resolveControlDir } from '../rawRecordService.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type {
@@ -166,6 +167,30 @@ const CLAUDE_GRANTED_TOOLS = ['Bash', 'PowerShell']
   .flatMap((tool) => ['git', 'gh', 'npm'].map((cmd) => `${tool}(${cmd}:*)`))
   .join(',');
 
+/** 권한 규칙에 쓰는 절대 경로 표기. D:\a → //d/a */
+const rulePath = (dir: string) =>
+  '/' + path.resolve(dir).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
+
+/**
+ * 직원 프로필의 Claude 스킬에 필요한 것만 엽니다.
+ * 스킬 폴더 읽기는 항상, 기억 도구 실행과 개발일지 쓰기는 [허락]된 업무에서만.
+ */
+export function claudeSkillRules(permissionGranted: boolean, controlDir = resolveControlDir()): string[] {
+  const skills = path.join(controlDir, '스킬');
+  if (!existsSync(skills)) return [];
+  const rules = [`Read(${rulePath(skills)}/**)`];
+  if (!permissionGranted) return rules;
+  const journal = rulePath(path.join(controlDir, '작업완료보고서', '개발일지'));
+  const tool = path.join(skills, '공용도구', 'memory-tool.mjs');
+  for (const shell of ['Bash', 'PowerShell']) {
+    for (const file of new Set([tool, tool.replace(/\\/g, '/')])) {
+      rules.push(`${shell}(node "${file}":*)`);
+    }
+  }
+  rules.push(`Read(${journal}/**)`, `Edit(${journal}/**)`);
+  return rules;
+}
+
 /** [허락]된 업무에 적용하는 CLI 권한: 파일 수정과 git · gh · npm 명령 */
 export const CLAUDE_GRANTED_ARGS = [
   '--permission-mode',
@@ -173,6 +198,14 @@ export const CLAUDE_GRANTED_ARGS = [
   '--allowedTools',
   CLAUDE_GRANTED_TOOLS,
 ];
+
+function claudePermissionArgs(permissionGranted: boolean): string[] {
+  const rules = claudeSkillRules(permissionGranted);
+  if (permissionGranted) {
+    return [...CLAUDE_GRANTED_ARGS.slice(0, -1), [CLAUDE_GRANTED_TOOLS, ...rules].join(',')];
+  }
+  return rules.length ? ['--allowedTools', rules.join(',')] : [];
+}
 
 /**
  * CYBERRABBIT_CLAUDE_REPO_DIRS(여러 개는 `;`로 구분)에 적은 저장소 폴더를 Claude가 읽을 수 있게 합니다.
@@ -196,7 +229,7 @@ export function buildClaudeExecutionOptions(
       '--model',
       model,
       ...repoDirArgs,
-      ...(permissionGranted ? CLAUDE_GRANTED_ARGS : []),
+      ...claudePermissionArgs(permissionGranted),
     ],
     timeoutMs: permissionGranted ? 1_800_000 : 180_000,
   };
