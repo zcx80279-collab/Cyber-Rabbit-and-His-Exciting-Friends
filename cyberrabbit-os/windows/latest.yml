@@ -1,8 +1,8 @@
-version: 1.2.22
+version: 1.2.23
 files:
-  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.22/CyberRabbitOS-Setup-1.2.22.exe
-    sha512: GPjJLK6dA80/ybW+912I33gYYysw7kbLG5LMICFJ+faJujLjGnmc5CsKM8tsmynjASUAG1fs/lwzSNh6EcVfHQ==
-    size: 153890250
-path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.22/CyberRabbitOS-Setup-1.2.22.exe
-sha512: GPjJLK6dA80/ybW+912I33gYYysw7kbLG5LMICFJ+faJujLjGnmc5CsKM8tsmynjASUAG1fs/lwzSNh6EcVfHQ==
-releaseDate: '2026-12-14T04:19:44.112Z'
+  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.23/CyberRabbitOS-Setup-1.2.23.exe
+    sha512: j7SDDTZSidWWGEEtrmJbHIQRCbnrpRyxziklsTGbtxCerRzgT+TU15DrBS7FMsajvbwdFXbapTVQAJ1MEfK+2A==
+    size: 153890039
+path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.23/CyberRabbitOS-Setup-1.2.23.exe
+sha512: j7SDDTZSidWWGEEtrmJbHIQRCbnrpRyxziklsTGbtxCerRzgT+TU15DrBS7FMsajvbwdFXbapTVQAJ1MEfK+2A==
+releaseDate: '2026-12-14T05:09:15.035Z'
