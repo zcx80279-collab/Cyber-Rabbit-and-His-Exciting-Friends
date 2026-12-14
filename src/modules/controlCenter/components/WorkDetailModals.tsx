@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+﻿import { memo, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   BookOpen,
@@ -467,15 +467,15 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
         role="dialog"
         aria-modal="true"
         aria-label={`업무 상세: ${taskTitle}`}
-        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-purple-400/45 bg-[#140f26] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-purple-400/25 bg-[#1c1535] px-4 py-3 shrink-0">
+        <div className="flex items-start justify-between gap-3 border-b border-purple-400/25 bg-[#1c1535] px-5 py-3.5 shrink-0">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <ClipboardList className="h-4 w-4 shrink-0 text-purple-300" />
-              <h3 className="truncate text-sm font-bold text-purple-50">
+              <h3 className="truncate text-base font-bold text-purple-50">
                 {taskTitle}
               </h3>
               <span
@@ -492,19 +492,26 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {onRunIndependentReview && (
-              <button
-                type="button"
-                disabled={isRunningReview || task.status === 'IN_PROGRESS'}
-                onClick={triggerIndependentReview}
-                title="완료 보고서 독립 검수 실행"
-                aria-label="완료 보고서 독립 검수 실행"
-                className="inline-flex items-center gap-1 rounded-md border border-indigo-400/60 bg-indigo-500/25 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/40 disabled:opacity-50 cursor-pointer"
-              >
-                <SearchCheck className="h-3.5 w-3.5" />
-                <span>{isRunningReview ? '검수 중...' : '검수'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                onCompleteAndArchiveTask({
+                  taskId: task.id,
+                  finalReport:
+                    task.finalReport ||
+                    task.latestOutput ||
+                    task.finalSummary ||
+                    task.commandText,
+                });
+                onClose();
+              }}
+              title="작업완료 처리"
+              aria-label="작업완료"
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-400/60 bg-emerald-500/25 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/40 cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>작업완료</span>
+            </button>
             {onForwardToTosuni && task.project !== 'etc' && (
               <button
                 type="button"
@@ -651,68 +658,46 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
         {/* Body */}
         <div className="cc-scroll flex-1 min-h-0 space-y-3 p-4 text-xs">
           {activeTab === 'overview' && (
-            <>
-              <div className="rounded-lg border border-purple-400/25 bg-[#100c20] p-3 space-y-1.5">
-                <div className="text-[11px] font-semibold text-purple-200">
-                  초기 지시 내용
-                </div>
-                <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100">
-                  {task.commandText}
-                </p>
-              </div>
-
-              {(task.followUpNotes?.length ?? 0) > 0 && (
-                <div className="rounded-lg border border-cyan-400/25 bg-[#101426] p-3 space-y-2">
-                  <div className="text-[11px] font-semibold text-cyan-200">
-                    연결된 추가 설명 · 수정 요청 ({task.followUpNotes!.length}건)
-                  </div>
-                  <div className="space-y-1.5">
-                    {task.followUpNotes!.map((note, idx) => (
-                      <div
-                        key={note.id}
-                        className="rounded-md border border-cyan-400/15 bg-[#0d1020] p-2"
-                      >
-                        <div className="flex items-center justify-between text-[10px] text-slate-400">
-                          <span>추가 요청 #{idx + 1}</span>
-                          <span>{formatDateTimeCompact(note.createdAt)}</span>
-                        </div>
-                        <p className="mt-1 select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
-                          {note.content}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {task.latestOutput && (
-                <div className="rounded-lg border border-purple-400/25 bg-[#120e24] p-3 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-purple-200">
-                      최근 AI 응답 (검토 대상 · 자동 완료되지 않음)
+            <div className="flex flex-row gap-4 items-start">
+              {/* 왼쪽 (보고서 공간) */}
+              <div className="w-[76%] min-w-0">
+                <div className="rounded-lg border border-emerald-400/30 bg-[#0e1726] p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2 border-b border-emerald-400/20 pb-2">
+                    <span className="text-xs font-bold text-emerald-200">
+                      보고서
                     </span>
                   </div>
-                  <p className="max-h-[45vh] select-text overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
-                    {task.latestOutput}
+                  <div className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100 min-h-[380px]">
+                    {task.finalReport || task.latestOutput || task.finalSummary || '아직 작성된 보고서가 없습니다.'}
+                  </div>
+                </div>
+              </div>
+
+              {/* 오른쪽 (초기 지시 / 추가 설명 / 작업자별 배정 업무 / 첨부파일 / 다시 시작) */}
+              <div className="w-[24%] space-y-2.5 min-w-0">
+                <div className="rounded-lg border border-purple-400/25 bg-[#100c20] p-2.5 space-y-1">
+                  <div className="text-[11px] font-semibold text-purple-200">
+                    초기 지시 내용
+                  </div>
+                  <p className="select-text whitespace-pre-wrap break-words text-[11px] leading-relaxed text-slate-200">
+                    {task.commandText}
                   </p>
                 </div>
-              )}
 
-              {(task.artifactReferences?.length ?? 0) > 0 && (
-                <div className="rounded-lg border border-purple-400/20 bg-[#100c20] p-3 space-y-1">
-                  <div className="text-[11px] font-semibold text-purple-200">
-                    결과물 저장 위치 · 참조 정보
+                {(task.followUpNotes?.length ?? 0) > 0 && (
+                  <div className="rounded-lg border border-cyan-400/25 bg-[#101426] p-2.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-cyan-200">
+                      연결된 추가 설명 · 수정 요청 ({task.followUpNotes!.length}건)
+                    </div>
+                    <div className="space-y-1">
+                      {task.followUpNotes!.map((note, idx) => (
+                        <div key={idx} className="rounded border border-cyan-400/15 bg-[#0b1020] p-2 text-[11px] text-slate-200 whitespace-pre-wrap">
+                          {typeof note === 'string' ? note : note.note}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <ul className="space-y-1 font-mono text-[11px] text-emerald-200">
-                    {task.artifactReferences!.map((ref) => (
-                      <li key={ref} className="break-all">
-                        {ref}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
+                )}
               {/* 작업자별 배정 업무 및 자동 상태 표시 */}
               {task.workerItems && task.workerItems.length > 0 && (
                 <div className="rounded-lg border border-purple-400/20 bg-[#110d22] p-3 space-y-2">
@@ -1107,227 +1092,10 @@ export const WorkOrderDetailModal = memo(function WorkOrderDetailModal({
                 </div>
               )}
 
-              {/* 완료 보고서 독립 검수 패널 (기본 1순위 GPT, 자기 검수 금지, 수정 필요 시 사용자 선택) */}
-              {onRunIndependentReview && (
-                <div className="rounded-lg border border-indigo-400/35 bg-[#12102b] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-200">
-                      <SearchCheck className="h-3.5 w-3.5" />
-                      <span>완료 보고서 독립 검수 ({task.independentReviews?.length ?? 0}건)</span>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isRunningReview || task.status === 'IN_PROGRESS'}
-                      onClick={async () => {
-                        setIsRunningReview(true);
-                        setActionError(null);
-                        try {
-                          const res = await onRunIndependentReview(task.id);
-                          if (!res.ok) {
-                            setActionError(res.error ?? '독립 검수 실행에 실패했습니다.');
-                          } else if (res.review) {
-                            setActionFeedback(
-                              res.review.reviewerChangedFromDefault
-                                ? `검수 완료 (${res.review.reviewerSelectionReason})`
-                                : `독립 검수가 완료되었습니다. (담당: ${res.review.reviewerId})`
-                            );
-                          }
-                        } finally {
-                          setIsRunningReview(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-indigo-400/60 bg-indigo-500/25 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/40 disabled:opacity-50 cursor-pointer"
-                    >
-                      <SearchCheck className="h-3.5 w-3.5" />
-                      <span>{isRunningReview ? '검수 중...' : '검수'}</span>
-                    </button>
-                  </div>
 
-                  {(task.independentReviews?.length ?? 0) > 0 && (
-                    <div className="space-y-2">
-                      {task.independentReviews!.map((rev) => (
-                        <div
-                          key={rev.id}
-                          className="rounded-md border border-indigo-400/25 bg-[#0d0b20] p-2.5 space-y-2"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px]">
-                            <span className="font-semibold text-indigo-200">
-                              최초 담당: {rev.originalAssigneeId} → 검수: {rev.reviewerId}
-                            </span>
-                            <span
-                              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                rev.status === 'PASSED'
-                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                                  : rev.status === 'NEEDS_REVISION'
-                                    ? 'border-amber-400/55 bg-amber-500/15 text-amber-200'
-                                    : 'border-rose-400/50 bg-rose-500/15 text-rose-200'
-                              }`}
-                            >
-                              {rev.status === 'PASSED'
-                                ? '검수 통과'
-                                : rev.status === 'NEEDS_REVISION'
-                                  ? '수정 필요 · 사용자 확인 대기'
-                                  : '검수 실패'}
-                            </span>
-                          </div>
-                          {rev.reviewerChangedFromDefault && (
-                            <p className="text-[10.5px] text-amber-200/90">
-                              담당자 변경 사유: {rev.reviewerSelectionReason}
-                            </p>
-                          )}
-                          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200">
-                            {rev.reportText}
-                          </p>
-
-                          {rev.needsFollowUp && !rev.userDecision && onResolveReviewDecision && (
-                            <div className="space-y-2 border-t border-indigo-400/20 pt-2">
-                              <div className="text-[11px] font-semibold text-amber-200">
-                                수정이 필요한 항목이 발견되었습니다. 추가 작업을 진행할까요?
-                              </div>
-                              <input
-                                type="text"
-                                value={reviewModifyNote}
-                                onChange={(e) => setReviewModifyNote(e.target.value)}
-                                placeholder="수정 내용 변경 시 지시할 내용을 입력하세요..."
-                                className="w-full rounded border border-indigo-400/35 bg-[#14102b] px-2.5 py-1 text-[11px] text-white placeholder-slate-400 focus:border-indigo-300 focus:outline-none"
-                              />
-                              <div className="flex flex-wrap gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={isResolvingReview}
-                                  onClick={async () => {
-                                    setIsResolvingReview(true);
-                                    setActionError(null);
-                                    try {
-                                      const res = await onResolveReviewDecision({
-                                        taskId: task.id,
-                                        reviewId: rev.id,
-                                        decision: 'PROCEED_FOLLOWUP',
-                                      });
-                                      if (!res.ok) setActionError(res.error ?? '추가 작업 시작 실패');
-                                      else setActionFeedback('검수 보고서를 반영하여 기존 업무에 연결된 추가 작업을 시작했습니다.');
-                                    } finally {
-                                      setIsResolvingReview(false);
-                                    }
-                                  }}
-                                  className="rounded-md border border-cyan-400/55 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50 cursor-pointer"
-                                >
-                                  추가 작업 진행
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isResolvingReview || !reviewModifyNote.trim()}
-                                  onClick={async () => {
-                                    setIsResolvingReview(true);
-                                    setActionError(null);
-                                    try {
-                                      const res = await onResolveReviewDecision({
-                                        taskId: task.id,
-                                        reviewId: rev.id,
-                                        decision: 'MODIFY_REVISION',
-                                        modifiedInstruction: reviewModifyNote.trim(),
-                                      });
-                                      if (!res.ok) setActionError(res.error ?? '수정 내용 변경 실패');
-                                      else {
-                                        setReviewModifyNote('');
-                                        setActionFeedback('변경된 수정 지시로 기존 업무에 연결된 추가 작업을 시작했습니다.');
-                                      }
-                                    } finally {
-                                      setIsResolvingReview(false);
-                                    }
-                                  }}
-                                  className="rounded-md border border-amber-400/55 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/35 disabled:opacity-50 cursor-pointer"
-                                >
-                                  수정 내용 변경
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isResolvingReview}
-                                  onClick={async () => {
-                                    setIsResolvingReview(true);
-                                    setActionError(null);
-                                    try {
-                                      const res = await onResolveReviewDecision({
-                                        taskId: task.id,
-                                        reviewId: rev.id,
-                                        decision: 'CLOSE_WITHOUT_FOLLOWUP',
-                                      });
-                                      if (!res.ok) setActionError(res.error ?? '종료 처리 실패');
-                                      else setActionFeedback('추가 작업 없이 검수 확인을 종료했습니다.');
-                                    } finally {
-                                      setIsResolvingReview(false);
-                                    }
-                                  }}
-                                  className="rounded-md border border-slate-400/45 bg-slate-500/20 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-500/35 disabled:opacity-50 cursor-pointer"
-                                >
-                                  추가 작업 없이 종료
-                                </button>
-                              </div>
-                            </div>
-                          )}
-
-                          {rev.userDecision && (
-                            <div className="border-t border-indigo-400/15 pt-1 text-[10.5px] text-emerald-200">
-                              사용자 결정:{' '}
-                              {rev.userDecision === 'PROCEED_FOLLOWUP'
-                                ? '추가 작업 진행'
-                                : rev.userDecision === 'MODIFY_REVISION'
-                                  ? '수정 내용 변경 후 진행'
-                                  : '추가 작업 없이 종료'}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 관리자 최종 처리: 서명 / 폐기만 유지 (상태는 시스템이 자동 표기) */}
-              <div className="rounded-lg border border-purple-400/20 bg-[#110d22] p-3 space-y-2">
-                <div className="text-[11px] font-semibold text-purple-200">
-                  관리자 승인 처리
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onCompleteAndArchiveTask({
-                        taskId: task.id,
-                        finalReport:
-                          task.finalReport ||
-                          task.latestOutput ||
-                          task.finalSummary ||
-                          task.commandText,
-                      });
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30 cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>서명</span>
-                  </button>
-                  {onDiscardTask && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDiscardTask(task.id);
-                        onClose();
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      <span>폐기</span>
-                    </button>
-                  )}
-                </div>
-                <p className="text-[10.5px] text-slate-400">
-                  진행 상태(대기·작업 중·완료·오류)는 실행에 따라 자동으로 표기됩니다. 관리자는 최종 [서명] 또는 [폐기]만 선택합니다.
-                </p>
               </div>
-            </>
+            </div>
           )}
-
           {activeTab === 'worklog' && (
             <div className="space-y-3">
               <form
@@ -1903,15 +1671,15 @@ export const SavedDeliverableDetailModal = memo(
           role="dialog"
           aria-modal="true"
           aria-label={`저장 업무 상세: ${deliverable.title}`}
-          className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-emerald-400/45 bg-[#101828] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+          className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-emerald-400/45 bg-[#101828] text-[#ede9fe] shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="flex items-start justify-between gap-3 border-b border-emerald-400/25 bg-[#132033] px-4 py-3 shrink-0">
+          <div className="flex items-start justify-between gap-3 border-b border-emerald-400/25 bg-[#132033] px-5 py-3.5 shrink-0">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <FolderArchive className="h-4 w-4 shrink-0 text-emerald-300" />
-                <h3 className="truncate text-sm font-bold text-emerald-50">
+                <h3 className="truncate text-base font-bold text-emerald-50">
                   {deliverable.title}
                 </h3>
                 <span className="rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 whitespace-nowrap">
