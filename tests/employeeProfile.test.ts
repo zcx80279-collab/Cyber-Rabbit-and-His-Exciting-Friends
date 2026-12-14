@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createInitialAgents } from '../src/modules/controlCenter/storage/sharedRepository.ts';
 import { listBoardSkills } from '../server/controlCenter/adapters/gptSkills.ts';
 import { buildSkillCommand, EMPLOYEE_PROFILES } from '../src/modules/controlCenter/components/employeeProfiles.ts';
 import { evaluateAgentTaskPermission } from '../src/modules/controlCenter/engine/aiRolePermissions.ts';
@@ -38,5 +39,22 @@ test('제미나이 스킬 세 개는 제미나이에게만 가고 기억 수정 
     assert.deepEqual(parseAgentMentions(text, agents).mentionedAgentIds, ['gemini']);
     assert.doesNotMatch(text, /수정해/);
     assert.equal(evaluateAgentTaskPermission({ serviceId: 'gemini', prompt: text }).allowed, true);
+  }
+});
+
+test('프로필 직원을 @이름으로 부르면 그 직원에게만 간다', () => {
+  const agents = createInitialAgents();
+  for (const id of ['gpt', 'gemini_work', 'tosuni', 'antigravity', 'claude'] as const) {
+    const agent = agents.find((a) => a.id === id)!;
+    assert.equal(EMPLOYEE_PROFILES[id]!.skills.length, 0);
+    assert.deepEqual(parseAgentMentions(`@${agent.name} 상태 알려 줘`, agents).mentionedAgentIds, [id]);
+  }
+});
+
+test('프로필 그림 파일이 모두 있다', () => {
+  for (const profile of Object.values(EMPLOYEE_PROFILES)) {
+    for (const url of [profile!.image, profile!.blankImage]) {
+      assert.ok(fs.existsSync(path.join('public', url)), url);
+    }
   }
 });

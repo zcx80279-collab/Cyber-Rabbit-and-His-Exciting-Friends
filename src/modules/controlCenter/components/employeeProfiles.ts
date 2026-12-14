@@ -26,7 +26,18 @@ export interface EmployeeProfile {
   role: string;
   duties: string[];
   skills: ProfileSkill[];
+  /** 그림마다 책갈피·상태 자리가 다를 때만 [x0, y0, x1, y1] (1670×941 기준) */
+  spots?: Partial<Record<'blue' | 'green' | 'red' | 'snap' | 'status', [number, number, number, number]>>;
 }
+
+// 붉은 책 그림 다섯 장은 자리가 같습니다.
+const RED_BOOK_SPOTS: EmployeeProfile['spots'] = {
+  blue: [1552, 203, 1640, 272],
+  green: [1556, 492, 1648, 558],
+  red: [1558, 573, 1650, 642],
+  snap: [1550, 362, 1668, 462],
+  status: [1098, 287, 1290, 337],
+};
 
 export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = {
   gemini: {
@@ -63,6 +74,56 @@ export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = 
         executor: 'gemini',
       },
     ],
+  },
+  gpt: {
+    image: '/assets/profiles/gpt.webp',
+    blankImage: '/assets/profiles/gpt-blank.webp',
+    name: 'GPT',
+    subtitle: 'GPT',
+    role: '업무 총괄 부장',
+    duties: ['업무 지시서 기반 작업', '자료 조사·보조 정리', '핵심 분석·기획·종합 검토'],
+    skills: [],
+    spots: RED_BOOK_SPOTS,
+  },
+  gemini_work: {
+    image: '/assets/profiles/gemini-work.webp',
+    blankImage: '/assets/profiles/gemini-work-blank.webp',
+    name: '제미나이 워크',
+    subtitle: 'Gemini Work',
+    role: '통합팀 업무 지원',
+    duties: ['일반·개발 업무 지원', '자료 조사·교차 검증', '코드 보조·테스트 검증'],
+    skills: [],
+    spots: RED_BOOK_SPOTS,
+  },
+  tosuni: {
+    image: '/assets/profiles/tosuni.webp',
+    blankImage: '/assets/profiles/tosuni-blank.webp',
+    name: '토순이',
+    subtitle: 'Tosuni',
+    role: '검수 담당',
+    duties: ['검수 의견 종합', '교차 검증', '보고서 정리·보고'],
+    skills: [],
+    spots: RED_BOOK_SPOTS,
+  },
+  antigravity: {
+    image: '/assets/profiles/antigravity.webp',
+    blankImage: '/assets/profiles/antigravity-blank.webp',
+    name: 'Antigravity',
+    subtitle: 'Antigravity',
+    role: '코딩팀 개발 담당',
+    duties: ['개발·분석·구현', '자료 조사·종합 검토', '옵시디언 기록·스킬 정리'],
+    skills: [],
+    spots: RED_BOOK_SPOTS,
+  },
+  claude: {
+    image: '/assets/profiles/claude.webp',
+    blankImage: '/assets/profiles/claude-blank.webp',
+    name: 'Claude',
+    subtitle: 'Claude',
+    role: '코딩팀 팀장',
+    duties: ['개발·분석·구현', '자료 조사·보조 정리', '핵심 분석·기획·종합 검토'],
+    skills: [],
+    spots: RED_BOOK_SPOTS,
   },
 };
 
