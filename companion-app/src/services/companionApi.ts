@@ -1,4 +1,5 @@
 import type { CompanionSummary, MailboxMessage } from '../types/companion';
+import type { CompanionAttachment } from '../utils/attachments';
 
 export interface ApiActionResult {
   ok: boolean;
@@ -84,14 +85,20 @@ export const companionApi = {
     );
   },
 
-  reviseWorkOrder(serverUrl: string, token: string, id: string, revisionRequest: string) {
+  reviseWorkOrder(
+    serverUrl: string,
+    token: string,
+    id: string,
+    revisionRequest: string,
+    attachments: CompanionAttachment[] = []
+  ) {
     return requestJson<ApiActionResult>(
       serverUrl,
       token,
       `/api/control-center/work-orders/${encodeURIComponent(id)}/revise`,
       {
         method: 'POST',
-        body: JSON.stringify({ revisionRequest }),
+        body: JSON.stringify({ revisionRequest, attachments }),
       }
     );
   },
@@ -117,6 +124,33 @@ export const companionApi = {
     );
   },
 
+  answerWorkOrder(
+    serverUrl: string,
+    token: string,
+    id: string,
+    answer: string,
+    attachments: CompanionAttachment[] = []
+  ) {
+    return requestJson<ApiActionResult>(
+      serverUrl,
+      token,
+      `/api/control-center/work-orders/${encodeURIComponent(id)}/answer`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ answer, attachments }),
+      }
+    );
+  },
+
+  startWorkOrder(serverUrl: string, token: string, id: string) {
+    return requestJson<ApiActionResult>(
+      serverUrl,
+      token,
+      `/api/control-center/work-orders/${encodeURIComponent(id)}/start`,
+      { method: 'POST' }
+    );
+  },
+
   restartWorkOrder(serverUrl: string, token: string, id: string) {
     return requestJson<ApiActionResult>(
       serverUrl,
@@ -138,7 +172,14 @@ export const companionApi = {
   createWorkOrder(
     serverUrl: string,
     token: string,
-    payload: { title: string; instruction: string; assignee: string; project: string }
+    payload: {
+      title: string;
+      instruction: string;
+      assignee: string;
+      project: string;
+      queue?: boolean;
+      attachments?: CompanionAttachment[];
+    }
   ) {
     return requestJson<ApiActionResult>(
       serverUrl,

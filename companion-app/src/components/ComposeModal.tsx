@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Send, X } from 'lucide-react';
 import type { CompanionEmployee } from '../types/companion';
+import type { CompanionAttachment } from '../utils/attachments';
+import { AttachmentPicker } from './AttachmentPicker';
 
 export type ComposeKind = 'task' | 'qa' | 'share';
 
@@ -12,6 +14,9 @@ export interface ComposePayload {
   body: string;
   /** 업무 지시의 작업 대상 */
   project: string;
+  /** true면 예약: 같은 AI의 앞 업무가 끝나면(없으면 바로) 시작 */
+  queue: boolean;
+  attachments: CompanionAttachment[];
 }
 
 interface ComposeModalProps {
@@ -34,6 +39,8 @@ export function ComposeModal({ open, employees, busy, onClose, onSubmit }: Compo
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [project, setProject] = useState('');
+  const [queue, setQueue] = useState(false);
+  const [attachments, setAttachments] = useState<CompanionAttachment[]>([]);
 
   if (!open) return null;
 
@@ -126,24 +133,54 @@ export function ComposeModal({ open, employees, busy, onClose, onSubmit }: Compo
               className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white focus:border-fuchsia-400 focus:outline-none"
             />
           </div>
+
+          {kind === 'task' && (
+            <>
+              <AttachmentPicker attachments={attachments} onChange={setAttachments} disabled={busy} />
+              <label className="flex items-start gap-2 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={queue}
+                  onChange={(e) => setQueue(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  다음 업무로 예약
+                  <span className="block text-[11px] text-slate-400">
+                    같은 AI의 앞 업무가 끝나면 자동으로 시작합니다. 앞 업무가 없으면 바로 시작합니다.
+                  </span>
+                </span>
+              </label>
+            </>
+          )}
         </div>
 
         <button
           type="button"
           disabled={disabled}
           onClick={async () => {
-            const sent = await onSubmit({ kind, to: needsTarget ? target : to, subject: subject.trim(), body: body.trim(), project });
+            const sent = await onSubmit({
+              kind,
+              to: needsTarget ? target : to,
+              subject: subject.trim(),
+              body: body.trim(),
+              project,
+              queue: kind === 'task' && queue,
+              attachments: kind === 'task' ? attachments : [],
+            });
             if (sent) {
               setSubject('');
               setBody('');
               setProject('');
+              setQueue(false);
+              setAttachments([]);
               onClose();
             }
           }}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-fuchsia-600 py-2.5 text-xs font-semibold text-white disabled:opacity-40"
         >
           <Send className="h-3.5 w-3.5" />
-          보내기
+          {kind === 'task' && queue ? '예약하기' : '보내기'}
         </button>
       </div>
     </div>

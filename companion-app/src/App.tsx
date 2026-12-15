@@ -21,6 +21,38 @@ import type {
 
 type TabId = 'overview' | 'mailbox' | 'settings';
 
+const FINISH_STATUSES: ReadonlySet<WorkOrder['status']> = new Set(['pending_approval']);
+const ERROR_STATUSES: ReadonlySet<WorkOrder['status']> = new Set(['failed', 'interrupted']);
+
+/** 이전 조회와 비교해 시작·종료·질문·오류 알림 문구를 만듭니다. (새로 보인 업무는 알리지 않습니다.) */
+function describeWorkOrderChanges(
+  prev: Map<string, WorkOrder['status']>,
+  orders: WorkOrder[]
+): string[] {
+  const notices: string[] = [];
+  for (const o of orders) {
+    const before = prev.get(o.id);
+    if (before === o.status) continue;
+    const name = `「${o.title.slice(0, 20)}」`;
+    if (o.status === 'in_progress' && before !== 'in_progress') {
+      notices.push(`${name} 작업을 시작했습니다.`);
+    } else if (FINISH_STATUSES.has(o.status)) {
+      notices.push(`${name} 작업이 끝났습니다. 결과를 확인해 주세요.`);
+    } else if (o.status === 'pending_permission') {
+      notices.push(
+        o.pendingKind === 'question'
+          ? `${name} AI가 질문하고 기다립니다. 답변해 주세요.`
+          : `${name} 권한 승인 요청이 도착했습니다.`
+      );
+    } else if (ERROR_STATUSES.has(o.status)) {
+      notices.push(`${name} 작업 오류가 발생했습니다.`);
+    } else if (o.status === 'approved') {
+      notices.push(`${name} 업무가 최종 완료되었습니다.`);
+    }
+  }
+  return notices;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('mailbox');
   const [settings, setSettings] = useState<CompanionSettings>(() => loadCompanionSettings());
@@ -41,7 +73,8 @@ export function App() {
   const [composeOpen, setComposeOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const prevCountsRef = useRef<CompanionSummary['counts'] | null>(null);
+  // 업무별 이전 상태. 상태가 바뀐 업무로 시작·종료·질문 알림을 만듭니다.
+  const prevStatusRef = useRef<Map<string, WorkOrder['status']> | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -82,17 +115,14 @@ export function App() {
       setSyncing(true);
       try {
         const nextSummary = await companionApi.fetchSummary(settings.serverUrl, token);
-        const prev = prevCountsRef.current;
-        if (prev) {
-          if (nextSummary.counts.pendingApproval > prev.pendingApproval) {
-            showToast('새로운 승인/권한 확인 요청이 도착했습니다.');
-          } else if (nextSummary.counts.error > prev.error) {
-            showToast('작업 오류가 발생했습니다. 업무 탭을 확인해 주세요.');
-          } else if (nextSummary.counts.completed > prev.completed) {
-            showToast('작업이 최종 완료되었습니다.');
+        const prevStatus = prevStatusRef.current;
+        if (prevStatus) {
+          const notices = describeWorkOrderChanges(prevStatus, nextSummary.workOrders);
+          if (notices.length > 0) {
+            showToast(notices.length > 1 ? `${notices[0]} (외 ${notices.length - 1}건)` : notices[0]);
           }
         }
-        prevCountsRef.current = nextSummary.counts;
+        prevStatusRef.current = new Map(nextSummary.workOrders.map((o) => [o.id, o.status]));
         setSummary(nextSummary);
         setIsConnected(true);
         setSyncError(null);
@@ -315,10 +345,22 @@ export function App() {
             '업무를 최종 승인했습니다.'
           )
         }
-        onRevise={(id, revisionRequest) =>
+        onRevise={(id, revisionRequest, attachments) =>
           runAction(
-            () => companionApi.reviseWorkOrder(settings.serverUrl, token, id, revisionRequest),
+            () => companionApi.reviseWorkOrder(settings.serverUrl, token, id, revisionRequest, attachments),
             '수정 요청을 전달했습니다.'
+          )
+        }
+        onAnswer={(id, answer, attachments) =>
+          runAction(
+            () => companionApi.answerWorkOrder(settings.serverUrl, token, id, answer, attachments),
+            '답변을 전달했습니다. AI가 이어서 작업합니다.'
+          )
+        }
+        onStart={(id) =>
+          runAction(
+            () => companionApi.startWorkOrder(settings.serverUrl, token, id),
+            '예약한 업무를 시작했습니다.'
           )
         }
         onGrantPermission={(id) =>
@@ -374,8 +416,10 @@ export function App() {
                 instruction: payload.body,
                 assignee,
                 project: payload.project,
+                queue: payload.queue,
+                attachments: payload.attachments,
               });
-              showToast('업무 지시를 우체통에 접수했습니다.');
+              showToast(payload.queue ? '업무를 예약했습니다.' : '업무 지시를 우체통에 접수했습니다.');
             } else {
               await companionApi.sendMail(base.serverUrl, base.token, {
                 to: payload.to,

@@ -1,4 +1,5 @@
 export type WorkOrderStatus =
+  | 'queued'
   | 'pending_delivery'
   | 'in_progress'
   | 'interrupted'
@@ -11,6 +12,7 @@ export type WorkOrderStatus =
   | 'approved';
 
 export const WORK_STATUS_LABELS: Record<WorkOrderStatus, string> = {
+  queued: '예약 대기',
   pending_delivery: '배달 대기',
   in_progress: '작업 중',
   interrupted: '작업 중단',
@@ -89,6 +91,8 @@ export interface WorkOrder {
   output?: string;
   lastError?: string;
   permissionReason?: string;
+  /** 'question'이면 AI가 작업 중 사용자에게 물은 질문입니다. */
+  pendingKind?: 'permission' | 'question';
   reviewSteps?: ReviewStepRecord[];
   handoffs?: WorkHandoffRecord[];
   createdAt?: string;
@@ -105,6 +109,7 @@ export interface CompanionSummary {
     pendingApproval: number;
     error: number;
     completed: number;
+    queued?: number;
     total: number;
   };
   employees: CompanionEmployee[];
