@@ -19,6 +19,10 @@
 4. 휴대폰에서 Tailscale을 켜고, 생성된 `https://<pc-name>.<tailnet>.ts.net` 주소를 브라우저로 엽니다.
 5. **설정** 탭에 `CYBERRABBIT_COMPANION_TOKEN` 값을 입력해 저장합니다. 브라우저 메뉴의 **홈 화면에 추가**를 누르면 앱처럼 열 수 있습니다.
 
+## 휴대폰 푸시 알림 (Happy)
+
+데스크톱 앱이 실행 중인 PC에 Happy(`npm install -g happy`)가 설치되어 있고 휴대폰과 연결되어 있으면, 업무 시작 · 종료 · 질문 · 권한 요청 · 오류 때 Happy 앱으로 푸시 알림을 보냅니다. 업무 제목 앞 20자가 Happy의 푸시 서비스를 거칩니다. 끄려면 환경 변수 `CYBERRABBIT_HAPPY_PUSH=0` 을 설정합니다.
+
 ## 2. 빌드
 
 저장소 루트의 `npm run build`가 웹 화면을 `dist/companion`에 만들고, Windows 설치 파일에 함께 포함됩니다.
