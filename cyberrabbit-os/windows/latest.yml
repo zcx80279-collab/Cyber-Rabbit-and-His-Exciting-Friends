@@ -1,8 +1,8 @@
-version: 1.2.33
+version: 1.2.34
 files:
-  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.33/CyberRabbitOS-Setup-1.2.33.exe
-    sha512: uuCTqe89RXfDfzdN/gCOkYkB59/pSi3uTRnp+My+oqU55n1aURrqGaTpNbxBLNifc14Ub9xmNIm+SS3/9J69zw==
-    size: 153893556
-path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.33/CyberRabbitOS-Setup-1.2.33.exe
-sha512: uuCTqe89RXfDfzdN/gCOkYkB59/pSi3uTRnp+My+oqU55n1aURrqGaTpNbxBLNifc14Ub9xmNIm+SS3/9J69zw==
-releaseDate: '2026-12-14T15:31:34.761Z'
+  - url: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.34/CyberRabbitOS-Setup-1.2.34.exe
+    sha512: 9I/5EY0E88hRD8bAi/nWpSC40XEOh7yxtvUfvUjoDRsptKfh3v596mI7SHD77oizT58jrUd9l/UpK7rV63Jnnw==
+    size: 153890831
+path: https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.34/CyberRabbitOS-Setup-1.2.34.exe
+sha512: 9I/5EY0E88hRD8bAi/nWpSC40XEOh7yxtvUfvUjoDRsptKfh3v596mI7SHD77oizT58jrUd9l/UpK7rV63Jnnw==
+releaseDate: '2026-12-15T02:27:44.460Z'
