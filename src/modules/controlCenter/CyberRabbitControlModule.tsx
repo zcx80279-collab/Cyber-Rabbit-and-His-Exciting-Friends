@@ -53,7 +53,7 @@ import {
   buildControlCenterDataReference,
   type ControlCenterDataReferenceSnapshot,
 } from './engine/controlCenterDataReference.ts';
-import { CentralControlEngine } from './engine/centralEngine.ts';
+import { CentralControlEngine, normalizeTaskProject } from './engine/centralEngine.ts';
 import {
   deriveTaskTitle,
   getChatModeMeta,
@@ -1289,7 +1289,11 @@ export function CyberRabbitControlModule({
       if (!engine) return;
 
       // 업무 지시서에서 고른 대상의 저장소를 지시문에 못 박는다
-      const target = PROJECT_DIRECTIVES[params.project] ?? '';
+      const project = normalizeTaskProject(
+        params.project,
+        [params.title, params.autoDispatchInstruction, ...params.workerItems.map((w) => w.instruction)].join('\n')
+      );
+      const target = PROJECT_DIRECTIVES[project ?? ''] ?? '';
       const direct = (instruction: string) => (target ? `${target}
 
 ${instruction}` : instruction);
@@ -1300,11 +1304,8 @@ ${instruction}` : instruction);
         const title = params.title || instruction.slice(0, 40);
         const currentStore = engine.getStore();
         const pipelines = hydratePipelineConfigs(currentStore.pipelineConfigs);
-        const trackId = resolvePipelineTrackForTask({
-          project: params.project,
-          title,
-          instruction,
-        });
+        // 개발 버튼은 내용과 상관없이 개발팀, 일반 버튼은 일반팀입니다.
+        const trackId = resolvePipelineTrackForTask({ project, title, instruction });
         const activePipeline = pipelines[trackId];
 
         if (activePipeline.enabled && activePipeline.stages.length > 0) {
@@ -1314,7 +1315,7 @@ ${instruction}` : instruction);
           const task = await engine.createManualTask({
             title,
             workerItems: [{ agentId: firstAgentId, instruction: direct(instruction) }],
-            project: params.project as TaskProject,
+            project,
             priority: params.priority,
             attachments: params.attachments,
             pipelineExecution: execution,
@@ -1339,7 +1340,7 @@ ${instruction}` : instruction);
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ title, instruction }),
+            body: JSON.stringify({ title, instruction, track: trackId }),
           });
           const data = (await res.json().catch(() => null)) as
             | { ok?: boolean; assignee?: AIServiceId | null; reason?: string; error?: string; priority?: 'urgent' | 'normal' | 'low' }
@@ -1352,7 +1353,7 @@ ${instruction}` : instruction);
           const task = await engine.createManualTask({
             title,
             workerItems: [{ agentId: data.assignee, instruction: direct(instruction) }],
-            project: params.project as TaskProject,
+            project,
             priority: params.priority ?? data.priority,
             attachments: params.attachments,
           });
@@ -1369,7 +1370,7 @@ ${instruction}` : instruction);
       // 작업자 수동 지정: 예약 등록 + 각 작업자에게 보낸 지시서를 우체통에 기록
       await engine.createManualTask({
         ...params,
-        project: params.project as TaskProject,
+        project,
         workerItems: params.workerItems.map((w) => ({ ...w, instruction: direct(w.instruction) })),
       });
       for (const w of params.workerItems) {

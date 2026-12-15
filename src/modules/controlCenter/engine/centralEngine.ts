@@ -338,6 +338,16 @@ function inferTaskProjectFromText(text: string): Exclude<TaskProject, 'etc'> {
 }
 
 /**
+ * 업무 지시서의 대상 버튼 값(일반·개발)을 토순이가 아는 작업 대상으로 바꿉니다.
+ * 일반은 커밋 대상이 아닌 'etc', 개발은 내용에서 저장소를 찾습니다(못 찾으면 OS).
+ */
+export function normalizeTaskProject(project: string | undefined, text: string): TaskProject | undefined {
+  if (project === 'general') return 'etc';
+  if (project === 'dev') return inferTaskProjectFromText(text);
+  return project as TaskProject | undefined;
+}
+
+/**
  * 보고가 권한을 새로 요청하는지 판단합니다. '결과: 완료' 보고에서 지난 권한 문제를 설명한 것은
  * 요청이 아닙니다. 실제 쓰기 거부는 서버가 붙이는 '[추가 권한 필요]' 또는 '[PERMISSION_REQUIRED]' 표시로 잡습니다.
  */
@@ -5225,17 +5235,18 @@ export class CentralControlEngine {
       }
       const orderTag = params.block.orderNumber ? `${params.block.orderNumber}번 · ` : '';
 
+      const project = normalizeTaskProject(task.project, `${task.title ?? ''}\n${task.commandText}`);
       if (
         pipeline.trackId === 'coding' &&
-        task.project &&
-        task.project !== 'etc' &&
+        project &&
+        project !== 'etc' &&
         lastSuccessfulAgentId
       ) {
         executedAgentIds.push('tosuni');
         const stageOutcome = await this.runTosuniReviewStage({
           taskId,
           task,
-          project: task.project,
+          project,
           assigneeId: lastSuccessfulAgentId,
           collectedOutputs,
           userApprovedExecution,
@@ -5884,14 +5895,15 @@ export class CentralControlEngine {
       // 작업자가 오류·승인 요청 없이 정상 완료한 경우 토순이에게 자동 전달합니다.
       const worker = workerItems.at(-1);
       let tosuniResult = '';
+      const project = normalizeTaskProject(task.project, `${task.title ?? ''}\n${task.commandText}`);
       if (
         !signal.aborted && !quotaExhausted && !confirmationDetected && failCount === 0 && successCount > 0 &&
-        worker && task.project && task.project !== 'etc'
+        worker && project && project !== 'etc'
       ) {
         const stageOutcome = await this.runTosuniReviewStage({
           taskId,
           task,
-          project: task.project,
+          project,
           assigneeId: worker.agentId,
           collectedOutputs,
           userApprovedExecution,
@@ -6209,12 +6221,13 @@ export class CentralControlEngine {
     if (task.status === 'IN_PROGRESS' || task.status === 'QUEUED' || this.activeManualTaskId === taskId) {
       return { ok: false, error: '이미 실행 중인 업무입니다.' };
     }
-    if (task.project === 'etc') {
+    const target = normalizeTaskProject(task.project, `${task.title ?? ''}\n${task.commandText}`);
+    if (target === 'etc') {
       return { ok: false, error: '기타 업무는 토순이 검수 대상이 아닙니다.' };
     }
 
     const project: Exclude<TaskProject, 'etc'> =
-      task.project ?? inferTaskProjectFromText(`${task.title ?? ''}\n${task.commandText}`);
+      target ?? inferTaskProjectFromText(`${task.title ?? ''}\n${task.commandText}`);
     const assigneeId = task.workerItems?.at(-1)?.agentId ?? task.assignedAgentIds?.at(-1);
     if (!assigneeId) {
       return { ok: false, error: '담당 작업자 정보를 찾을 수 없습니다.' };
@@ -6350,12 +6363,13 @@ export class CentralControlEngine {
     if (task.status === 'IN_PROGRESS' || task.status === 'QUEUED' || this.activeManualTaskId === taskId) {
       return { ok: false, error: '이미 실행 중인 업무입니다.' };
     }
-    if (task.project === 'etc') {
+    const target = normalizeTaskProject(task.project, `${task.title ?? ''}\n${task.commandText}`);
+    if (target === 'etc') {
       return { ok: false, error: '기타 업무는 커밋·워크 대상이 아닙니다.' };
     }
 
     const project: Exclude<TaskProject, 'etc'> =
-      task.project ?? inferTaskProjectFromText(`${task.title ?? ''}\n${task.commandText}`);
+      target ?? inferTaskProjectFromText(`${task.title ?? ''}\n${task.commandText}`);
     const assigneeId = task.workerItems?.at(-1)?.agentId ?? task.assignedAgentIds?.at(-1);
 
     const controller = new AbortController();

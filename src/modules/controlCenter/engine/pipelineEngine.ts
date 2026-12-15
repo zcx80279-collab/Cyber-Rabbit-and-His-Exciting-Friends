@@ -368,9 +368,9 @@ export function hydratePipelineConfigs(
 const GENERAL_KEYWORDS_RE =
   /검색|조사|리서치|research|조회|이미지|그림|배너|일러스트|썸네일|기획|요약|정리|구글|google|gmail|캘린더/i;
 const CODING_ACTION_RE =
-  /코드\s*수정|코딩|개발|구현|버그\s*수정|디버그|빌드|리팩터|배포\s*실행|파일\s*수정/i;
+  /코드\s*수정|코딩|개발|구현|버그\s*수정|디버그|빌드|리팩터|배포\s*실행|파일\s*수정|파이프라인|오류|에러|고쳐|고치/i;
 const CODING_KEYWORDS_RE =
-  /코드|코딩|개발|구현|버그|디버그|수정|빌드|테스트|리팩터|api|배포|커밋|앱|서버|\.(ts|tsx|js|py|json|md)\b/i;
+  /코드|코딩|개발|구현|버그|디버그|수정|빌드|테스트|리팩터|api|배포|커밋|앱|서버|점검|파이프라인|오류|에러|저장소|모듈|로직|기능|\.(ts|tsx|js|py|json|md)\b/i;
 
 export function resolvePipelineTrackForTask(params: {
   project?: TaskProject | string;
@@ -380,7 +380,7 @@ export function resolvePipelineTrackForTask(params: {
   if (params.project === 'os' || params.project === 'diary' || params.project === 'lovey') {
     return 'coding';
   }
-  // 'etc'(검색/조사 · 기타)는 커밋·배포 대상이 아닌 일반 업무이므로 항상 일반팀 파이프라인으로 연결합니다.
+  // 'etc'(일반 · 기타)는 커밋·배포 대상이 아닌 업무이므로 일반팀 파이프라인으로 연결합니다.
   if (params.project === 'etc') {
     return 'general';
   }

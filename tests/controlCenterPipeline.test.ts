@@ -1,3 +1,4 @@
+import { normalizeTaskProject } from '../src/modules/controlCenter/engine/centralEngine.ts';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { PROJECTS } from '../server/controlCenter/releaseFlow.ts';
@@ -502,6 +503,24 @@ test('검색/조사 · 기타(etc) 업무는 커밋·서버 단어가 포함되�
   );
 });
 
+test('개발 단어가 없어도 점검·파이프라인·오류 지시서는 코딩팀으로, 자료 조사는 일반팀으로 연결된다', () => {
+  assert.equal(
+    resolvePipelineTrackForTask({
+      title: '파이프라인 점검',
+      instruction: '파이프라인 점검해주세요',
+    }),
+    'coding'
+  );
+  assert.equal(
+    resolvePipelineTrackForTask({ title: '로그인 오류 확인', instruction: '에러 원인 확인' }),
+    'coding'
+  );
+  assert.equal(
+    resolvePipelineTrackForTask({ title: '자료 조사', instruction: '뉴스 요약' }),
+    'general'
+  );
+});
+
 test('일반팀 병렬 단계에서 GPT가 성공하고 Gemini가 역할 권한 제외(PERMISSION_DENIED)이면 전체 오류 대신 토순이 종합까지 정상 완료된다', async () => {
   const initial = createInitialStore();
   initial.agents = initial.agents.map((a) => ({
@@ -618,4 +637,13 @@ test('일반팀 병렬 단계에서 GPT가 성공하고 Gemini가 일시적 빈 
   assert.equal(updated.status, 'NEEDS_USER_CONFIRMATION');
   assert.match(updated.finalReport ?? '', /응답 미수신으로 건너뜀/);
   assert.match(updated.finalReport ?? '', /토순이 종합 보고/);
+});
+
+test('업무 지시서의 일반·개발 버튼 값은 토순이가 아는 작업 대상으로 바뀐다', () => {
+  assert.equal(normalizeTaskProject('dev', '파이프라인 점검'), 'os');
+  assert.equal(normalizeTaskProject('dev', '러비러비톡 오류 수정'), 'lovey');
+  assert.equal(normalizeTaskProject('general', '자료 조사'), 'etc');
+  assert.equal(normalizeTaskProject('diary', ''), 'diary');
+  assert.equal(resolvePipelineTrackForTask({ project: normalizeTaskProject('dev', '뉴스 요약') }), 'coding');
+  assert.equal(resolvePipelineTrackForTask({ project: normalizeTaskProject('general', '서버 점검') }), 'general');
 });
