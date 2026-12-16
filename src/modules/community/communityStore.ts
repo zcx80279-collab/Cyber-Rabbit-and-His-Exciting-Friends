@@ -1,4 +1,4 @@
-import { AI_PROFILE_COUNT, DEFAULT_LIMITS, DEFAULT_MODELS, DEFAULT_SETTINGS, ROOM_ICON_COUNT } from './defaults.ts';
+import { AI_PROFILE_COUNT, DEFAULT_LIMITS, DEFAULT_MODELS, DEFAULT_SETTINGS, LEGACY_COMMON_GUIDELINES, ROOM_ICON_COUNT } from './defaults.ts';
 import type {
   CommunityAi,
   CommunityMessage,
@@ -43,7 +43,10 @@ export const newId = (p: string) => `${p}_${Date.now().toString(36)}${Math.rando
 export function loadSettings(): CommunitySettings {
   const s = readJson<Partial<CommunitySettings>>(SETTINGS_KEY, {});
   return {
-    commonGuideline: s.commonGuideline ?? DEFAULT_SETTINGS.commonGuideline,
+    commonGuideline:
+      s.commonGuideline === undefined || LEGACY_COMMON_GUIDELINES.includes(s.commonGuideline)
+        ? DEFAULT_SETTINGS.commonGuideline
+        : s.commonGuideline,
     ais: Array.isArray(s.ais) ? s.ais : [],
     limits: { ...DEFAULT_LIMITS, ...(s.limits ?? {}) },
   };

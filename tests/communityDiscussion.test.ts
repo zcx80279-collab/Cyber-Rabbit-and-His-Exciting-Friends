@@ -42,23 +42,23 @@ function setup(over: Partial<RunOptions> & { limits?: Partial<SafetyLimits> } = 
   return { opts, out };
 }
 
-test('기본 최대 6턴이고, 6턴을 반드시 채워야 하는 것은 아니다', async () => {
+test('기본 최대 6턴이다', async () => {
   assert.equal(DEFAULT_LIMITS.maxTurns, 6);
-
   const full = setup();
   const r1 = await new DiscussionRunner().runAuto(full.opts);
   assert.equal(r1.reason, 'max_turns');
   assert.equal(r1.turns, 6);
   assert.deepEqual(full.out.map((m) => m.author), ['a', 'b', 'a', 'b', 'a', 'b']);
+});
 
-  let n = 0;
-  const early = setup({
-    callTurn: async () => ({ text: ++n === 2 ? `동의합니다 ${END_TAG}` : '의견', inputTokens: 1, outputTokens: 1 }),
+test('AI가 [END]를 붙여도 토론은 끝나지 않고, 태그만 지워진다(끝내는 것은 사용자와 상한뿐)', async () => {
+  const { opts, out } = setup({
+    callTurn: async () => ({ text: `이제 정리하죠 ${END_TAG}`, inputTokens: 1, outputTokens: 1 }),
   });
-  const r2 = await new DiscussionRunner().runAuto(early.opts);
-  assert.equal(r2.reason, 'ended');
-  assert.equal(r2.turns, 2);
-  assert.equal(early.out.at(-1)?.text, '동의합니다'); // 종료 태그는 화면에 남지 않는다
+  const r = await new DiscussionRunner().runAuto(opts);
+  assert.equal(r.reason, 'max_turns');
+  assert.equal(r.turns, 6);
+  assert.ok(out.every((m) => m.text === '이제 정리하죠'));
 });
 
 test('parseEnd: 종료 태그 제거와 종료 판정', () => {
@@ -217,17 +217,4 @@ test('오류로 멈추면 어느 AI에서 났는지 알려 준다', async () => 
   assert.equal(r.reason, 'error');
   assert.equal(r.errorSpeaker, '율리');
   assert.equal(r.turns, 1, '앞선 AI의 발언은 남는다');
-});
-
-test('첫 AI가 혼자 [END]를 내도 토론은 이어지고, 모두 한 번씩 말한 뒤의 [END]만 인정한다', async () => {
-  let n = 0;
-  const { opts, out } = setup({
-    callTurn: async () => ({ text: ++n <= 2 ? `의견${n} ${END_TAG}` : '더 말함', inputTokens: 1, outputTokens: 1 }),
-  });
-  const r = await new DiscussionRunner().runAuto(opts);
-  assert.equal(r.reason, 'ended');
-  assert.equal(r.turns, 2, '두 번째 AI(모두가 말한 시점)의 [END]에서 끝난다');
-  assert.equal(r.endedBy, '율리');
-  assert.deepEqual(out.map((m) => m.author), ['a', 'b']);
-  assert.ok(out.every((m) => !m.text.includes(END_TAG)));
 });

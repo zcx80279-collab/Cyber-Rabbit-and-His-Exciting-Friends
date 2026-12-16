@@ -79,6 +79,9 @@
   background: #e9b8f5; color: var(--cm-ink); cursor: pointer;
   display: flex; gap: 12px; padding: 14px;
 }
+.cm-card { position: relative; }
+.cm-trash { position: absolute; top: 8px; right: 10px; font-size: 18px; line-height: 1; padding: 4px 6px; border: 2px solid #a21caf; background: #fdf4ff; cursor: pointer; }
+.cm-trash:hover { opacity: 1; background: #fecdd3; }
 .cm-card:hover { --c: var(--cm-cyan); transform: translateY(-2px); }
 
 .cm-sideitem {

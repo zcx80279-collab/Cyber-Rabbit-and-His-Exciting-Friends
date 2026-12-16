@@ -95,7 +95,7 @@ export default function ChatRoomView({ room, messages, ais, busy, onSend, onCall
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit(); }}
-            placeholder="메시지를 입력하세요…  (@이름 으로 AI 지목)"
+            placeholder="메시지를 입력하세요…  (@이름 으로 AI 지목 · /회의종료)"
             className="cm-input cm-px min-w-0 flex-1"
           />
           {busy && <button type="button" onClick={onStop} className="cm-btn-danger cm-px shrink-0">■ 중지</button>}

@@ -22,6 +22,7 @@ import {
 import { callTurnViaServer, saveMeetingNoteToVault } from './communityApi.ts';
 import type { CommunityMessage, CommunityRoom, CommunitySettings } from './types.ts';
 
+export const MEETING_END_COMMAND = '/회의종료';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function notice(result: DiscussionResult, maxTurns: number): string | null {
@@ -31,7 +32,6 @@ function notice(result: DiscussionResult, maxTurns: number): string | null {
     case 'token_limit': return '토큰 상한에 닿아서 토론을 멈췄어요.';
     case 'cost_limit': return '비용 상한에 닿아서 토론을 멈췄어요.';
     case 'error': return `${result.errorSpeaker ? `${result.errorSpeaker} 호출 오류로` : 'AI 호출 오류로'} 토론을 멈췄어요. ${result.error ?? ''}`.trim();
-    case 'ended': return `${result.endedBy ? `${result.endedBy}이(가) ` : ''}논의를 마무리해서 토론이 끝났어요.`;
     default: return null; // user_interrupt / no_speakers 는 따로 안내하지 않는다
   }
 }
@@ -123,11 +123,11 @@ export function useCommunity(callTurn: CallTurn = callTurnViaServer) {
       } else {
         for (const id of mode.ids) {
           last = await runner.current.runSingle(base(), id);
-          if (last.reason !== 'max_turns' && last.reason !== 'ended') break; // 중지·오류면 다음 호출을 하지 않는다
+          if (last.reason !== 'max_turns') break; // 중지·오류면 다음 호출을 하지 않는다
         }
       }
       // 개별 호출은 1턴이 정상 종료(max_turns)라서 안내 문구를 붙이지 않는다.
-      const skip = mode.kind === 'ai' && (last?.reason === 'max_turns' || last?.reason === 'ended');
+      const skip = mode.kind === 'ai' && last?.reason === 'max_turns';
       const text = last && !skip ? notice(last, limits.maxTurns) : null;
       if (text) append(roomId, { id: newMessageId(), author: 'system', text, at: Date.now() });
     } finally {
@@ -140,6 +140,12 @@ export function useCommunity(callTurn: CallTurn = callTurnViaServer) {
     const roomId = activeRef.current;
     const clean = text.trim();
     if (!roomId || !clean) return;
+    if (clean === MEETING_END_COMMAND) {
+      // 회의 종료 명령: 진행 중인 토론을 끊고, 대화 기록에는 안내만 남긴다(명령 자체는 발언으로 저장하지 않는다).
+      await stopRun('user_stop');
+      append(roomId, { id: newMessageId(), author: 'system', text: '회의를 종료했어요.', at: Date.now() });
+      return;
+    }
     await stopRun('user_interrupt');
     append(roomId, { id: newMessageId(), author: 'user', text: clean, at: Date.now() });
     const r = roomsRef.current.find((x) => x.id === roomId);

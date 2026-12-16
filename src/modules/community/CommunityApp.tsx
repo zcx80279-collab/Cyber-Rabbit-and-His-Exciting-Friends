@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import './community.css';
 import ChatRoomView from './ChatRoomView.tsx';
-import { CommunitySettingsModal, NewRoomModal, RoomSettingsModal } from './CommunityModals.tsx';
+import { CommunitySettingsModal, ModalFrame, NewRoomModal, RoomSettingsModal } from './CommunityModals.tsx';
 import { roomIconSrc } from './communityStore.ts';
 import { useCommunity } from './useCommunity.ts';
 import type { CommunityRoom } from './types.ts';
 
 type View = 'entry' | 'list' | 'room';
 type Modal = null | 'new' | 'settings' | 'roomSettings';
+const DELETE_HINT = '이 방과 대화 기록이 모두 지워지고 되돌릴 수 없어요.';
 
 const BubbleGlyph = () => (
   <svg viewBox="0 0 12 12" className="h-5 w-5 shrink-0" fill="currentColor" shapeRendering="crispEdges" aria-hidden>
@@ -37,10 +38,11 @@ function EntryScreen({ onEnter }: { onEnter: () => void }) {
   );
 }
 
-function RoomCard({ room, aiCount, onOpen, onFavorite }: { room: CommunityRoom; aiCount: number; onOpen: () => void; onFavorite: () => void }) {
+function RoomCard({ room, aiCount, onOpen, onFavorite, onDelete }: { room: CommunityRoom; aiCount: number; onOpen: () => void; onFavorite: () => void; onDelete: () => void }) {
   return (
     <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }} className="cm-card cm-px">
       <img src={roomIconSrc(room.iconIndex)} alt="" className="h-20 w-20 shrink-0 object-contain" draggable={false} />
+      <button type="button" title="방 삭제" aria-label={`${room.name} 방 삭제`} onClick={(e) => { e.stopPropagation(); onDelete(); }} className="cm-trash">🗑</button>
       <div className="flex min-w-0 flex-1 flex-col">
         <h3 className="truncate text-xl font-bold">{room.name}</h3>
         <p className="mt-1 line-clamp-2 min-h-[2.6rem] text-sm font-bold leading-snug text-[#4a2a63]">{room.description}</p>
@@ -68,6 +70,7 @@ export default function CommunityApp() {
   const [modal, setModal] = useState<Modal>(null);
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
 
   const aiCountOf = (r: CommunityRoom) => r.members.filter((m) => c.settings.ais.some((a) => a.id === m.aiId)).length;
   const shown = useMemo(() => {
@@ -121,6 +124,7 @@ export default function CommunityApp() {
                   aiCount={aiCountOf(r)}
                   onOpen={() => void goRoom(r.id)}
                   onFavorite={() => c.updateRoom(r.id, { favorite: !r.favorite })}
+                  onDelete={() => setDeleteId(r.id)}
                 />
               ))}
             </div>
@@ -142,12 +146,23 @@ export default function CommunityApp() {
               <div className="cm-px cm-panel absolute right-4 top-16 z-30 p-1.5">
                 <button type="button" className="cm-sideitem" onClick={() => { setMenuOpen(false); setModal('roomSettings'); }}>방 설정 · AI 역할</button>
                 <button type="button" className="cm-sideitem" onClick={() => { setMenuOpen(false); void c.saveMeetingNote(); }}>회의록 저장 (중앙통제실)</button>
+                <button type="button" className="cm-sideitem" style={{ color: '#fda4af' }} onClick={() => { setMenuOpen(false); setDeleteId(c.room!.id); }}>방 삭제</button>
               </div>
             )}
           </div>
         )}
       </div>
 
+      {deleteId && (
+        <ModalFrame title="방 삭제" onClose={() => setDeleteId(null)}>
+          <p className="text-sm font-bold text-[#fae8ff]">‘{c.rooms.find((r) => r.id === deleteId)?.name ?? ''}’ 방을 삭제할까요?</p>
+          <p className="mt-2 text-xs text-[#fda4af]">{DELETE_HINT}</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" className="cm-btn-ghost cm-px" onClick={() => setDeleteId(null)}>취소</button>
+            <button type="button" className="cm-btn-danger cm-px" onClick={() => { const id = deleteId; setDeleteId(null); void c.removeRoom(id).then(() => { if (view === 'room') setView('list'); }); }}>삭제</button>
+          </div>
+        </ModalFrame>
+      )}
       {modal === 'new' && (
         <NewRoomModal onClose={() => setModal(null)} onCreate={(n, d) => { const r = c.addRoom(n, d); setModal(null); void goRoom(r.id); }} />
       )}

@@ -36,7 +36,6 @@ export class TurnApiError extends Error {
 }
 
 export type StopReason =
-  | 'ended' // AI가 마무리를 알림
   | 'max_turns'
   | 'user_stop' // 중지 버튼
   | 'user_interrupt' // 사용자가 끼어들어 자동 토론 중단
@@ -53,8 +52,6 @@ export interface DiscussionResult {
   error?: string;
   /** 오류가 난 AI의 이름 */
   errorSpeaker?: string;
-  /** 논의를 마무리한 AI의 이름 */
-  endedBy?: string;
 }
 
 export function priceFor(model: string): ModelPrice {
@@ -173,7 +170,6 @@ export class DiscussionRunner {
     if (speakers.length === 0) return { ...result, reason: 'no_speakers' };
 
     const history = [...opts.history];
-    const spoken = new Set<string>();
     let idx = 0;
     if (opts.lastSpeakerId) {
       const last = speakers.findIndex((s) => s.id === opts.lastSpeakerId);
@@ -220,7 +216,6 @@ export class DiscussionRunner {
       if (s) return { ...result, reason: s };
 
       result.turns++;
-      spoken.add(speaker.id);
       result.totalTokens += reply.inputTokens + reply.outputTokens;
       result.costUsd += estimateCostUsd(speaker.model, reply.inputTokens, reply.outputTokens);
 
@@ -237,8 +232,7 @@ export class DiscussionRunner {
         history.push(msg);
         onMessage(msg);
       }
-      // 마무리 신호는 참여한 AI가 모두 한 번씩 말한 뒤에만 인정한다(첫 AI가 혼자 끝내 버리는 것을 막는다).
-      if (parsed.ended && spoken.size >= speakers.length) return { ...result, reason: 'ended', endedBy: speaker.name };
+      // 토론을 끝내는 것은 사용자(/회의종료·중지 버튼)와 상한뿐이다. AI가 [END]를 붙여도 태그만 지우고 이어 간다.
       if (result.totalTokens >= limits.maxTotalTokens) return { ...result, reason: 'token_limit' };
       if (result.costUsd >= limits.maxCostUsd) return { ...result, reason: 'cost_limit' };
     }

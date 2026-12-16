@@ -928,6 +928,7 @@ export default function App() {
   const sharedStartEntries: StartMenuEntry[] = [
     {id:'subboard', label:'서브보드', icon:getFolderIconKind(menuFolder('slot-subboard')!), onOpen:()=>openMenuFolder('slot-subboard')},
     {id:'main', label:'사이버토끼OS', description:'메인 대시보드 & 사운드 플레이어', icon:'main', onOpen:()=>openWindow('main_os')},
+    {id:'community', label:'AI 커뮤니티', description:'AI와 함께하는 단체 채팅방 · 회의', icon:'community', onOpen:()=>openWindow('community')},
     {id:'control_center', label:'중앙통제실', description:'AI 부서 통제 · 명령 하달 · 커넥터 관리', icon:'control_center', onOpen:()=>openWindow('control_center')},
     {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
     {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
