@@ -104,8 +104,11 @@
   content: ''; position: absolute; top: -16px; width: 8px; height: 12px; background: inherit;
   box-shadow: -4px 0 0 0 var(--c), 4px 0 0 0 var(--c), 0 -4px 0 0 var(--c);
 }
-.cm-bubble::before { left: 14px; }
-.cm-bubble::after { left: 30px; }
+/* 시안대로 AI(왼쪽) 말풍선은 오른쪽 위, 내(오른쪽) 말풍선은 왼쪽 위에 귀가 달린다 */
+.cm-bubble::before { right: 30px; }
+.cm-bubble::after { right: 14px; }
+.cm-bubble.cm-mine::before { right: auto; left: 14px; }
+.cm-bubble.cm-mine::after { right: auto; left: 30px; }
 
 .cm-avatar { width: 56px; height: 56px; flex-shrink: 0; background: #12061f; object-fit: contain; padding: 2px; --c: var(--cm-line); }
 .cm-note { text-align: center; font-size: 12px; font-weight: 700; color: #d8a7ee; }

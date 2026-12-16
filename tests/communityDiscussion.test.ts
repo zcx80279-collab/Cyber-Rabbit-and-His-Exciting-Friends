@@ -218,3 +218,16 @@ test('오류로 멈추면 어느 AI에서 났는지 알려 준다', async () => 
   assert.equal(r.errorSpeaker, '율리');
   assert.equal(r.turns, 1, '앞선 AI의 발언은 남는다');
 });
+
+test('첫 AI가 혼자 [END]를 내도 토론은 이어지고, 모두 한 번씩 말한 뒤의 [END]만 인정한다', async () => {
+  let n = 0;
+  const { opts, out } = setup({
+    callTurn: async () => ({ text: ++n <= 2 ? `의견${n} ${END_TAG}` : '더 말함', inputTokens: 1, outputTokens: 1 }),
+  });
+  const r = await new DiscussionRunner().runAuto(opts);
+  assert.equal(r.reason, 'ended');
+  assert.equal(r.turns, 2, '두 번째 AI(모두가 말한 시점)의 [END]에서 끝난다');
+  assert.equal(r.endedBy, '율리');
+  assert.deepEqual(out.map((m) => m.author), ['a', 'b']);
+  assert.ok(out.every((m) => !m.text.includes(END_TAG)));
+});
