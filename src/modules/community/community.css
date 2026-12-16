@@ -103,6 +103,13 @@
   background: #f3c6f7;
 }
 .cm-bubble.cm-mine { background: #c9a2f5; }
+.cm-bubble { user-select: text; -webkit-user-select: text; cursor: grab; }
+.cm-bubble:active { cursor: grabbing; }
+.cm-copy {
+  flex-shrink: 0; margin-bottom: 4px; padding: 2px 8px; font-size: 12px; font-weight: 700;
+  color: #fae8ff; background: #3a1760; border: 2px solid var(--cm-line); cursor: pointer; opacity: 0.55;
+}
+.cm-copy:hover, .cm-copy:focus-visible { opacity: 1; background: #5b21b6; }
 .cm-bubble::before, .cm-bubble::after {
   content: ''; position: absolute; top: -16px; width: 8px; height: 12px; background: inherit;
   box-shadow: -4px 0 0 0 var(--c), 4px 0 0 0 var(--c), 0 -4px 0 0 var(--c);

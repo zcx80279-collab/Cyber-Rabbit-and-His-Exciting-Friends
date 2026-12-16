@@ -28,6 +28,29 @@ export default function ChatRoomView({ room, messages, ais, busy, onSend, onCall
     .filter((a): a is CommunityAi => Boolean(a));
   const aiOf = (id: string) => ais.find((a) => a.id === id);
 
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyText = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+  };
+  const copyAll = () => {
+    const lines = messages.map((m) => {
+      if (m.author === 'system') return `▪ ${m.text} ▪`;
+      return `${m.author === 'user' ? '나' : aiOf(m.author)?.name ?? 'AI'} [${timeLabel(m.at)}]: ${m.text}`;
+    });
+    void copyText('__all__', lines.join('\n'));
+  };
+
   const submit = () => {
     if (!text.trim()) return;
     onSend(text);
@@ -44,6 +67,9 @@ export default function ChatRoomView({ room, messages, ais, busy, onSend, onCall
           {room.description && <p className="truncate text-sm text-[#e9b5f7]">{room.description}</p>}
         </div>
         <span className="cm-px cm-panel2 px-3 py-1 text-sm font-bold" title="참여 AI 수">👥 {memberCount}</span>
+        <button type="button" onClick={copyAll} disabled={messages.length === 0} className="cm-btn-ghost cm-px disabled:opacity-50">
+          {copiedId === '__all__' ? '복사됨' : '전체 복사'}
+        </button>
         <button type="button" onClick={onToggleMenu} aria-label="방 메뉴" className="cm-btn-ghost cm-px">•••</button>
       </header>
 
@@ -62,7 +88,22 @@ export default function ChatRoomView({ room, messages, ais, busy, onSend, onCall
                   <b className="text-sm text-[#fae8ff]">{name}</b>
                   <span>{timeLabel(m.at)}</span>
                 </div>
-                <div className={`cm-bubble cm-px ${mine ? 'cm-mine' : ''}`}>{m.text}</div>
+                <div className={`flex max-w-full items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+                  <div
+                    className={`cm-bubble cm-px ${mine ? 'cm-mine' : ''}`}
+                    draggable
+                    onDragStart={(e) => {
+                      const selected = window.getSelection()?.toString() ?? '';
+                      e.dataTransfer.setData('text/plain', selected || `${name}: ${m.text}`);
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                  >
+                    {m.text}
+                  </div>
+                  <button type="button" onClick={() => copyText(m.id, m.text)} className="cm-copy" aria-label="메시지 복사">
+                    {copiedId === m.id ? '복사됨' : '복사'}
+                  </button>
+                </div>
               </div>
             </div>
           );
