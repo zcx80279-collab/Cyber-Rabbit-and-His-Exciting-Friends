@@ -205,3 +205,16 @@ test('같은 러너로 동시에 두 토론을 돌릴 수 없다', async () => {
 // 타입 확인용: CallTurn 시그니처가 바뀌면 컴파일 단계에서 알 수 있다.
 const _typecheck: CallTurn = async () => ({ text: '', inputTokens: 0, outputTokens: 0 });
 void _typecheck;
+
+test('오류로 멈추면 어느 AI에서 났는지 알려 준다', async () => {
+  const { opts } = setup({
+    callTurn: async (req) => {
+      if (req.speaker.id === 'b') throw new TurnApiError('401', false);
+      return { text: '의견', inputTokens: 1, outputTokens: 1 };
+    },
+  });
+  const r = await new DiscussionRunner().runAuto(opts);
+  assert.equal(r.reason, 'error');
+  assert.equal(r.errorSpeaker, '율리');
+  assert.equal(r.turns, 1, '앞선 AI의 발언은 남는다');
+});

@@ -4,6 +4,7 @@ import { useDraggableWindow } from '../hooks/useDraggableWindow';
 import { useResizableWindow } from '../hooks/useResizableWindow';
 import { CyberWindowControls } from './CyberWindowFrame';
 import CommunityApp from '../modules/community/CommunityApp';
+import '../modules/community/community.css';
 
 const COMMUNITY_WINDOW_ID = 'community';
 
@@ -37,19 +38,18 @@ export const CommunityWindow: React.FC = () => {
         ...hiddenStyle,
       }}
       onMouseDown={() => bringToFront(COMMUNITY_WINDOW_ID)}
-      className={`cyber-window flex flex-col overflow-hidden rounded-xl border-2 ${
-        focused ? 'border-fuchsia-400/80 shadow-[0_0_24px_rgba(217,70,239,0.45)]' : 'border-fuchsia-500/30'
-      } bg-[#0d0919]/95`}
+      className="cyber-window cm-window cm-font flex flex-col overflow-hidden"
+      data-focused={focused}
     >
       <div
         {...titleBarProps}
-        className="flex h-12 shrink-0 cursor-move select-none items-center justify-between border-b border-fuchsia-400/30 bg-[#1b0a30]/95 px-3"
+        className="cm-titlebar flex h-12 shrink-0 cursor-move select-none items-center justify-between px-3"
       >
         <div className="flex items-center gap-3">
-          <img src="/community/room-icons/icon-01.webp" alt="" className="h-9 w-9 object-contain" draggable={false} />
+          <img src="/community/room-icons/icon-01.webp" alt="" className="h-9 w-9 object-contain [image-rendering:pixelated]" draggable={false} />
           <div className="leading-tight">
-            <div className="text-lg font-extrabold text-[#fae8ff]">AI 커뮤니티</div>
-            <div className="text-[11px] font-semibold text-[#e9b5f7]">Cyber Rabbit Community</div>
+            <div className="text-lg font-bold text-[#fae8ff]">AI 커뮤니티</div>
+            <div className="text-[11px] text-[#e9b5f7]">Cyber Rabbit Community</div>
           </div>
         </div>
         <CyberWindowControls windowId={COMMUNITY_WINDOW_ID} windowLabel="AI 커뮤니티" />

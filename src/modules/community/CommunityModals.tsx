@@ -4,20 +4,17 @@ import { fetchCommunityKeyStatus, saveCommunityKey } from './communityApi.ts';
 import { AI_PROFILE_COUNT, DEFAULT_LIMITS } from './defaults.ts';
 import type { CommunityAi, CommunityProvider, CommunityRoom, CommunitySettings, RoomMember } from './types.ts';
 
-const field = 'w-full rounded-lg border-2 border-[#d946ef]/60 bg-[#2b1148] px-3 py-2 text-sm font-bold text-[#fae8ff] outline-none placeholder:text-[#b98bd6] focus:border-[#00f3ff]';
-const btn = 'rounded-lg border-2 border-[#f0abfc] bg-[#f0abfc] px-4 py-2 text-sm font-extrabold text-[#2a0f3d] hover:bg-[#f5d0fe] disabled:opacity-50';
-const btnGhost = 'rounded-lg border-2 border-[#d946ef]/70 bg-[#2b1148] px-4 py-2 text-sm font-extrabold text-[#fae8ff] hover:border-[#00f3ff]';
+const field = 'cm-input cm-px';
+const btn = 'cm-btn cm-px';
+const btnGhost = 'cm-btn-ghost cm-px';
 
 export function ModalFrame({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={onClose}>
-      <div
-        onMouseDown={(e) => e.stopPropagation()}
-        className={`flex max-h-full w-full flex-col rounded-2xl border-2 border-[#d946ef]/80 bg-[#1b0a30] shadow-[0_0_28px_rgba(217,70,239,0.5)] ${wide ? 'max-w-3xl' : 'max-w-md'}`}
-      >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#d946ef]/40 px-5 py-3">
-          <h3 className="text-lg font-extrabold text-[#fae8ff]">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="닫기" className="text-xl font-extrabold text-[#e9b5f7] hover:text-white">✕</button>
+    <div className="cm-modal-wrap" onMouseDown={onClose}>
+      <div onMouseDown={(e) => e.stopPropagation()} className={`cm-modal cm-px ${wide ? 'cm-wide' : ''}`}>
+        <div className="cm-modal-head">
+          <h3 className="text-lg font-bold text-[#fae8ff]">{title}</h3>
+          <button type="button" onClick={onClose} aria-label="닫기" className="text-xl font-bold text-[#e9b5f7] hover:text-white">✕</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
       </div>

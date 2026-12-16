@@ -1,0 +1,120 @@
+/* AI 커뮤니티 도트(픽셀) 스타일. 라운드·번짐 없이 각진 테두리와 계단식 모서리만 쓴다. */
+@font-face {
+  font-family: 'Galmuri11';
+  src: url('/fonts/galmuri/Galmuri11.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Galmuri11';
+  src: url('/fonts/galmuri/Galmuri11-Bold.woff2') format('woff2');
+  font-weight: 700 900;
+  font-display: swap;
+}
+
+.cm-font,
+.cm-root,
+.cm-window {
+  font-family: 'Galmuri11', 'Malgun Gothic', sans-serif;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+  letter-spacing: 0;
+}
+.cm-root,
+.cm-window {
+  --cm-bg: #14062a;
+  --cm-panel: #1b0a30;
+  --cm-panel2: #2b1148;
+  --cm-line: #d946ef;
+  --cm-pink: #f0abfc;
+  --cm-ink: #2a0f3d;
+  --cm-text: #fae8ff;
+  --cm-sub: #e9b5f7;
+  --cm-cyan: #00f3ff;
+  background: var(--cm-bg);
+  color: var(--cm-text);
+}
+.cm-root img { image-rendering: pixelated; }
+
+/* 둥근 모서리·번지는 그림자를 전부 걷어 낸다 */
+.cm-root [class*='rounded'] { border-radius: 0 !important; }
+.cm-root [class*='shadow-['] { box-shadow: none !important; }
+.cm-root input, .cm-root textarea, .cm-root select, .cm-root button { font-family: inherit; border-radius: 0; }
+
+/* 계단식 모서리 테두리: 네 방향 그림자가 테두리 역할을 해서 모서리 한 칸이 빠진다. */
+.cm-px {
+  --c: var(--cm-line);
+  margin: 4px;
+  box-shadow:
+    0 -4px 0 0 var(--c), 0 4px 0 0 var(--c), -4px 0 0 0 var(--c), 4px 0 0 0 var(--c),
+    inset 0 4px 0 0 rgba(255, 255, 255, 0.16), inset 0 -4px 0 0 rgba(0, 0, 0, 0.28);
+}
+.cm-panel { background: var(--cm-panel); }
+.cm-panel2 { background: var(--cm-panel2); }
+
+.cm-btn, .cm-btn-ghost, .cm-btn-danger {
+  --c: var(--cm-pink);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 14px; font-weight: 700; font-size: 14px; line-height: 1.2;
+  cursor: pointer; user-select: none; white-space: nowrap;
+}
+.cm-btn { background: var(--cm-pink); color: var(--cm-ink); }
+.cm-btn:hover:not(:disabled) { background: #f8d4fe; }
+.cm-btn-ghost { --c: var(--cm-line); background: var(--cm-panel2); color: var(--cm-text); }
+.cm-btn-ghost:hover:not(:disabled) { --c: var(--cm-cyan); }
+.cm-btn-danger { --c: #fb7185; background: #be123c; color: #fff; }
+.cm-btn:active:not(:disabled), .cm-btn-ghost:active:not(:disabled), .cm-btn-danger:active:not(:disabled) { transform: translateY(3px); }
+.cm-btn:disabled, .cm-btn-ghost:disabled, .cm-btn-danger:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.cm-input {
+  --c: var(--cm-line);
+  background: var(--cm-panel2); color: var(--cm-text);
+  padding: 8px 12px; font-size: 14px; font-weight: 700; outline: none; width: calc(100% - 8px);
+}
+.cm-input::placeholder { color: #b98bd6; }
+.cm-input:focus { --c: var(--cm-cyan); }
+
+.cm-card {
+  --c: #f0abfc;
+  background: #e9b8f5; color: var(--cm-ink); cursor: pointer;
+  display: flex; gap: 12px; padding: 14px;
+}
+.cm-card:hover { --c: var(--cm-cyan); transform: translateY(-2px); }
+
+.cm-sideitem {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; text-align: left;
+  font-weight: 700; font-size: 14px; color: var(--cm-sub); cursor: pointer; border: 0; background: transparent;
+}
+.cm-sideitem:hover { background: var(--cm-panel2); }
+.cm-sideitem.cm-active {
+  --c: var(--cm-pink); background: #3a1760; color: #fff; margin: 4px; width: calc(100% - 8px);
+  box-shadow: 0 -4px 0 0 var(--c), 0 4px 0 0 var(--c), -4px 0 0 0 var(--c), 4px 0 0 0 var(--c);
+}
+
+/* 말풍선: 위에 계단식 토끼 귀. 이름·시간 줄과 겹치지 않도록 위 여백을 둔다. */
+.cm-bubble {
+  --c: #7e22ce;
+  position: relative; margin-top: 16px; max-width: 68%;
+  padding: 10px 16px; font-size: 15px; font-weight: 700; line-height: 1.6;
+  color: var(--cm-ink); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: #f3c6f7;
+}
+.cm-bubble.cm-mine { background: #c9a2f5; }
+.cm-bubble::before, .cm-bubble::after {
+  content: ''; position: absolute; top: -16px; width: 8px; height: 12px; background: inherit;
+  box-shadow: -4px 0 0 0 var(--c), 4px 0 0 0 var(--c), 0 -4px 0 0 var(--c);
+}
+.cm-bubble::before { left: 14px; }
+.cm-bubble::after { left: 30px; }
+
+.cm-avatar { width: 56px; height: 56px; flex-shrink: 0; background: #12061f; object-fit: contain; padding: 2px; --c: var(--cm-line); }
+.cm-note { text-align: center; font-size: 12px; font-weight: 700; color: #d8a7ee; }
+
+.cm-modal-wrap { position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, 0.65); }
+.cm-modal { --c: var(--cm-line); background: var(--cm-panel); display: flex; flex-direction: column; max-height: 100%; width: 100%; max-width: 28rem; }
+.cm-modal.cm-wide { max-width: 48rem; }
+.cm-modal-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-bottom: 4px solid rgba(217, 70, 239, 0.45); }
+
+.cm-window { background: var(--cm-bg); border: 4px solid var(--cm-line); }
+.cm-window[data-focused='true'] { border-color: var(--cm-pink); }
+.cm-titlebar { background: var(--cm-panel); border-bottom: 4px solid rgba(217, 70, 239, 0.5); }

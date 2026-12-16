@@ -51,6 +51,8 @@ export interface DiscussionResult {
   totalTokens: number;
   costUsd: number;
   error?: string;
+  /** 오류가 난 AI의 이름 */
+  errorSpeaker?: string;
 }
 
 export function priceFor(model: string): ModelPrice {
@@ -208,7 +210,7 @@ export class DiscussionRunner {
           await sleep(500 * 2 ** attempt, signal);
         }
       }
-      if (!reply) return { ...result, reason: 'error', error: lastError || '알 수 없는 오류' };
+      if (!reply) return { ...result, reason: 'error', error: lastError || '알 수 없는 오류', errorSpeaker: speaker.name };
 
       // 응답이 도착했어도 그 사이 중단됐다면 버린다.
       s = stopped();

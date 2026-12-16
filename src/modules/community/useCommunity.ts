@@ -30,7 +30,7 @@ function notice(result: DiscussionResult, maxTurns: number): string | null {
     case 'user_stop': return '토론을 중지했어요.';
     case 'token_limit': return '토큰 상한에 닿아서 토론을 멈췄어요.';
     case 'cost_limit': return '비용 상한에 닿아서 토론을 멈췄어요.';
-    case 'error': return `AI 호출 오류로 토론을 멈췄어요. ${result.error ?? ''}`.trim();
+    case 'error': return `${result.errorSpeaker ? `${result.errorSpeaker} 호출 오류로` : 'AI 호출 오류로'} 토론을 멈췄어요. ${result.error ?? ''}`.trim();
     default: return null; // ended / user_interrupt / no_speakers 는 따로 안내하지 않는다
   }
 }
