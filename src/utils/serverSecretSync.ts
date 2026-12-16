@@ -1,7 +1,7 @@
 // API 키를 서버의 암호화 저장소(앱 데이터 폴더)에도 보관합니다.
 // 브라우저 저장소만 쓰면 업데이트 때 키가 사라질 수 있어서, 저장·삭제를 서버에 함께 알립니다.
 
-export type ServerSecretName = 'gemini' | 'tosuni';
+export type ServerSecretName = 'gemini' | 'tosuni' | 'community_gemini' | 'community_gpt';
 
 export function syncServerSecret(name: ServerSecretName, key: string): void {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;

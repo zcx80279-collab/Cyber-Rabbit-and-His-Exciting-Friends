@@ -12,6 +12,7 @@ export type WindowId =
   | 'notion_planner'
   | 'creative_ai'
   | 'control_center'
+  | 'community'
   | 'stream_deck'
   | 'folder-1'
   | 'folder-2'
@@ -131,6 +132,11 @@ const DEFAULT_WINDOWS: Record<string, WindowState> = {
   },
   control_center: {
     ...createDefaultFolderWindowState('control_center', 'AI 중앙통제실'),
+    size: { width: 1180, height: 740 },
+    position: { x: 0, y: 0 },
+  },
+  community: {
+    ...createDefaultFolderWindowState('community', 'AI 커뮤니티'),
     size: { width: 1180, height: 740 },
     position: { x: 0, y: 0 },
   },

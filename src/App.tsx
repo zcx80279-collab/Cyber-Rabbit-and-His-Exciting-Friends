@@ -56,6 +56,7 @@ import { MechanicalImageViewerModal } from './components/MechanicalImageViewerMo
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
 import { DiaryBrowserWindow } from './components/DiaryBrowserWindow';
 import ControlCenterWindow from './components/ControlCenterWindow';
+import CommunityWindow from './components/CommunityWindow';
 import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
 import { StoredImage } from './components/StoredImage';
 import { StorageSummaryOverlay } from './components/StorageSummaryOverlay';
@@ -2403,7 +2404,30 @@ export default function App() {
 
             {/* 3. 오른쪽: AI 중앙통제실, 창작 AI, 작업실, 서브보드, 아카이브, 매크로 스트림덱 바로가기 */}
             <aside className="w-[72px] sm:w-[80px] shrink-0 h-full flex flex-col items-center justify-between relative z-20">
-              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 2} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
+              <div style={{'--dock-icon-count': resolvedDashboardFolders.length + 3} as React.CSSProperties} className="os-right-dock-list w-full flex-1 min-h-0 bg-[#0d061a]/90 border-2 border-[#d946ef]/85 rounded-2xl py-2.5 px-2 shadow-[0_0_20px_rgba(217,70,239,0.32),inset_0_0_16px_rgba(168,85,247,0.2)] flex flex-col items-center justify-center gap-2.5">
+                {/* AI 커뮤니티 (AI 중앙통제실 바로 위) */}
+                <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
+                  <button
+                    type="button"
+                    aria-label="AI 커뮤니티"
+                    title="AI 커뮤니티 (클릭하여 열기)"
+                    onClick={() => {
+                      openWindow('community');
+                      playCyberBlip(760, 0.08);
+                    }}
+                    className="os-right-dock-button w-full h-full shrink-0 aspect-square rounded-xl bg-[#130826]/90 hover:bg-[#240d42] border border-[#e879f9]/80 hover:border-[#00f3ff] shadow-[0_0_12px_rgba(217,70,239,0.35),inset_0_0_10px_rgba(217,70,239,0.2)] hover:shadow-[0_0_18px_rgba(0,243,255,0.65),inset_0_0_12px_rgba(244,114,182,0.4)] flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 overflow-hidden"
+                  >
+                    <OSIcon
+                      fill
+                      kind="community"
+                      className="w-full h-full shrink-0 aspect-square flex items-center justify-center transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </button>
+                  <div className="pointer-events-none absolute right-[calc(100%+10px)] top-1/2 -translate-y-1/2 z-50 px-3 py-1.5 rounded-lg bg-[#120624]/95 border border-[#00f3ff] text-[#fae8ff] font-mono text-xs font-extrabold tracking-wider whitespace-nowrap shadow-[0_0_18px_rgba(0,243,255,0.55),0_0_10px_rgba(217,70,239,0.5)] transition-all duration-150 flex items-center gap-1.5 opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00f3ff] shadow-[0_0_6px_#00f3ff]" />
+                    <span>AI 커뮤니티</span>
+                  </div>
+                </div>
                 {/* 0번째 도크 슬롯: AI 중앙통제실 (창작 AI 바로 위) */}
                 <div className="os-right-dock-slot relative w-full aspect-square shrink-0 flex items-center justify-center group">
                   <button
@@ -2731,12 +2755,17 @@ export default function App() {
             <ControlCenterWindow />
           </React.Suspense>
         )}
+        {windows.community?.isOpen && (
+          <React.Suspense fallback={null}>
+            <CommunityWindow />
+          </React.Suspense>
+        )}
         {windows.stream_deck?.isOpen && <React.Suspense fallback={null}><CyberRabbitDeckWindow /></React.Suspense>}
         {/* 다중 창(Multi-Window) 동시 렌더링: openWindows 배열을 순회하며 각 폴더/아카이브 창을 독립적으로 표시 */}
         {openWindows
           .filter(
             (winId) =>
-              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'notion_planner' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'stream_deck'
+              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'notion_planner' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'community' && winId !== 'stream_deck'
           )
           .map((winId) => {
             const matchedFolder =

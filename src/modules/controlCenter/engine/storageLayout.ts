@@ -14,6 +14,9 @@ export const VAULT_FOLDERS: Record<StorageVaultKind, { folder: string; sub: read
 
 export const VAULT_KINDS = Object.keys(VAULT_FOLDERS) as StorageVaultKind[];
 
+/** AI 커뮤니티 회의록 폴더(통합저장소 루트 바로 아래). 보관소 종류(VAULT_FOLDERS)와는 별개로 둔다. */
+export const MEETING_NOTES_FOLDER = '회의록';
+
 interface VaultAccess {
   read: readonly StorageVaultKind[];
   write: readonly StorageVaultKind[];
