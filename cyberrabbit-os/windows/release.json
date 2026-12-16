@@ -1,14 +1,14 @@
 {
-  "version": "1.2.41",
-  "tag_name": "cyberrabbit-os/windows/v1.2.41",
-  "name": "CyberRabbit OS Windows v1.2.41",
+  "version": "1.2.42",
+  "tag_name": "cyberrabbit-os/windows/v1.2.42",
+  "name": "CyberRabbit OS Windows v1.2.42",
   "body": "CyberRabbit OS Windows",
-  "published_at": "2026-12-16T05:53:22Z",
-  "source_sha": "341964373c2af8f9146a6877c0b23f79179b6799",
+  "published_at": "2026-12-16T06:18:50Z",
+  "source_sha": "65db6c3b49ea8d2d4958760940c5aa3ef5b2675c",
   "assets": [
     {
-      "name": "CyberRabbitOS-Setup-1.2.41.exe",
-      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.41/CyberRabbitOS-Setup-1.2.41.exe"
+      "name": "CyberRabbitOS-Setup-1.2.42.exe",
+      "browser_download_url": "https://github.com/zcx80279-collab/Cyber-Rabbit-and-His-Exciting-Friends/releases/download/cyberrabbit-os%2Fwindows%2Fv1.2.42/CyberRabbitOS-Setup-1.2.42.exe"
     }
   ]
 }
