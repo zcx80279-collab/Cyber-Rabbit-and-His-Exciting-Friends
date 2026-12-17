@@ -154,6 +154,11 @@ function uid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** 작업 지시 모드의 업무를 수행할 때만 지시 원문을 서버에 보냅니다. */
+function codingOrderText(task: { chatMode?: string; commandText?: string } | undefined, performsWork?: boolean) {
+  return performsWork && task?.chatMode === 'work_order' ? task.commandText : undefined;
+}
+
 interface ExecuteSingleAgentParams {
   taskId: string;
   agent: AIAgentConfig;
@@ -169,6 +174,8 @@ interface ExecuteSingleAgentParams {
   allowCollaboration?: boolean;
   /** 다른 AI의 협업/지원 요청으로 호출되는 경우 true */
   isCollaborationRequest?: boolean;
+  /** 업무를 실제로 수행하는 실행. 검수·요약·전달 확인에는 쓰지 않습니다. */
+  performsWork?: boolean;
 }
 
 interface ExecuteSingleAgentResult {
@@ -2747,6 +2754,7 @@ export class CentralControlEngine {
           model: preferredModel,
           userApprovedExecution: params.userApprovedExecution,
           permissionGranted,
+          codingOrderText: codingOrderText(this.store.tasks.find((t) => t.id === taskId), params.performsWork),
           isCollaborationRequest: params.isCollaborationRequest === true,
           contextMessages: params.contextMessages,
           attachments: params.attachments,
@@ -3376,6 +3384,7 @@ export class CentralControlEngine {
               ? ' 사용자가 작업 계획서·업무 계획서 작성/등록을 요청하면 직접 작성하고 반드시 [WORK_PLAN_JSON]{"title":"계획서 제목","content":"계획서 상세 본문"}[/WORK_PLAN_JSON] 블록을 포함하세요. 시스템이 이를 자동으로 업무 계획서 목록(승인 대기)에 등록합니다.'
               : '';
           const res = await this.executeSingleAgent({
+            performsWork: true,
             taskId,
             agent: this.store.agents.find((a) => a.id === target.id) ?? target,
             prompt: params.commandText,
@@ -3801,6 +3810,7 @@ export class CentralControlEngine {
       }));
 
       const staffRes = await this.executeSingleAgent({
+        performsWork: true,
         taskId,
         agent: target,
         prompt: item.instruction,
@@ -5330,6 +5340,7 @@ export class CentralControlEngine {
       });
 
       const res = await this.executeSingleAgent({
+        performsWork: true,
         taskId,
         agent: params.agent,
         prompt,
@@ -5806,6 +5817,7 @@ export class CentralControlEngine {
             : '';
 
         const res = await this.executeSingleAgent({
+          performsWork: true,
           taskId,
           agent,
           prompt: `[업무 지시서: ${liveTask.title ?? liveTask.commandText}]\n${item.instruction}${followUpSection}${previousReportSection}${priorWorkerSection}`,
@@ -6084,6 +6096,7 @@ export class CentralControlEngine {
               `${agent.name} 토순이 재작업 중 (${round}차)`
             );
             const reworkRes = await this.executeSingleAgent({
+              performsWork: true,
               taskId,
               agent,
               prompt: `[업무 지시서: ${task.title ?? task.commandText}]\n${task.commandText}\n\n[토순이 재작업 지시 (${round}차)]\n${planned.hold}\n\n위 검수 지적 사항을 수정하고 필요한 테스트를 다시 실행한 뒤 결과를 보고하세요.`,

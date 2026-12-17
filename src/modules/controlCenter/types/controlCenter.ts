@@ -804,6 +804,8 @@ export interface ExecuteConnectorRequest {
   permissionGranted?: boolean;
   /** 코딩 업무 지시: 허락 전에도 파일 수정·검증만 엽니다. 서버 안에서만 설정합니다. */
   editAllowed?: boolean;
+  /** 명령창의 작업 지시 원문. 서버가 코딩 업무인지 판단해 editAllowed를 정합니다. */
+  codingOrderText?: string;
   /** 다른 AI의 협업/지원 요청으로 실행될 때만 true (제미나이의 토순이 공유 키 이미지 생성 허용 조건) */
   isCollaborationRequest?: boolean;
   contextMessages?: Array<{
