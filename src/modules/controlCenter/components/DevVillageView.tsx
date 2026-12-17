@@ -62,12 +62,12 @@ type VillageCharacter = {
 };
 
 const CHARACTERS: Partial<Record<AIServiceId, VillageCharacter>> = {
-  gpt: { cx: 682, top: 437, feet: 777, w: 224, h: 420, box: [25, 10, 216, 420], cycleMs: 14750 },
-  tosuni: { cx: 812, top: 95, feet: 322, w: 251, h: 420, box: [5, 12, 246, 420], cycleMs: 10020 },
-  antigravity: { cx: 1238, top: 450, feet: 815, w: 204, h: 420, box: [0, 2, 192, 419], cycleMs: 10000 },
-  gemini_work: { cx: 212, top: 355, feet: 684, w: 263, h: 420, box: [4, 9, 254, 420], cycleMs: 20000 },
-  claude: { cx: 1465, top: 157, feet: 455, w: 206, h: 420, box: [3, 5, 203, 420], cycleMs: 20000 },
-  gemini: { cx: 380, top: 245, feet: 552, w: 281, h: 420, box: [21, 1, 260, 420], cycleMs: 14750 },
+  gpt: { cx: 682, top: 437, feet: 777, w: 218, h: 420, box: [23, 6, 215, 420], cycleMs: 19917 },
+  tosuni: { cx: 812, top: 95, feet: 322, w: 252, h: 420, box: [5, 12, 247, 420], cycleMs: 10000 },
+  antigravity: { cx: 1238, top: 450, feet: 815, w: 206, h: 420, box: [0, 2, 193, 419], cycleMs: 9917 },
+  gemini_work: { cx: 212, top: 355, feet: 684, w: 266, h: 420, box: [5, 9, 257, 420], cycleMs: 19917 },
+  claude: { cx: 1465, top: 157, feet: 455, w: 206, h: 420, box: [3, 6, 203, 420], cycleMs: 19917 },
+  gemini: { cx: 380, top: 245, feet: 552, w: 280, h: 420, box: [21, 2, 259, 420], cycleMs: 19917 },
 };
 
 const CHARACTER_IDS = Object.keys(CHARACTERS) as AIServiceId[];
