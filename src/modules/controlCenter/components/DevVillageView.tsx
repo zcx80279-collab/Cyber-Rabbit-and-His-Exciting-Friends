@@ -13,6 +13,7 @@ import {
   MailReportActions,
   type MailReportActionHandlers,
 } from './MailReportActions.tsx';
+import { useVillageMotion, VillageSprite } from './VillageSprite.tsx';
 import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
@@ -49,72 +50,52 @@ interface DevVillageViewProps extends Partial<MailReportActionHandlers> {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-const RABBIT_SLOTS: Array<{
-  slot: string;
-  left: string;
-  top: string;
-  widthPct: string;
-  heightPct: string;
-  fullCanvasOverlay?: boolean;
-}> = [
-  { slot: '01', left: '20.5%', top: '31%', widthPct: '16%', heightPct: '24%', fullCanvasOverlay: true },
-  { slot: '02', left: '52.3%', top: '26.1%', widthPct: '10%', heightPct: '17%', fullCanvasOverlay: true },
-  { slot: '03', left: '84.6%', top: '29.1%', widthPct: '12.2%', heightPct: '20%', fullCanvasOverlay: true },
-  { slot: '04', left: '14.0%', top: '60.6%', widthPct: '11%', heightPct: '24%', fullCanvasOverlay: true },
-  { slot: '05', left: '63.8%', top: '70.4%', widthPct: '11%', heightPct: '26%', fullCanvasOverlay: true },
-  { slot: '06', left: '84.5%', top: '61.5%', widthPct: '13.8%', heightPct: '23%', fullCanvasOverlay: true },
-  { slot: '07', left: '54.6%', top: '57%', widthPct: '12.1%', heightPct: '20%', fullCanvasOverlay: true },
-];
-
-// 토끼 슬롯은 에이전트 목록 순서가 아니라 고정 배정으로 정한다
-const AGENT_SLOT_INDEX: Partial<Record<AIServiceId, number>> = {
-  gpt: 0,
-  tosuni: 1,
-  antigravity: 2,
-  gemini_work: 3,
-  claude: 5,
-  gemini: 6,
+// 배치도(1600x900) 위의 자리: cx = 가로 중심, top/feet = 머리끝/발끝. w, h, box, cycleMs는 그림 파일의 실제 값.
+type VillageCharacter = {
+  cx: number;
+  top: number;
+  feet: number;
+  w: number;
+  h: number;
+  box: [number, number, number, number];
+  cycleMs: number;
 };
 
-function getRabbitSprite(
+const CHARACTERS: Partial<Record<AIServiceId, VillageCharacter>> = {
+  gpt: { cx: 682, top: 437, feet: 777, w: 224, h: 420, box: [25, 10, 216, 420], cycleMs: 14750 },
+  tosuni: { cx: 812, top: 95, feet: 322, w: 251, h: 420, box: [5, 12, 246, 420], cycleMs: 10020 },
+  antigravity: { cx: 1238, top: 450, feet: 815, w: 204, h: 420, box: [0, 2, 192, 419], cycleMs: 10000 },
+  gemini_work: { cx: 212, top: 355, feet: 684, w: 263, h: 420, box: [4, 9, 254, 420], cycleMs: 20000 },
+  claude: { cx: 1465, top: 157, feet: 455, w: 206, h: 420, box: [3, 5, 203, 420], cycleMs: 20000 },
+  gemini: { cx: 380, top: 245, feet: 552, w: 281, h: 420, box: [21, 1, 260, 420], cycleMs: 14750 },
+};
+
+const CHARACTER_IDS = Object.keys(CHARACTERS) as AIServiceId[];
+
+// 그림의 머리끝~발끝이 배치도와 같아지도록 크기를 정하고, 전부 %로 두어 창 크기에 따라 함께 늘고 줄게 한다.
+function characterStyle({ cx, top, feet, w, h, box }: VillageCharacter) {
+  const scale = (feet - top) / (box[3] - box[1]);
+  return {
+    left: `${((cx - ((box[0] + box[2]) / 2) * scale) / 1600) * 100}%`,
+    top: `${((top - box[1] * scale) / 900) * 100}%`,
+    width: `${((w * scale) / 1600) * 100}%`,
+    height: `${((h * scale) / 900) * 100}%`,
+    zIndex: feet,
+  };
+}
+
+function getAgentStatus(
   agent: AIAgentConfig,
-  slot: string,
   runtime?: DevVillageRuntimeState
-): { src: string; label: string; tone: string } {
+): { label: string; tone: string; working: boolean } {
   if (agent.connectionStatus !== '연결됨') {
-    return {
-      src: `/assets/dev-village/idle_${slot}.webp`,
-      label: '휴식 중 (미연결)',
-      tone: 'bg-slate-700/90 text-slate-200',
-    };
+    return { label: '휴식 중 (미연결)', tone: 'bg-slate-700/90 text-slate-200', working: false };
   }
   const phase = runtime?.workPhase ?? 'idle';
-  if (phase === 'working') {
-    return {
-      src: `/assets/dev-village/working_${slot}.webp`,
-      label: '작업 중',
-      tone: 'bg-emerald-600/90 text-white',
-    };
-  }
-  if (phase === 'awaiting_ack') {
-    return {
-      src: `/assets/dev-village/idle_${slot}.webp`,
-      label: '확인 필요',
-      tone: 'bg-amber-500/95 text-slate-950',
-    };
-  }
-  if (phase === 'error') {
-    return {
-      src: `/assets/dev-village/error_${slot}.webp`,
-      label: '오류 확인',
-      tone: 'bg-rose-600/90 text-white',
-    };
-  }
-  return {
-    src: `/assets/dev-village/idle_${slot}.webp`,
-    label: '대기 중',
-    tone: 'bg-sky-600/90 text-white',
-  };
+  if (phase === 'working') return { label: '작업 중', tone: 'bg-emerald-600/90 text-white', working: true };
+  if (phase === 'awaiting_ack') return { label: '확인 필요', tone: 'bg-amber-500/95 text-slate-950', working: false };
+  if (phase === 'error') return { label: '오류 확인', tone: 'bg-rose-600/90 text-white', working: false };
+  return { label: '대기 중', tone: 'bg-sky-600/90 text-white', working: false };
 }
 
 export const DevVillageView = memo(function DevVillageView({
@@ -390,6 +371,12 @@ export const DevVillageView = memo(function DevVillageView({
     : [];
 
   // 프로필이 있는 직원은 책을 먼저 열고, 나머지는 지금처럼 지시 창을 엽니다.
+  const workingIds = CHARACTER_IDS.filter((id) => {
+    const agent = agents.find((a) => a.id === id);
+    return agent ? getAgentStatus(agent, runtimeStates[id]).working : false;
+  });
+  const movingIds = useVillageMotion(CHARACTER_IDS, workingIds, (id) => CHARACTERS[id]?.cycleMs ?? 0);
+
   const openAgent = (id: AIServiceId, isSelected: boolean) => {
     if (EMPLOYEE_PROFILES[id]) {
       setSelectedAgentId(null);
@@ -583,14 +570,17 @@ export const DevVillageView = memo(function DevVillageView({
             visibility: stageSize.width > 0 ? 'visible' : 'hidden',
           }}
         >
-          <img
-            src="/assets/dev-village/background.webp"
-            alt=""
-            draggable={false}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setBgAspect(img.naturalWidth / img.naturalHeight);
+          <video
+            src="/assets/dev-village/background.mp4"
+            poster="/assets/dev-village/background_poster.webp"
+            autoPlay
+            loop
+            muted
+            playsInline
+            onLoadedMetadata={(e) => {
+              const video = e.currentTarget;
+              if (video.videoWidth > 0 && video.videoHeight > 0) {
+                setBgAspect(video.videoWidth / video.videoHeight);
               }
             }}
             className="pointer-events-none absolute inset-0 h-full w-full select-none"
@@ -657,77 +647,32 @@ export const DevVillageView = memo(function DevVillageView({
             </div>
           )}
 
-          {(() => {
-            // Slot 01: GPT, 02: 토순이, 03: Antigravity, 04: 제미나이 워크, 05: 비어 있음, 06: Claude, 07: Gemini(잉어) (AGENT_SLOT_INDEX)
-            const orderedBySlot: Array<{ agent: AIAgentConfig; slotIdx: number }> = [];
-            for (const agent of agents) {
-              const slotIdx = AGENT_SLOT_INDEX[agent.id];
-              if (slotIdx !== undefined) orderedBySlot.push({ agent, slotIdx });
-            }
-
-            return orderedBySlot.map((entry) => {
-              const pos = RABBIT_SLOTS[entry.slotIdx];
-              if (!pos) return null;
-
-              const { agent } = entry;
-              const sprite = getRabbitSprite(agent, pos.slot, runtimeStates[agent.id]);
+          {/* 캐릭터 층: 발이 아래에 있을수록 앞에 그린다 */}
+          <div className="pointer-events-none absolute inset-0 isolate z-10">
+            {agents.map((agent) => {
+              const character = CHARACTERS[agent.id];
+              if (!character) return null;
+              const status = getAgentStatus(agent, runtimeStates[agent.id]);
               const isSelected = selectedAgentId === agent.id;
-              const useFullOverlay = Boolean(pos.fullCanvasOverlay);
-
-              if (useFullOverlay) {
-                return (
-                  <div key={agent.id} className="pointer-events-none absolute inset-0">
-                    <img
-                      src={sprite.src}
-                      alt={agent.name}
-                      loading="lazy"
-                      className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${
-                        isSelected ? 'z-20' : 'z-10'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => openAgent(agent.id, isSelected)}
-                      style={{ left: pos.left, top: pos.top, width: pos.widthPct, height: pos.heightPct }}
-                      className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center justify-between py-1 focus:outline-none cursor-pointer"
-                    >
-                      <span className={`pointer-events-none whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${sprite.tone}`}>
-                        {sprite.label}
-                      </span>
-                      <span className="pointer-events-none whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                        {agent.name}
-                      </span>
-                    </button>
-                  </div>
-                );
-              }
-
               return (
                 <button
                   key={agent.id}
                   type="button"
                   onClick={() => openAgent(agent.id, isSelected)}
-                  style={{ left: pos.left, top: pos.top, width: pos.widthPct }}
-                  className={`group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-transform hover:scale-105 focus:outline-none cursor-pointer ${
-                    isSelected ? 'z-30 scale-105' : 'z-10'
-                  }`}
+                  style={characterStyle(character)}
+                  className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
                 >
-                  <span className={`pointer-events-none mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${sprite.tone}`}>
-                    {sprite.label}
+                  <VillageSprite id={agent.id} name={agent.name} moving={movingIds.includes(agent.id)} />
+                  <span className={`pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${status.tone}`}>
+                    {status.label}
                   </span>
-                  <img
-                    src={sprite.src}
-                    alt={agent.name}
-                    loading="lazy"
-                    className="h-auto w-full rounded-xl object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-                  />
-                  <span className="pointer-events-none mt-0.5 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  <span className="pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                     {agent.name}
                   </span>
                 </button>
               );
-            });
-          })()}
+            })}
+          </div>
         </div>
 
         {profile && profileAgent && (
