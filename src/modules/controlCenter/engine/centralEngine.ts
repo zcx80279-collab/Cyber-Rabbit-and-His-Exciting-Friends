@@ -2756,6 +2756,7 @@ export class CentralControlEngine {
           permissionGranted,
           codingOrderText: codingOrderText(this.store.tasks.find((t) => t.id === taskId), params.performsWork),
           isCollaborationRequest: params.isCollaborationRequest === true,
+          taskId: params.taskId,
           contextMessages: params.contextMessages,
           attachments: params.attachments,
         },

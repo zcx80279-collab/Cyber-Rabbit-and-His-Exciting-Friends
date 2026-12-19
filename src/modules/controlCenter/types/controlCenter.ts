@@ -808,6 +808,8 @@ export interface ExecuteConnectorRequest {
   codingOrderText?: string;
   /** 다른 AI의 협업/지원 요청으로 실행될 때만 true (제미나이의 토순이 공유 키 이미지 생성 허용 조건) */
   isCollaborationRequest?: boolean;
+  /** 연관 업무 ID (협업 결과물 및 생성 이미지 추적용) */
+  taskId?: string;
   contextMessages?: Array<{
     from: string;
     content: string;

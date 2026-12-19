@@ -116,6 +116,10 @@ export const ReportGeneratedImages = memo(function ReportGeneratedImages({
   const [failedPaths, setFailedPaths] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
+    setFailedPaths({});
+  }, [taskId, reportText]);
+
+  useEffect(() => {
     let cancelled = false;
     if (!taskId) {
       setServerImages([]);
@@ -177,7 +181,7 @@ export const ReportGeneratedImages = memo(function ReportGeneratedImages({
           <ImageIcon className="h-3.5 w-3.5" />
           <span>첨부 결과물 · 생성 이미지 ({items.length}건)</span>
         </div>
-        <span className="text-[10px] text-slate-400">토순이 이미지 생성 결과</span>
+        <span className="text-[10px] text-slate-400">AI 협업 이미지 생성 결과</span>
       </div>
 
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
