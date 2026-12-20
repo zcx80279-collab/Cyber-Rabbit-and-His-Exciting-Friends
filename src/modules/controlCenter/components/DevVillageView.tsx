@@ -13,7 +13,6 @@ import {
   MailReportActions,
   type MailReportActionHandlers,
 } from './MailReportActions.tsx';
-import { useVillageMotion, VillageSprite } from './VillageSprite.tsx';
 import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
@@ -50,7 +49,7 @@ interface DevVillageViewProps extends Partial<MailReportActionHandlers> {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-// 배치도(1600x900) 위의 자리: cx = 가로 중심, top/feet = 머리끝/발끝. w, h, box, cycleMs는 그림 파일의 실제 값.
+// 배치도(1600x900) 위의 자리: cx = 가로 중심, top/feet = 머리끝/발끝. w, h, box는 그림 파일의 실제 값.
 type VillageCharacter = {
   cx: number;
   top: number;
@@ -58,19 +57,16 @@ type VillageCharacter = {
   w: number;
   h: number;
   box: [number, number, number, number];
-  cycleMs: number;
 };
 
 const CHARACTERS: Partial<Record<AIServiceId, VillageCharacter>> = {
-  gpt: { cx: 682, top: 437, feet: 777, w: 218, h: 420, box: [23, 6, 215, 420], cycleMs: 19917 },
-  tosuni: { cx: 812, top: 95, feet: 322, w: 252, h: 420, box: [5, 12, 247, 420], cycleMs: 10000 },
-  antigravity: { cx: 1238, top: 450, feet: 815, w: 206, h: 420, box: [0, 2, 193, 419], cycleMs: 9917 },
-  gemini_work: { cx: 212, top: 355, feet: 684, w: 266, h: 420, box: [5, 9, 257, 420], cycleMs: 19917 },
-  claude: { cx: 1465, top: 157, feet: 455, w: 206, h: 420, box: [3, 6, 203, 420], cycleMs: 19917 },
-  gemini: { cx: 380, top: 245, feet: 552, w: 280, h: 420, box: [21, 2, 259, 420], cycleMs: 19917 },
+  gpt: { cx: 682, top: 437, feet: 777, w: 218, h: 420, box: [23, 6, 215, 420] },
+  tosuni: { cx: 812, top: 95, feet: 322, w: 252, h: 420, box: [5, 12, 247, 420] },
+  antigravity: { cx: 1238, top: 450, feet: 815, w: 206, h: 420, box: [0, 2, 193, 419] },
+  gemini_work: { cx: 212, top: 355, feet: 684, w: 266, h: 420, box: [5, 9, 257, 420] },
+  claude: { cx: 1465, top: 157, feet: 455, w: 206, h: 420, box: [3, 6, 203, 420] },
+  gemini: { cx: 380, top: 245, feet: 552, w: 280, h: 420, box: [21, 2, 259, 420] },
 };
-
-const CHARACTER_IDS = Object.keys(CHARACTERS) as AIServiceId[];
 
 // 그림의 머리끝~발끝이 배치도와 같아지도록 크기를 정하고, 전부 %로 두어 창 크기에 따라 함께 늘고 줄게 한다.
 function characterStyle({ cx, top, feet, w, h, box }: VillageCharacter) {
@@ -87,15 +83,15 @@ function characterStyle({ cx, top, feet, w, h, box }: VillageCharacter) {
 function getAgentStatus(
   agent: AIAgentConfig,
   runtime?: DevVillageRuntimeState
-): { label: string; tone: string; working: boolean } {
+): { label: string; tone: string } {
   if (agent.connectionStatus !== '연결됨') {
-    return { label: '휴식 중 (미연결)', tone: 'bg-slate-700/90 text-slate-200', working: false };
+    return { label: '휴식 중 (미연결)', tone: 'bg-slate-700/90 text-slate-200' };
   }
   const phase = runtime?.workPhase ?? 'idle';
-  if (phase === 'working') return { label: '작업 중', tone: 'bg-emerald-600/90 text-white', working: true };
-  if (phase === 'awaiting_ack') return { label: '확인 필요', tone: 'bg-amber-500/95 text-slate-950', working: false };
-  if (phase === 'error') return { label: '오류 확인', tone: 'bg-rose-600/90 text-white', working: false };
-  return { label: '대기 중', tone: 'bg-sky-600/90 text-white', working: false };
+  if (phase === 'working') return { label: '작업 중', tone: 'bg-emerald-600/90 text-white' };
+  if (phase === 'awaiting_ack') return { label: '확인 필요', tone: 'bg-amber-500/95 text-slate-950' };
+  if (phase === 'error') return { label: '오류 확인', tone: 'bg-rose-600/90 text-white' };
+  return { label: '대기 중', tone: 'bg-sky-600/90 text-white' };
 }
 
 export const DevVillageView = memo(function DevVillageView({
@@ -371,12 +367,6 @@ export const DevVillageView = memo(function DevVillageView({
     : [];
 
   // 프로필이 있는 직원은 책을 먼저 열고, 나머지는 지금처럼 지시 창을 엽니다.
-  const workingIds = CHARACTER_IDS.filter((id) => {
-    const agent = agents.find((a) => a.id === id);
-    return agent ? getAgentStatus(agent, runtimeStates[id]).working : false;
-  });
-  const movingIds = useVillageMotion(CHARACTER_IDS, workingIds, (id) => CHARACTERS[id]?.cycleMs ?? 0);
-
   const openAgent = (id: AIServiceId, isSelected: boolean) => {
     if (EMPLOYEE_PROFILES[id]) {
       setSelectedAgentId(null);
@@ -570,17 +560,14 @@ export const DevVillageView = memo(function DevVillageView({
             visibility: stageSize.width > 0 ? 'visible' : 'hidden',
           }}
         >
-          <video
-            src="/assets/dev-village/background.mp4"
-            poster="/assets/dev-village/background_poster.webp"
-            autoPlay
-            loop
-            muted
-            playsInline
-            onLoadedMetadata={(e) => {
-              const video = e.currentTarget;
-              if (video.videoWidth > 0 && video.videoHeight > 0) {
-                setBgAspect(video.videoWidth / video.videoHeight);
+          <img
+            src="/assets/dev-village/background_poster.webp"
+            alt=""
+            draggable={false}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setBgAspect(img.naturalWidth / img.naturalHeight);
               }
             }}
             className="pointer-events-none absolute inset-0 h-full w-full select-none"
@@ -662,7 +649,12 @@ export const DevVillageView = memo(function DevVillageView({
                   style={characterStyle(character)}
                   className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
                 >
-                  <VillageSprite id={agent.id} name={agent.name} moving={movingIds.includes(agent.id)} />
+                  <img
+                    src={`/assets/dev-village/${agent.id}_still.webp`}
+                    alt={agent.name}
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 h-full w-full select-none"
+                  />
                   <span className={`pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${status.tone}`}>
                     {status.label}
                   </span>
