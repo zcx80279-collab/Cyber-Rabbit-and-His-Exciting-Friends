@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Calendar,
   Check,
   CheckCircle2,
   Copy,
@@ -21,10 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import { getGoogleAuthManager, type GoogleAuthState } from '../utils/googleAuthManager';
-import {
-  getCalendarBidirectionalSyncManager,
-  type CalendarSyncStatusSnapshot,
-} from '../utils/calendarBidirectionalSync';
 import {
   CURRENT_PROGRAM_CATEGORY,
   CURRENT_PROGRAM_ID,
@@ -139,16 +134,11 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
 
   // 타 기기 프로그램 등록 폼 상태
   const [showCompanionForm, setShowCompanionForm] = useState(false);
-  const [companionProgramId, setCompanionProgramId] = useState<RabbitProgramId>('cyber_diary');
+  const [companionProgramId, setCompanionProgramId] = useState<RabbitProgramId>('lovey_dovey_talk');
   const [companionCodeInput, setCompanionCodeInput] = useState('');
   const [companionDeviceNameInput, setCompanionDeviceNameInput] = useState('');
   const [companionOsPlatform, setCompanionOsPlatform] = useState<RabbitOsPlatform>('Android');
 
-  const calendarSyncManager = getCalendarBidirectionalSyncManager();
-  const [calendarSyncStatus, setCalendarSyncStatus] = useState<CalendarSyncStatusSnapshot>(() =>
-    calendarSyncManager.getStatus()
-  );
-  const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
 
   const [pendingDeleteTarget, setPendingDeleteTarget] = useState<
     | null
@@ -193,26 +183,19 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
   useEffect(() => {
     void linkManager.ensureHydrated().then(() => {
       refreshLinkState(authManager.getState().account?.email || null);
-      setCalendarSyncStatus(calendarSyncManager.getStatus());
     });
     const unsubAuth = authManager.subscribe((next) => {
       setAuthState(next);
       refreshLinkState(next.account?.email || null);
-      setCalendarSyncStatus(calendarSyncManager.getStatus());
     });
     const unsubLink = linkManager.subscribe(() => {
       refreshLinkState(authManager.getState().account?.email || null);
-      setCalendarSyncStatus(calendarSyncManager.getStatus());
-    });
-    const unsubCal = calendarSyncManager.subscribeStatus((snap) => {
-      setCalendarSyncStatus(snap);
     });
     return () => {
       unsubAuth();
       unsubLink();
-      unsubCal();
     };
-  }, [authManager, linkManager, calendarSyncManager]);
+  }, [authManager, linkManager]);
 
   const emitNotice = (text: string, type: 'success' | 'info' | 'error' = 'info') => {
     setStatusBanner({ type, text });
@@ -421,23 +404,12 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
           return next;
         });
       }
-      setCalendarSyncStatus(calendarSyncManager.getStatus());
       setPendingDeleteTarget(null);
       emitNotice(result.message, result.ok ? 'success' : 'error');
     } catch (err: any) {
       emitNotice(err?.message || '연결 기기 삭제 중 오류가 발생했습니다.', 'error');
     } finally {
       setIsDeletingDevice(false);
-    }
-  };
-
-  const handleManualCalendarSync = async () => {
-    setIsSyncingCalendar(true);
-    try {
-      const res = await calendarSyncManager.syncNow();
-      emitNotice(res.message, res.ok ? 'success' : res.status === 'offline-queued' ? 'info' : 'error');
-    } finally {
-      setIsSyncingCalendar(false);
     }
   };
 
@@ -473,7 +445,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
             </span>
           </h4>
           <p className="text-[11px] text-[#b39bc6] mt-0.5">
-            Google 계정에 등록된 고정 6자리 고유번호로 CyberRabbit OS · 다이어리 · 러비러비톡을 연결합니다.
+            Google 계정에 등록된 고정 6자리 고유번호로 CyberRabbit OS · 러비러비톡을 연결합니다.
           </p>
         </div>
 
@@ -643,7 +615,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
               <span>연동 기능별 연결 대상 관리 (단일 기기 지정)</span>
             </h5>
             <p className="text-[11px] text-[#b39bc6] mt-0.5">
-              각 연동 기능(다이어리 · 러비러비톡 · 서브 OS)은 대상 기기를 하나만 지정할 수 있으며, 변경 시 즉시 자동 저장됩니다.
+              각 연동 기능(러비러비톡 · 서브 OS)은 대상 기기를 하나만 지정할 수 있으며, 변경 시 즉시 자동 저장됩니다.
             </p>
           </div>
           <span className="font-mono text-[10px] text-[#00ff9d] bg-[#09241b] border border-[#00ff9d44] rounded px-2 py-0.5">
@@ -652,7 +624,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
         </div>
 
         <div className="grid grid-cols-1 gap-2.5">
-          {(['diary', 'talk', 'os_peer'] as ProgramLinkFeatureSlot[]).map((slot) => {
+          {(['talk', 'os_peer'] as ProgramLinkFeatureSlot[]).map((slot) => {
             const meta = PROGRAM_LINK_FEATURE_SLOTS[slot];
             const currentLink = linkedTargets[slot] || null;
             const eligible = getEligibleProgramsForSlot(slot);
@@ -753,33 +725,6 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
                   </div>
                 )}
 
-                {slot === 'diary' && currentLink && (
-                  <div
-                    data-testid="diary-calendar-sync-status-bar"
-                    className="rounded border border-[#80e5ee33] bg-[#0a1a24] px-2.5 py-1.5 text-[10.5px] flex flex-wrap items-center justify-between gap-2 font-mono"
-                  >
-                    <div className="flex items-center gap-1.5 text-[#bae6fd] min-w-0">
-                      <Calendar size={12} className="text-[#80e5ee] shrink-0" />
-                      <span className="truncate">
-                        양방향 달력 동기화: {calendarSyncStatus.message}
-                        {calendarSyncStatus.lastSyncedAt
-                          ? ` · 최근: ${formatDateTime(calendarSyncStatus.lastSyncedAt)}`
-                          : ''}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="diary-calendar-sync-now-btn"
-                      disabled={!isGoogleConnected || isSyncingCalendar}
-                      onClick={() => void handleManualCalendarSync()}
-                      className="inline-flex items-center gap-1 rounded border border-[#80e5ee66] bg-[#102834] px-2 py-0.5 text-[10px] text-[#80e5ee] hover:bg-[#17394a] disabled:opacity-40 cursor-pointer shrink-0"
-                    >
-                      <RefreshCw size={10} className={isSyncingCalendar ? 'animate-spin' : ''} />
-                      지금 동기화
-                    </button>
-                  </div>
-                )}
-
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <select
                     aria-label={`${meta.label} 대상 기기 선택`}
@@ -836,7 +781,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
               </span>
             </h5>
             <p className="text-[11px] text-[#b39bc6] mt-0.5">
-              동일 Google 계정에 등록된 OS · 다이어리 · 러비러비톡 프로그램을 기기별로 구분하여 조회합니다.
+              동일 Google 계정에 등록된 OS · 러비러비톡 프로그램을 기기별로 구분하여 조회합니다.
             </p>
           </div>
 
@@ -852,7 +797,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
           </button>
         </div>
 
-        {/* 타 기기 · 외부 프로그램(다이어리, 러비러비톡) 6자리 고유번호 등록 폼 */}
+        {/* 타 기기 · 외부 프로그램(러비러비톡) 6자리 고유번호 등록 폼 */}
         {showCompanionForm && (
           <form
             data-testid="companion-program-register-form"
@@ -860,7 +805,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
             className="rounded-lg border border-[#80e5ee55] bg-[#0e1d28] p-3 space-y-2.5"
           >
             <div className="text-[11px] font-bold text-[#80e5ee]">
-              다른 기기(다이어리 · 러비러비톡 · 서브 OS)에서 발급된 고정 6자리 고유번호 등록
+              다른 기기(러비러비톡 · 서브 OS)에서 발급된 고정 6자리 고유번호 등록
             </div>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
               <label className="space-y-1">
@@ -872,7 +817,6 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
                   onChange={(e) => setCompanionProgramId(e.target.value as RabbitProgramId)}
                   className="w-full rounded border border-[#80e5ee55] bg-[#09131a] px-2 py-1.5 text-[11px] text-[#f5e9ff]"
                 >
-                  <option value="cyber_diary">다이어리 (사이버 다이어리)</option>
                   <option value="lovey_dovey_talk">러비러비톡 (LoveyDoveyTalk)</option>
                   <option value="cyberrabbit_os">OS (CyberRabbit OS - 타 기기)</option>
                 </select>
@@ -897,7 +841,7 @@ export const GoogleProgramLinkSection: React.FC<GoogleProgramLinkSectionProps> =
                 <input
                   type="text"
                   data-testid="companion-device-name-input"
-                  placeholder="예: 갤럭시 탭 다이어리"
+                  placeholder="예: 갤럭시 탭"
                   value={companionDeviceNameInput}
                   onChange={(e) => setCompanionDeviceNameInput(e.target.value)}
                   className="w-full rounded border border-[#80e5ee55] bg-[#09131a] px-2.5 py-1.5 text-[11px] text-[#f5e9ff]"

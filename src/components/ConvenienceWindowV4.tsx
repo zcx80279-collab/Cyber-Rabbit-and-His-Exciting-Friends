@@ -42,14 +42,6 @@ import {useDraggableWindow} from '../hooks/useDraggableWindow';
 import {useResizableWindow} from '../hooks/useResizableWindow';
 import {CyberWindowControls} from './CyberWindowFrame';
 import {
-  OS_DIARY_RECORDS_UPDATED_EVENT,
-  deleteOsDiarySchedule,
-  readOsDiaryRecords,
-  toCalendarEntry,
-  updateOsDiarySchedule,
-  type OsDiaryRecord,
-} from '../utils/osDiaryStorage';
-import {
   APP_SHORTCUT_TARGETS,
   TABLET_APP_PRESETS,
   type TabletPresetIconKey,
@@ -61,25 +53,10 @@ import {
 } from '../utils/tabletAppLauncher';
 import {
   DEFAULT_CONVENIENCE_TABLET,
-  DIARY_CATEGORY_META,
-  type DiaryEntry,
-  deleteDiaryEntry,
-  formatDateKey,
-  getEntriesForDate,
-  getMonthScheduleSummary,
-  getTodayDateKey,
   hydrateConvenienceStorage,
-  normalizeDateKey,
   readConvenienceShortcutsSync,
-  readDiaryEntriesSync,
   saveConvenienceShortcuts,
-  upsertDiaryEntry,
-} from '../utils/diaryStorage';
-import {
-  buildCalendarCellDisplay,
-  computeCalendarCellMaxSlots,
-  groupMonthEntriesByDate,
-} from '../utils/calendarCellDisplay';
+} from '../utils/convenienceShortcuts';
 import {
   getAccessToken,
   googleSignIn,
@@ -360,9 +337,7 @@ type ConvenienceDialog =
   | {kind:'rename-item';item:ConvenienceBrowserItem}
   | {kind:'confirm-move-overwrite';pending:PendingRealFolderMove}
   | {kind:'delete-item';item:ConvenienceBrowserItem}
-  | {kind:'remove-location';location:ConvenienceLocation}
-  | {kind:'edit-schedule';entry:DiaryEntry}
-  | {kind:'delete-schedule';entry:DiaryEntry};
+  | {kind:'remove-location';location:ConvenienceLocation};
 
 export interface ConvenienceOsFolder {
   id: string;
@@ -431,25 +406,7 @@ export function ConvenienceWindow({
   const drag=useDraggableWindow('convenience',ref);
   const resize=useResizableWindow('convenience',ref,{width:300,height:280});
 
-  // Calendar & Shortcuts state
-  const [month,setMonth]=useState(()=>{const now=new Date();return new Date(now.getFullYear(),now.getMonth(),1);});
-  const [selected,setSelected]=useState(()=>getTodayDateKey());
-  const [legacyEntries,setLegacyEntries]=useState<DiaryEntry[]>(()=>readDiaryEntriesSync());
-  const [osDiaryRecords,setOsDiaryRecords]=useState<OsDiaryRecord[]>([]);
-  const [diaryLoadError,setDiaryLoadError]=useState(false);
-  useEffect(()=>{
-    let active=true;
-    // Merge by ID so a save during the initial read cannot be lost from the UI.
-    void readOsDiaryRecords().then(records=>{
-      if(active)setOsDiaryRecords(current=>{
-        const byId=new Map(records.map(record=>[record.id,record]));
-        current.forEach(record=>byId.set(record.id,record));
-        return Array.from(byId.values());
-      });
-    }).catch(()=>{if(active)setDiaryLoadError(true);});
-    return()=>{active=false;};
-  },[]);
-
+  // Shortcuts state
   const [tablet,setTablet]=useState(()=>readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
@@ -481,9 +438,7 @@ export function ConvenienceWindow({
   const [dialog,setDialog]=useState<ConvenienceDialog>(null);
   const [formName,setFormName]=useState('');
   const [formTarget,setFormTarget]=useState('');
-  const [formDate,setFormDate]=useState('');
-  const [formTime,setFormTime]=useState('');
-  const [shortcutMode,setShortcutMode]=useState<'external'|'os'>('external');
+    const [shortcutMode,setShortcutMode]=useState<'external'|'os'>('external');
   const [nameTouched,setNameTouched]=useState(false);
   const [formError,setFormError]=useState('');
   const [launchToast,setLaunchToast]=useState<null|{tone:'info'|'warn';text:string}>(null);
@@ -682,47 +637,6 @@ export function ConvenienceWindow({
     [effectiveLocations,activeLocationId]
   );
 
-  const calendarGridRef=useRef<HTMLDivElement>(null);
-  const [calendarMaxSlots,setCalendarMaxSlots]=useState<number>(2);
-  const days=useMemo(()=>{const first=month.getDay();const total=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();return Array.from({length:Math.ceil((first+total)/7)*7},(_,i)=>i>=first&&i<first+total?i-first+1:0);},[month]);
-  const weekRowCount=Math.max(1,Math.ceil(days.length/7));
-  const diaryEntries=useMemo(()=>{
-    const byId=new Map<string,DiaryEntry>();
-    for(const record of osDiaryRecords){
-      if(record.kind==='schedule'){
-        byId.set(record.id,toCalendarEntry(record));
-      }
-    }
-    for(const entry of legacyEntries){
-      const existing=byId.get(entry.id);
-      if(!existing||(entry.updatedAt||'')>=(existing.updatedAt||'')){
-        byId.set(entry.id,entry);
-      }
-    }
-    return Array.from(byId.values());
-  },[legacyEntries,osDiaryRecords]);
-  const selectedDateKey=useMemo(()=>normalizeDateKey(selected||getTodayDateKey()),[selected]);
-  const monthSummary=useMemo(()=>getMonthScheduleSummary(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
-  const monthEntriesByDate=useMemo(()=>groupMonthEntriesByDate(diaryEntries,month.getFullYear(),month.getMonth()+1),[diaryEntries,month]);
-  const selectedEntries=useMemo(()=>getEntriesForDate(diaryEntries,selectedDateKey),[diaryEntries,selectedDateKey]);
-
-  useEffect(()=>{
-    const gridEl=calendarGridRef.current;
-    if(!gridEl)return;
-    const measure=()=>{
-      const headerCell=gridEl.querySelector('b');
-      const headerHeight=headerCell?headerCell.getBoundingClientRect().height:22;
-      const availableHeight=Math.max(0,gridEl.clientHeight-headerHeight-(weekRowCount*2));
-      const approxCellHeight=availableHeight/weekRowCount;
-      setCalendarMaxSlots(computeCalendarCellMaxSlots(approxCellHeight));
-    };
-    measure();
-    if(typeof ResizeObserver==='undefined')return;
-    const observer=new ResizeObserver(measure);
-    observer.observe(gridEl);
-    return()=>observer.disconnect();
-  },[weekRowCount]);
-
   const showLaunchToast=useCallback((text:string,tone:'info'|'warn'='info')=>{
     if(toastTimerRef.current)clearTimeout(toastTimerRef.current);
     setLaunchToast({tone,text});
@@ -776,14 +690,8 @@ export function ConvenienceWindow({
     return()=>{active=false;};
   },[folders]);
 
-  // Sync diary & convenience shortcuts/files across windows/restores
+  // Sync convenience shortcuts/files across windows/restores
   useEffect(()=>{
-    const syncDiary=()=>{setLegacyEntries(readDiaryEntriesSync());};
-    const syncOsDiary=()=>{
-      void readOsDiaryRecords().then(records=>{
-        setOsDiaryRecords(records);
-      }).catch(()=>{});
-    };
     const syncConv=()=>{
       setTablet(readConvenienceShortcutsSync('tablet',DEFAULT_TABLET));
       const nextLocs=readConvenienceLocationsSync();
@@ -797,12 +705,8 @@ export function ConvenienceWindow({
         return nextLocs[0]?.id||DEFAULT_VAULT_LOCATION_ID;
       });
     };
-    window.addEventListener('omnis-diary-updated',syncDiary);
-    window.addEventListener(OS_DIARY_RECORDS_UPDATED_EVENT,syncOsDiary);
     window.addEventListener('omnis-convenience-updated',syncConv);
     return()=>{
-      window.removeEventListener('omnis-diary-updated',syncDiary);
-      window.removeEventListener(OS_DIARY_RECORDS_UPDATED_EVENT,syncOsDiary);
       window.removeEventListener('omnis-convenience-updated',syncConv);
     };
   },[folders]);
@@ -983,14 +887,6 @@ export function ConvenienceWindow({
   },[dialog]);
 
   if(!state.isOpen||state.isMinimized)return null;
-  const today=getTodayDateKey();
-  function moveMonth(offset: number) {
-    const next=new Date(month.getFullYear(),month.getMonth()+offset,1);
-    if(next.getFullYear()<1970||next.getFullYear()>9999)return;
-    setMonth(next);
-    setSelected(formatDateKey(next.getFullYear(),next.getMonth()+1,1));
-  }
-
   const handleConnectDrive=async()=>{
     if(busy)return;
     setBusy(true);
@@ -2309,40 +2205,6 @@ export function ConvenienceWindow({
         return;
       }
 
-      if(dialog.kind==='edit-schedule'){
-        const nextTitle=formName.trim();
-        if(!nextTitle){setFormError('일정 제목을 입력해 주세요.');return;}
-        const nextDate=normalizeDateKey(formDate||dialog.entry.date);
-        const nextTime=formTime.trim();
-        const nowIso=new Date().toISOString();
-        await upsertDiaryEntry({
-          ...dialog.entry,
-          date:nextDate,
-          time:nextTime||undefined,
-          title:nextTitle,
-          category:'schedule',
-          updatedAt:nowIso,
-        });
-        await updateOsDiarySchedule(dialog.entry.id,{
-          title:nextTitle,
-          date:nextDate,
-          time:nextTime,
-          updatedAt:nowIso,
-        }).catch(()=>{});
-        setSelected(nextDate);
-        setNotice(`일정 「${nextTitle}」을(를) 수정했어요.`);
-        setDialog(null);
-        return;
-      }
-
-      if(dialog.kind==='delete-schedule'){
-        await deleteDiaryEntry(dialog.entry.id);
-        await deleteOsDiarySchedule(dialog.entry.id).catch(()=>{});
-        setOsDiaryRecords(current=>current.filter(item=>item.id!==dialog.entry.id));
-        setNotice(`일정 「${dialog.entry.title}」을(를) 삭제했어요.`);
-        setDialog(null);
-        return;
-      }
     }catch(error:any){
       setFormError(error?.message||'작업을 완료하지 못했어요.');
     }finally{
@@ -2687,7 +2549,7 @@ export function ConvenienceWindow({
         <button type="button" aria-label="안내 닫기" onClick={()=>setLaunchToast(null)}><X/></button>
       </div>
     )}
-    <footer className="conv-notice" role="status">{notice || (diaryLoadError ? '저장된 다이어리를 불러오지 못했어요. 창을 다시 열어 주세요.' : '작업실 · 태블릿 바로가기 · 파일 드롭 & 관리')}</footer>
+    <footer className="conv-notice" role="status">{notice || ('작업실 · 태블릿 바로가기 · 파일 드롭 & 관리')}</footer>
     <div className="conv-fg-petals" aria-hidden="true">
       {FG_SAKURA_PETALS.map((p,i)=><span key={i} className="conv-petal conv-petal-fg" style={{left:p.left,width:p.w,height:p.h,'--petal-d':p.d,'--petal-delay':p.delay,'--petal-x':p.x,'--petal-r':p.r,'--petal-o':p.o} as React.CSSProperties} />)}
     </div>
@@ -2892,48 +2754,7 @@ export function ConvenienceWindow({
               </>
             )}
 
-            {dialog.kind==='edit-schedule'&&(
-              <>
-                <h2 id="conv-dialog-title"><Pencil size={18}/> 일정 수정</h2>
-                <label>
-                  날짜
-                  <input
-                    type="date"
-                    required
-                    min="1970-01-01"
-                    max="9999-12-31"
-                    value={formDate}
-                    onChange={e=>setFormDate(e.target.value)}
-                  />
-                </label>
-                <label>
-                  시간 (선택)
-                  <input
-                    type="time"
-                    value={formTime}
-                    onChange={e=>setFormTime(e.target.value)}
-                  />
-                </label>
-                <label>
-                  일정 제목
-                  <input
-                    value={formName}
-                    required
-                    maxLength={120}
-                    onChange={e=>setFormName(e.target.value)}
-                  />
-                </label>
-              </>
-            )}
 
-            {dialog.kind==='delete-schedule'&&(
-              <>
-                <h2 id="conv-dialog-title"><Trash2 size={18}/> 일정 삭제</h2>
-                <p>
-                  「{dialog.entry.title}」 ({dialog.entry.date}) 일정을 삭제할까요? 연동된 다이어리에도 삭제 상태가 함께 반영됩니다.
-                </p>
-              </>
-            )}
 
             {formError&&<p role="alert" className="conv-form-error">{formError}</p>}
             <div className="conv-dialog-actions">
@@ -2941,14 +2762,12 @@ export function ConvenienceWindow({
               <button
                 type="submit"
                 disabled={busy}
-                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'||dialog.kind==='confirm-move-overwrite'||dialog.kind==='delete-schedule'?'is-danger':undefined}
+                className={dialog.kind==='delete-item'||dialog.kind==='remove-location'||dialog.kind==='confirm-move-overwrite'?'is-danger':undefined}
               >
                 {busy
                   ? '처리 중…'
                   : dialog.kind==='delete-item'
                     ? (dialog.item.source==='drive'?'휴지통 이동':'삭제')
-                    : dialog.kind==='delete-schedule'
-                      ? '일정 삭제'
                       : dialog.kind==='remove-location'
                         ? '등록 해제'
                         : dialog.kind==='confirm-move-overwrite'

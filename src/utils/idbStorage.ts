@@ -2,10 +2,7 @@ import {withoutRetiredFeatures} from './retiredFeatures';
 import {createDatabaseConnection, readDatabaseValue} from './databaseConnection';
 import {notifyLocalBackupDataChanged} from './localBackupEvents';
 import { LoadedImageRecord } from './imageFileLoader';
-import type {
-  ConvenienceShortcut,
-  DiaryEntry,
-} from './diaryStorage';
+import type { ConvenienceShortcut } from './convenienceShortcuts';
 
 export interface LoreEntry {
   id: string;
@@ -93,7 +90,8 @@ export interface SavedAppState {
   dashboardSlotTypesVersion?: number;
   archiveWindowTypeVersion?: number;
   collectionWindowTypeVersion?: number;
-  diaryEntries?: DiaryEntry[];
+  /** 삭제된 다이어리의 남은 값. purgeDiaryData 가 비운다. */
+  diaryEntries?: unknown[];
   conveniencePc?: ConvenienceShortcut[];
   convenienceTablet?: ConvenienceShortcut[];
 }

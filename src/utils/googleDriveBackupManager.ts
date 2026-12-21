@@ -1497,7 +1497,6 @@ export class GoogleDriveBackupManager {
         summary: {
           devicePlatform: validated.summary.devicePlatform,
           appVersion: validated.summary.appVersion,
-          diaryEntryCount: validated.summary.diaryEntryCount,
           loreEntryCount: validated.summary.loreEntryCount,
           characterCount: validated.summary.characterCount,
           mediaCount: validated.summary.galleryImageCount + validated.summary.idbMediaCount,

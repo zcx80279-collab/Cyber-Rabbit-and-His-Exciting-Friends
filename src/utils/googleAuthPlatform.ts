@@ -26,11 +26,12 @@ export const GOOGLE_DRIVE_SCOPES = [
   'email',
   'profile',
   'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
 ] as const;
 
-export const GOOGLE_DRIVE_SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
+export const GOOGLE_DRIVE_SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일), calendar.readonly (일정 보기)';
 
 const GOOGLE_OAUTH_CLIENT_ID_PATTERN = /^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
 const FIREBASE_AUTH_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;

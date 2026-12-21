@@ -2,7 +2,7 @@ import React,{memo} from 'react';
 import {FolderNeonIcon} from './CyberDashboardHud';
 import type {FolderType} from '../utils/idbStorage';
 export type FolderIconKind='gallery'|'collection'|'subboard'|'archive'|'lorebook'|'unclassified';
-export type OSIconKind=FolderIconKind|'main'|'settings'|'start'|'convenience'|'creative_ai'|'diary'|'diary_dock'|'stream_deck'|'control_center'|'community';
+export type OSIconKind=FolderIconKind|'main'|'settings'|'start'|'convenience'|'creative_ai'|'stream_deck'|'control_center'|'community';
 export const FOLDER_ICON_KINDS:Record<FolderType,FolderIconKind>={gallery:'gallery',link:'collection',media_dashboard:'subboard',archive:'archive',unclassified:'unclassified'};
 export function getFolderIconKind(folder:{type:FolderType;name?:string}):FolderIconKind{if(folder.type==='archive'&&/설정집|프로필|profile/i.test(folder.name||''))return 'lorebook';return FOLDER_ICON_KINDS[folder.type]||'unclassified';}
 // Measured bright outer outlines in the existing 720px artwork. The source canvases
@@ -12,11 +12,9 @@ const DOCK_ART_BOUNDS:Partial<Record<OSIconKind,readonly [number,number,number,n
  creative_ai:[35,70,574,554],
  subboard:[53,50,618,614],
  archive:[12,50,627,614],
- diary:[60,61,600,601],
- diary_dock:[0,0,720,720],
 };
 export const OSIcon=memo(function OSIcon({kind,className='',fill=false}:{kind:OSIconKind;className?:string;fill?:boolean}){
- const assets:Partial<Record<OSIconKind,string>>={main:'/os-icons/main.webp',start:'/os-icons/start.webp',settings:'/os-icons/settings-v3.png',convenience:'/os-icons/convenience.webp',creative_ai:'/os-icons/convenience.webp',subboard:'/os-icons/submonitor.webp',archive:'/os-icons/archive.webp',diary:'/assets/aistudio/12445-Photoroom_82ba2a88.png',diary_dock:'/os-icons/diary-dock.png',stream_deck:'/assets/aistudio/42b4d7df888956e21041f14ad8691cded8d636b23f03da8268ce6572406264bd_75fa1f77.png',control_center:'/assets/aistudio/___________________d3bfbcb2.png',community:'/os-icons/community.webp'};
+ const assets:Partial<Record<OSIconKind,string>>={main:'/os-icons/main.webp',start:'/os-icons/start.webp',settings:'/os-icons/settings-v3.png',convenience:'/os-icons/convenience.webp',creative_ai:'/os-icons/convenience.webp',subboard:'/os-icons/submonitor.webp',archive:'/os-icons/archive.webp',stream_deck:'/assets/aistudio/42b4d7df888956e21041f14ad8691cded8d636b23f03da8268ce6572406264bd_75fa1f77.png',control_center:'/assets/aistudio/___________________d3bfbcb2.png',community:'/os-icons/community.webp'};
  const shell:React.CSSProperties={position:'relative',display:'inline-flex',alignItems:'center',justifyContent:'center',flexShrink:0,aspectRatio:'1 / 1',lineHeight:0,overflow:'hidden',...(fill?{width:'100%',height:'100%'}:{})};
  const picture:React.CSSProperties={display:'block',objectFit:'contain',objectPosition:'center',maxWidth:'100%',maxHeight:'100%',margin:'auto',flexShrink:0,width:'100%',height:'100%'};
  const bounds=fill?DOCK_ART_BOUNDS[kind]:undefined;

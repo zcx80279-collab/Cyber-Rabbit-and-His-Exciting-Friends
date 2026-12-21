@@ -17,9 +17,10 @@ const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
   'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/calendar.readonly',
 ];
 
-const SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일 접근)';
+const SCOPE_SUMMARY = 'drive.file (앱 전용 백업 파일), calendar.readonly (일정 보기)';
 const CALLBACK_DRAIN_MS = 650;
 
 const GOOGLE_DESKTOP_CLIENT_ID_PATTERN = /^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;

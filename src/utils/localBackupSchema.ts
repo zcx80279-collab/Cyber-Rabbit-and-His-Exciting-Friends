@@ -1,6 +1,5 @@
 import { isRetiredStorageKey, withoutRetiredFeatures } from './retiredFeatures';
 import { LEGACY_STORAGE_KEYS, LEGACY_STORAGE_PREFIXES } from './storageSanitizer';
-import { extractAndSanitizeDiaryEntries, DIARY_STORAGE_KEY } from './diaryStorage';
 
 
 export const LOCAL_BACKUP_FORMAT = 'cyberrabbit-os-local-backup' as const;
@@ -33,7 +32,6 @@ export interface LocalBackupSummary {
   folderCount: number;
   bookmarkCount: number;
   characterCount: number;
-  diaryEntryCount: number;
   galleryImageCount: number;
   idbMediaCount: number;
   estimatedBytes: number;
@@ -200,18 +198,6 @@ export function summarizeLocalBackup(payload: LocalBackupPayload, estimatedBytes
     } catch {}
   }
 
-  let diaryEntries = 0;
-  if (Array.isArray(payload.data.idb.appData.diary_entries_v1)) {
-    diaryEntries = payload.data.idb.appData.diary_entries_v1.length;
-  } else if (Array.isArray(appState?.diaryEntries)) {
-    diaryEntries = appState.diaryEntries.length;
-  } else if (typeof payload.data.localStorage.omnis_diary_entries_v1 === 'string') {
-    try {
-      const parsed = JSON.parse(payload.data.localStorage.omnis_diary_entries_v1);
-      if (Array.isArray(parsed)) diaryEntries = parsed.length;
-    } catch {}
-  }
-
   return {
     exportedAt: payload.exportedAt,
     appVersion: payload.appVersion,
@@ -220,7 +206,6 @@ export function summarizeLocalBackup(payload: LocalBackupPayload, estimatedBytes
     folderCount: folders,
     bookmarkCount: bookmarks,
     characterCount: characters,
-    diaryEntryCount: diaryEntries,
     galleryImageCount: galleryImages,
     idbMediaCount: Object.keys(payload.data.idb.images).length,
     estimatedBytes,
@@ -248,35 +233,6 @@ export function validateLocalBackupJson(
     }
 
     if (parsed.format !== LOCAL_BACKUP_FORMAT) {
-      const extractedDiary = extractAndSanitizeDiaryEntries(parsed);
-      if (extractedDiary.length > 0) {
-        const syntheticPayload: LocalBackupPayload = {
-          format: LOCAL_BACKUP_FORMAT,
-          version: LOCAL_BACKUP_SCHEMA_VERSION,
-          appVersion: typeof (parsed as any)?.appVersion === 'string' ? (parsed as any).appVersion : '1.0.1',
-          exportedAt: typeof (parsed as any)?.exportedAt === 'string' ? (parsed as any).exportedAt : new Date().toISOString(),
-          data: {
-            localStorage: {
-              [DIARY_STORAGE_KEY]: JSON.stringify(extractedDiary),
-            },
-            idb: {
-              appData: {
-                diary_entries_v1: extractedDiary,
-              },
-              images: {},
-            },
-          },
-        };
-        const estimatedBytes =
-          typeof knownByteLength === 'number' && Number.isFinite(knownByteLength) && knownByteLength >= 0
-            ? knownByteLength
-            : typeof Blob !== 'undefined'
-              ? new Blob([rawText]).size
-              : rawText.length;
-        const summary = summarizeLocalBackup(syntheticPayload, estimatedBytes);
-        return { ok: true, payload: syntheticPayload, summary };
-      }
-
       return { ok: false, error: 'CyberRabbit OS 로컬 백업 파일이 아니에요.' };
     }
 

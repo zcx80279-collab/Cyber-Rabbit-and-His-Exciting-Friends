@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Calendar,
   CheckCircle2,
   Download,
   FolderOpen,
@@ -24,39 +23,6 @@ import {
 import { getBackupPlatformLabel } from '../utils/localBackupPlatform';
 import { formatBytes } from '../utils/storageCleaner';
 import { GoogleDriveBackupSection } from './GoogleDriveBackupSection';
-import {
-  readDiaryEntriesSync,
-  refreshDiaryFromStorage,
-  saveDiaryEntries,
-  extractAndSanitizeDiaryEntries,
-  sortDiaryEntries,
-  type DiaryEntry,
-} from '../utils/diaryStorage';
-
-async function handleImportCalendarFile(file: File, onNotice?: (message: string) => void) {
-  try {
-    const text = await file.text();
-    const raw = JSON.parse(text);
-    const sanitized = extractAndSanitizeDiaryEntries(raw);
-    if (sanitized.length === 0) {
-      alert('선택한 파일에서 유효한 달력·일정 데이터를 찾을 수 없어요.');
-      return;
-    }
-    const existing = readDiaryEntriesSync();
-    const map = new Map<string, DiaryEntry>();
-    for (const item of existing) map.set(item.id, item);
-    for (const item of sanitized) {
-      map.set(item.id, item);
-    }
-    const merged = sortDiaryEntries(Array.from(map.values()));
-    await saveDiaryEntries(merged);
-    const msg = `달력 저장 파일 불러오기 성공: ${sanitized.length}개의 일정·다이어리를 반영하고 갱신했어요.`;
-    if (onNotice) onNotice(msg);
-    else alert(msg);
-  } catch (err: any) {
-    alert(`달력 저장 파일을 읽는 중 오류가 발생했어요: ${err?.message || err}`);
-  }
-}
 
 function formatTimestamp(iso: string | null | undefined): string {
   if (!iso) return '기록 없음';
@@ -323,10 +289,6 @@ function RestoreConfirmModal({
                   <strong className="font-mono text-[#f5e9ff]">{candidate.summary.characterCount}</strong>
                 </div>
                 <div className="rounded border border-[#b085cd33] bg-[#0c0617] px-3 py-2 flex justify-between">
-                  <span className="text-[#a58cb9]">일정 · 다이어리</span>
-                  <strong className="font-mono text-[#f5e9ff]">{candidate.summary.diaryEntryCount}</strong>
-                </div>
-                <div className="rounded border border-[#b085cd33] bg-[#0c0617] px-3 py-2 flex justify-between">
                   <span className="text-[#a58cb9]">이미지 · 미디어</span>
                   <strong className="font-mono text-[#f5e9ff]">
                     {candidate.summary.galleryImageCount + candidate.summary.idbMediaCount}
@@ -406,31 +368,6 @@ export function LocalBackupSection({ active, onNotice }: LocalBackupSectionProps
       onNotice(state.lastNotice);
     }
   }, [state.lastNotice, onNotice]);
-
-  const calendarFileInputRef = useRef<HTMLInputElement>(null);
-  const [refreshingCalendar, setRefreshingCalendar] = useState(false);
-  const [calendarRefreshNotice, setCalendarRefreshNotice] = useState<string | null>(null);
-
-  const handleRefreshConvenienceCalendar = async () => {
-    if (refreshingCalendar) return;
-    setRefreshingCalendar(true);
-    setCalendarRefreshNotice(null);
-    try {
-      const entries = await refreshDiaryFromStorage();
-      const msg =
-        entries.length > 0
-          ? `다이어리의 최신 일정 데이터 ${entries.length}건을 불러와 편의성 달력에 반영했어요.`
-          : '다이어리에 등록된 일정 데이터가 없어 최신 상태로 갱신했어요.';
-      setCalendarRefreshNotice(msg);
-      onNotice?.(msg);
-    } catch (err: any) {
-      const errMsg = `편의성 달력 데이터를 불러오는 중 오류가 발생했어요: ${err?.message || err}`;
-      setCalendarRefreshNotice(errMsg);
-      onNotice?.(errMsg);
-    } finally {
-      setRefreshingCalendar(false);
-    }
-  };
 
   const hasTarget = Boolean(state.target?.configured);
   const isAccessLost = state.status === 'access-lost';
@@ -572,37 +509,6 @@ export function LocalBackupSection({ active, onNotice }: LocalBackupSectionProps
             {state.busyAction === 'restore-read' ? '불러오는 중…' : '백업 파일 불러오기'}
           </button>
 
-          <button
-            type="button"
-            disabled={state.isBusy || state.isRestoring}
-            onClick={() => calendarFileInputRef.current?.click()}
-          >
-            <Calendar size={15} />
-            달력 저장 파일 불러오기
-          </button>
-          <button
-            type="button"
-            disabled={state.isBusy || state.isRestoring || refreshingCalendar}
-            aria-busy={refreshingCalendar}
-            onClick={() => void handleRefreshConvenienceCalendar()}
-          >
-            <RefreshCw size={15} className={refreshingCalendar ? 'animate-spin' : ''} />
-            {refreshingCalendar ? '달력 데이터 갱신 중…' : '편의성 달력 데이터 불러오기 (갱신)'}
-          </button>
-          <input
-            ref={calendarFileInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                void handleImportCalendarFile(file, onNotice);
-              }
-              e.target.value = '';
-            }}
-          />
-
           {hasTarget && (
             <button
               type="button"
@@ -633,13 +539,6 @@ export function LocalBackupSection({ active, onNotice }: LocalBackupSectionProps
           <div className="cyber-settings-update-status flex items-center gap-2" role="status">
             <CheckCircle2 size={14} className="shrink-0 text-[#00ff9d]" />
             <span>{state.lastNotice}</span>
-          </div>
-        )}
-
-        {calendarRefreshNotice && (
-          <div className="cyber-settings-update-status flex items-center gap-2" role="status">
-            <CheckCircle2 size={14} className="shrink-0 text-[#00ff9d]" />
-            <span>{calendarRefreshNotice}</span>
           </div>
         )}
 

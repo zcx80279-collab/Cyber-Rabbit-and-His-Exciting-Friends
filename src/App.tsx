@@ -23,6 +23,7 @@ import {
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { purgeDiaryData } from './utils/purgeDiaryData';
 import {
   X,
   Plus,
@@ -54,7 +55,6 @@ import { useDraggableWindow } from './hooks/useDraggableWindow';
 import { useResizableWindow } from './hooks/useResizableWindow';
 import { MechanicalImageViewerModal } from './components/MechanicalImageViewerModal';
 import { ConvenienceWindow } from './components/ConvenienceWindowV4';
-import { DiaryBrowserWindow } from './components/DiaryBrowserWindow';
 import ControlCenterWindow from './components/ControlCenterWindow';
 import CommunityWindow from './components/CommunityWindow';
 import { CyberRabbitDeckWindow } from './components/CyberRabbitDeckWindow';
@@ -294,19 +294,6 @@ export default function App() {
     bringToFront,
     isWindowFocused,
   } = useWindowManager();
-
-  // 에이전트(MCP)가 내장 브라우저를 쓰기 시작하면 다이어리 창을 열어 사용자가 볼 수 있게 한다.
-  useEffect(() => {
-    const browser = window.cyberRabbitDesktop?.browser;
-    if (!browser) return;
-    let lastOpen = 0;
-    return browser.onAgentActivity(() => {
-      const now = Date.now();
-      if (now - lastOpen < 1500) return;
-      lastOpen = now;
-      openWindow('notion_planner');
-    });
-  }, [openWindow]);
 
   const isMainOsPanelPaused = useMemo(() => {
     const mainWin = windows.main_os;
@@ -827,19 +814,11 @@ export default function App() {
   const DASHBOARD_APP_SLOTS: Array<{
     slotKey: string;
     label: string;
-    iconKind: 'gallery' | 'collection' | 'subboard' | 'archive' | 'lorebook' | 'unclassified' | 'convenience' | 'diary';
+    iconKind: 'gallery' | 'collection' | 'subboard' | 'archive' | 'lorebook' | 'unclassified' | 'convenience';
     defaultId: string;
     defaultType: FolderType;
     legacyNames: string[];
   }> = [
-    {
-      slotKey: 'slot-notion-planner',
-      label: '다이어리',
-      iconKind: 'diary',
-      defaultId: 'notion_planner',
-      defaultType: 'media_dashboard',
-      legacyNames: [],
-    },
     {
       slotKey: 'slot-convenience',
       label: '작업실',
@@ -863,17 +842,14 @@ export default function App() {
     return DASHBOARD_APP_SLOTS.map((slot) => {
       const reservedIds = new Set(DASHBOARD_APP_SLOTS.map(item => item.defaultId));
       const isConvenience = slot.slotKey === 'slot-convenience';
-      const isNotionPlanner = slot.slotKey === 'slot-notion-planner';
-      const isBuiltinApp = isConvenience || isNotionPlanner;
+      const isBuiltinApp = isConvenience;
       let matched = isBuiltinApp ? undefined : folders.find(f => f.id === slot.defaultId && !usedIds.has(f.id));
       if (!isBuiltinApp && !matched) matched = folders.find(f => !usedIds.has(f.id) && !reservedIds.has(f.id) && slot.legacyNames.includes(f.name.trim()));
       if (!isBuiltinApp && !matched) matched = folders.find(f => !usedIds.has(f.id) && !reservedIds.has(f.id) && f.type === slot.defaultType);
       if (matched) {
         usedIds.add(matched.id);
       }
-      const folderObj = isNotionPlanner
-        ? { id: 'notion_planner', name: '다이어리', category: '기본', type: 'media_dashboard' as FolderType }
-        : isConvenience
+      const folderObj = isConvenience
           ? { id: 'convenience', name: '작업실', category: '기본', type: 'media_dashboard' as FolderType }
           : matched || {
         id: slot.defaultId,
@@ -886,7 +862,7 @@ export default function App() {
       const displayLabel = slot.slotKey === 'slot-gallery' ? '창작 AI' : rawLabel;
       return {
         ...slot,
-        iconKind: isNotionPlanner ? 'diary' as const : isConvenience ? 'convenience' as const : getFolderIconKind(folderObj),
+        iconKind: isConvenience ? 'convenience' as const : getFolderIconKind(folderObj),
         folder: folderObj,
         displayLabel,
       };
@@ -895,7 +871,6 @@ export default function App() {
 
   const menuFolder = (slotKey: string) => resolvedDashboardFolders.find(slot => slot.slotKey === slotKey)?.folder;
   const openMenuFolder = (slotKey: string) => {
-    if (slotKey === 'slot-notion-planner') { openWindow('notion_planner'); return; }
     if (slotKey === 'slot-convenience') { openWindow('convenience'); return; }
     const folder = menuFolder(slotKey);
     if (!folder) return;
@@ -933,7 +908,6 @@ export default function App() {
     {id:'stream_deck', label:'매크로 스트림덱', description:'15슬롯 단축키 · 매크로 실행', icon:'stream_deck', onOpen:()=>openWindow('stream_deck')},
     {id:'stream_deck_custom2', label:'커스텀 페이지 2 (스트림덱)', description:'나이트 스카이라인 공식 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage2Deck},
     {id:'stream_deck_custom3', label:'커스텀 페이지 3 (스트림덱)', description:'사쿠라 스트림덱 5×3 폴더 레이아웃 불러오기', icon:'stream_deck', onOpen:openCustomPage3Deck},
-    {id:'notion_planner', label:'다이어리', description:'노션 연동 · 예약 업로드 · 달력 일정', icon:'diary', onOpen:()=>openWindow('notion_planner')},
     {id:'convenience', label:'작업실', description:'파일 탐색기 · 프로그램 바로가기', icon:'convenience', onOpen:()=>openWindow('convenience')},
     {id:'settings', label:'OS 환경설정', description:'메인 이미지 · 배경 · 연동 관리', icon:'settings', onOpen:()=>openWindow('settings')},
   ];
@@ -1504,19 +1478,6 @@ export default function App() {
   };
 
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
-  useEffect(() => {
-    if (!isHydrated) return;
-    let cancelled = false;
-    let stopCalendar: (() => void) | undefined;
-    void import('./utils/calendarBidirectionalSync').then(({ startCalendarBidirectionalSync }) => {
-      if (cancelled) return;
-      stopCalendar = startCalendarBidirectionalSync();
-    });
-    return () => {
-      cancelled = true;
-      stopCalendar?.();
-    };
-  }, [isHydrated]);
   const migrateCollectionWindow = (items: typeof DEFAULT_FOLDERS) => items.map(folder =>
     folder.id === 'folder-2' ? {...folder, type: 'link' as FolderType, name: folder.name.trim() === '메인 스토리' ? '자료수집' : folder.name} : folder
   );
@@ -1629,8 +1590,7 @@ export default function App() {
       await hydrateCharacterStorage();
       const savedState = await loadAppState();
       if (!isMounted) return;
-      const { hydrateDiaryStorage } = await import('./utils/diaryStorage');
-      await hydrateDiaryStorage(savedState?.diaryEntries);
+      await purgeDiaryData().catch((error) => console.warn('[purgeDiaryData]', error));
       if (!isMounted) return;
 
       if (savedState && typeof savedState === 'object' && Object.keys(savedState).length > 0) {
@@ -2493,7 +2453,6 @@ export default function App() {
                   const isEditing = editingFolderId === folder.id && editingFolderSource === 'dock';
                   const isTooltipVisible = activeFolderTooltip === slot.slotKey;
                   const isCreativeAi = slot.slotKey === 'slot-gallery';
-                  const isNotionPlanner = slot.slotKey === 'slot-notion-planner';
                   const isConvenience = slot.slotKey === 'slot-convenience';
 
                   return (
@@ -2534,11 +2493,6 @@ export default function App() {
                           if (isCreativeAi) {
                             openWindow('creative_ai');
                             playCyberBlip(760, 0.08);
-                            return;
-                          }
-                          if (isNotionPlanner) {
-                            openWindow('notion_planner');
-                            playCyberBlip();
                             return;
                           }
                           if (isConvenience) {
@@ -2730,11 +2684,6 @@ export default function App() {
             />
           </React.Suspense>
         )}
-        {windows.notion_planner?.isOpen && (
-          <React.Suspense fallback={null}>
-            <DiaryBrowserWindow />
-          </React.Suspense>
-        )}
         {windows.convenience?.isOpen && (
           <React.Suspense fallback={null}>
           <ConvenienceWindow
@@ -2766,7 +2715,7 @@ export default function App() {
         {openWindows
           .filter(
             (winId) =>
-              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'notion_planner' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'community' && winId !== 'stream_deck'
+              winId !== 'main_os' && winId !== 'settings' && winId !== 'image_viewer' && winId !== 'convenience' && winId !== 'creative_ai' && winId !== 'control_center' && winId !== 'community' && winId !== 'stream_deck'
           )
           .map((winId) => {
             const matchedFolder =

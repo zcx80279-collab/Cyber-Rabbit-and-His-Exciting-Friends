@@ -1,5 +1,5 @@
-// Only the two retired modules are removed. Shared archive records and AI settings stay intact.
-export const isRetiredWindow = (id: unknown) => ['ai_talk', 'aitalk', 'mochi_world'].includes(String(id));
+// Only the retired modules are removed. Shared archive records and AI settings stay intact.
+export const isRetiredWindow = (id: unknown) => ['ai_talk', 'aitalk', 'mochi_world', 'notion_planner', 'diary'].includes(String(id));
 export const isRetiredStorageKey = (key: string) => /^(omnis_aitalk_|omnis_mochi_|mochi_)/.test(key) ||
   ['omnis_chat_backup_enabled', 'omnis_chat_backup_interval', 'omnis_desktop_notification_enabled'].includes(key);
 export const isRetiredFolder = (folder: any) => folder && (isRetiredWindow(folder.id) || folder.type === 'aitalk' || /^(러비러비톡|ai talk|모찌의 세상)$/i.test(String(folder.name || '').trim()));

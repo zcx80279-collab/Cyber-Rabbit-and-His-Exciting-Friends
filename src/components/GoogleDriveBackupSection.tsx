@@ -240,12 +240,6 @@ function DriveRestoreConfirmModal({
 
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="rounded border border-[#b085cd33] bg-[#0c0617] px-3 py-2 flex justify-between">
-                  <span className="text-[#a58cb9]">다이어리 · 일정</span>
-                  <strong className="font-mono text-[#f5e9ff]">
-                    {candidate.validated.summary.diaryEntryCount}
-                  </strong>
-                </div>
-                <div className="rounded border border-[#b085cd33] bg-[#0c0617] px-3 py-2 flex justify-between">
                   <span className="text-[#a58cb9]">아카이브 항목</span>
                   <strong className="font-mono text-[#f5e9ff]">
                     {candidate.validated.summary.loreEntryCount}
