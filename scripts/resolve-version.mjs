@@ -5,7 +5,7 @@ if (!['android', 'windows'].includes(platform)) {
   throw new Error('platform must be android or windows');
 }
 
-const config = JSON.parse(fs.readFileSync(new URL('../config/cyberrabbit-os.json', import.meta.url)));
+const config = JSON.parse(fs.readFileSync(new URL(`../config/${process.env.APP_CONFIG || 'cyberrabbit-os.json'}`, import.meta.url)));
 const baseline = config.minimumVersions[platform];
 const prefix = config.tagPrefixes[platform];
 const semver = /^([0-9]+)\.([0-9]+)\.([0-9]+)$/;
