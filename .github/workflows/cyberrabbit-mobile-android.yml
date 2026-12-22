@@ -138,6 +138,12 @@ jobs:
               buildTypes { release { signingConfig signingConfigs.rabbitRelease } }
           }
           GRADLE
+          if [ -f public/pwa-512x512.png ]; then
+            mkdir -p assets
+            cp public/pwa-512x512.png assets/icon-only.png
+            cp public/pwa-512x512.png assets/icon-foreground.png
+            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#120816' || true
+          fi
           chmod +x android/gradlew
           cd android && ./gradlew assembleRelease --no-daemon
       - name: Verify APK and prepare public files
