@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 32 32" fill="none"><g transform="translate(3.1999999999999993 3.1999999999999993) scale(0.8)"><defs>
+        <filter id="g" x="-25%" y="-25%" width="150%" height="150%">
+          <feGaussianBlur stdDeviation="0.9" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+            <path
+        d="M8 4H12V12H20V4H24V12H27V24H25V26H7V24H5V12H8V4Z"
+        fill="#1a0a24"
+      />
+            <path
+        d="M2.5 6.5V3.5H5.5M26.5 3.5H29.5V6.5M2.5 25.5V28.5H5.5M26.5 28.5H29.5V25.5"
+        stroke="#22d3ee"
+        stroke-width="1.25"
+        stroke-linecap="square"
+        opacity="0.85"
+      />
+            <g filter="url(#g)">
+                <path
+          d="M8 13V4H12V12"
+          stroke="#ff3ca8"
+          stroke-width="2"
+          stroke-linejoin="miter"
+          stroke-linecap="square"
+        />
+                <path
+          d="M20 12V4H24V13"
+          stroke="#ff3ca8"
+          stroke-width="2"
+          stroke-linejoin="miter"
+          stroke-linecap="square"
+        />
+                <path
+          d="M12 12H20"
+          stroke="#ff6cc0"
+          stroke-width="2"
+          stroke-linecap="square"
+        />
+                <path
+          d="M8 13H6V24H8V26H24V24H26V13H24"
+          stroke="#ff3ca8"
+          stroke-width="2"
+          stroke-linejoin="miter"
+          stroke-linecap="square"
+        />
+                <rect x="9.5" y="6.5" width="1.5" height="3.5" fill="#ff9ed6" />
+        <rect x="21" y="6.5" width="1.5" height="3.5" fill="#ff9ed6" />
+                <rect x="10.25" y="16.5" width="2.75" height="2.75" fill="#ffe5f5" />
+        <rect x="19" y="16.5" width="2.75" height="2.75" fill="#ffe5f5" />
+                <path
+          d="M14.75 20.5L17.25 23M17.25 20.5L14.75 23"
+          stroke="#ff9ed6"
+          stroke-width="1.5"
+          stroke-linecap="square"
+        />
+      </g>
+            <rect x="8.25" y="21" width="1.5" height="1.5" fill="#22d3ee" opacity="0.9" />
+      <rect x="22.25" y="21" width="1.5" height="1.5" fill="#22d3ee" opacity="0.9" />
+    </g></svg>
