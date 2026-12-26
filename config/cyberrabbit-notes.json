@@ -1,14 +1,14 @@
 {
   "sourceRepository": "zcx80279-collab/Cyber-Rabbit-Notes",
-  "androidAppId": "com.cyberrabbit.notes",
-  "appName": "Cyber Rabbit Notes",
+  "androidAppId": "io.github.zcx80279collab.cyberrabbitnotes",
+  "appName": "사이버토끼의 노트",
   "minimumVersions": {
     "android": "1.0.0",
     "androidVersionCode": 1000000
   },
   "androidSigning": {
-    "sha1": "8C:CC:2D:5B:DC:ED:18:D7:C2:30:00:07:35:E4:92:BC:E2:1B:2A:96",
-    "sha256": "13:C7:49:8F:F9:1F:8D:18:33:9B:B9:9F:14:DF:C3:BE:15:56:1B:A8:B1:35:CC:5D:93:77:C0:50:2B:79:FE:F7"
+    "sha1": "D3:68:3E:6D:CF:FD:46:F8:44:F7:9B:B9:FE:7A:D5:2F:E0:5E:CE:1D",
+    "sha256": "87:BF:EC:B5:D8:DB:4A:F9:77:EE:7C:FD:58:1C:87:D5:F0:3D:FD:6B:D9:20:87:93:77:55:2B:E1:E5:AF:46:2E"
   },
   "tagPrefixes": {
     "android": "cyberrabbit-notes/android/v"

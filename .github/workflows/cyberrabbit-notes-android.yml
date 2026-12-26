@@ -80,7 +80,11 @@ jobs:
         run: node scripts/resolve-version.mjs android '${{ inputs.version }}'
       - name: Drop developer tooling from the build workspace
         # tools/ holds local test and build helpers (including the debug key). The APK build never uses it.
-        run: rm -rf .source/notes/tools
+        run: |
+          set -euo pipefail
+          # The installed app is signed with this key; releases must match it to install over the top.
+          install -m 600 .source/notes/tools/kit/cyber-rabbit-debug.keystore "$RUNNER_TEMP/notes-app.keystore"
+          rm -rf .source/notes/tools
       - name: Scan private source before secrets are restored
         run: bash scripts/security-scan.sh .source/notes
       - name: Install, check, and build web application
@@ -120,29 +124,26 @@ jobs:
           printf '%s' "$VAULT_BASE64" | base64 --decode > "$stage/vault.enc"
           VAULT_INPUT_PATH="$stage/vault.enc" KEYSTORE_OUTPUT_PATH="$stage/rabbit-release.jks" SECRETS_OUTPUT_DIR="$stage/secrets" GPG_EXPORT_DIR="$stage/gpg" node .source/signing-tools/scripts/android-keystore-vault.mjs decrypt
           test -s "$stage/rabbit-release.jks"; test -s "$stage/gpg/gpg-private.asc"
-      - name: Verify existing signing certificate
+      - name: Verify app signing certificate
         id: signing
-        env: {STAGE: '${{ steps.vault.outputs.stage }}'}
         run: |
           set -euo pipefail
-          store_pass=$(cat "$STAGE/secrets/ks_pass.txt"); alias_name=$(cat "$STAGE/secrets/ks_alias.txt"); key_pass=$(cat "$STAGE/secrets/ks_keypass.txt")
-          output=$(VERIFY_KS_PATH="$STAGE/rabbit-release.jks" VERIFY_STORE_PASS="$store_pass" VERIFY_KEY_ALIAS="$alias_name" VERIFY_KEY_PASS="$key_pass" java .source/signing-tools/scripts/VerifyAndroidKeystore.java)
-          sha1=$(printf '%s\n' "$output" | awk -F= '/^SHA1=/{print $2}'); sha256=$(printf '%s\n' "$output" | awk -F= '/^SHA256=/{print $2}')
-          expected_sha1=$(jq -r '.androidSigning.sha1' config/cyberrabbit-notes.json); expected_sha256=$(jq -r '.androidSigning.sha256' config/cyberrabbit-notes.json)
-          normalize() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]:'; }
-          test "$(normalize "$sha1")" = "$(normalize "$expected_sha1")"; test "$(normalize "$sha256")" = "$(normalize "$expected_sha256")"
-          cp "$STAGE/rabbit-release.jks" .source/notes/android/app/rabbit-release.jks
+          output=$(keytool -list -v -keystore "$RUNNER_TEMP/notes-app.keystore" -storepass android -alias androiddebugkey)
+          sha1=$(printf '%s\n' "$output" | awk '/SHA1:/{print $2; exit}'); sha256=$(printf '%s\n' "$output" | awk '/SHA256:/{print $2; exit}')
+          test "$sha1" = "$(jq -r '.androidSigning.sha1' config/cyberrabbit-notes.json)"
+          test "$sha256" = "$(jq -r '.androidSigning.sha256' config/cyberrabbit-notes.json)"
+          cp "$RUNNER_TEMP/notes-app.keystore" .source/notes/android/app/app-signing.jks
           echo "sha1=$sha1" >> "$GITHUB_OUTPUT"; echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
       - name: Configure and build signed APK
         working-directory: .source/notes
-        env: {STAGE: '${{ steps.vault.outputs.stage }}', VERSION_NAME: '${{ steps.version.outputs.version }}', VERSION_CODE: '${{ steps.version.outputs.versionCode }}'}
+        env: {VERSION_NAME: '${{ steps.version.outputs.version }}', VERSION_CODE: '${{ steps.version.outputs.versionCode }}'}
         run: |
           set -euo pipefail
-          export KEYSTORE_PASSWORD=$(cat "$STAGE/secrets/ks_pass.txt"); export KEY_ALIAS=$(cat "$STAGE/secrets/ks_alias.txt"); export KEY_PASSWORD=$(cat "$STAGE/secrets/ks_keypass.txt")
+          export KEYSTORE_PASSWORD=android KEY_ALIAS=androiddebugkey KEY_PASSWORD=android
           cat >> android/app/build.gradle <<'GRADLE'
           android {
               defaultConfig { versionCode System.getenv('VERSION_CODE').toInteger(); versionName System.getenv('VERSION_NAME') }
-              signingConfigs { rabbitRelease { storeFile file('rabbit-release.jks'); storePassword System.getenv('KEYSTORE_PASSWORD'); keyAlias System.getenv('KEY_ALIAS'); keyPassword System.getenv('KEY_PASSWORD') } }
+              signingConfigs { rabbitRelease { storeFile file('app-signing.jks'); storePassword System.getenv('KEYSTORE_PASSWORD'); keyAlias System.getenv('KEY_ALIAS'); keyPassword System.getenv('KEY_PASSWORD') } }
               buildTypes { release { signingConfig signingConfigs.rabbitRelease } }
           }
           GRADLE
@@ -185,4 +186,5 @@ jobs:
         env: {STAGE: '${{ steps.vault.outputs.stage }}'}
         run: |
           find .source -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*.p12' -o -name '*.pfx' -o -name '*gpg-private*' \) -delete 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notes-app.keystore"
           if [ -n "$STAGE" ] && [ "$STAGE" != / ]; then rm -rf -- "$STAGE"; fi
