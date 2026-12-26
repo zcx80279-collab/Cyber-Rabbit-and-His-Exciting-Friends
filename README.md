@@ -44,7 +44,7 @@
 
 ## Cyber Rabbit Notes 빌드
 
-- Android 앱 ID: `com.cyberrabbit.notes`
+- Android 앱 ID: `io.github.zcx80279collab.cyberrabbitnotes`
 - 릴리스 태그: `cyberrabbit-notes/android/vX.Y.Z`
 - 릴리스 환경과 서명 키: CyberRabbit OS와 동일 (`cyberrabbit-os-release`)
 - 원본: 비공개 저장소이며 빌드할 때만 가져옵니다.
