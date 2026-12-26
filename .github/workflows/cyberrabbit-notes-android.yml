@@ -78,6 +78,9 @@ jobs:
         id: version
         env: {GITHUB_TOKEN: '${{ github.token }}', APP_CONFIG: cyberrabbit-notes.json}
         run: node scripts/resolve-version.mjs android '${{ inputs.version }}'
+      - name: Drop developer tooling from the build workspace
+        # tools/ holds local test and build helpers (including the debug key). The APK build never uses it.
+        run: rm -rf .source/notes/tools
       - name: Scan private source before secrets are restored
         run: bash scripts/security-scan.sh .source/notes
       - name: Install, check, and build web application
@@ -96,7 +99,8 @@ jobs:
           config="$GITHUB_WORKSPACE/config/cyberrabbit-notes.json"
           jq '{appId: .androidAppId, appName: .appName, webDir: "dist"}' "$config" > capacitor.config.json
           bun add --no-save --ignore-scripts @capacitor/core@8.6.2 @capacitor/cli@8.6.2 @capacitor/android@8.6.2
-          ./node_modules/.bin/cap add android
+          # Keep the committed Android project: it carries the app's native plugins.
+          [ -d android ] || ./node_modules/.bin/cap add android
           ./node_modules/.bin/cap sync android
           # Icons are generated before any signing material is restored.
           mkdir -p assets
