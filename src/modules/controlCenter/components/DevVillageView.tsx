@@ -13,6 +13,13 @@ import {
   MailReportActions,
   type MailReportActionHandlers,
 } from './MailReportActions.tsx';
+import {
+  PixelOfficeLayer,
+  type OfficeCharacterId,
+  type PixelCharacterItem,
+  type VillagePhase,
+} from './VillageSprite.tsx';
+import { resolveMuseAlert } from './museNotifications.ts';
 import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
@@ -49,49 +56,21 @@ interface DevVillageViewProps extends Partial<MailReportActionHandlers> {
   onDispatchToAgent: (agentId: AIServiceId, text: string) => void;
 }
 
-// 배치도(1600x900) 위의 자리: cx = 가로 중심, top/feet = 머리끝/발끝. w, h, box는 그림 파일의 실제 값.
-type VillageCharacter = {
-  cx: number;
-  top: number;
-  feet: number;
-  w: number;
-  h: number;
-  box: [number, number, number, number];
-};
-
-const CHARACTERS: Partial<Record<AIServiceId, VillageCharacter>> = {
-  gpt: { cx: 682, top: 437, feet: 777, w: 218, h: 420, box: [23, 6, 215, 420] },
-  tosuni: { cx: 812, top: 95, feet: 322, w: 252, h: 420, box: [5, 12, 247, 420] },
-  antigravity: { cx: 1238, top: 450, feet: 815, w: 206, h: 420, box: [0, 2, 193, 419] },
-  gemini_work: { cx: 212, top: 355, feet: 684, w: 266, h: 420, box: [5, 9, 257, 420] },
-  claude: { cx: 1465, top: 157, feet: 455, w: 206, h: 420, box: [3, 6, 203, 420] },
-  gemini: { cx: 380, top: 245, feet: 552, w: 280, h: 420, box: [21, 2, 259, 420] },
-};
-
-// 그림의 머리끝~발끝이 배치도와 같아지도록 크기를 정하고, 전부 %로 두어 창 크기에 따라 함께 늘고 줄게 한다.
-function characterStyle({ cx, top, feet, w, h, box }: VillageCharacter) {
-  const scale = (feet - top) / (box[3] - box[1]);
-  return {
-    left: `${((cx - ((box[0] + box[2]) / 2) * scale) / 1600) * 100}%`,
-    top: `${((top - box[1] * scale) / 900) * 100}%`,
-    width: `${((w * scale) / 1600) * 100}%`,
-    height: `${((h * scale) / 900) * 100}%`,
-    zIndex: feet,
-  };
-}
+// 픽셀 사무실에 등장하는 직원. 자리 배치는 VillageSprite.tsx의 DESK_SPOTS/REST_SPOTS가 담당한다.
+const CHARACTER_IDS: AIServiceId[] = ['tosuni', 'gemini', 'claude', 'antigravity', 'gemini_work', 'gpt'];
 
 function getAgentStatus(
   agent: AIAgentConfig,
   runtime?: DevVillageRuntimeState
-): { label: string; tone: string } {
+): { label: string; tone: string; working: boolean } {
   if (agent.connectionStatus !== '연결됨') {
-    return { label: '휴식 중 (미연결)', tone: 'bg-slate-700/90 text-slate-200' };
+    return { label: '휴식 중 (미연결)', tone: 'bg-slate-700/90 text-slate-200', working: false };
   }
   const phase = runtime?.workPhase ?? 'idle';
-  if (phase === 'working') return { label: '작업 중', tone: 'bg-emerald-600/90 text-white' };
-  if (phase === 'awaiting_ack') return { label: '확인 필요', tone: 'bg-amber-500/95 text-slate-950' };
-  if (phase === 'error') return { label: '오류 확인', tone: 'bg-rose-600/90 text-white' };
-  return { label: '대기 중', tone: 'bg-sky-600/90 text-white' };
+  if (phase === 'working') return { label: '작업 중', tone: 'bg-emerald-600/90 text-white', working: true };
+  if (phase === 'awaiting_ack') return { label: '확인 필요', tone: 'bg-amber-500/95 text-slate-950', working: false };
+  if (phase === 'error') return { label: '오류 확인', tone: 'bg-rose-600/90 text-white', working: false };
+  return { label: '대기 중', tone: 'bg-sky-600/90 text-white', working: false };
 }
 
 export const DevVillageView = memo(function DevVillageView({
@@ -127,8 +106,8 @@ export const DevVillageView = memo(function DevVillageView({
     savedToArchive?: boolean;
   }>>([]);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
-  // Background natural aspect ratio (1672x941 asset); refined from the loaded image.
-  const [bgAspect, setBgAspect] = useState(1672 / 941);
+  // Background natural aspect ratio (1600x900 pixel office); refined from the loaded image.
+  const [bgAspect, setBgAspect] = useState(1600 / 900);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -160,6 +139,7 @@ export const DevVillageView = memo(function DevVillageView({
   const [revisionText, setRevisionText] = useState('');
   const [selectedReviewers, setSelectedReviewers] = useState<AIServiceId[]>([]);
   const [mailboxNotice, setMailboxNotice] = useState<string | null>(null);
+  const [dismissedMuseAlertKey, setDismissedMuseAlertKey] = useState<string | null>(null);
 
   const WORK_STATUS_LABEL: Record<string, string> = {
     pending_delivery: '배달 대기',
@@ -181,7 +161,10 @@ export const DevVillageView = memo(function DevVillageView({
     { id: 'claude', label: 'Claude Code' },
   ];
 
+  const refreshInFlightRef = useRef(false);
   const refreshVillage = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     setIsRefreshing(true);
     try {
       const geminiKey = getGeminiApiKey();
@@ -212,6 +195,7 @@ export const DevVillageView = memo(function DevVillageView({
     } catch {
       // Offline / preview safe
     } finally {
+      refreshInFlightRef.current = false;
       setIsRefreshing(false);
     }
   }, []);
@@ -228,18 +212,14 @@ export const DevVillageView = memo(function DevVillageView({
     return () => window.removeEventListener('cc-mailbox-updated', onUpdated);
   }, [refreshVillage]);
 
-  // 우체통이 열려 있는 동안 상황 갱신
+  // 폴링은 타이머 하나로 통합한다. 간격은 작업 중 2초 > 우체통 열림 3초 > 기본 5초.
+  // 휴대폰 등 다른 기기에서 만든 지시서도 보이도록 화면이 보이는 동안 갱신하고,
+  // 다시 보이게 되면 즉시 한 번 갱신한다.
   useEffect(() => {
-    if (!isMailboxOpen) return;
-    const timer = window.setInterval(() => void refreshVillage(), 3000);
-    return () => window.clearInterval(timer);
-  }, [isMailboxOpen, refreshVillage]);
-
-  // 휴대폰 등 다른 기기에서 만든 지시서도 보이도록, 화면이 보이는 동안 주기적으로 갱신
-  useEffect(() => {
+    const intervalMs = isRunning ? 2000 : isMailboxOpen ? 3000 : 5000;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshVillage();
-    }, 5000);
+    }, intervalMs);
     const onVisible = () => {
       if (document.visibilityState === 'visible') void refreshVillage();
     };
@@ -248,16 +228,7 @@ export const DevVillageView = memo(function DevVillageView({
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [refreshVillage]);
-
-  // Lightweight polling ONLY while an AI task is actively running
-  useEffect(() => {
-    if (!isRunning) return;
-    const timer = window.setInterval(() => {
-      void refreshVillage();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [isRunning, refreshVillage]);
+  }, [isRunning, isMailboxOpen, refreshVillage]);
 
   // 열어 둔 편지는 열 때의 복사본이라 굳어 버리므로, 우체통이 갱신되면 최신 내용으로 바꿔 준다.
   useEffect(() => {
@@ -561,7 +532,7 @@ export const DevVillageView = memo(function DevVillageView({
           }}
         >
           <img
-            src="/assets/dev-village/background_poster.webp"
+            src="/assets/dev-village/pixel-office.webp"
             alt=""
             draggable={false}
             onLoad={(e) => {
@@ -571,15 +542,16 @@ export const DevVillageView = memo(function DevVillageView({
               }
             }}
             className="pointer-events-none absolute inset-0 h-full w-full select-none"
+            style={{ imageRendering: 'pixelated' }}
           />
           <div className="absolute inset-0 bg-slate-950/15" />
 
-          {/* Interactive Mailbox Hotspot (Monitor on the upper-left wooden desk) */}
+          {/* Interactive Mailbox Hotspot (pink mailbox on the left) */}
           <button
             type="button"
             onClick={() => setIsMailboxOpen((v) => !v)}
             title="공용 우체통 열기"
-            style={{ left: '26%', top: '10%', width: '10%', height: '16%' }}
+            style={{ left: '0.5%', top: '52%', width: '9%', height: '26%' }}
             className="group absolute z-20 flex flex-col items-center justify-end rounded-xl border border-transparent transition hover:border-cyan-300/80 hover:bg-cyan-400/15 focus:outline-none cursor-pointer"
           >
             <span className="mb-1 flex items-center gap-1 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 opacity-85 ring-1 ring-cyan-400/50 transition group-hover:opacity-100">
@@ -634,37 +606,63 @@ export const DevVillageView = memo(function DevVillageView({
             </div>
           )}
 
-          {/* 캐릭터 층: 발이 아래에 있을수록 앞에 그린다 */}
-          <div className="pointer-events-none absolute inset-0 isolate z-10">
-            {agents.map((agent) => {
-              const character = CHARACTERS[agent.id];
-              if (!character) return null;
-              const status = getAgentStatus(agent, runtimeStates[agent.id]);
-              const isSelected = selectedAgentId === agent.id;
-              return (
-                <button
-                  key={agent.id}
-                  type="button"
-                  onClick={() => openAgent(agent.id, isSelected)}
-                  style={characterStyle(character)}
-                  className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
-                >
-                  <img
-                    src={`/assets/dev-village/${agent.id}_still.webp`}
-                    alt={agent.name}
-                    draggable={false}
-                    className="pointer-events-none absolute inset-0 h-full w-full select-none"
-                  />
-                  <span className={`pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${status.tone}`}>
-                    {status.label}
-                  </span>
-                  <span className="pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                    {agent.name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {/* 캐릭터 층: 픽셀 사무실. 상태에 따라 자리로 걸어가 타이핑/독서한다 */}
+          {(() => {
+            const museAlert = resolveMuseAlert({
+              workOrders,
+              mailbox,
+              tasks,
+              runtimeStates,
+              dismissedKey: dismissedMuseAlertKey,
+            });
+            const characterItems: PixelCharacterItem[] = [
+              ...agents
+                .filter((agent) => CHARACTER_IDS.includes(agent.id))
+                .map((agent): PixelCharacterItem => {
+                  const status = getAgentStatus(agent, runtimeStates[agent.id]);
+                  const phase: VillagePhase =
+                    agent.connectionStatus === '연결됨'
+                      ? (runtimeStates[agent.id]?.workPhase ?? 'idle')
+                      : 'idle';
+                  return {
+                    id: agent.id,
+                    name: agent.name,
+                    phase,
+                    statusLabel: status.label,
+                    statusTone: status.tone,
+                  };
+                }),
+              {
+                id: 'muse',
+                name: 'Muse',
+                phase: museAlert.phase,
+                statusLabel: museAlert.active ? '알림 확인 필요' : '알림 담당 · 대기 중',
+                statusTone: museAlert.active
+                  ? museAlert.phase === 'error'
+                    ? 'bg-rose-600/90 text-white'
+                    : 'bg-amber-500/95 text-slate-950'
+                  : 'bg-violet-600/90 text-white',
+                speechBubble: museAlert.speechBubble,
+              },
+            ];
+            return (
+              <PixelOfficeLayer
+                items={characterItems}
+                onOpen={(id: OfficeCharacterId) => {
+                  if (id === 'muse') {
+                    if (museAlert.active && museAlert.key) {
+                      setDismissedMuseAlertKey(museAlert.key);
+                      if (museAlert.openMailboxOnClick) {
+                        setIsMailboxOpen(true);
+                      }
+                    }
+                    return;
+                  }
+                  openAgent(id, selectedAgentId === id);
+                }}
+              />
+            );
+          })()}
         </div>
 
         {profile && profileAgent && (
