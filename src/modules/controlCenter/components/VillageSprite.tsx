@@ -15,7 +15,7 @@ const ILLUSTRATION_DIR = '/assets/dev-village/illustrations';
 
 export type VillagePhase = 'idle' | 'working' | 'awaiting_ack' | 'error';
 
-export type OfficeCharacterId = AIServiceId | 'muse';
+export type OfficeCharacterId = AIServiceId;
 
 export type IllustrationPoseKind = 'idle' | 'working' | 'awaiting_ack' | 'error' | 'celebrate';
 
@@ -34,7 +34,6 @@ const CHARACTER_FOLDER: Record<OfficeCharacterId, string> = {
   gemini_work: 'gemini-work',
   claude: 'claude',
   antigravity: 'antigravity',
-  muse: 'muse',
   gpt: 'gpt',
 };
 
@@ -45,7 +44,6 @@ export const CHARACTER_POSE_MAP: Record<OfficeCharacterId, Record<IllustrationPo
   gemini_work: { idle: '17', working: '13', awaiting_ack: '01', error: '16', celebrate: '06' },
   claude: { idle: '17', working: '15', awaiting_ack: '02', error: '22', celebrate: '06' },
   antigravity: { idle: '17', working: '15', awaiting_ack: '09', error: '22', celebrate: '24' },
-  muse: { idle: '16', working: '13', awaiting_ack: '02', error: '07', celebrate: '06' },
   gpt: { idle: '17', working: '13', awaiting_ack: '15', error: '05', celebrate: '06' },
 };
 
@@ -94,15 +92,6 @@ const REST_SPOTS: Partial<Record<AIServiceId, Spot>> = {
   gpt: { x: 16, y: 78 },
 };
 
-// Muse(알림 담당): 기존 6명의 자리·동선과 겹치지 않는 휴식 자리, 가벼운 산책 자리, 알림 시 앞으로 나오는 자리.
-export const MUSE_REST_SPOT: Spot = { x: 27, y: 76 };
-export const MUSE_STROLL_SPOTS: readonly Spot[] = [
-  MUSE_REST_SPOT,
-  { x: 31, y: 74 },
-  { x: 24, y: 78 },
-];
-export const MUSE_ALERT_SPOT: Spot = { x: 50, y: 70 };
-
 type Mode = 'typing' | 'read' | 'alert';
 
 interface CharState {
@@ -115,23 +104,13 @@ interface CharState {
 
 const TICK_MS = 120; // 약 8fps. 이동 중일 때만 좌표를 갱신해 CPU 부담을 줄인다.
 const STEP_PX = 15; // 한 틱에 이동하는 거리(1600x900 기준 px)
-const MUSE_STROLL_TICKS = 125; // 약 15초마다 한 번씩만 가볍게 자리 이동 (계속 흔들리는 모션 없음)
 
 export function targetFor(
   id: OfficeCharacterId,
   phase: VillagePhase,
-  tick = 0,
-  reduced = false
+  _tick = 0,
+  _reduced = false
 ): { spot: Spot | null; mode: Mode } {
-  if (id === 'muse') {
-    if (phase === 'awaiting_ack' || phase === 'error') {
-      return { spot: MUSE_ALERT_SPOT, mode: 'alert' };
-    }
-    const spot = reduced
-      ? MUSE_REST_SPOT
-      : MUSE_STROLL_SPOTS[Math.floor(tick / MUSE_STROLL_TICKS) % MUSE_STROLL_SPOTS.length];
-    return { spot, mode: 'read' };
-  }
   if (phase === 'working') return { spot: DESK_SPOTS[id] ?? null, mode: 'typing' };
   if (phase === 'awaiting_ack' || phase === 'error') return { spot: null, mode: 'alert' };
   return { spot: REST_SPOTS[id] ?? null, mode: 'read' };
@@ -142,7 +121,7 @@ function initialState(items: PixelCharacterItem[]): Record<string, CharState> {
   const now = Date.now();
   items.forEach((item, idx) => {
     const { spot, mode } = targetFor(item.id, item.phase);
-    const fallbackSpot = item.id === 'muse' ? MUSE_REST_SPOT : (REST_SPOTS[item.id] ?? { x: 50, y: 80 });
+    const fallbackSpot = REST_SPOTS[item.id] ?? { x: 50, y: 80 };
     state[item.id] = {
       pos: spot ?? fallbackSpot,
       mode,
@@ -386,7 +365,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
               top: `${pos.y - widthPct * (16 / 9)}%`,
               width: `${widthPct}%`,
               aspectRatio: '1 / 1',
-              zIndex: alert && item.id === 'muse' ? Math.round(pos.y * 10) + 50 : Math.round(pos.y * 10),
+              zIndex: Math.round(pos.y * 10),
             }}
             className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
           >

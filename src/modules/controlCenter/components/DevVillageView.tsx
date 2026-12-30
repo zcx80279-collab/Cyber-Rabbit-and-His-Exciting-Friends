@@ -19,7 +19,6 @@ import {
   type PixelCharacterItem,
   type VillagePhase,
 } from './VillageSprite.tsx';
-import { resolveMuseAlert } from './museNotifications.ts';
 import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
@@ -139,7 +138,6 @@ export const DevVillageView = memo(function DevVillageView({
   const [revisionText, setRevisionText] = useState('');
   const [selectedReviewers, setSelectedReviewers] = useState<AIServiceId[]>([]);
   const [mailboxNotice, setMailboxNotice] = useState<string | null>(null);
-  const [dismissedMuseAlertKey, setDismissedMuseAlertKey] = useState<string | null>(null);
 
   const WORK_STATUS_LABEL: Record<string, string> = {
     pending_delivery: '배달 대기',
@@ -607,62 +605,27 @@ export const DevVillageView = memo(function DevVillageView({
           )}
 
           {/* 캐릭터 층: 픽셀 사무실. 상태에 따라 자리로 걸어가 타이핑/독서한다 */}
-          {(() => {
-            const museAlert = resolveMuseAlert({
-              workOrders,
-              mailbox,
-              tasks,
-              runtimeStates,
-              dismissedKey: dismissedMuseAlertKey,
-            });
-            const characterItems: PixelCharacterItem[] = [
-              ...agents
-                .filter((agent) => CHARACTER_IDS.includes(agent.id))
-                .map((agent): PixelCharacterItem => {
-                  const status = getAgentStatus(agent, runtimeStates[agent.id]);
-                  const phase: VillagePhase =
-                    agent.connectionStatus === '연결됨'
-                      ? (runtimeStates[agent.id]?.workPhase ?? 'idle')
-                      : 'idle';
-                  return {
-                    id: agent.id,
-                    name: agent.name,
-                    phase,
-                    statusLabel: status.label,
-                    statusTone: status.tone,
-                  };
-                }),
-              {
-                id: 'muse',
-                name: 'Muse',
-                phase: museAlert.phase,
-                statusLabel: museAlert.active ? '알림 확인 필요' : '알림 담당 · 대기 중',
-                statusTone: museAlert.active
-                  ? museAlert.phase === 'error'
-                    ? 'bg-rose-600/90 text-white'
-                    : 'bg-amber-500/95 text-slate-950'
-                  : 'bg-violet-600/90 text-white',
-                speechBubble: museAlert.speechBubble,
-              },
-            ];
-            return (
-              <PixelOfficeLayer
-                items={characterItems}
-                onOpen={(id: OfficeCharacterId) => {
-                  if (id === 'muse') {
-                    if (museAlert.active && museAlert.key) {
-                      setDismissedMuseAlertKey(museAlert.key);
-                      if (museAlert.openMailboxOnClick) {
-                        setIsMailboxOpen(true);
-                      }
-                    }
-                    return;
-                  }
-                  openAgent(id, selectedAgentId === id);
-                }}
-              />
-            );
-          })()}
+          <PixelOfficeLayer
+            items={agents
+              .filter((agent) => CHARACTER_IDS.includes(agent.id))
+              .map((agent): PixelCharacterItem => {
+                const status = getAgentStatus(agent, runtimeStates[agent.id]);
+                const phase: VillagePhase =
+                  agent.connectionStatus === '연결됨'
+                    ? (runtimeStates[agent.id]?.workPhase ?? 'idle')
+                    : 'idle';
+                return {
+                  id: agent.id,
+                  name: agent.name,
+                  phase,
+                  statusLabel: status.label,
+                  statusTone: status.tone,
+                };
+              })}
+            onOpen={(id: OfficeCharacterId) => {
+              openAgent(id, selectedAgentId === id);
+            }}
+          />
         </div>
 
         {profile && profileAgent && (

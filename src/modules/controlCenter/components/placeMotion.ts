@@ -23,7 +23,6 @@ export const CHARACTER_PLACE_POSES: Record<OfficeCharacterId, Partial<Record<Pla
   gemini_work: { mailbox: '15', board: '10', bookshelf: '03', sofa: '05', center_circle: '12' },
   claude: { board: '04', sofa: '05', center_circle: '12' },
   antigravity: { board: '14', center_circle: '08' },
-  muse: { mailbox: '01', board: '08', plant: '03', bookshelf: '10', sofa: '05', center_circle: '12' },
   gpt: { board: '21', bookshelf: '02', center_circle: '12' },
 };
 
@@ -42,7 +41,6 @@ const FOLDER_BY_CHAR: Record<OfficeCharacterId, string> = {
   gemini_work: 'gemini-work',
   claude: 'claude',
   antigravity: 'antigravity',
-  muse: 'muse',
   gpt: 'gpt',
 };
 
