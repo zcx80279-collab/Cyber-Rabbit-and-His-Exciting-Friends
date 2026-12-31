@@ -91,3 +91,14 @@ test('기존 6명 캐릭터의 자리·모드 동작이 그대로 유지된다',
     assert.equal(ack.spot, null);
   }
 });
+
+test('6명 캐릭터의 4프레임 스프라이트 시트(*_pixel.webp)가 모두 존재하고 WEBP 형식이다', () => {
+  const existingIds = ['tosuni', 'gemini', 'claude', 'antigravity', 'gemini_work', 'gpt'] as const;
+  for (const id of existingIds) {
+    const filePath = path.join('public', 'assets', 'dev-village', `${id}_pixel.webp`);
+    assert.ok(fs.existsSync(filePath), `Missing sprite sheet: ${filePath}`);
+    const buf = fs.readFileSync(filePath);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP');
+  }
+});

@@ -103,6 +103,7 @@ interface CharState {
   nextPlaceAt: number;
   /** 걷는 중이면 걷기 그림의 줄(0 앞, 1 뒤, 2 왼쪽, 3 오른쪽), 도착했으면 null */
   walkRow: number | null;
+  col: number;
 }
 
 const TICK_MS = 120; // 약 8fps. 이동 중일 때만 좌표를 갱신해 CPU 부담을 줄인다.
@@ -132,6 +133,7 @@ function initialState(items: PixelCharacterItem[]): Record<string, CharState> {
       place: null,
       nextPlaceAt: now + 1200 + idx * 2400,
       walkRow: null,
+      col: mode === 'read' ? 2 : 0,
     };
   });
   return state;
@@ -308,6 +310,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           const { spot: baseSpot, mode } = targetFor(item.id, item.phase, tick, reduced);
           let { pos, celebrateUntil, place, nextPlaceAt } = cur;
           let walkRow: number | null = null;
+          let col = cur.col;
 
           // 일을 마치고 쉬러 가기 전, 잠깐 축하 포즈를 표시한다.
           if (cur.mode === 'typing' && mode === 'read' && baseSpot) {
@@ -321,6 +324,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           if (targetSpot && !isAtSpot(pos, targetSpot)) {
             if (reduced) {
               pos = targetSpot;
+              col = mode === 'read' ? 2 : 0;
             } else if (now >= celebrateUntil) {
               const dxPx = (targetSpot.x - pos.x) * 16;
               const dyPx = (targetSpot.y - pos.y) * 9;
@@ -331,25 +335,44 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
                 y: pos.y + ((dyPx / dist) * step) / 9,
               };
               // 이번 걸음으로 도착했으면 걷기를 끝낸다.
-              if (!isAtSpot(pos, targetSpot)) walkRow = walkRowFor(dxPx, dyPx);
+              if (!isAtSpot(pos, targetSpot)) {
+                walkRow = walkRowFor(dxPx, dyPx);
+                col = tick % 4;
+              } else {
+                col = mode === 'read' ? 2 : 0;
+              }
+            } else {
+              col = 3;
             }
-          } else if (item.phase === 'idle' && place) {
-            if (!place.arrived) {
-              place = { ...place, arrived: true };
-            }
-            if (place.placeId === 'center_circle') {
-              const partner = place.partnerId ? next[place.partnerId] : undefined;
-              const partnerArrived = Boolean(partner?.place?.placeId === 'center_circle' && partner.place.arrived);
-              if (partnerArrived && place.playUntil === 0) {
+          } else {
+            if (item.phase === 'idle' && place) {
+              if (!place.arrived) {
+                place = { ...place, arrived: true };
+              }
+              if (place.placeId === 'center_circle') {
+                const partner = place.partnerId ? next[place.partnerId] : undefined;
+                const partnerArrived = Boolean(partner?.place?.placeId === 'center_circle' && partner.place.arrived);
+                if (partnerArrived && place.playUntil === 0) {
+                  place = { ...place, playUntil: now + PLACE_PLAY_MS };
+                }
+              } else if (place.playUntil === 0) {
                 place = { ...place, playUntil: now + PLACE_PLAY_MS };
               }
-            } else if (place.playUntil === 0) {
-              place = { ...place, playUntil: now + PLACE_PLAY_MS };
+
+              if (place.playUntil > 0 && now >= place.playUntil) {
+                place = null;
+                nextPlaceAt = now + 9000 + Math.floor(Math.random() * 9000);
+              }
             }
 
-            if (place.playUntil > 0 && now >= place.playUntil) {
-              place = null;
-              nextPlaceAt = now + 9000 + Math.floor(Math.random() * 9000);
+            if (now < celebrateUntil && !reduced) {
+              col = 3;
+            } else if (mode === 'typing') {
+              col = reduced ? 0 : Math.floor(tick / 3) % 2;
+            } else if (mode === 'read') {
+              col = 2;
+            } else {
+              col = 0;
             }
           }
 
@@ -360,10 +383,11 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             celebrateUntil !== cur.celebrateUntil ||
             place !== cur.place ||
             nextPlaceAt !== cur.nextPlaceAt ||
-            walkRow !== cur.walkRow
+            walkRow !== cur.walkRow ||
+            col !== cur.col
           ) {
             changed = true;
-            next[item.id] = { pos, mode, celebrateUntil, place, nextPlaceAt, walkRow };
+            next[item.id] = { pos, mode, celebrateUntil, place, nextPlaceAt, walkRow, col };
           }
         }
         return changed ? next : prev;
@@ -379,9 +403,9 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
       {items.map((item, idx) => {
         const char = chars[item.id];
         if (!char) return null;
-        const { pos, celebrateUntil, place, walkRow } = char;
+        const { pos, celebrateUntil, place, walkRow, col } = char;
         const dy = Math.max(0, pos.y - 55);
-        // 제미나이 워크는 기존 크기(10.2 + dy*0.14)%를 유지하고, 나머지 6명은 (12.6 + dy*0.17)%로 확대한다.
+        // 제미나이 워크는 기존 크기(10.2 + dy*0.14)%를 유지하고, 나머지 캐릭터는 (12.6 + dy*0.17)%로 확대한다.
         const widthPct = item.id === 'gemini_work' ? 10.2 + dy * 0.14 : 12.6 + dy * 0.17;
         const alert = item.phase === 'awaiting_ack' || item.phase === 'error';
         const isCelebrating = celebrateUntil > now;
@@ -398,8 +422,13 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
 
         const motion = resolveMotion(walkRow, isAtPlace);
         const placeUrl = isAtPlace && place ? getPlacePoseUrl(item.id, place.placeId) : null;
-        const poseUrl = placeUrl ?? getIllustrationPoseUrl(item.id, poseKind);
-        const animClass = isAtPlace && place ? PLACE_ANIMATION_CLASS[place.placeId] : POSE_ANIMATION_CLASS[poseKind];
+        const animClass =
+          motion === 'place' && place
+            ? PLACE_ANIMATION_CLASS[place.placeId]
+            : motion === 'walk'
+              ? ''
+              : POSE_ANIMATION_CLASS[poseKind];
+        const spriteRow = motion === 'walk' ? (walkRow ?? 0) : alert ? 0 : 4;
         return (
           <button
             key={item.id}
@@ -416,29 +445,31 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             }}
             className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
           >
-            {motion === 'walk' ? (
+            {motion === 'place' && placeUrl ? (
+              <img
+                src={placeUrl}
+                alt={item.name}
+                draggable={false}
+                data-phase={item.phase}
+                data-pose={`place:${place!.placeId}`}
+                style={{ animationDelay: `${idx * 170}ms` }}
+                className={`pointer-events-none absolute inset-0 h-full w-full select-none object-contain ${animClass}`}
+              />
+            ) : (
               <span
                 role="img"
                 aria-label={item.name}
                 data-phase={item.phase}
-                data-pose="walk"
+                data-pose={motion === 'walk' ? 'walk' : poseKind}
                 style={{
                   ...WALK_SHEET_STYLE,
                   backgroundImage: `url(${walkSheetUrl(item.id)})`,
-                  backgroundPosition: `${((tickRef.current % 4) / 3) * 100}% ${((walkRow ?? 0) / 4) * 100}%`,
+                  backgroundPosition: `${(col / 3) * 100}% ${(spriteRow / 4) * 100}%`,
+                  imageRendering: 'pixelated',
+                  animationDelay: `${idx * 170}ms`,
                 }}
-                className="pointer-events-none absolute inset-0 select-none"
+                className={`pointer-events-none absolute inset-0 select-none ${animClass}`}
               />
-            ) : (
-            <img
-              src={poseUrl}
-              alt={item.name}
-              draggable={false}
-              data-phase={item.phase}
-              data-pose={isAtPlace && place ? `place:${place.placeId}` : poseKind}
-              style={{ animationDelay: `${idx * 170}ms` }}
-              className={`pointer-events-none absolute inset-0 h-full w-full select-none object-contain ${animClass}`}
-            />
             )}
             {item.phase === 'working' && (
               <span className="pointer-events-none absolute left-1/2 top-[6%] h-2 w-2 -translate-x-1/2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
