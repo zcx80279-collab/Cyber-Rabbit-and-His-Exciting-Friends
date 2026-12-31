@@ -24,6 +24,7 @@ export const CHARACTER_PLACE_POSES: Record<OfficeCharacterId, Partial<Record<Pla
   claude: { board: '04', sofa: '05', center_circle: '12' },
   antigravity: { board: '14', center_circle: '08' },
   gpt: { board: '21', bookshelf: '02', center_circle: '12' },
+  muse: { mailbox: '20', board: '14', bookshelf: '02', sofa: '16', center_circle: '10' },
 };
 
 export const PLACE_ANIMATION_CLASS: Record<PlaceId, string> = {
@@ -42,6 +43,7 @@ const FOLDER_BY_CHAR: Record<OfficeCharacterId, string> = {
   claude: 'claude',
   antigravity: 'antigravity',
   gpt: 'gpt',
+  muse: 'muse',
 };
 
 export function getPlacePoseUrl(id: OfficeCharacterId, placeId: PlaceId): string | null {

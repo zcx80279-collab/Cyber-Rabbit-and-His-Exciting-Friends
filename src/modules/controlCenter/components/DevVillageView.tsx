@@ -19,7 +19,7 @@ import {
   type PixelCharacterItem,
   type VillagePhase,
 } from './VillageSprite.tsx';
-import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
+import { EmployeeProfileBook, type ProfileBookSubject } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
 import { ProposalTab } from './ProposalTab.tsx';
@@ -103,9 +103,10 @@ export const DevVillageView = memo(function DevVillageView({
 }: DevVillageViewProps) {
   const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
   const [commandInput, setCommandInput] = useState('');
-  const [profileAgentId, setProfileAgentId] = useState<AIServiceId | null>(null);
+  const [profileAgentId, setProfileAgentId] = useState<OfficeCharacterId | null>(null);
   const [runtimeStates, setRuntimeStates] = useState<Record<string, DevVillageRuntimeState>>({});
   const [mailbox, setMailbox] = useState<DevVillageMailItem[]>([]);
+  const [proposals, setProposals] = useState<Array<{ id: string; posted?: unknown }>>([]);
   const [workOrders, setWorkOrders] = useState<Array<{
     id: string;
     title: string;
@@ -183,10 +184,11 @@ export const DevVillageView = memo(function DevVillageView({
     try {
       const geminiKey = getGeminiApiKey();
       const headers = geminiKey ? { 'x-gemini-api-key': geminiKey } : undefined;
-      const [statusRes, mailRes, ordersRes] = await Promise.all([
+      const [statusRes, mailRes, ordersRes, proposalsRes] = await Promise.all([
         fetch('/api/control-center/connectors/status', { credentials: 'same-origin', headers }),
         fetch('/api/control-center/mailbox', { credentials: 'same-origin' }),
         fetch('/api/control-center/work-orders', { credentials: 'same-origin' }),
+        fetch('/api/control-center/proposals', { credentials: 'same-origin' }),
       ]);
       if (statusRes.ok) {
         const data = await statusRes.json();
@@ -204,6 +206,12 @@ export const DevVillageView = memo(function DevVillageView({
         const data = await ordersRes.json();
         if (Array.isArray(data?.orders)) {
           setWorkOrders(data.orders);
+        }
+      }
+      if (proposalsRes.ok) {
+        const data = await proposalsRes.json();
+        if (Array.isArray(data?.proposals)) {
+          setProposals(data.proposals);
         }
       }
     } catch {
@@ -355,17 +363,28 @@ export const DevVillageView = memo(function DevVillageView({
         .slice(-3)
     : [];
 
+  const hasPendingProposal = proposals.some((p) => !p.posted);
+
   // 프로필이 있는 직원은 책을 먼저 열고, 나머지는 지금처럼 지시 창을 엽니다.
-  const openAgent = (id: AIServiceId, isSelected: boolean) => {
+  const openAgent = (id: OfficeCharacterId, isSelected: boolean) => {
     if (EMPLOYEE_PROFILES[id]) {
       setSelectedAgentId(null);
       setProfileAgentId(id);
-    } else {
+    } else if (id !== 'muse') {
       setSelectedAgentId(isSelected ? null : id);
     }
   };
   const closeProfile = useCallback(() => setProfileAgentId(null), []);
-  const profileAgent = agents.find((a) => a.id === profileAgentId);
+  const profileAgent: ProfileBookSubject | undefined =
+    profileAgentId === 'muse'
+      ? {
+          id: 'muse',
+          name: '뮤즈',
+          connectionStatus: '연결됨',
+          workStatus: hasPendingProposal ? '업무 진행 중' : '근무 중',
+          statusLabelOverride: hasPendingProposal ? '작업 중' : '대기 중',
+        }
+      : agents.find((a) => a.id === profileAgentId);
   const profile = profileAgentId ? EMPLOYEE_PROFILES[profileAgentId] : undefined;
 
   const handleSend = () => {
@@ -646,22 +665,31 @@ export const DevVillageView = memo(function DevVillageView({
 
           {/* 캐릭터 층: 픽셀 사무실. 상태에 따라 자리로 걸어가 타이핑/독서한다 */}
           <PixelOfficeLayer
-            items={agents
-              .filter((agent) => CHARACTER_IDS.includes(agent.id))
-              .map((agent): PixelCharacterItem => {
-                const status = getAgentStatus(agent, runtimeStates[agent.id]);
-                const phase: VillagePhase =
-                  agent.connectionStatus === '연결됨'
-                    ? (runtimeStates[agent.id]?.workPhase ?? 'idle')
-                    : 'idle';
-                return {
-                  id: agent.id,
-                  name: agent.name,
-                  phase,
-                  statusLabel: status.label,
-                  statusTone: status.tone,
-                };
-              })}
+            items={[
+              ...agents
+                .filter((agent) => CHARACTER_IDS.includes(agent.id))
+                .map((agent): PixelCharacterItem => {
+                  const status = getAgentStatus(agent, runtimeStates[agent.id]);
+                  const phase: VillagePhase =
+                    agent.connectionStatus === '연결됨'
+                      ? (runtimeStates[agent.id]?.workPhase ?? 'idle')
+                      : 'idle';
+                  return {
+                    id: agent.id,
+                    name: agent.name,
+                    phase,
+                    statusLabel: status.label,
+                    statusTone: status.tone,
+                  };
+                }),
+              {
+                id: 'muse',
+                name: '뮤즈',
+                phase: hasPendingProposal ? 'working' : 'idle',
+                statusLabel: hasPendingProposal ? '기획안 작업 중' : '대기 중',
+                statusTone: hasPendingProposal ? 'bg-emerald-600/90 text-white' : 'bg-sky-600/90 text-white',
+              },
+            ]}
             onOpen={(id: OfficeCharacterId) => {
               openAgent(id, selectedAgentId === id);
             }}
@@ -675,7 +703,9 @@ export const DevVillageView = memo(function DevVillageView({
             agents={agents}
             isRunning={isRunning}
             onClose={closeProfile}
-            onSendOrder={(text) => onDispatchToAgent(profileAgent.id, text)}
+            onSendOrder={(text) => {
+              if (profileAgent.id !== 'muse') onDispatchToAgent(profileAgent.id, text);
+            }}
             onUseSkill={onDispatchToAgent}
           />
         )}

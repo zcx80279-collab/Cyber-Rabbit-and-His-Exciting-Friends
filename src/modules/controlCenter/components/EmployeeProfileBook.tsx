@@ -1,14 +1,23 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import type { AIAgentConfig, AIServiceId } from '../types/controlCenter.ts';
+import type { AIAgentConfig, AIServiceId, ConnectionStatus, WorkStatus } from '../types/controlCenter.ts';
 import { getWorkStatusTone } from './controlCenterAssets.ts';
 import { buildSkillCommand, type EmployeeProfile } from './employeeProfiles.ts';
+import type { OfficeCharacterId } from './VillageSprite.tsx';
 
 type Page = 'profile' | 'skills' | 'order';
 
+export interface ProfileBookSubject {
+  id: OfficeCharacterId;
+  name: string;
+  connectionStatus: ConnectionStatus;
+  workStatus: WorkStatus;
+  statusLabelOverride?: string;
+}
+
 interface EmployeeProfileBookProps {
   profile: EmployeeProfile;
-  agent: AIAgentConfig;
+  agent: ProfileBookSubject;
   agents: AIAgentConfig[];
   isRunning: boolean;
   onClose: () => void;
@@ -64,10 +73,17 @@ export function EmployeeProfileBook({
   };
 
   const connected = agent.connectionStatus === '연결됨';
-  const statusLabel = connected ? agent.workStatus : agent.connectionStatus;
+  const statusLabel = agent.statusLabelOverride ?? (connected ? agent.workStatus : agent.connectionStatus);
   const statusDot = getWorkStatusTone(connected ? agent.workStatus : (agent.connectionStatus as '미연결' | '오류')).dot;
 
-  const orderBlock = !connected ? `${agent.name} 미연결` : isRunning ? '다른 업무 실행 중' : '';
+  const isMascot = agent.id === 'muse';
+  const orderBlock = isMascot
+    ? '마스코트는 직접 업무 지시를 받지 않습니다'
+    : !connected
+      ? `${agent.name} 미연결`
+      : isRunning
+        ? '다른 업무 실행 중'
+        : '';
   const sendOrder = () => {
     if (orderBlock || !order.trim()) return;
     onSendOrder(order.trim());

@@ -55,6 +55,7 @@ export function ProposalTab({
     try {
       await action();
       await load();
+      window.dispatchEvent(new CustomEvent('cc-mailbox-updated'));
     } catch (e) {
       setNotice(e instanceof Error ? e.message : '요청을 처리하지 못했습니다.');
     } finally {

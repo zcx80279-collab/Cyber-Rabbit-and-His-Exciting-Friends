@@ -1,4 +1,5 @@
 import type { AIServiceId } from '../types/controlCenter.ts';
+import type { OfficeCharacterId } from './VillageSprite.tsx';
 
 // 직원 프로필 책 설정. 직원을 추가할 때는 그림 두 장(기본, 오른쪽 글자를 지운 것)을
 // public/assets/profiles/ 에 넣고 아래에 항목 하나를 더합니다.
@@ -47,6 +48,15 @@ const RED_BOOK_SPOTS: EmployeeProfile['spots'] = {
   status: [1098, 287, 1290, 337],
 };
 
+// 뮤즈 프로필 책 좌표 (1670×941 기준)
+const MUSE_BOOK_SPOTS: EmployeeProfile['spots'] = {
+  blue: [1560, 255, 1655, 320],
+  green: [1556, 520, 1650, 580],
+  red: [1558, 590, 1652, 650],
+  snap: [1550, 365, 1668, 485],
+  status: [1095, 295, 1285, 342],
+};
+
 // 스킬은 옵시디언 스킬 게시판·분담표를 따릅니다. 직원이 OS 안에서 본문을 읽을 수 있는 것만 넣습니다.
 const CONTROL = 'D:\\OS 중앙통제실\\';
 
@@ -60,7 +70,18 @@ const firstPass = (executor: AIServiceId, file?: string): ProfileSkill => ({
   file,
 });
 
-export const EMPLOYEE_PROFILES: Partial<Record<AIServiceId, EmployeeProfile>> = {
+export const EMPLOYEE_PROFILES: Partial<Record<OfficeCharacterId, EmployeeProfile>> = {
+  muse: {
+    image: '/assets/profiles/muse.webp',
+    blankImage: '/assets/profiles/muse-blank.webp',
+    name: '뮤즈',
+    subtitle: 'Muse · 보라돌이',
+    role: '마스코트',
+    duties: ['마스코트'],
+    skills: [],
+    noSkillReason: '우체통 기획안을 지키는 마스코트입니다',
+    spots: MUSE_BOOK_SPOTS,
+  },
   gemini: {
     image: '/assets/profiles/gemini.webp',
     blankImage: '/assets/profiles/gemini-blank.webp',

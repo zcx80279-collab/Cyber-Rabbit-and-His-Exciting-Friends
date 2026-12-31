@@ -16,7 +16,7 @@ const ILLUSTRATION_DIR = '/assets/dev-village/illustrations';
 
 export type VillagePhase = 'idle' | 'working' | 'awaiting_ack' | 'error';
 
-export type OfficeCharacterId = AIServiceId;
+export type OfficeCharacterId = AIServiceId | 'muse';
 
 export type IllustrationPoseKind = 'idle' | 'working' | 'awaiting_ack' | 'error' | 'celebrate';
 
@@ -36,6 +36,7 @@ const CHARACTER_FOLDER: Record<OfficeCharacterId, string> = {
   claude: 'claude',
   antigravity: 'antigravity',
   gpt: 'gpt',
+  muse: 'muse',
 };
 
 // 1차 구현 포즈 매핑 (안 A: 기존 5개 상태 연결, '고민' 보류)
@@ -46,6 +47,7 @@ export const CHARACTER_POSE_MAP: Record<OfficeCharacterId, Record<IllustrationPo
   claude: { idle: '17', working: '15', awaiting_ack: '02', error: '22', celebrate: '06' },
   antigravity: { idle: '17', working: '15', awaiting_ack: '09', error: '22', celebrate: '24' },
   gpt: { idle: '17', working: '13', awaiting_ack: '15', error: '05', celebrate: '06' },
+  muse: { idle: '04', working: '01', awaiting_ack: '03', error: '05', celebrate: '12' },
 };
 
 const POSE_ANIMATION_CLASS: Record<IllustrationPoseKind, string> = {
@@ -73,24 +75,26 @@ export function getIllustrationPoseUrl(id: OfficeCharacterId, poseKind: Illustra
 // 자리 좌표는 1600x900 배경 기준 % (x = 가로 중심, y = 발끝).
 type Spot = { x: number; y: number };
 
-// 일할 때: 창가 쪽 자기 자리로 간다. 왼쪽부터 토순이·제미나이·클로드·안티·제미나이 워크·지피티.
-const DESK_SPOTS: Partial<Record<AIServiceId, Spot>> = {
+// 일할 때: 창가 쪽 자기 자리로 간다. 왼쪽부터 토순이·제미나이·클로드·안티·제미나이 워크·지피티·뮤즈.
+const DESK_SPOTS: Partial<Record<OfficeCharacterId, Spot>> = {
   tosuni: { x: 24, y: 61 },
   gemini: { x: 34, y: 66 },
   claude: { x: 44, y: 61 },
   antigravity: { x: 54, y: 66 },
   gemini_work: { x: 64, y: 61 },
   gpt: { x: 74, y: 66 },
+  muse: { x: 84, y: 61 },
 };
 
 // 쉴 때: 가운데 원·라운지·책장·우체통 근처에 자리한다.
-const REST_SPOTS: Partial<Record<AIServiceId, Spot>> = {
+const REST_SPOTS: Partial<Record<OfficeCharacterId, Spot>> = {
   tosuni: { x: 50, y: 80 },
   gemini: { x: 83, y: 74 },
   claude: { x: 92, y: 85 },
   antigravity: { x: 38, y: 84 },
   gemini_work: { x: 74, y: 86 },
   gpt: { x: 16, y: 78 },
+  muse: { x: 26, y: 82 },
 };
 
 type Mode = 'typing' | 'read' | 'alert';

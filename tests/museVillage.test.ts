@@ -49,7 +49,7 @@ test('맞는 포즈가 없는 장소는 제외되고 예약된 장소는 중복 
 
 test('일러스트 상태 포즈 에셋이 모두 존재하고 WEBP 형식이다', () => {
   const chars = Object.keys(CHARACTER_POSE_MAP) as OfficeCharacterId[];
-  assert.equal(chars.length, 6);
+  assert.equal(chars.length, 7);
   for (const id of chars) {
     for (const poseKind of ['idle', 'working', 'awaiting_ack', 'error', 'celebrate'] as const) {
       const url = getIllustrationPoseUrl(id, poseKind);
@@ -75,9 +75,9 @@ test('상태별 포즈 매핑이 지시문 표와 일치한다', () => {
   assert.equal(getIllustrationPoseUrl('gpt', 'awaiting_ack'), '/assets/dev-village/illustrations/gpt/gpt-15.webp');
 });
 
-test('기존 6명 캐릭터의 자리·모드 동작이 그대로 유지된다', () => {
-  const existingIds = ['tosuni', 'gemini', 'claude', 'antigravity', 'gemini_work', 'gpt'] as const;
-  for (const id of existingIds) {
+test('기존 6명 및 신규 캐릭터 뮤즈의 자리·모드 동작이 유지된다', () => {
+  const allIds = ['tosuni', 'gemini', 'claude', 'antigravity', 'gemini_work', 'gpt', 'muse'] as const;
+  for (const id of allIds) {
     const work = targetFor(id, 'working');
     assert.equal(work.mode, 'typing');
     assert.ok(work.spot, `${id} desk spot missing`);
@@ -92,9 +92,9 @@ test('기존 6명 캐릭터의 자리·모드 동작이 그대로 유지된다',
   }
 });
 
-test('6명 캐릭터의 4프레임 스프라이트 시트(*_pixel.webp)가 모두 존재하고 WEBP 형식이다', () => {
-  const existingIds = ['tosuni', 'gemini', 'claude', 'antigravity', 'gemini_work', 'gpt'] as const;
-  for (const id of existingIds) {
+test('7명 캐릭터의 4프레임 스프라이트 시트(*_pixel.webp)가 모두 존재하고 WEBP 형식이다', () => {
+  const allIds = ['tosuni', 'gemini', 'claude', 'antigravity', 'gemini_work', 'gpt', 'muse'] as const;
+  for (const id of allIds) {
     const filePath = path.join('public', 'assets', 'dev-village', `${id}_pixel.webp`);
     assert.ok(fs.existsSync(filePath), `Missing sprite sheet: ${filePath}`);
     const buf = fs.readFileSync(filePath);
