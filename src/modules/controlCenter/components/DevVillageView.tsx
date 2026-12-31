@@ -94,6 +94,7 @@ export const DevVillageView = memo(function DevVillageView({
   onRunIndependentReview,
   onResolveReviewDecision,
   onForwardToTosuni,
+  onCompleteTask,
   archivedTaskIds,
   boardAlert,
   onOpenBoard,
@@ -341,6 +342,7 @@ export const DevVillageView = memo(function DevVillageView({
           onRunIndependentReview,
           onResolveReviewDecision,
           onForwardToTosuni,
+          onCompleteTask,
         }
       : null;
   const planApprovalPending = openedReportTask ? isAwaitingPlanApproval(openedReportTask) : false;

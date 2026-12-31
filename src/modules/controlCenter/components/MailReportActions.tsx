@@ -26,6 +26,8 @@ export interface MailReportActionHandlers {
   onRunIndependentReview: (taskId: string) => ActionResult;
   onResolveReviewDecision: ReviewDecisionHandler;
   onForwardToTosuni?: (taskId: string) => ActionResult;
+  /** 업무 완료(서명): 보드에서 내리고 기록에 보관합니다. */
+  onCompleteTask?: (taskId: string) => void;
 }
 
 /** 우체통 보고서의 dedupeKey(`report_{taskId}_{시각}`)로 원본 업무를 찾는다. */
@@ -80,6 +82,7 @@ export function MailReportActions({
   onRunIndependentReview,
   onResolveReviewDecision,
   onForwardToTosuni,
+  onCompleteTask,
 }: MailReportActionHandlers & { task: TaskRecord; agents: AIAgentConfig[] }) {
   const [instruction, setInstruction] = useState('');
   const [nextAgentId, setNextAgentId] = useState<AIServiceId | ''>('');
@@ -242,6 +245,19 @@ export function MailReportActions({
           >
             <Send className="h-3.5 w-3.5" />
             <span>강제 커밋·워크</span>
+          </button>
+        )}
+        {onCompleteTask && !task.signedAt && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              if (window.confirm('이 업무를 완료 처리할까요? 보드에서 내려가며, 커밋·워크는 하지 않습니다.')) onCompleteTask(task.id);
+            }}
+            className={`${buttonClass} bg-emerald-600/30 text-emerald-100 ring-emerald-400/55`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            <span>업무 완료</span>
           </button>
         )}
         {permissionPending && (

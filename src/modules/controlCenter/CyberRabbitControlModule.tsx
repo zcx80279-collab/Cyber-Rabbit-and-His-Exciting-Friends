@@ -2071,6 +2071,7 @@ ${instruction}` : instruction);
               onRunIndependentReview={handleRunIndependentReview}
               onResolveReviewDecision={handleResolveReviewDecision}
               onForwardToTosuni={handleForwardToTosuni}
+              onCompleteTask={handleSignTaskFromChat}
               archivedTaskIds={archivedTaskIds}
               boardAlert={pendingApproval !== null}
               onOpenBoard={() => setBoardOpen(true)}
@@ -2110,6 +2111,7 @@ ${instruction}` : instruction);
             onRunIndependentReview: handleRunIndependentReview,
             onResolveReviewDecision: handleResolveReviewDecision,
             onForwardToTosuni: handleForwardToTosuni,
+            onCompleteTask: handleSignTaskFromChat,
           }}
           collaboration={<CollaborationFlowBar rows={collaborationRows} />}
           management={
