@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, CheckCircle2, Mail, RefreshCw, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { getGeminiApiKey } from '../../../utils/geminiApiKeyStorage.ts';
 import type {
@@ -22,6 +22,8 @@ import {
 import { EmployeeProfileBook } from './EmployeeProfileBook.tsx';
 import { EMPLOYEE_PROFILES } from './employeeProfiles.ts';
 import { ReportGeneratedImages } from './ReportGeneratedImages.tsx';
+import { ProposalTab } from './ProposalTab.tsx';
+import { boardItems, type BoardCategory } from '../engine/boardItems.ts';
 
 export interface DevVillageRuntimeState {
   serviceId: AIServiceId;
@@ -47,6 +49,13 @@ export interface DevVillageMailItem {
 }
 
 interface DevVillageViewProps extends Partial<MailReportActionHandlers> {
+  /** 결과물로 저장된 업무는 보드에서 뺍니다. */
+  archivedTaskIds?: ReadonlySet<string>;
+  /** 화면 업무의 승인 대기 */
+  boardAlert?: boolean;
+  onOpenBoard: () => void;
+  renderComposer: (done: () => void) => ReactNode;
+  onPostProposal: (title: string, body: string, category: BoardCategory) => Promise<boolean>;
   tasks?: TaskRecord[];
   agents: AIAgentConfig[];
   messages?: CommonAIMessage[];
@@ -85,6 +94,11 @@ export const DevVillageView = memo(function DevVillageView({
   onRunIndependentReview,
   onResolveReviewDecision,
   onForwardToTosuni,
+  archivedTaskIds,
+  boardAlert,
+  onOpenBoard,
+  renderComposer,
+  onPostProposal,
 }: DevVillageViewProps) {
   const [selectedAgentId, setSelectedAgentId] = useState<AIServiceId | null>(null);
   const [commandInput, setCommandInput] = useState('');
@@ -105,6 +119,7 @@ export const DevVillageView = memo(function DevVillageView({
     savedToArchive?: boolean;
   }>>([]);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
+  const [mailTab, setMailTab] = useState<'letters' | 'proposals' | 'order'>('letters');
   // Background natural aspect ratio (1600x900 pixel office); refined from the loaded image.
   const [bgAspect, setBgAspect] = useState(1600 / 900);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -312,6 +327,9 @@ export const DevVillageView = memo(function DevVillageView({
       setMailboxNotice('메시지 삭제 요청 중 오류가 발생했습니다.');
     }
   };
+
+  const boardList = boardItems(tasks, workOrders, archivedTaskIds);
+  const boardNeedsAnswer = boardAlert || boardList.some((i) => i.needsAnswer);
 
   const openedReportTask = findReportTask(openedMail, tasks);
   const reportHandlers =
@@ -563,6 +581,26 @@ export const DevVillageView = memo(function DevVillageView({
             </span>
           </button>
 
+          {/* 벽의 토끼 간판 = 업무 보드 */}
+          <button
+            type="button"
+            onClick={onOpenBoard}
+            title="업무 보드 열기"
+            aria-label="업무 보드 열기"
+            style={{ left: '4%', top: '24.5%', width: '13.5%', height: '17%' }}
+            className="group absolute z-20 flex cursor-pointer items-end justify-center rounded-lg border border-transparent transition hover:border-cyan-300/80 hover:bg-cyan-400/15 focus:outline-none focus-visible:border-cyan-300"
+          >
+            <span
+              className={`mb-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                boardNeedsAnswer
+                  ? 'animate-pulse bg-amber-400 text-slate-950 ring-amber-200'
+                  : 'bg-slate-950/85 text-cyan-200 ring-cyan-400/50'
+              }`}
+            >
+              업무 {boardList.length}{boardNeedsAnswer ? ' · 답 필요' : ''}
+            </span>
+          </button>
+
           {workOrders.some((o) => o.status === 'pending_permission') && (
             <div className="absolute left-1/2 top-3 z-40 w-[min(92%,460px)] -translate-x-1/2 space-y-2">
               {workOrders
@@ -702,7 +740,7 @@ export const DevVillageView = memo(function DevVillageView({
 
         {/* Mailbox Drawer */}
         {isMailboxOpen && (
-          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-96 flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
+          <div className="absolute bottom-3 right-3 top-3 z-30 flex w-[28rem] max-w-[calc(100%-1.5rem)] flex-col rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 shadow-2xl">
             <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
               <span className="font-semibold text-amber-200">업무 우체통</span>
               <button
@@ -714,12 +752,35 @@ export const DevVillageView = memo(function DevVillageView({
               </button>
             </div>
 
+            <div className="mb-2 flex gap-1" role="tablist">
+              {([['letters', '편지함'], ['proposals', '기획안'], ['order', '작업 지시서']] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={mailTab === id}
+                  onClick={() => setMailTab(id)}
+                  className={`flex-1 cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold ${mailTab === id ? 'bg-amber-500/25 text-amber-100' : 'text-slate-400 hover:text-white'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {mailTab === 'proposals' && <ProposalTab onPost={onPostProposal} />}
+            {mailTab === 'order' && (
+              <div className="min-h-0 flex-1 overflow-y-auto pr-1 text-xs">
+                {renderComposer(() => setMailTab('letters'))}
+              </div>
+            )}
+
             {mailboxNotice && (
               <div className="mb-2 select-text rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200">
                 {mailboxNotice}
               </div>
             )}
 
+            {mailTab === 'letters' && (
             <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
               {/* 우체통: 업무 지시서 · 보고서만 보관 (관리는 업무 지시 패널에서) */}
               {letters.length > 0 ? (
@@ -769,6 +830,7 @@ export const DevVillageView = memo(function DevVillageView({
                 <p className="py-6 text-center text-slate-400">배달된 업무 지시서가 없습니다.</p>
               )}
             </div>
+            )}
           </div>
         )}
 

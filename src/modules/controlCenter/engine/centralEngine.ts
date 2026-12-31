@@ -96,6 +96,7 @@ import {
 } from './collaborationRelay.ts';
 import type { AiCollaborationRecord } from '../types/controlCenter.ts';
 import { takeNextByPriority } from './taskPriority.ts';
+import { planWaitMs } from './planGate.ts';
 import {
   buildSelectiveReferencePromptBlock,
   canCodingAgentStartWork,
@@ -493,6 +494,7 @@ export class CentralControlEngine {
   private revisingWorkPlanIds = new Set<string>();
   private taskExecutionQueue: Array<{ taskId: string; userApprovedExecution: boolean }> = [];
   private isProcessingTaskQueue = false;
+  private planWaitTimer: ReturnType<typeof setTimeout> | null = null;
   private activeManualTaskId: string | null = null;
   private onStoreChange: (next: SharedControlStore) => void;
   private readDiskReferenceDocument?: ReadDiskReferenceDocumentFn;
@@ -5185,13 +5187,43 @@ export class CentralControlEngine {
     this.isProcessingTaskQueue = true;
     try {
       while (this.taskExecutionQueue.length > 0) {
-        const next = takeNextByPriority(this.taskExecutionQueue, this.store.tasks);
+        const next = await this.takeReadyTask();
         if (!next) break;
         await this.runSingleManualTask(next.taskId, next.userApprovedExecution);
       }
     } finally {
       this.isProcessingTaskQueue = false;
     }
+  }
+
+  /** 답 없는 개발 기획이 있으면 다음 개발 업무는 1시간 뒤로 미루고, 다른 업무를 먼저 합니다. */
+  private async takeReadyTask(): Promise<{ taskId: string; userApprovedExecution: boolean } | undefined> {
+    if (this.planWaitTimer) clearTimeout(this.planWaitTimer);
+    this.planWaitTimer = null;
+    const now = Date.now();
+    const waits = this.taskExecutionQueue.map((item) => {
+      const task = this.store.tasks.find((t) => t.id === item.taskId);
+      return task ? planWaitMs(task, this.store.tasks, now) : 0;
+    });
+    const ready = this.taskExecutionQueue.filter((_, i) => waits[i] === 0);
+    const next = takeNextByPriority(ready, this.store.tasks);
+    if (next) {
+      this.taskExecutionQueue.splice(this.taskExecutionQueue.indexOf(next), 1);
+      return next;
+    }
+    if (waits.length === 0) return undefined;
+    const held = new Set(this.taskExecutionQueue.map((item) => item.taskId));
+    await this.commit((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        held.has(t.id)
+          ? { ...t, status: 'QUEUED' as const, finalSummary: '답을 기다리는 개발 기획이 있어 잠시 대기 중 (최대 1시간)' }
+          : t
+      ),
+    }));
+    this.planWaitTimer = setTimeout(() => void this.processTaskQueue(), Math.min(...waits));
+    (this.planWaitTimer as { unref?: () => void }).unref?.();
+    return undefined;
   }
 
   private async runPipelineTask(

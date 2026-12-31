@@ -11,6 +11,7 @@ import {
   type PlaceReservation,
 } from './placeMotion.ts';
 
+const ASSET_DIR = '/assets/dev-village';
 const ILLUSTRATION_DIR = '/assets/dev-village/illustrations';
 
 export type VillagePhase = 'idle' | 'working' | 'awaiting_ack' | 'error';
@@ -100,6 +101,8 @@ interface CharState {
   celebrateUntil: number;
   place: PlaceReservation | null;
   nextPlaceAt: number;
+  /** 걷는 중이면 걷기 그림의 줄(0 앞, 1 뒤, 2 왼쪽, 3 오른쪽), 도착했으면 null */
+  walkRow: number | null;
 }
 
 const TICK_MS = 120; // 약 8fps. 이동 중일 때만 좌표를 갱신해 CPU 부담을 줄인다.
@@ -128,6 +131,7 @@ function initialState(items: PixelCharacterItem[]): Record<string, CharState> {
       celebrateUntil: 0,
       place: null,
       nextPlaceAt: now + 1200 + idx * 2400,
+      walkRow: null,
     };
   });
   return state;
@@ -137,6 +141,30 @@ function isAtSpot(pos: Spot, spot: Spot | null): boolean {
   if (!spot) return true;
   return Math.abs(spot.x - pos.x) <= 0.05 && Math.abs(spot.y - pos.y) <= 0.05;
 }
+
+/** 가는 방향에 맞는 걷기 그림의 줄. 거리는 1600x900 화면 기준으로 비교한다. */
+export function walkRowFor(dxPx: number, dyPx: number): number {
+  if (Math.abs(dxPx) >= Math.abs(dyPx)) return dxPx >= 0 ? 3 : 2;
+  return dyPx >= 0 ? 0 : 1;
+}
+
+/**
+ * 화면에 무엇을 보여줄지 정한다. 걷는 동안에는 작업·장소·상태 모션보다 걷기가 우선이고,
+ * 도착한 뒤에만 다음 모션이 시작된다.
+ */
+export function resolveMotion(walkRow: number | null, atPlace: boolean): 'walk' | 'place' | 'pose' {
+  if (walkRow !== null) return 'walk';
+  return atPlace ? 'place' : 'pose';
+}
+
+// 걷기 그림(4칸x5줄)은 일러스트보다 캐릭터가 조금 크고 발이 낮아, 바뀔 때 튀지 않게 맞춘다.
+const WALK_SHEET_STYLE = {
+  backgroundSize: '400% 500%',
+  transform: 'translateY(-1.8%) scale(0.93)',
+  transformOrigin: '50% 98.7%',
+} as const;
+
+const walkSheetUrl = (id: OfficeCharacterId) => `${ASSET_DIR}/${id}_pixel.webp`;
 
 /**
  * 중앙통제실 일러스트 캐릭터 층.
@@ -154,6 +182,18 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const tickRef = useRef(0);
+
+  // 걷기 그림과 도착 뒤 그림을 미리 불러와, 바뀔 때 빈칸이 보이지 않게 한다.
+  const ids = items.map((item) => item.id).join(',');
+  useEffect(() => {
+    for (const id of ids.split(',').filter(Boolean) as OfficeCharacterId[]) {
+      const urls = [
+        walkSheetUrl(id),
+        ...(['idle', 'working', 'awaiting_ack', 'error', 'celebrate'] as const).map((k) => getIllustrationPoseUrl(id, k)),
+      ];
+      for (const url of urls) new Image().src = url;
+    }
+  }, [ids]);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -267,6 +307,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           const cur = next[item.id];
           const { spot: baseSpot, mode } = targetFor(item.id, item.phase, tick, reduced);
           let { pos, celebrateUntil, place, nextPlaceAt } = cur;
+          let walkRow: number | null = null;
 
           // 일을 마치고 쉬러 가기 전, 잠깐 축하 포즈를 표시한다.
           if (cur.mode === 'typing' && mode === 'read' && baseSpot) {
@@ -289,6 +330,8 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
                 x: pos.x + ((dxPx / dist) * step) / 16,
                 y: pos.y + ((dyPx / dist) * step) / 9,
               };
+              // 이번 걸음으로 도착했으면 걷기를 끝낸다.
+              if (!isAtSpot(pos, targetSpot)) walkRow = walkRowFor(dxPx, dyPx);
             }
           } else if (item.phase === 'idle' && place) {
             if (!place.arrived) {
@@ -316,10 +359,11 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             mode !== cur.mode ||
             celebrateUntil !== cur.celebrateUntil ||
             place !== cur.place ||
-            nextPlaceAt !== cur.nextPlaceAt
+            nextPlaceAt !== cur.nextPlaceAt ||
+            walkRow !== cur.walkRow
           ) {
             changed = true;
-            next[item.id] = { pos, mode, celebrateUntil, place, nextPlaceAt };
+            next[item.id] = { pos, mode, celebrateUntil, place, nextPlaceAt, walkRow };
           }
         }
         return changed ? next : prev;
@@ -335,7 +379,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
       {items.map((item, idx) => {
         const char = chars[item.id];
         if (!char) return null;
-        const { pos, celebrateUntil, place } = char;
+        const { pos, celebrateUntil, place, walkRow } = char;
         const dy = Math.max(0, pos.y - 55);
         // 제미나이 워크는 기존 크기(10.2 + dy*0.14)%를 유지하고, 나머지 6명은 (12.6 + dy*0.17)%로 확대한다.
         const widthPct = item.id === 'gemini_work' ? 10.2 + dy * 0.14 : 12.6 + dy * 0.17;
@@ -352,6 +396,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
               (partner?.place?.placeId === 'center_circle' && partner.place.arrived))
         );
 
+        const motion = resolveMotion(walkRow, isAtPlace);
         const placeUrl = isAtPlace && place ? getPlacePoseUrl(item.id, place.placeId) : null;
         const poseUrl = placeUrl ?? getIllustrationPoseUrl(item.id, poseKind);
         const animClass = isAtPlace && place ? PLACE_ANIMATION_CLASS[place.placeId] : POSE_ANIMATION_CLASS[poseKind];
@@ -366,9 +411,25 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
               width: `${widthPct}%`,
               aspectRatio: '1 / 1',
               zIndex: Math.round(pos.y * 10),
+              // 다음 걸음까지 끊기지 않고 미끄러지듯 이동한다.
+              transition: walkRow === null ? undefined : `left ${TICK_MS}ms linear, top ${TICK_MS}ms linear`,
             }}
             className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
           >
+            {motion === 'walk' ? (
+              <span
+                role="img"
+                aria-label={item.name}
+                data-phase={item.phase}
+                data-pose="walk"
+                style={{
+                  ...WALK_SHEET_STYLE,
+                  backgroundImage: `url(${walkSheetUrl(item.id)})`,
+                  backgroundPosition: `${((tickRef.current % 4) / 3) * 100}% ${((walkRow ?? 0) / 4) * 100}%`,
+                }}
+                className="pointer-events-none absolute inset-0 select-none"
+              />
+            ) : (
             <img
               src={poseUrl}
               alt={item.name}
@@ -378,6 +439,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
               style={{ animationDelay: `${idx * 170}ms` }}
               className={`pointer-events-none absolute inset-0 h-full w-full select-none object-contain ${animClass}`}
             />
+            )}
             {item.phase === 'working' && (
               <span className="pointer-events-none absolute left-1/2 top-[6%] h-2 w-2 -translate-x-1/2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
             )}

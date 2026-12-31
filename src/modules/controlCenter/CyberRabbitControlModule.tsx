@@ -4,14 +4,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   PanelLeftClose,
   PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   Settings,
 } from 'lucide-react';
 import {
@@ -32,6 +28,9 @@ import type { EmployeeUsageLimitsMap } from './types/usageLimits.ts';
 import { PLAN_APPROVAL_REASON } from './engine/chatModePolicy.ts';
 import type { AiCollaborationRecord } from './types/controlCenter.ts';
 import { CollaborationFlowBar } from './components/CollaborationFlowBar.tsx';
+import { BoardModal } from './components/BoardModal.tsx';
+import { TaskComposer } from './components/TaskComposer.tsx';
+import type { BoardCategory } from './engine/boardItems.ts';
 import { collectCollaborationRows } from './components/collaborationBar.ts';
 import { DevVillageView } from './components/DevVillageView.tsx';
 import { MessageFlowLogPanel } from './components/MessageFlowLogPanel.tsx';
@@ -66,11 +65,6 @@ import {
   toTaskPipelineExecution,
 } from './engine/pipelineEngine.ts';
 import {
-  DEFAULT_LAYOUT_PREFERENCES,
-  LAYOUT_BOUNDS,
-  clampLayoutPreferences,
-} from './engine/governancePolicy.ts';
-import {
   defaultRuntimeBridge,
   getRemotePcBaseUrl,
   isAndroidRuntime,
@@ -99,7 +93,6 @@ import type {
   ChatAttachment,
   ChatMode,
   CodingWorkspacePolicy,
-  ControlCenterLayoutPreferences,
   DepartmentId,
   GeneralTeamPolicy,
   HandoffRecord,
@@ -180,10 +173,14 @@ async function postMailboxLetter(letter: {
 
 type TaskProject = NonNullable<import('./types/controlCenter.ts').TaskRecord['project']>;
 
+// 개발 업무 수칙. 앱 안의 AI 직원은 작업까지만 하고 커밋·배포는 토순이 단계가 맡습니다.
+const WORK_RULE =
+  '\n[업무 수칙] 먼저 개발 기획(작업 계획서)을 보고하고 승인을 기다리세요. 이미 승인받았다면 바로 개발합니다. 개발까지만 하고 커밋·push·배포·워크는 하지 마세요. 토순이가 처리합니다. 내려받은 작업 폴더는 외장하드 J:\\AI작업공간 아래에 두고, J:가 없으면 알려 주세요.';
+
 const PROJECT_DIRECTIVES: Record<string, string> = {
-  os: '[작업 대상] 사이버 토끼 OS\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit\n이 저장소에서만 작업하세요.',
-  diary: '[작업 대상] 사이버 다이어리\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit--K2\n이 저장소에서만 작업하세요.',
-  lovey: '[작업 대상] 러비러비톡\n작업 저장소: https://github.com/zcx80279-collab/LuvyLuvyTaik\n이 저장소에서만 작업하세요.',
+  os: '[작업 대상] 사이버 토끼 OS\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit\n이 저장소에서만 작업하세요.' + WORK_RULE,
+  diary: '[작업 대상] 사이버 다이어리\n작업 저장소: https://github.com/zcx80279-collab/Magic-Rabbit--K2\n이 저장소에서만 작업하세요.' + WORK_RULE,
+  lovey: '[작업 대상] 러비러비톡\n작업 저장소: https://github.com/zcx80279-collab/LuvyLuvyTaik\n이 저장소에서만 작업하세요.' + WORK_RULE,
   etc: '[작업 대상] 기타. 커밋, push, 워크플로 실행을 하지 마세요.',
 };
 
@@ -229,14 +226,7 @@ export function CyberRabbitControlModule({
     checkNow: handleCheckUsageNow,
   } = useEmployeeUsageLimits({ enabled: isQuotaTabOpen });
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
-
-  // Live drag-resize preview state (only persists to SharedControlStore once on pointerup)
-  const [dragWidths, setDragWidths] = useState<{
-    left?: number;
-    right?: number;
-  } | null>(null);
-  const dragWidthsRef = useRef<{ left?: number; right?: number } | null>(null);
-  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const [boardOpen, setBoardOpen] = useState(false);
 
   const fsAdapter = useMemo(
     () => createDesktopReferenceLibraryFsAdapter(),
@@ -358,7 +348,6 @@ export function CyberRabbitControlModule({
     return () => {
       mounted = false;
       window.clearInterval(cleanupTimer);
-      resizeCleanupRef.current?.();
       engineRef.current?.abortCurrentExecution();
     };
   }, [runtimeBridge, storageProvider, fsAdapter]);
@@ -380,93 +369,6 @@ export function CyberRabbitControlModule({
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [activeModal, pendingApproval]);
-
-  const layoutPrefs: ControlCenterLayoutPreferences = useMemo(
-    () =>
-      clampLayoutPreferences(
-        store.layoutPreferences ?? DEFAULT_LAYOUT_PREFERENCES
-      ),
-    [store.layoutPreferences]
-  );
-
-  const effectiveLeftWidth = dragWidths?.left ?? layoutPrefs.leftWidth;
-  const effectiveRightWidth = dragWidths?.right ?? layoutPrefs.rightWidth;
-
-  const startResize = useCallback(
-    (side: 'left' | 'right', event: ReactPointerEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      resizeCleanupRef.current?.();
-
-      const startX = event.clientX;
-      const startWidth =
-        side === 'left' ? layoutPrefs.leftWidth : layoutPrefs.rightWidth;
-
-      const handlePointerMove = (moveEvent: PointerEvent) => {
-        const delta = moveEvent.clientX - startX;
-        const raw = side === 'left' ? startWidth + delta : startWidth - delta;
-        const clamped =
-          side === 'left'
-            ? Math.max(
-                LAYOUT_BOUNDS.minLeftWidth,
-                Math.min(LAYOUT_BOUNDS.maxLeftWidth, Math.round(raw))
-              )
-            : Math.max(
-                LAYOUT_BOUNDS.minRightWidth,
-                Math.min(LAYOUT_BOUNDS.maxRightWidth, Math.round(raw))
-              );
-        const nextPreview =
-          side === 'left' ? { left: clamped } : { right: clamped };
-        dragWidthsRef.current = nextPreview;
-        setDragWidths(nextPreview);
-      };
-
-      const finishResize = () => {
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', finishResize);
-        window.removeEventListener('pointercancel', finishResize);
-        resizeCleanupRef.current = null;
-
-        const finalPreview = dragWidthsRef.current;
-        dragWidthsRef.current = null;
-        setDragWidths(null);
-
-        if (finalPreview) {
-          const patch: Partial<ControlCenterLayoutPreferences> = {};
-          if (typeof finalPreview.left === 'number') {
-            patch.leftWidth = finalPreview.left;
-          }
-          if (typeof finalPreview.right === 'number') {
-            patch.rightWidth = finalPreview.right;
-          }
-          void engineRef.current?.updateLayoutPreferences(patch);
-        }
-      };
-
-      window.addEventListener('pointermove', handlePointerMove);
-      window.addEventListener('pointerup', finishResize);
-      window.addEventListener('pointercancel', finishResize);
-      resizeCleanupRef.current = () => {
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', finishResize);
-        window.removeEventListener('pointercancel', finishResize);
-      };
-    },
-    [layoutPrefs.leftWidth, layoutPrefs.rightWidth]
-  );
-
-  const handleToggleLeftPanel = useCallback(() => {
-    const next = !layoutPrefs.leftCollapsed;
-    void engineRef.current?.updateLayoutPreferences({
-      leftCollapsed: next,
-    });
-  }, [layoutPrefs.leftCollapsed]);
-
-  const handleToggleRightPanel = useCallback(() => {
-    const next = !layoutPrefs.rightCollapsed;
-    void engineRef.current?.updateLayoutPreferences({
-      rightCollapsed: next,
-    });
-  }, [layoutPrefs.rightCollapsed]);
 
   const handleRefreshProbe = useCallback(async () => {
     if (!engineRef.current) return;
@@ -1286,7 +1188,7 @@ export function CyberRabbitControlModule({
       attachments?: ChatAttachment[];
     }) => {
       const engine = engineRef.current;
-      if (!engine) return;
+      if (!engine) return false;
 
       // 업무 지시서에서 고른 대상의 저장소를 지시문에 못 박는다
       const project = normalizeTaskProject(
@@ -1331,7 +1233,7 @@ ${instruction}` : instruction);
           setUiNotice(
             `[${activePipeline.name}] ${previewLabel} 흐름으로 접수했습니다.${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
           );
-          return;
+          return true;
         }
 
         setUiNotice('업무 지시서를 우체통에 접수했습니다. 담당 AI를 배정합니다...');
@@ -1348,7 +1250,7 @@ ${instruction}` : instruction);
           window.dispatchEvent(new Event('cc-mailbox-updated'));
           if (!data?.ok || !data.assignee) {
             setUiNotice(`배정 불가:${data?.reason || data?.error || '담당 AI를 찾지 못했습니다.'}`);
-            return;
+            return false;
           }
           const task = await engine.createManualTask({
             title,
@@ -1361,10 +1263,11 @@ ${instruction}` : instruction);
           setUiNotice(
             `${data.assignee}에게 배달했습니다 (${data.reason}).${queued ? ' 이전 업무 완료 후 자동 실행됩니다.' : ' 작업을 시작합니다.'}`
           );
+          return true;
         } catch {
           setUiNotice('업무 지시서 접수 중 서버 통신 오류가 발생했습니다.');
+          return false;
         }
-        return;
       }
 
       // 작업자 수동 지정: 예약 등록 + 각 작업자에게 보낸 지시서를 우체통에 기록
@@ -1382,9 +1285,22 @@ ${instruction}` : instruction);
           body: w.instruction,
         });
       }
-      setUiNotice('업무 지시서가 예약(대기) 상태로 등록되었습니다. [실행] 버튼을 누르면 시작됩니다.');
+      setUiNotice('업무 지시서가 예약(대기) 상태로 등록되었습니다. 보드에서 열어 실행하면 시작됩니다.');
+      return true;
     },
     []
+  );
+
+  // 우체통 기획안을 보드로 올리면 일반 지시서와 같은 흐름으로 접수합니다.
+  const handlePostProposal = useCallback(
+    (title: string, body: string, category: BoardCategory) =>
+      handleCreateManualTask({
+        title,
+        project: category === 'dev' ? 'dev' : 'general',
+        workerItems: [],
+        autoDispatchInstruction: body,
+      }),
+    [handleCreateManualTask]
   );
 
   const handleExecuteManualTask = useCallback((taskId: string) => {
@@ -1910,6 +1826,7 @@ ${instruction}` : instruction);
   }, [store.agents, store.tasks]);
 
   const savedDeliverables = store.savedDeliverables ?? EMPTY_DELIVERABLES;
+  const archivedTaskIds = useMemo(() => new Set(savedDeliverables.map((d) => d.taskId)), [savedDeliverables]);
   const workLogs = store.workLogs ?? EMPTY_WORK_LOGS;
   const handoffRecords = store.handoffRecords ?? EMPTY_HANDOFFS;
   const referenceLibrary = store.referenceLibrary ?? EMPTY_REFERENCE_LIBRARY;
@@ -1946,14 +1863,6 @@ ${instruction}` : instruction);
     };
   }, [linkedTaskId, store.tasks]);
 
-  const workspaceStyle = useMemo(
-    () =>
-      ({
-        '--cc-left-width': `${effectiveLeftWidth}px`,
-        '--cc-right-width': `${effectiveRightWidth}px`,
-      }) as CSSProperties,
-    [effectiveLeftWidth, effectiveRightWidth]
-  );
 
   const isAndroid = isAndroidRuntime();
   const [remotePcUrlInput, setRemotePcUrlInput] = useState<string>(() =>
@@ -2045,7 +1954,7 @@ ${instruction}` : instruction);
   }
 
   return (
-    <div className={`cc-root${dragWidths ? ' cc-resizing' : ''}`}>
+    <div className="cc-root">
       {/* Compact Multi-Monitor Header */}
       <header className="cc-header">
         <div className="flex items-center gap-2 min-w-0">
@@ -2106,27 +2015,6 @@ ${instruction}` : instruction);
             <span>환경설정</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleToggleRightPanel}
-            title={
-              layoutPrefs.rightCollapsed
-                ? '우측 업무 패널 펼치기'
-                : '우측 업무 패널 접기'
-            }
-            aria-label={
-              layoutPrefs.rightCollapsed
-                ? '우측 업무 패널 펼치기'
-                : '우측 업무 패널 접기'
-            }
-            className="inline-flex items-center justify-center rounded-md border border-purple-400/30 bg-[#18132e] p-1 text-purple-200 hover:border-purple-400/60 hover:text-white cursor-pointer"
-          >
-            {layoutPrefs.rightCollapsed ? (
-              <PanelRightOpen className="h-3.5 w-3.5" />
-            ) : (
-              <PanelRightClose className="h-3.5 w-3.5" />
-            )}
-          </button>
         </div>
       </header>
 
@@ -2144,12 +2032,9 @@ ${instruction}` : instruction);
         </div>
       )}
 
-      <CollaborationFlowBar rows={collaborationRows} />
-
       {/* Resizable, Collapsible Workspace (Dev / Work Room Only) */}
       <main
         className="cc-workspace cc-left-is-collapsed"
-        style={workspaceStyle}
       >
         {/* Center Chat + Composer Column */}
         <div className="cc-center-column">
@@ -2186,6 +2071,18 @@ ${instruction}` : instruction);
               onRunIndependentReview={handleRunIndependentReview}
               onResolveReviewDecision={handleResolveReviewDecision}
               onForwardToTosuni={handleForwardToTosuni}
+              archivedTaskIds={archivedTaskIds}
+              boardAlert={pendingApproval !== null}
+              onOpenBoard={() => setBoardOpen(true)}
+              onPostProposal={handlePostProposal}
+              renderComposer={(done) => (
+                <TaskComposer
+                  agents={store.agents}
+                  pipelineConfigs={store.pipelineConfigs}
+                  onCreateManualTask={handleCreateManualTask}
+                  onDone={done}
+                />
+              )}
               onDispatchToAgent={(agentId: AIServiceId, text: string) => {
                 const target = store.agents.find((a: AIAgentConfig) => a.id === agentId);
                 const mention = target ? `@${target.name} ` : '';
@@ -2199,30 +2096,23 @@ ${instruction}` : instruction);
           </div>
         </div>
 
-        {/* Center-Right Resize Handle */}
-        {!layoutPrefs.rightCollapsed && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="우측 업무 패널 너비 조절"
-            tabIndex={0}
-            onPointerDown={(e) => startResize('right', e)}
-            onDoubleClick={() => {
-              void engineRef.current?.updateLayoutPreferences({
-                rightWidth: DEFAULT_LAYOUT_PREFERENCES.rightWidth,
-              });
-            }}
-            className="cc-resizer"
-            title="드래그하여 우측 패널 크기 조절 (더블클릭 시 기본값)"
-          />
-        )}
+      </main>
 
-        {/* Right Operations Pane (Work Orders + Work Archive) */}
-        <div
-          className={`cc-right-pane${
-            layoutPrefs.rightCollapsed ? ' cc-pane-collapsed' : ''
-          }`}
-        >
+      {boardOpen && (
+        <BoardModal
+          tasks={store.tasks}
+          archivedTaskIds={archivedTaskIds}
+          agents={store.agents}
+          handlers={{
+            onRestartTask: handleRestartTask,
+            onAttachFiles: handleAttachFilesToTask,
+            onSubmitWorkConfirmation: handleSubmitWorkConfirmation,
+            onRunIndependentReview: handleRunIndependentReview,
+            onResolveReviewDecision: handleResolveReviewDecision,
+            onForwardToTosuni: handleForwardToTosuni,
+          }}
+          collaboration={<CollaborationFlowBar rows={collaborationRows} />}
+          management={
           <RightOperationsPanel
             agents={store.agents}
             tasks={store.tasks}
@@ -2249,7 +2139,6 @@ ${instruction}` : instruction);
             onClearAllSavedDeliverables={handleClearAllSavedDeliverables}
             onClearErrors={handleClearErrors}
             onBackupWorkArchive={handleBackupWorkArchive}
-            onCreateManualTask={handleCreateManualTask}
             onExecuteManualTask={handleExecuteManualTask}
             onRestartTask={handleRestartTask}
             onAttachFilesToTask={handleAttachFilesToTask}
@@ -2257,15 +2146,15 @@ ${instruction}` : instruction);
             onRunIndependentReview={handleRunIndependentReview}
             onResolveReviewDecision={handleResolveReviewDecision}
             onForwardToTosuni={handleForwardToTosuni}
-            onCollapseRight={handleToggleRightPanel}
             referenceProjects={referenceLibrary}
             defaultReportProjectId={store.defaultReportProjectId ?? null}
             referenceStorageDir={store.referenceStorageDir ?? null}
             referenceReportFormat={store.referenceReportFormat ?? 'md'}
-            pipelineConfigs={store.pipelineConfigs}
           />
-        </div>
-      </main>
+          }
+          onClose={() => setBoardOpen(false)}
+        />
+      )}
 
       {personalityAgentId && (
         <div
