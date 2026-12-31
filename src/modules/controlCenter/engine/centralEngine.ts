@@ -97,6 +97,7 @@ import {
 import type { AiCollaborationRecord } from '../types/controlCenter.ts';
 import { takeNextByPriority } from './taskPriority.ts';
 import { planWaitMs } from './planGate.ts';
+import { reviewInstruction } from './reviewInstruction.ts';
 import {
   buildSelectiveReferencePromptBlock,
   canCodingAgentStartWork,
@@ -6106,7 +6107,8 @@ export class CentralControlEngine {
         const planned = await this.tosuniStage.review({
           project,
           assignee: assigneeId,
-          instruction: `${task.title ?? ''}\n${task.commandText}`,
+          // 검수 중에 들어온 승인도 보이도록 최신 기록을 읽습니다.
+          instruction: reviewInstruction(this.store.tasks.find((t) => t.id === task.id) ?? task),
           report: collectedOutputs.join('\n\n---\n\n'),
         });
 
