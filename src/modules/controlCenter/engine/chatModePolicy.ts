@@ -109,6 +109,10 @@ export function isOpenWorkOrderStatus(status: TaskStatus): boolean {
   return ACTIVE_OR_OPEN_WORK_ORDER_STATUSES.has(status);
 }
 
+function isRepeatableSkillCommand(commandText: string): boolean {
+  return /^\s*(?:@[^\s]+\s+)?\[스킬 실행:/.test(commandText);
+}
+
 export function findDuplicateWorkOrderTask(
   tasks: ReadonlyArray<TaskRecord>,
   commandText: string,
@@ -116,8 +120,11 @@ export function findDuplicateWorkOrderTask(
   targetAiId?: AIServiceId
 ): TaskRecord | null {
   const dedupeKey = buildTaskDedupeKey(commandText, targetMode, targetAiId);
+  const blockStatuses = isRepeatableSkillCommand(commandText)
+    ? ACTIVE_OR_OPEN_WORK_ORDER_STATUSES
+    : REUSABLE_DUPLICATE_BLOCK_STATUSES;
   for (const task of tasks) {
-    if (!REUSABLE_DUPLICATE_BLOCK_STATUSES.has(task.status)) {
+    if (!blockStatuses.has(task.status)) {
       continue;
     }
     const existingKey =
