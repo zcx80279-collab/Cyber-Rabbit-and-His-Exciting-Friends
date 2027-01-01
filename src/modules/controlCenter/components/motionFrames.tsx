@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 // 직원별 원본은 6열 x 4행(24장)이고, 세로 한 열이 한 동작의 4프레임이다. 파일 번호는 가로 순서다.
 const COLUMNS = 6;
 const FRAMES_PER_MOTION = 4;
-export const MOTION_FRAME_MS = 450;
+export const MOTION_FRAME_MS = 800;
 const FOOT_LINE = 0.969;
 
 // 직원별 시트는 같은 배율·같은 발끝으로 잘라 두었다. 먼저 넣은 뮤즈 그림만 장마다 잘라낸 크기가 달라서, 원본 시트와 같은 비율이 되도록 하는 [배율, 발끝 위치]. 순서는 muse-01..24.

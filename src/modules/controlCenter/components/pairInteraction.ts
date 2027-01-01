@@ -35,7 +35,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '하이파이브',
     participants: ['antigravity', 'muse'],
     frames: framesOf('glasses-muse-highfive', 4),
-    frameMs: 420,
+    frameMs: 720,
     loops: 2,
   },
   {
@@ -43,7 +43,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '함께 춤추기',
     participants: ['antigravity', 'muse'],
     frames: framesOf('glasses-muse-dance', 3),
-    frameMs: 420,
+    frameMs: 720,
     loops: 2,
   },
   {
@@ -51,7 +51,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '빵 나눠 먹기',
     participants: ['claude', 'tosuni'],
     frames: framesOf('goggles-pink-bread', 4),
-    frameMs: 450,
+    frameMs: 780,
     loops: 2,
   },
   {
@@ -59,7 +59,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '하이파이브',
     participants: ['gpt', 'gemini_work'],
     frames: framesOf('blackgreen-bluewhite-highfive', 4),
-    frameMs: 420,
+    frameMs: 720,
     loops: 2,
   },
   {
@@ -75,7 +75,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '수다 떨기',
     participants: ['muse', 'claude'],
     frames: framesOf('muse-goggles', 4),
-    frameMs: 450,
+    frameMs: 780,
     loops: 2,
   },
   {
@@ -83,7 +83,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '으쌰으쌰 응원',
     participants: ['antigravity', 'gemini_work'],
     frames: framesOf('glasses-bluewhite', 4),
-    frameMs: 420,
+    frameMs: 720,
     loops: 2,
   },
   {
@@ -91,7 +91,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '셋이서 셀카',
     participants: ['gpt', 'tosuni', 'gemini'],
     frames: framesOf('trio-selfie', 4),
-    frameMs: 480,
+    frameMs: 820,
     loops: 2,
   },
   {
@@ -99,7 +99,7 @@ export const INTERACTION_SEQUENCES: readonly InteractionSequence[] = [
     label: '셋이서 손잡기',
     participants: ['muse', 'claude', 'tosuni'],
     frames: framesOf('trio-muse-goggles-pink', 4),
-    frameMs: 450,
+    frameMs: 780,
     loops: 2,
   },
 ];
