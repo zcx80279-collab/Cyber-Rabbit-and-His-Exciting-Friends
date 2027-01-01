@@ -15,6 +15,13 @@ test('다른 직원도 같은 열 4장을 보여준다', () => {
   assert.deepEqual(motionFrames(gpt('17')), ['05', '11', '17', '23'].map(gpt));
 });
 
+test('토순이 찻잔과 머그컵은 2장씩 따로 돈다', () => {
+  const tosuni = (n: string) => `/assets/dev-village/illustrations/tosuni/tosuni-${n}.webp`;
+  for (const n of ['05', '11']) assert.deepEqual(motionFrames(tosuni(n)), ['05', '11'].map(tosuni));
+  for (const n of ['17', '23']) assert.deepEqual(motionFrames(tosuni(n)), ['17', '23'].map(tosuni));
+  assert.equal(motionFrames(tosuni('16')).length, 4);
+});
+
 test('장마다 배율을 바꿔도 발끝은 같은 높이에 있다', () => {
   for (let n = 1; n <= 24; n += 1) {
     const style = motionFrameStyle(url(String(n).padStart(2, '0')), 0.96);
