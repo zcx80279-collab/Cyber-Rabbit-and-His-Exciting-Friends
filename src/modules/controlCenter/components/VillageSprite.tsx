@@ -18,6 +18,7 @@ import {
   pickInteractionForIdleCharacters,
   type InteractionSequence,
 } from './pairInteraction.ts';
+import { MotionFrameLoop } from './motionFrames.tsx';
 
 const ASSET_DIR = '/assets/dev-village';
 const ILLUSTRATION_DIR = '/assets/dev-village/illustrations';
@@ -47,15 +48,15 @@ const CHARACTER_FOLDER: Record<OfficeCharacterId, string> = {
   muse: 'muse',
 };
 
-// 1차 구현 포즈 매핑 (안 A: 기존 5개 상태 연결, '고민' 보류)
+// 상태별 동작. 번호가 속한 시트의 세로 한 열(4장)이 차례로 재생된다.
 export const CHARACTER_POSE_MAP: Record<OfficeCharacterId, Record<IllustrationPoseKind, string>> = {
   tosuni: { idle: '17', working: '16', awaiting_ack: '02', error: '09', celebrate: '06' },
   gemini: { idle: '17', working: '08', awaiting_ack: '01', error: '22', celebrate: '06' },
-  gemini_work: { idle: '17', working: '13', awaiting_ack: '01', error: '16', celebrate: '06' },
+  gemini_work: { idle: '17', working: '13', awaiting_ack: '02', error: '16', celebrate: '06' },
   claude: { idle: '17', working: '15', awaiting_ack: '02', error: '22', celebrate: '06' },
-  antigravity: { idle: '17', working: '15', awaiting_ack: '09', error: '22', celebrate: '24' },
-  gpt: { idle: '17', working: '13', awaiting_ack: '15', error: '05', celebrate: '06' },
-  muse: { idle: '04', working: '01', awaiting_ack: '03', error: '05', celebrate: '12' },
+  antigravity: { idle: '17', working: '01', awaiting_ack: '03', error: '22', celebrate: '24' },
+  gpt: { idle: '17', working: '13', awaiting_ack: '15', error: '04', celebrate: '06' },
+  muse: { idle: '02', working: '01', awaiting_ack: '03', error: '05', celebrate: '12' },
 };
 
 const POSE_ANIMATION_CLASS: Record<IllustrationPoseKind, string> = {
@@ -177,6 +178,38 @@ const WALK_SHEET_STYLE = {
   transform: 'translateY(-1.8%) scale(0.93)',
   transformOrigin: '50% 98.7%',
 } as const;
+
+// 장소 일러스트는 걷기 그림보다 머리가 크게 그려진 캐릭터가 있어, 머리 크기를 걷기 그림에 맞춘다.
+export const PLACE_ART_SCALE: Record<OfficeCharacterId, number> = {
+  tosuni: 0.98,
+  gemini: 0.9,
+  gemini_work: 0.9,
+  claude: 0.93,
+  antigravity: 1,
+  gpt: 0.89,
+  muse: 0.96,
+};
+
+// 3인 합동 그림은 캐릭터가 2인 그림보다 작게 그려져 있어 키운다.
+export const INTERACTION_ART_SCALE: Record<string, number> = {
+  'trio-selfie': 1.1,
+  'trio-muse-goggles-pink': 1.18,
+};
+
+/** 발끝(그림 높이의 footRatio 지점)과 가로 중심을 고정한 채 그림만 scale배 한다. CSS 모션의 transform과 겹치지 않는다. */
+export function scaledArtStyle(scale: number, footRatio: number) {
+  return {
+    left: `${(1 - scale) * 50}%`,
+    top: `${(1 - scale) * footRatio * 100}%`,
+    width: `${scale * 100}%`,
+    height: `${scale * 100}%`,
+  };
+}
+
+/** 사무실 캐릭터 한 명의 칸 너비(%). 아래쪽(앞쪽)에 설수록 커지며 모든 캐릭터가 같은 기준을 쓴다. */
+export function characterWidthPct(y: number): number {
+  return 12.6 + Math.max(0, y - 55) * 0.17;
+}
 
 const walkSheetUrl = (id: OfficeCharacterId) => `${ASSET_DIR}/${id}_pixel.webp`;
 
@@ -526,9 +559,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
         const char = chars[item.id];
         if (!char) return null;
         const { pos, celebrateUntil, place, walkRow, col } = char;
-        const dy = Math.max(0, pos.y - 55);
-        // 제미나이 워크는 기존 크기(10.2 + dy*0.14)%를 유지하고, 나머지 캐릭터는 (12.6 + dy*0.17)%로 확대한다.
-        const widthPct = item.id === 'gemini_work' ? 10.2 + dy * 0.14 : 12.6 + dy * 0.17;
+        const widthPct = characterWidthPct(pos.y);
         const alert = item.phase === 'awaiting_ack' || item.phase === 'error';
         const isCelebrating = celebrateUntil > now;
         const poseKind = resolvePoseKind(item.phase, isCelebrating);
@@ -550,7 +581,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             : motion === 'walk'
               ? ''
               : POSE_ANIMATION_CLASS[poseKind];
-        const spriteRow = motion === 'walk' ? (walkRow ?? 0) : alert ? 0 : 4;
+        const spriteRow = walkRow ?? 0;
         return (
           <button
             key={item.id}
@@ -567,22 +598,22 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             }}
             className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
           >
-            {motion === 'place' && placeUrl ? (
-              <img
-                src={placeUrl}
+            {motion !== 'walk' ? (
+              <MotionFrameLoop
+                url={motion === 'place' && placeUrl ? placeUrl : getIllustrationPoseUrl(item.id, poseKind)}
+                baseScale={PLACE_ART_SCALE[item.id]}
                 alt={item.name}
-                draggable={false}
-                data-phase={item.phase}
-                data-pose={`place:${place!.placeId}`}
+                phase={item.phase}
+                pose={motion === 'place' ? `place:${place!.placeId}` : poseKind}
                 style={{ animationDelay: `${idx * 170}ms` }}
-                className={`pointer-events-none absolute inset-0 h-full w-full select-none object-contain ${animClass}`}
+                className={`pointer-events-none absolute max-w-none select-none object-contain ${animClass}`}
               />
             ) : (
               <span
                 role="img"
                 aria-label={item.name}
                 data-phase={item.phase}
-                data-pose={motion === 'walk' ? 'walk' : poseKind}
+                data-pose="walk"
                 style={{
                   ...WALK_SHEET_STYLE,
                   backgroundImage: `url(${walkSheetUrl(item.id)})`,
@@ -660,7 +691,8 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
               data-interaction-id={sequence.id}
               data-interaction-frame={frameIndex + 1}
               data-interaction-total={sequence.frames.length}
-              className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain"
+              style={scaledArtStyle(INTERACTION_ART_SCALE[sequence.id] ?? 1, 0.979)}
+              className="pointer-events-none absolute max-w-none select-none object-contain"
             />
             <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-fuchsia-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100">
               {sequence.label}
