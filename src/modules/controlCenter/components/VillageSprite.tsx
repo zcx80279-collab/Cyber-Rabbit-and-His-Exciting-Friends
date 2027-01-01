@@ -10,6 +10,14 @@ import {
   type PlaceId,
   type PlaceReservation,
 } from './placeMotion.ts';
+import {
+  INTERACTION_MEETING_SPOT,
+  getInteractionArrivalSpots,
+  getInteractionDurationMs,
+  getInteractionFrameIndex,
+  pickInteractionForIdleCharacters,
+  type InteractionSequence,
+} from './pairInteraction.ts';
 
 const ASSET_DIR = '/assets/dev-village';
 const ILLUSTRATION_DIR = '/assets/dev-village/illustrations';
@@ -172,10 +180,24 @@ const WALK_SHEET_STYLE = {
 
 const walkSheetUrl = (id: OfficeCharacterId) => `${ASSET_DIR}/${id}_pixel.webp`;
 
+interface ActiveInteraction {
+  sequence: InteractionSequence;
+  spot: Spot;
+  arrived: Record<string, boolean>;
+  startedAt: number | null;
+  playUntil: number;
+  frameIndex: number;
+}
+
+interface OfficeState {
+  chars: Record<string, CharState>;
+  interaction: ActiveInteraction | null;
+}
+
 /**
  * 중앙통제실 일러스트 캐릭터 층.
  * 상태가 바뀌면 목표 자리로 이동하고, 상태에 맞는 일러스트 포즈와 CSS transform 모션을 표시한다.
- * 쉬는 캐릭터는 빈 장소를 예약해 놀다가 돌아온다(동시 이동 최대 2명).
+ * 쉬는 캐릭터는 빈 장소를 예약해 놀거나, 짝/트리오 상호작용을 위해 중앙 원형 마크로 걸어와 만난 뒤 돌아온다.
  */
 export const PixelOfficeLayer = memo(function PixelOfficeLayer({
   items,
@@ -184,7 +206,10 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
   items: PixelCharacterItem[];
   onOpen: (id: OfficeCharacterId) => void;
 }) {
-  const [chars, setChars] = useState<Record<string, CharState>>(() => initialState(items));
+  const [office, setOffice] = useState<OfficeState>(() => ({
+    chars: initialState(items),
+    interaction: null,
+  }));
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const tickRef = useRef(0);
@@ -201,6 +226,15 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
     }
   }, [ids]);
 
+  // 진행 예정인 상호작용 시퀀스의 프레임만 걸어오는 동안 미리 불러온다(저사양·메모리 절약).
+  const activeInteractionId = office.interaction?.sequence.id ?? null;
+  useEffect(() => {
+    if (!office.interaction) return;
+    for (const url of office.interaction.sequence.frames) {
+      new Image().src = url;
+    }
+  }, [activeInteractionId]);
+
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const timer = window.setInterval(() => {
@@ -208,12 +242,14 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
       tickRef.current += 1;
       const tick = tickRef.current;
       const now = Date.now();
-      setChars((prev) => {
+      setOffice((prev) => {
         let changed = false;
-        const next: Record<string, CharState> = { ...prev };
+        const next: Record<string, CharState> = { ...prev.chars };
+        let interaction: ActiveInteraction | null = prev.interaction;
         const currentItems = itemsRef.current;
+        const itemById = new Map<string, PixelCharacterItem>(currentItems.map((it) => [it.id, it]));
 
-        // 1단계: 새 캐릭터 초기화 + 비-idle 상태 또는 reduced-motion 시 장소 예약 즉시 해제
+        // 1단계: 새 캐릭터 초기화 + 비-idle 상태 또는 reduced-motion 시 장소/상호작용 예약 즉시 해제
         for (let idx = 0; idx < currentItems.length; idx += 1) {
           const item = currentItems[idx];
           if (!next[item.id]) {
@@ -232,13 +268,43 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           }
         }
 
-        // 2단계: 현재 이동 중인 인원 수 계산 (동시 이동 최대 2명 제한)
+        if (interaction) {
+          const invalid =
+            reduced ||
+            interaction.sequence.participants.some((pid) => {
+              const it = itemById.get(pid);
+              return !it || it.phase !== 'idle';
+            });
+          if (invalid) {
+            for (const pid of interaction.sequence.participants) {
+              if (next[pid]) {
+                next[pid] = { ...next[pid], nextPlaceAt: now + 8000 };
+              }
+            }
+            interaction = null;
+            changed = true;
+          }
+        }
+
+        const participantSpotFor = (id: OfficeCharacterId): Spot | null => {
+          if (!interaction) return null;
+          const idx = interaction.sequence.participants.indexOf(id);
+          if (idx < 0) return null;
+          const spots = getInteractionArrivalSpots(interaction.sequence.participants.length);
+          return spots[idx] ?? interaction.spot;
+        };
+
+        // 2단계: 현재 이동 중인 인원 수 계산 (동시 이동 최대 2명 제한, 상호작용은 1짝/1트리오 단독 실행)
         let movingCount = 0;
         const occupiedPlaces = new Set<PlaceId>();
+        if (interaction) {
+          occupiedPlaces.add('center_circle');
+        }
         for (const item of currentItems) {
           const cur = next[item.id];
           const base = targetFor(item.id, item.phase, tick, reduced);
-          const targetSpot = item.phase === 'idle' && cur.place ? cur.place.spot : base.spot;
+          const interSpot = participantSpotFor(item.id);
+          const targetSpot = interSpot ?? (item.phase === 'idle' && cur.place ? cur.place.spot : base.spot);
           if (!isAtSpot(cur.pos, targetSpot)) {
             movingCount += 1;
           }
@@ -247,11 +313,11 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           }
         }
 
-        // 3단계: 쉬는(idle) 캐릭터의 장소 예약 (동시 이동 2명 미만일 때만 출발)
+        // 3단계: 쉬는(idle) 캐릭터의 2인·3인 상호작용 또는 단독 장소 예약
         if (!reduced && movingCount < MAX_CONCURRENT_MOVING) {
-          // 중앙 원형 마크는 2명이 동시에 모일 수 있고 현재 이동 인원이 0명일 때만 예약
-          if (!occupiedPlaces.has('center_circle') && movingCount === 0) {
-            const readyPair = currentItems.filter((item) => {
+          // 중앙 원형 마크: 동시 상호작용 1짝만 허용, 다른 이동 인원이 없을 때만 출발
+          if (!interaction && !occupiedPlaces.has('center_circle') && movingCount === 0) {
+            const readyChars = currentItems.filter((item) => {
               const cur = next[item.id];
               const base = targetFor(item.id, item.phase, tick, reduced);
               return (
@@ -262,26 +328,28 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
                 isAtSpot(cur.pos, base.spot)
               );
             });
-            if (readyPair.length >= 2 && Math.random() < 0.35) {
-              const [a, b] = readyPair;
-              const [spotA, spotB] = PLACE_SPOTS.center_circle;
-              next[a.id] = {
-                ...next[a.id],
-                place: { placeId: 'center_circle', slotIndex: 0, spot: spotA, arrived: false, playUntil: 0, partnerId: b.id },
-              };
-              next[b.id] = {
-                ...next[b.id],
-                place: { placeId: 'center_circle', slotIndex: 1, spot: spotB, arrived: false, playUntil: 0, partnerId: a.id },
-              };
-              occupiedPlaces.add('center_circle');
-              movingCount += 2;
-              changed = true;
+            if (readyChars.length >= 2 && Math.random() < 0.45) {
+              const chosen = pickInteractionForIdleCharacters(readyChars.map((item) => item.id));
+              if (chosen) {
+                interaction = {
+                  sequence: chosen,
+                  spot: { ...INTERACTION_MEETING_SPOT },
+                  arrived: {},
+                  startedAt: null,
+                  playUntil: 0,
+                  frameIndex: 0,
+                };
+                occupiedPlaces.add('center_circle');
+                movingCount += chosen.participants.length;
+                changed = true;
+              }
             }
           }
 
           if (movingCount < MAX_CONCURRENT_MOVING) {
             for (const item of currentItems) {
               if (movingCount >= MAX_CONCURRENT_MOVING) break;
+              if (interaction?.sequence.participants.includes(item.id)) continue;
               const cur = next[item.id];
               const base = targetFor(item.id, item.phase, tick, reduced);
               if (
@@ -308,7 +376,7 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           }
         }
 
-        // 4단계: 이동 · 도착 · 놀기 종료 처리
+        // 4단계: 이동 · 도착 · 상호작용 프레임 재생 · 놀기 종료 처리
         for (const item of currentItems) {
           const cur = next[item.id];
           const { spot: baseSpot, mode } = targetFor(item.id, item.phase, tick, reduced);
@@ -323,7 +391,8 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             celebrateUntil = 0;
           }
 
-          const targetSpot = item.phase === 'idle' && place ? place.spot : baseSpot;
+          const interSpot = participantSpotFor(item.id);
+          const targetSpot = interSpot ?? (item.phase === 'idle' && place ? place.spot : baseSpot);
 
           if (targetSpot && !isAtSpot(pos, targetSpot)) {
             if (reduced) {
@@ -349,6 +418,14 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
               col = 3;
             }
           } else {
+            if (interSpot && interaction && !interaction.arrived[item.id]) {
+              interaction = {
+                ...interaction,
+                arrived: { ...interaction.arrived, [item.id]: true },
+              };
+              changed = true;
+            }
+
             if (item.phase === 'idle' && place) {
               if (!place.arrived) {
                 place = { ...place, arrived: true };
@@ -394,17 +471,58 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
             next[item.id] = { pos, mode, celebrateUntil, place, nextPlaceAt, walkRow, col };
           }
         }
-        return changed ? next : prev;
+
+        // 5단계: 상호작용 전원 도착 시 프레임 순서대로 재생 및 종료 후 각자 자리로 복귀
+        if (interaction) {
+          const allArrived = interaction.sequence.participants.every((pid) => interaction!.arrived[pid]);
+          if (allArrived) {
+            if (interaction.startedAt === null) {
+              interaction = {
+                ...interaction,
+                startedAt: now,
+                playUntil: now + getInteractionDurationMs(interaction.sequence),
+                frameIndex: 0,
+              };
+              changed = true;
+            } else if (now >= interaction.playUntil) {
+              for (const pid of interaction.sequence.participants) {
+                if (next[pid]) {
+                  next[pid] = {
+                    ...next[pid],
+                    nextPlaceAt: now + 9000 + Math.floor(Math.random() * 9000),
+                  };
+                }
+              }
+              interaction = null;
+              changed = true;
+            } else {
+              const nextFrame = getInteractionFrameIndex(interaction.sequence, now - interaction.startedAt);
+              if (nextFrame !== interaction.frameIndex) {
+                interaction = { ...interaction, frameIndex: nextFrame };
+                changed = true;
+              }
+            }
+          }
+        }
+
+        return changed ? { chars: next, interaction } : prev;
       });
     }, TICK_MS);
     return () => window.clearInterval(timer);
   }, []);
 
   const now = Date.now();
+  const { chars, interaction } = office;
+  const isPlayingInteraction = Boolean(interaction && interaction.startedAt !== null);
+  const playingParticipants = isPlayingInteraction
+    ? new Set<OfficeCharacterId>(interaction!.sequence.participants)
+    : null;
+  const nameById = new Map<OfficeCharacterId, string>(items.map((it) => [it.id, it.name]));
 
   return (
     <div className="pointer-events-none absolute inset-0 isolate z-10">
       {items.map((item, idx) => {
+        if (playingParticipants?.has(item.id)) return null;
         const char = chars[item.id];
         if (!char) return null;
         const { pos, celebrateUntil, place, walkRow, col } = char;
@@ -508,6 +626,51 @@ export const PixelOfficeLayer = memo(function PixelOfficeLayer({
           </button>
         );
       })}
+
+      {isPlayingInteraction && interaction && (() => {
+        const { sequence, spot, frameIndex } = interaction;
+        const dy = Math.max(0, spot.y - 55);
+        // 256×288(8:9) 합동 포즈: heightPct = widthPct * (16/9) * (288/256) = widthPct * 2
+        const widthPct = 11.4 + dy * 0.165;
+        const frameUrl = sequence.frames[frameIndex] ?? sequence.frames[0];
+        const namesLabel = sequence.participants.map((pid) => nameById.get(pid) ?? pid).join(' · ');
+        return (
+          <button
+            key={`interaction-${sequence.id}`}
+            type="button"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = rect.width > 0 ? Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width)) : 0;
+              const targetIdx = Math.floor(relX * sequence.participants.length);
+              onOpen(sequence.participants[targetIdx] ?? sequence.participants[0]);
+            }}
+            style={{
+              left: `${spot.x - widthPct / 2}%`,
+              top: `${spot.y - widthPct * 2}%`,
+              width: `${widthPct}%`,
+              aspectRatio: '256 / 288',
+              zIndex: Math.round(spot.y * 10),
+            }}
+            className="group pointer-events-auto absolute focus:outline-none cursor-pointer"
+          >
+            <img
+              src={frameUrl}
+              alt={`${namesLabel} ${sequence.label}`}
+              draggable={false}
+              data-interaction-id={sequence.id}
+              data-interaction-frame={frameIndex + 1}
+              data-interaction-total={sequence.frames.length}
+              className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain"
+            />
+            <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-fuchsia-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+              {sequence.label}
+            </span>
+            <span className="pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-medium text-cyan-100 ring-1 ring-cyan-500/40 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+              {namesLabel}
+            </span>
+          </button>
+        );
+      })()}
     </div>
   );
 });

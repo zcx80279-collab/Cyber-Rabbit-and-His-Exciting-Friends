@@ -102,3 +102,47 @@ test('7명 캐릭터의 4프레임 스프라이트 시트(*_pixel.webp)가 모�
     assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP');
   }
 });
+
+test('2인·3인 상호작용 포즈 9종(32프레임) 에셋이 모두 존재하고 WEBP 형식이며 전 프레임이 순서대로 재생된다', async () => {
+  const {
+    INTERACTION_SEQUENCES,
+    getInteractionFrameIndex,
+    pickInteractionForIdleCharacters,
+    getExcludedPairCombinations,
+  } = await import('../src/modules/controlCenter/components/pairInteraction.ts');
+
+  assert.equal(INTERACTION_SEQUENCES.length, 9);
+  const allFrames = INTERACTION_SEQUENCES.flatMap((seq) => seq.frames);
+  assert.equal(allFrames.length, 32);
+
+  for (const seq of INTERACTION_SEQUENCES) {
+    for (const url of seq.frames) {
+      const filePath = path.join('public', url);
+      assert.ok(fs.existsSync(filePath), `Missing interaction asset: ${filePath}`);
+      const buf = fs.readFileSync(filePath);
+      assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
+      assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP');
+    }
+    // 모든 프레임이 순서대로 선택되는지 확인
+    const visited = new Set<number>();
+    for (let i = 0; i < seq.frames.length; i += 1) {
+      const idx = getInteractionFrameIndex(seq, i * seq.frameMs + 10);
+      assert.equal(idx, i);
+      visited.add(idx);
+    }
+    assert.equal(visited.size, seq.frames.length);
+  }
+
+  // 맞는 짝 포즈가 없는 조합은 선택되지 않는다
+  assert.equal(pickInteractionForIdleCharacters(['tosuni', 'gpt']), null);
+  assert.equal(pickInteractionForIdleCharacters(['gemini', 'claude']), null);
+
+  // 맞는 짝(antigravity + muse)은 하이파이브/춤 중 선택된다
+  const picked = pickInteractionForIdleCharacters(['antigravity', 'muse'], () => 0);
+  assert.ok(picked);
+  assert.equal(picked.id, 'glasses-muse-highfive');
+
+  // 전체 7명 2인 조합 21쌍 중 전용 2인 포즈 6쌍 제외 15쌍 확인
+  const excluded = getExcludedPairCombinations(['tosuni', 'gemini', 'gemini_work', 'claude', 'antigravity', 'gpt', 'muse']);
+  assert.equal(excluded.length, 15);
+});
